@@ -46,8 +46,6 @@ static void cooling_recipe_tail(struct GalaxyData *galaxy, const float vvir, con
   // sage26_finalize_cooling_heating
   mimic_sage_cooling_energy(galaxy, vvir, coolingGas);
 
-  // SAGE parity: CoolingRate is (mass / dt) * 1.0e10 / Hubble_h * SEC_PER_GIGAYEAR /
-  // UnitTime_in_s narrowed to float, the true Msun/Gyr rate over little h
   galaxy->CoolingRate = mimic_sage_cooling_rate(coolingGas, dt, params);
 }
 
@@ -81,8 +79,7 @@ int sage26_apply_cooling_process(struct ModuleContext *ctx, struct Halo *halos, 
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: every non-merged galaxy cools, Type 2 orphans included, before the merger
-  // pass
+  // Every non-merged galaxy cools, Type 2 orphans included, before the merger pass
   if (halo->galaxy == NULL) {
     return 0;
   }
@@ -105,14 +102,13 @@ int sage26_apply_cooling_process(struct ModuleContext *ctx, struct Halo *halos, 
   const double coolingGas = galaxy->CoolingGas;
   const int path = galaxy->CoolingReturnPath;
 
-  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns skip the tail, leaving
-  // Cooling and CoolingRate as they were
+  // The lambda <= 0 and rho_rcool <= 0 early returns skip the tail, leaving Cooling and
+  // CoolingRate as they were
   if (path == SAGE_COOLING_PATH_TAIL || path == SAGE_COOLING_PATH_OUTER_GUARD) {
     cooling_recipe_tail(galaxy, (float)halo->Vvir, dt_obj, coolingGas, ctx->params);
   }
 
-  // SAGE parity: cool_gas_onto_galaxy (the CGMrecipeOn 0 transfer) applies for any
-  // coolingGas > 0.0
+  // cool_gas_onto_galaxy (the CGMrecipeOn 0 transfer) applies for any coolingGas > 0.0
   mimic_sage_cool_gas_onto_galaxy(galaxy, coolingGas);
 
   return 0;

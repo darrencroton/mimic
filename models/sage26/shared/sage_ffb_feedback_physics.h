@@ -117,8 +117,8 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
   l.fire.scaling = fire_scaling;
 
   if (fire_scaling_valid) {
-    /* SAGE parity: MassLoading is written, and the reheated mass formed, only with a valid
-     * scaling; an invalid scaling leaves MassLoading as it was and the reheated mass 0 */
+    /* SAGE parity: an invalid FIRE scaling leaves MassLoading as it was and reheats nothing,
+     * where the disk path writes a zero loading */
     const double eta_reheat = mimic_sage_capped_eta_reheat(
         feedback_reheating_epsilon * fire_scaling, vvir, eta_sn_code, energy_sn_code, &l.fire);
     *mass_loading = (float)eta_reheat;
@@ -126,8 +126,8 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
     l.mass_loading_written = 1;
   }
 
-  /* SAGE parity: the reheated mass is formed from the stars as passed, then the stars alone are
-   * capped at the cold gas; nothing balances stars plus reheated mass */
+  /* SAGE parity: the reheated mass is formed from the stars before their cap at the cold gas, so
+   * a capped burst reheats for stars it does not form; nothing balances the two */
   l.stars_cap_binds = stars > cold_gas;
   if (stars > cold_gas) {
     stars = cold_gas;

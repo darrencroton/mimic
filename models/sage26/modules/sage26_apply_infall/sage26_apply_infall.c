@@ -82,8 +82,9 @@ int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, i
   // The per-substep share of the snapshot budget
   double infallingGas = galaxy->InfallingGas / (double)ctx->num_substeps;
 
-  // SAGE parity: removes from ejected first, then from the selected (CGM or hot) reservoir;
-  // the residual when the ejected gas runs out is the narrowed negative float EjectedGas.
+  // Mass loss removes from the ejected gas first, then from the selected (CGM or hot) reservoir.
+  // SAGE parity: when the ejected gas runs out, the residual passed on is the negative EjectedGas
+  // rounded to float, not the double sum.
   if (infallingGas < 0.0 && galaxy->EjectedGas > 0.0f) {
     const float metallicity = mimic_get_metallicity(galaxy->EjectedGas, galaxy->MetalsEjectedGas);
     galaxy->MetalsEjectedGas += infallingGas * metallicity;

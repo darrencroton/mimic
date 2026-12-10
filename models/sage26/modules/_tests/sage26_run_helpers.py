@@ -11,6 +11,10 @@ and output snapshots and binds them with `PackageRuns`:
     RUNS = PackageRuns(MODULE, PARAMETER_VALUES, OUTPUT_FILES, SUBSTEPS)
 
 A test imports it after putting this directory on `sys.path`, beside the framework's.
+
+`package_pipeline_document` serves the tests that run the package's own pipeline instead: the
+switch-refusal and history tests, which take the run file's modules block and timestep keys and
+read the committed test trees.
 """
 
 import re
@@ -28,14 +32,19 @@ from framework import (
     compiled_model,
     compiled_simulation,
     create_test_param_file,
+    default_run_file,
     load_binary_halos,
     run_mimic,
+    shipped_run_file,
 )
 
 MODULES_DIR = Path(__file__).resolve().parents[1]
 # Parameters a module reads only when the run file carries them (absent means SAGE26's default 0);
 # no test pipeline writes them
 OPTIONAL_PARAMETERS = frozenset({"KarpovModeOn", "H2DepletionMode"})
+# The run-file keys that set the substep count, which a run of the package's pipeline takes from
+# the package's run file
+TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
 INIT_FAILED = re.compile(r"Module '([^']+)' initialization failed")
 
 
@@ -53,6 +62,27 @@ def require_pair():
 def require_mimic():
     if not MIMIC_EXE.exists():
         raise TestSkipped("Mimic not built")
+
+
+def package_pipeline_document():
+    """Return a run file's contents: the package's pipeline on the committed test trees.
+
+    The modules block, model parameters and timestep keys (TIMESTEP_KEYS) are those of the
+    package's run file for the compiled simulation; the model and simulation names, the
+    simulation config, the input file range and the output are those of the generated test run
+    file (default_run_file()), so a run reads the committed test trees and not the production
+    catalogue. The caller sets the output directory, and any output the test needs, on the result.
+    """
+    with open(shipped_run_file(), encoding="utf-8") as handle:
+        shipped = yaml.safe_load(handle)
+    with open(default_run_file(), encoding="utf-8") as handle:
+        document = yaml.safe_load(handle)
+    document["modules"] = shipped["modules"]
+    for key in TIMESTEP_KEYS:
+        document.pop(key, None)
+        if key in shipped:
+            document[key] = shipped[key]
+    return document
 
 
 def module_parameters(name):

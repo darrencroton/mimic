@@ -31,8 +31,8 @@
 #define SAGE_MERGTIME_CEILING 998.0
 #define SAGE_MERGTIME_IMMEDIATE -1.0
 
-/* SAGE parity: the disk-SF yield and collisional_starburst_recipe both gate the retained metals
- * on this cold-gas floor */
+/* The disk-SF yield and collisional_starburst_recipe both gate the retained metals on this
+ * cold-gas floor */
 #define SAGE_COLD_GAS_YIELD_THRESHOLD 1.0e-8
 
 /* Krumholz & Dekel (2011) metal-ejection halo-mass scale, in 1e10 Msun/h:
@@ -49,8 +49,8 @@
  * i.e. T = mu * m_p * Vvir^2 / (2 k_B) with mu = 0.59 for ionized gas. */
 #define SAGE_TVIR_K_PER_SQKMS 35.9
 
-/* SAGE parity: SAGE26's seconds per gigayear, the literal 3.155e16 rather than
- * SEC_PER_YEAR * 1e9. Used by the cooling diagnostics' conversion. */
+/* SAGE26's SEC_PER_GIGAYEAR, 3.155e16 seconds per gigayear. Used by the cooling diagnostics'
+ * conversion. */
 #define SAGE_SEC_PER_GIGAYEAR 3.155e16
 
 /* Hot-cooling return path, carried from sage26_calculate_cooling_budget to

@@ -1,12 +1,12 @@
 #!/usr/bin/env python
 
 """
-SAGE26 Feedback-Free-Burst Fraction Plot (cut down from figure 8 of SAGE26's paper2_plots.py)
+SAGE26 Feedback-Free-Burst Fraction Plot
 
-Follows figure 8 of SAGE26's paper2_plots.py, listed in its header as `plot_23c_ffb_fraction_bk25`:
-the fraction of resolved galaxies that are in the feedback-free-burst regime against redshift, drawn
-as one step per written snapshot in the plotting coordinate log10(1 + z), with SAGE26's x axes
-(bottom ticks at z = 0, 1, 2, 3, 5, 7, 10, 15; a twin top axis in log10(1 + z)) and a log y axis.
+The fraction of resolved galaxies that are in the feedback-free-burst regime against redshift,
+drawn as one step per written snapshot in the plotting coordinate log10(1 + z), with the bottom
+axis ticked at z = 0, 1, 2, 3, 5, 7, 10, 15, a twin top axis in log10(1 + z) and a log y axis. The
+title gives the number of written snapshots drawn.
 
 Requires: FFBRegime, Len
 
@@ -14,10 +14,9 @@ Selection: every galaxy row of a snapshot with `Len >= 20` (`MIN_PARTICLES`), wi
 The fraction is the number of those rows with `FFBRegime == 1` over their number, NaN for a
 snapshot with no such row; snapshots above z = 15 are not drawn.
 
-Differences from SAGE26: only the written snapshots are drawn (SAGE26 reads all 64), so each step
-spans the redshifts between written snapshots by SAGE26's midpoint rule; SAGE26's MBK25
-comparison run is not drawn, so the y label is 'FFB fraction' rather than 'FFB/MBK25 fraction'
-and the title says the figure is cut down; the file stem is FFB_Fraction_Li24_cut_down.
+Steps: only the written snapshots are drawn, so each step spans the redshifts between written
+snapshots, from the midpoint with the snapshot before to the midpoint with the snapshot after. The
+file stem is FFB_Fraction_Li24_cut_down.
 """
 
 import numpy as np
@@ -25,10 +24,10 @@ from figures import AXIS_LABEL_SIZE, setup_plot_fonts
 from figures._snapshot_selection import all_snapshots
 from output_utils import check_required_fields, save_and_close_figure, setup_figure
 
-# Minimum dark-matter particles for a resolved halo (SAGE26's `MIN_PARTICLES = 20`)
+# Minimum dark-matter particles for a resolved halo
 MIN_PARTICLES = 20
 
-# Highest redshift drawn (SAGE26's `z_mask = z <= 15`) and the top step edge
+# Highest redshift drawn and the top step edge
 Z_MAX = 15.0
 
 # Bottom ticks of the redshift axis
@@ -42,9 +41,9 @@ def ffb_fraction(ffb_regime, length):
     """
     Return the fraction of resolved galaxies in the feedback-free-burst regime.
 
-    SAGE26 keeps the rows with `Len >= MIN_PARTICLES` and takes
-    `np.sum(ffb_regime == 1) / len(ffb_regime)` of them, or NaN ("undefined rather than zero")
-    when none remain.
+    The resolved rows are those with `Len >= MIN_PARTICLES`; the fraction is
+    `np.sum(ffb_regime == 1) / len(ffb_regime)` of them, or NaN (undefined rather than zero) when
+    none remain.
     """
     resolved = length >= MIN_PARTICLES
     n_resolved = int(np.sum(resolved))
@@ -57,9 +56,8 @@ def step_edges(snapshots):
     """
     Return the drawn snapshots and the redshift edges of their steps.
 
-    As in SAGE26: the snapshots with `z <= 15` in increasing snapshot
-    number, then `z_edges = [15.0]`, the midpoint `(z[i] + z[i+1]) / 2.0` of each consecutive
-    pair, and `0.0`.
+    The snapshots are those with `z <= 15`, in increasing snapshot number; the edges are
+    `z_edges = [15.0]`, the midpoint `(z[i] + z[i+1]) / 2.0` of each consecutive pair, and `0.0`.
 
     Args:
         snapshots: Mapping of snapshot number to (galaxies, volume, metadata); only the
@@ -80,7 +78,7 @@ def step_edges(snapshots):
 
 def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
     """
-    Create the cut-down feedback-free-burst fraction plot.
+    Create the feedback-free-burst fraction plot.
 
     Args:
         snapshots: Dictionary mapping snapshot numbers to tuples of (galaxies, volume, metadata)
@@ -135,12 +133,12 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     ax.set_yscale("log")
     ax.set_ylabel("FFB fraction", fontsize=AXIS_LABEL_SIZE)
     ax.set_title(
-        f"Cut-down version of SAGE26 paper plot 23c: {len(drawn)} output snapshots, no MBK25 run",
+        f"Resolved galaxies (Len >= {MIN_PARTICLES}) at the {len(drawn)} written snapshots",
         fontsize=10,
     )
     ax.legend(loc="upper left", frameon=False)
 
-    # As SAGE26's `_ffb_histogram_x_axes`
+    # Bottom axis in z, top axis in log10(1 + z)
     ax.set_xlim(0, np.log10(1 + Z_MAX))
     ax.set_xlabel(r"$z$", fontsize=AXIS_LABEL_SIZE)
     ax.set_xticks([np.log10(1 + zt) for zt in Z_TICKS])

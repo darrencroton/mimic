@@ -5,9 +5,6 @@
  * Helpers to resolve the Type 0 central galaxy index and the merger and disruption
  * target index within a FoF workspace. Multiple modules use these to locate the central
  * galaxy without duplicating the Type == 0 scan or the CentralHalo traversal.
- *
- * @note SAGE parity: the merger and disruption target follows SAGE26's per-substep merger pass
- *       in evolve_galaxies
  */
 
 #ifndef MIMIC_SHARED_CENTRAL_LINK_H
@@ -45,8 +42,7 @@ static inline int mimic_find_fof_central_index(const struct Halo *halos, int nga
  * target that has merged or been disrupted in this snapshot (the package's Type 3,
  * SAGE26's mergeType > 0) is redirected once, through its own CentralHalo, without
  * recursion and without checking the redirected row: a Type 1's CentralHalo is itself,
- * so an orphan whose Type 1 has just merged is redirected onto that merged galaxy, as in
- * SAGE26.
+ * so an orphan whose Type 1 has just merged is redirected onto that merged galaxy.
  *
  * There is no fallback to the FoF central for an invalid link: an index outside the
  * workspace returns -1, which the caller reports as an error instead of reading outside
@@ -76,6 +72,8 @@ static inline int mimic_resolve_immediate_target_index(const struct Halo *halos,
     return -1;
   }
 
+  // SAGE parity: the target is redirected once and the new target is not checked, so an orphan
+  // whose Type 1 has just merged lands on that already merged galaxy
   if (halos[target_idx].Type == 3) {
     target_idx = halos[target_idx].CentralHalo;
     if (redirected != NULL) {

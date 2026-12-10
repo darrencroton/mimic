@@ -19,7 +19,7 @@
  *     efficiency, AGNrecipe 0 and the zero cooling, hot gas and black hole guards, each asserting
  *     the black hole, hot pair, cooling mass, Rheat, Heating and the two radio-mode accretion
  *     outputs
- *   - test_orphan_galaxy_processed: Type 2 galaxies are processed like centrals (SAGE parity)
+ *   - test_orphan_galaxy_processed: Type 2 galaxies are processed like centrals
  *   - test_module_initialization: module_system_init accepts the module's placement
  *   - test_cgm_on_saturation_either_side: the CGMrecipeOn 1 saturation Rheat >= 0.99 Rcool
  *
@@ -432,7 +432,7 @@ int test_radio_accretion_rows(void) {
 
 /**
  * @test    test_orphan_galaxy_processed
- * @brief   SAGE parity: orphan galaxies (Type 2) are processed like any other
+ * @brief   Orphan galaxies (Type 2) are processed like any other
  *          galaxy — SAGE calls do_AGN_heating from cooling_recipe for every
  *          non-merged galaxy. With AGN on, hot gas, and a black hole present,
  *          the orphan's BH accretes (grows) and its hot gas is consumed.

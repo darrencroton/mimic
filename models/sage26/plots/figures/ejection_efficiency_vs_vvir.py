@@ -3,32 +3,36 @@
 """
 SAGE26 Ejection Efficiency Against Virial Velocity Plot
 
-Follows the "Ejection vs Vvir" section of SAGE26's plotting script: the ejection efficiency of
-galaxies with star formation, mass loading and a halo against the virial velocity, with the median
-and one standard deviation of each virial-velocity bin. Where it differs from SAGE26 the difference
-is stated below.
+The ejection efficiency estimated from the mass loading (ejection rate over star formation rate) of
+galaxies with star formation, mass loading and a halo against the virial velocity, drawn as its
+log10, with the median and one standard deviation of each virial-velocity bin.
+
+The quantity is an estimate, not the ejected mass the model committed. It is reconstructed from the
+output's MassLoading, the run's FeedbackReheatingEpsilon and FeedbackEjectionEfficiency and a fixed
+supernova velocity of 501 km/s, by the energy balance of ``ejection_efficiency``. The model itself
+uses the run's EnergySN and EtaSN, caps the FIRE coupling separately and caps the ejection at the
+available gas, so the estimate can differ from the mass the model ejected.
 
 Requires: SfrDisk, SfrBulge, MassLoading, Vvir, Mvir
 
 Fields read (units): SfrDisk and SfrBulge (Msun/yr; the rate is their sum), MassLoading
-(dimensionless), Vvir (km/s) and Mvir (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10
-/ hubble_h, only to select).
+(dimensionless), Vvir (km/s) and Mvir (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h, only to
+select). A galaxy whose estimated ejected mass is zero has no logarithm and is left out of the
+sample, the scatter and the median alike.
 
 Run parameters: the disk reheating and halo ejection efficiencies are the run's
-FeedbackReheatingEpsilon and FeedbackEjectionEfficiency (modules.parameters), where SAGE26 writes
-the literals 2.9 and 0.3; the literals are the fallback, with a warning, for a run that does not
-give them.
+FeedbackReheatingEpsilon and FeedbackEjectionEfficiency (modules.parameters); the model's defaults,
+2.9 and 0.3, are the fallback, with a warning, for a run that does not give them.
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
-SAGE26 prints a skip notice when no galaxy is selected and then fails; this figure draws its empty
-axes instead, as it skips only for a missing field.
+Sampling: at most DILUTE galaxies are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222). With no galaxy selected the figure draws empty axes; it skips
+only for a missing field.
 """
 
 import random
 
 import numpy as np
-from figures import AXIS_LABEL_SIZE
+from figures import AXIS_LABEL_SIZE, setup_legend
 from figures._binning import binned_median_and_std
 from figures._run_parameters import module_parameter
 from figures._sampling import draw_sample
@@ -38,12 +42,11 @@ from output_utils import (
     setup_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26's `dilute` as in force at this figure
+# Number of galaxies drawn at most
 DILUTE = 100000
 
-# Constants of SAGE26's feedback model as the plotting script writes them; the two efficiencies
-# are the fallbacks when the run does not give FeedbackReheatingEpsilon and
-# FeedbackEjectionEfficiency
+# Constants of the feedback model; the two efficiencies are the fallbacks when the run does not
+# give FeedbackReheatingEpsilon and FeedbackEjectionEfficiency
 EPSILON_DISK = 2.9
 EPSILON_HALO = 0.3
 V_SN = 501.0  # km/s, characteristic supernova velocity
@@ -56,12 +59,12 @@ def ejection_efficiency(
     mass_loading, sfr_disk, sfr_bulge, vvir, epsilon_disk=EPSILON_DISK, epsilon_halo=EPSILON_HALO
 ):
     """
-    Return the ejection efficiency of each galaxy (the ejected mass over the star formation rate).
+    Return the ejection efficiency of each galaxy (the ejection rate over the star formation rate).
 
-    As in SAGE26: with sfr = SfrDisk + SfrBulge and reheat = MassLoading * sfr, the feedback energy
-    is E_fb = 0.5 * epsilon_halo * (MassLoading / epsilon_disk) * sfr * 501^2 (SAGE26's epsilon_halo
-    0.3 and epsilon_disk 2.9) and the lifting energy E_lift = 0.5 * reheat * Vvir^2; the ejected
-    mass is max(0, (E_fb - E_lift) / (0.5 * Vvir^2)) and the efficiency is that over sfr.
+    With sfr = SfrDisk + SfrBulge and reheat = MassLoading * sfr, the feedback energy is E_fb = 0.5
+    * epsilon_halo * (MassLoading / epsilon_disk) * sfr * 501^2 and the lifting energy is E_lift =
+    0.5 * reheat * Vvir^2; the ejection rate is max(0, (E_fb - E_lift) / (0.5 * Vvir^2)) and the
+    efficiency is that over sfr.
     """
     sfr = sfr_disk + sfr_bulge
     reheat = mass_loading * sfr
@@ -131,11 +134,16 @@ def plot(
         & (galaxies.Vvir > 0.0)
         & (Mvir > 0.0)
     )[0]
-    w = draw_sample(w, rng, DILUTE)
-    MassLoading = galaxies.MassLoading[w]
-    Vvir = galaxies.Vvir[w]
-    SfrDisk = galaxies.SfrDisk[w]
-    SfrBulge = galaxies.SfrBulge[w]
+    # Only a positive estimate has a logarithm; the sample is drawn from those galaxies
+    estimate = ejection_efficiency(
+        galaxies.MassLoading[w],
+        galaxies.SfrDisk[w],
+        galaxies.SfrBulge[w],
+        galaxies.Vvir[w],
+        epsilon_disk,
+        epsilon_halo,
+    )
+    w = draw_sample(w[estimate > 0.0], rng, DILUTE)
 
     if verbose:
         print("Ejection Efficiency Vs Vvir plot debug:")
@@ -143,15 +151,17 @@ def plot(
 
     fig, ax = setup_figure()
 
-    # SAGE26 sets no axis window here (its limits are commented out) and calls no legend, so the
-    # median line's label is not shown.
     if len(w) > 0:
         ejection = ejection_efficiency(
-            MassLoading, SfrDisk, SfrBulge, Vvir, epsilon_disk, epsilon_halo
+            galaxies.MassLoading[w],
+            galaxies.SfrDisk[w],
+            galaxies.SfrBulge[w],
+            galaxies.Vvir[w],
+            epsilon_disk,
+            epsilon_halo,
         )
-        with np.errstate(divide="ignore", invalid="ignore"):
-            log_efficiency = np.log10(ejection)
-        log_vvir = np.log10(Vvir)
+        log_efficiency = np.log10(ejection)
+        log_vvir = np.log10(galaxies.Vvir[w])
         ax.scatter(log_vvir, log_efficiency, s=2, alpha=0.5, rasterized=True, gid="model")
 
         # Median line and 1-sigma shading
@@ -168,9 +178,11 @@ def plot(
         ax.plot(bin_centers, medians, color="k", lw=2, label="Median ± 1σ", gid="model")
 
     ax.set_xlabel(r"$\log_{10} V_{\rm vir}\ (\mathrm{km/s})$", fontsize=AXIS_LABEL_SIZE)
-    # SAGE parity: SAGE26 labels the axis "Ejection Efficiency", with no
-    # log marker, for log10 of the efficiency. Mirrored as written.
-    ax.set_ylabel(r"$\mathrm{Ejection\ Efficiency}$", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel(
+        "$\\log_{10}$ ejection efficiency\n(estimated from mass loading)", fontsize=AXIS_LABEL_SIZE
+    )
+    if ax.get_legend_handles_labels()[0]:
+        setup_legend(ax, loc="upper right")
 
     plot_path = save_and_close_figure(
         fig, output_dir, "ejection_efficiency_vs_vvir", output_format, verbose

@@ -3,22 +3,19 @@
 """
 SAGE26 Specific Star Formation Rate Density Plot
 
-Follows the "Plotting specific SFR vs stellar mass" section of SAGE26's plotting script: the density
-of galaxies in specific star formation rate against stellar mass, as smoothed filled contours of the
-quiescent (red) and star-forming (blue) populations either side of the specific star formation rate
-cut at -11 yr^-1. Where it differs from SAGE26 the difference is stated below.
+The density of galaxies in specific star formation rate against stellar mass, as smoothed filled
+contours of the quiescent (red) and star-forming (blue) populations either side of the specific star
+formation rate cut at -11 yr^-1. The legend names the two populations and the cut.
 
 Requires: StellarMass, SfrDisk, SfrBulge
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum).
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h), SfrDisk and
+SfrBulge (Msun/yr; the rate is their sum). A galaxy with no stellar mass is not selected, and one
+with no star formation has no logarithm and is not drawn.
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE. The
-figure keeps SAGE26's indexing: SAGE26 indexes the full arrays (StellarMass[w2]) with positions
-drawn from range(len(w2)), so above DILUTE candidates it draws arbitrary galaxies, zero-mass ones
-included (mapped to -99 and left out); a run with fewer candidates than DILUTE (the mini-Millennium
-run, for example) is not sampled.
+Sampling: of the galaxies with a stellar mass, at most DILUTE are drawn, a seeded random sample
+(figures._sampling) of those galaxies taken with the figure's own random.Random(2222); a run with
+fewer is not sampled.
 """
 
 import random
@@ -26,7 +23,8 @@ import warnings
 
 import numpy as np
 from figures import AXIS_LABEL_SIZE, setup_legend
-from figures._sampling import draw_sample_positions
+from figures._sampling import draw_sample
+from matplotlib.patches import Patch
 from matplotlib.ticker import MultipleLocator
 from output_utils import (
     check_required_fields,
@@ -35,8 +33,7 @@ from output_utils import (
     setup_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26 reassigns its script-level `dilute` to 100000 here, and
-# the value holds for every later section
+# Number of galaxies drawn at most
 DILUTE = 100000
 
 # Specific star formation rate dividing quiescent from star-forming galaxies, in yr^-1
@@ -46,32 +43,25 @@ SSFR_CUT = -11.0
 X_BINS = np.linspace(8.0, 12.2, 100)
 Y_BINS = np.linspace(-13, -8, 100)
 
-# Value of the specific star formation rate of a galaxy with no stellar mass
-NO_SSFR = -99.0
-
 
 def log_specific_sfr(sfr_disk, sfr_bulge, stellar_mass):
     """
-    Return log10 of the specific star formation rate, -99 where there is no stellar mass.
+    Return log10 of the specific star formation rate, log10((SfrDisk + SfrBulge) / StellarMass).
 
-    As in SAGE26: the rate is SfrDisk + SfrBulge; sSFR starts at -99 and holds log10(rate /
-    StellarMass) where StellarMass > 0.
+    A galaxy with no star formation has -inf, and one with no stellar mass +inf or NaN; neither is
+    finite.
     """
     starformationrate = sfr_disk + sfr_bulge
-    sSFR = np.full_like(starformationrate, NO_SSFR)
-    mask = stellar_mass > 0
     with np.errstate(divide="ignore", invalid="ignore"):
-        sSFR[mask] = np.log10(starformationrate[mask] / stellar_mass[mask])
-    return sSFR
+        return np.log10(starformationrate / stellar_mass)
 
 
 def smoothed_histogram(x, y, clip_above=None, clip_below=None):
     """
     Return the smoothed 2-D histogram of a population and the bin centres of its grid.
 
-    As in SAGE26: np.histogram2d on X_BINS and Y_BINS, transposed, smoothed with a Gaussian filter
-    of sigma 1.5, then zeroed in the rows whose centre lies above ``clip_above`` or below
-    ``clip_below``.
+    np.histogram2d on X_BINS and Y_BINS, transposed, smoothed with a Gaussian filter of sigma 1.5,
+    then zeroed in the rows whose centre lies above ``clip_above`` or below ``clip_below``.
 
     Returns:
         (H_smooth, x_centers, y_centers)
@@ -98,9 +88,9 @@ def sigma_levels(H_smooth):
     """
     Return the (3 sigma, 2 sigma, 1 sigma) contour levels of a smoothed histogram, or None.
 
-    As in SAGE26: the non-zero cells sorted from the highest, their cumulative sum normalised to 1;
-    each level is the first cell value at which the cumulative fraction reaches 0.997, 0.95 and 0.68
-    (the lowest non-zero value if it never does). None where every cell is zero.
+    The non-zero cells are sorted from the highest and their cumulative sum normalised to 1; each
+    level is the first cell value at which the cumulative fraction reaches 0.997, 0.95 and 0.68 (the
+    lowest non-zero value if it never does). None where every cell is zero.
     """
     sorted_H = np.sort(H_smooth.flatten())[::-1]
     sorted_H = sorted_H[sorted_H > 0]  # Remove zeros
@@ -122,45 +112,36 @@ def sigma_levels(H_smooth):
     return [level_3sigma, level_2sigma, level_1sigma]
 
 
-def plot_density_contours(ax, x, y, color, label, clip_above=None, clip_below=None):
+def plot_density_contours(ax, x, y, color, clip_above=None, clip_below=None):
     """
-    Plot filled contours with 1, 2 and 3 sigma levels, as SAGE26 does.
+    Plot filled contours with 1, 2 and 3 sigma levels.
 
     A population of fewer than 10 galaxies, or of an all-zero histogram, draws nothing.
+
+    Returns:
+        True if the contours were drawn, False otherwise.
     """
     if len(x) < 10:
-        return
+        return False
 
     H_smooth, x_centers, y_centers = smoothed_histogram(x, y, clip_above, clip_below)
     levels = sigma_levels(H_smooth)
     if levels is None:
-        return
+        return False
     alphas = [0.3, 0.5, 0.7]
 
-    # SAGE parity: SAGE26 passes label= to contourf, which gives no legend entry under
-    # Matplotlib 3.10, so "Quiescent" and "Star-forming" never appear.
     for i, (level, alpha) in enumerate(zip(levels, alphas, strict=False)):
+        upper = levels[i + 1] if i + 1 < len(levels) else H_smooth.max()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            if i == len(levels) - 1:
-                filled = ax.contourf(
-                    x_centers,
-                    y_centers,
-                    H_smooth,
-                    levels=[level, H_smooth.max()],
-                    colors=[color],
-                    alpha=alpha,
-                    label=label,
-                )
-            else:
-                filled = ax.contourf(
-                    x_centers,
-                    y_centers,
-                    H_smooth,
-                    levels=[level, levels[i + 1] if i + 1 < len(levels) else H_smooth.max()],
-                    colors=[color],
-                    alpha=alpha,
-                )
+            filled = ax.contourf(
+                x_centers,
+                y_centers,
+                H_smooth,
+                levels=[level, upper],
+                colors=[color],
+                alpha=alpha,
+            )
         filled.set_gid("model")
 
     # Add contour lines
@@ -168,6 +149,7 @@ def plot_density_contours(ax, x, y, color, label, clip_above=None, clip_below=No
         x_centers, y_centers, H_smooth, levels=levels, colors=color, linewidths=1.0, alpha=0.8
     )
     lines.set_gid("model")
+    return True
 
 
 def plot(
@@ -214,18 +196,16 @@ def plot(
     sfr_disk = galaxies.SfrDisk
     sfr_bulge = galaxies.SfrBulge
 
+    # The sample is taken from the galaxies with a stellar mass, and indexes the full arrays
     w2 = np.where(stellar_mass > 0.0)[0]
-    # SAGE parity: SAGE26 samples positions from range(len(w2)) and indexes the full arrays with
-    # them.
-    w2 = draw_sample_positions(w2, rng, DILUTE)
-    # A zero-mass galaxy the sampled branch can reach has log10 = -inf, which is not drawn
-    with np.errstate(divide="ignore"):
-        mass = np.log10(stellar_mass[w2])
+    w2 = draw_sample(w2, rng, DILUTE)
+    mass = np.log10(stellar_mass[w2])
     sSFR = log_specific_sfr(sfr_disk[w2], sfr_bulge[w2], stellar_mass[w2])
 
-    # Separate populations
-    sf_mask = (sSFR > SSFR_CUT) & (sSFR > NO_SSFR)  # Star-forming
-    q_mask = (sSFR <= SSFR_CUT) & (sSFR > NO_SSFR)  # Quiescent
+    # Separate populations; a galaxy with no star formation has no finite sSFR and is not drawn
+    finite = np.isfinite(sSFR)
+    sf_mask = finite & (sSFR > SSFR_CUT)  # Star-forming
+    q_mask = finite & (sSFR <= SSFR_CUT)  # Quiescent
     mass_sf = mass[sf_mask]
     sSFR_sf = sSFR[sf_mask]
     mass_q = mass[q_mask]
@@ -238,16 +218,19 @@ def plot(
 
     fig, ax = setup_figure(figsize=(10, 8))
 
-    # Quiescent population (red), clipped above the cut; star-forming (blue), clipped below it
-    if len(mass_q) > 0:
-        plot_density_contours(ax, mass_q, sSFR_q, "firebrick", "Quiescent", clip_above=SSFR_CUT)
-    if len(mass_sf) > 0:
-        plot_density_contours(
-            ax, mass_sf, sSFR_sf, "dodgerblue", "Star-forming", clip_below=SSFR_CUT
-        )
+    # Quiescent population (red), clipped above the cut; star-forming (blue), clipped below it. A
+    # filled contour has no legend entry of its own, so each drawn population gets a patch.
+    handles = []
+    populations = [
+        ("Quiescent", "firebrick", mass_q, sSFR_q, {"clip_above": SSFR_CUT}),
+        ("Star-forming", "dodgerblue", mass_sf, sSFR_sf, {"clip_below": SSFR_CUT}),
+    ]
+    for name, color, x, y, clip in populations:
+        if plot_density_contours(ax, x, y, color, **clip):
+            handles.append(Patch(facecolor=color, edgecolor=color, alpha=0.6, label=name))
 
     # The specific star formation rate cut line
-    ax.axhline(
+    cut_line = ax.axhline(
         y=SSFR_CUT,
         color="k",
         linestyle="--",
@@ -255,6 +238,7 @@ def plot(
         label=f"sSFR cut = {SSFR_CUT}",
         zorder=10,
     )
+    handles.append(cut_line)
 
     ax.set_ylabel(r"$\log_{10} \mathrm{sSFR}\ (\mathrm{yr^{-1}})$", fontsize=AXIS_LABEL_SIZE)
     ax.set_xlabel(r"$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$", fontsize=AXIS_LABEL_SIZE)
@@ -264,7 +248,7 @@ def plot(
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
 
-    setup_legend(ax, loc="upper right")
+    setup_legend(ax, loc="upper right", handles=handles)
 
     plot_path = save_and_close_figure(
         fig, output_dir, "specific_star_formation_rate", output_format, verbose

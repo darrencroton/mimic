@@ -288,6 +288,9 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  * @return 0; -1 when a FIREmodeOn 1 burst (this one or the recheck's) refuses the current
  *         snapshot, with an error logged; this burst then writes nothing (the recheck's
  *         refusal comes after this burst's commits)
+ *
+ * SAGE parity: each explicit fma but the bulge-metal update's is a multiply-add SAGE26's build
+ * contracts into one rounding.
  */
 static inline int mimic_apply_collisional_starburst(
     const double mass_ratio, struct Halo *host_halo, struct Halo *central_halo, const int mode,
@@ -306,8 +309,8 @@ static inline int mimic_apply_collisional_starburst(
   struct GalaxyData *gal = host_halo->galaxy;
   struct GalaxyData *central_gal = central_halo->galaxy;
 
-  /* SAGE parity: mode 1 bursts the instability's fraction itself and mode 0 the merger
-   * scaling, as SAGE26's code has them (its own comment states the reverse) */
+  /* Mode 1 (a disk instability) bursts the unstable fraction itself, mode 0 (a merger) the merger
+   * scaling; SAGE26's own comment swaps the two modes */
   double eburst;
   if (mode == 1) {
     eburst = mass_ratio;
@@ -315,8 +318,8 @@ static inline int mimic_apply_collisional_starburst(
     eburst = SAGE_STARBURST_FRAC_COEFF * pow(mass_ratio, SAGE_STARBURST_MASS_POWER);
   }
 
-  /* SAGE parity: StarburstColdGasOn 1 bursts the host's total ColdGas, floored at zero
-   * before the efficiency is applied */
+  /* StarburstColdGasOn 1 bursts the host's total ColdGas, floored at zero before the efficiency is
+   * applied */
   double gas_for_starburst = gal->ColdGas;
   const int gas_floored = gas_for_starburst < 0.0;
   if (gas_floored) {
@@ -350,7 +353,7 @@ static inline int mimic_apply_collisional_starburst(
   }
 
   /* SN feedback of the burst: with FIREmodeOn 1 the capped FIRE loading times the stars, else
-   * FeedbackReheatingEpsilon * stars. SAGE parity: the burst does not write MassLoading. */
+   * FeedbackReheatingEpsilon * stars. The burst does not write MassLoading. */
   double reheated_mass;
   if (p->fire_mode_on == MIMIC_SAGE_FIRE_MODE_ON) {
     reheated_mass =
@@ -363,8 +366,7 @@ static inline int mimic_apply_collisional_starburst(
   const double stars_pre_renorm = stars;
   const double reheated_mass_pre_renorm = reheated_mass;
 
-  /* Cannot use more gas than is available for the burst; SAGE parity: the burst's guard has
-   * no positive-sum clause, unlike the disk path's */
+  // Cannot use more gas than is available for the burst
   double renorm_fac = NAN;
   const int renorm_active = (stars + reheated_mass) > gas_for_starburst;
   if (renorm_active) {
@@ -373,8 +375,8 @@ static inline int mimic_apply_collisional_starburst(
     reheated_mass *= renorm_fac;
   }
 
-  /* SAGE parity: the ejection uses the burst host's own Vvir, not the FoF central's; the gas
-   * still leaves the central's selected pair. A non-positive Vvir ejects nothing. */
+  /* The ejection uses the burst host's own Vvir, not the FoF central's; the gas still leaves the
+   * central's selected pair. A non-positive Vvir ejects nothing. */
   double ejected_mass;
   const int ejection_vvir_nonpositive = !(host_vvir > 0.0);
   if (!ejection_vvir_nonpositive) {
@@ -387,7 +389,8 @@ static inline int mimic_apply_collisional_starburst(
           mimic_sage_fire_energy_ejection(coupling, stars, reheated_mass, host_vvir, p->eta_sn_code,
                                           p->energy_sn_code, &fire_record.l);
     } else {
-      /* SAGE parity: with FIREmodeOn 0 the float Vvir is squared in float, as in SAGE26 */
+      /* SAGE parity: FIREmodeOn 0 squares the float Vvir in float, where the FIRE branch squares
+       * it in double */
       ejected_mass = (p->feedback_ejection_efficiency * (p->eta_sn_code * p->energy_sn_code) /
                           (host_vvir * host_vvir) -
                       p->feedback_reheating_epsilon) *
@@ -403,8 +406,8 @@ static inline int mimic_apply_collisional_starburst(
     ejected_mass = 0.0;
   }
 
-  /* SAGE parity: the bulge history is sampled before update_from_star_formation, its cold gas
-   * and metals accumulated rather than assigned, for every burst, zero stars included */
+  /* SAGE parity: every burst, zero stars included, adds its cold gas and metals to the bin's bulge
+   * samples (the disk path overwrites its own), so a bin's sample is gas-weighted over bursts */
   if (sfr_dt > 0.0) {
     (void)mimic_sage_sample_bulge_sfr(gal, sfr_bin, stars, sfr_dt);
   }
@@ -414,20 +417,21 @@ static inline int mimic_apply_collisional_starburst(
                                         p->sf_prescription,
                                         locals != NULL ? &locals->sf_caps : NULL);
 
-  /* SAGE parity: the bursting galaxy's bulge histories take the burst's stars after the commit,
-   * with the pre-commit metallicity, in the bin of the snapshot being evolved to */
+  /* The bursting galaxy's bulge histories take the burst's stars after the commit, with the
+   * pre-commit metallicity, in the bin of the snapshot being evolved to */
   (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_BULGE, ctx->snapshot_number, stars,
                                         metallicity_sf, p->recycle_fraction);
 
   /* The locked stars go to the bulge and the selected channel; the instability channel's radius
    * follows at once, the merger channel writes no radius here. */
   const double recycled_stars = (1.0 - p->recycle_fraction) * stars;
-  /* SAGE parity: no clamp of the bulge, so BulgeMass can end above StellarMass by float rounding,
-   * the excess growing over consecutive bursts */
+  /* SAGE parity: the bulge is not clamped to the stellar mass, so BulgeMass can end a float
+   * rounding above StellarMass */
   gal->BulgeMass += recycled_stars;
-  /* SAGE parity: the bulge-metal update is one fma narrowed to float, as SAGE26's build computes
-   * it */
-  gal->MetalsBulgeMass = (float)fma(metallicity_sf, recycled_stars, (double)gal->MetalsBulgeMass);
+  /* SAGE parity: SAGE26's metallicity * recycled_stars + locked_dust is one fma with a +0 addend,
+   * then added to the bulge metals in a second rounding (as mimic_sage_record_history_stars) */
+  const double locked_metals = fma(metallicity_sf, recycled_stars, 0.0);
+  gal->MetalsBulgeMass = (float)((double)gal->MetalsBulgeMass + locked_metals);
   if (burst_to_merger_bulge) {
     gal->MergerBulgeMass += recycled_stars;
   } else {
@@ -446,8 +450,8 @@ static inline int mimic_apply_collisional_starburst(
                                   p->sf_prescription, p->cgm_recipe_on,
                                   locals != NULL ? &locals->feedback : NULL);
 
-  /* SAGE parity: after the feedback, an H2-tracking prescription caps H2gas at ColdGas * 0.74 and
-   * sets H1gas to the remainder with no ionisation correction */
+  /* SAGE parity: the refresh sets H1gas to the whole atomic remainder, skipping the ionisation cut
+   * the disk path applies, so H1gas after a burst includes the ionised gas */
   struct MimicSageBurstHydrogenRefreshLocals hydrogen_refresh = {0, NAN, NAN, -1, -1};
   hydrogen_refresh.tracks_h2 = mimic_sage_sf_prescription_tracks_h2(p->sf_prescription);
   if (hydrogen_refresh.tracks_h2) {
@@ -467,8 +471,8 @@ static inline int mimic_apply_collisional_starburst(
     }
   }
 
-  /* SAGE parity: the post-minor-merger instability check runs inside the burst, before its yield,
-   * only for a ratio strictly below ThresholdMajorMerger, with no FFBRegime test */
+  /* SAGE parity: the post-minor-merger instability check, inside the burst before its yield, has
+   * no FFBRegime test, so it runs on a feedback-free-burst target the disk path skips */
   const int instability_recheck_ran =
       p->disk_instability_on && mode == 0 && mass_ratio < p->threshold_major_merger;
   /* The recheck growth's hydrogen-cap locals, for tests only (no effect on the state): the cap
@@ -490,8 +494,8 @@ static inline int mimic_apply_collisional_starburst(
     if (!isnan(recheck.unstable_gas_fraction)) {
       if (p->agn_recipe_on) {
         struct MimicSageBlackHoleLocals recheck_bh;
-        /* SAGE parity: the recheck's wind host is the burst host, whose own Regime selects
-         * the pair; its growth's time is the merger's event time */
+        /* The recheck's wind host is the burst host, whose own Regime selects the pair; its
+         * growth's time is the merger's event time */
         (void)mimic_apply_black_hole_growth(host_halo, recheck.unstable_gas_fraction,
                                             merger_event_time, p->black_hole_growth_rate,
                                             p->quasar_mode_efficiency, ctx, p->sf_prescription,
@@ -516,8 +520,8 @@ static inline int mimic_apply_collisional_starburst(
     }
   }
 
-  /* SAGE parity: a minor burst whose host keeps more than 1e-8 cold gas retains
-   * (1 - FracZleaveDiskVal) of the yield; otherwise all of it escapes */
+  /* SAGE parity: the minor test reads an instability burst's unstable gas fraction as its ratio, so
+   * one of ThresholdMajorMerger (0.3) or more sends all its yield to the central's hot/CGM gas */
   double frac_z_leave_disk_val = NAN;
   double yield_metals_to_hot;
   const int yield_minor_branch =
@@ -526,7 +530,6 @@ static inline int mimic_apply_collisional_starburst(
     const float central_mvir = (float)central_halo->Mvir;
     frac_z_leave_disk_val =
         p->frac_z_leave_disk * exp(-1.0 * central_mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
-    /* SAGE parity: the retained metals are one multiply-add, as SAGE26's build computes them */
     gal->MetalsColdGas =
         (float)fma(p->yield * (1.0 - frac_z_leave_disk_val), stars, (double)gal->MetalsColdGas);
     yield_metals_to_hot = p->yield * frac_z_leave_disk_val * stars;

@@ -12,7 +12,7 @@
  *   - test_halo_baryon_fraction_sentinel_falls_back_to_global: an unset (-1) HaloBaryonFraction
  *     becomes GlobalBaryonFraction, a set one (reionization's) is kept
  *   - test_physics_calculation_basic: the budget sums all six baryon terms of a central, exactly
- *   - test_orphan_hot_gas_retained: a Type 2 orphan keeps its hot gas (SAGE parity)
+ *   - test_orphan_hot_gas_retained: a Type 2 orphan keeps its hot gas
  *   - test_multiple_satellites: ejected gas, ICS and their metals pool into the central, the ICS
  *     assembly history is rebooked as accreted, satellites are zeroed, the budget counts the pool
  *   - test_central_consolidation_clamps: the ejected, CGM and ICS clamp chains of the central
@@ -218,7 +218,7 @@ int test_physics_calculation_basic(void) {
 
 /**
  * @test    test_orphan_hot_gas_retained
- * @brief   SAGE parity: Type 2 orphan hot gas is NOT consolidated to the
+ * @brief   Type 2 orphan hot gas is NOT consolidated to the
  *          central. SAGE26 infall_recipe consolidates satellites' ejected gas,
  *          ICS and, with CGMrecipeOn 0 (as here), CGM, never their hot gas; with the CGM
  *          recipe off it adds the group's CGM, zero here, to the central's hot gas. Orphans
@@ -247,7 +247,7 @@ int test_orphan_hot_gas_retained(void) {
   TEST_ASSERT(run_process(halos, 2) == 0, "Process should succeed");
 
   /* ===== VALIDATE ===== */
-  /* SAGE parity: hot gas is not consolidated; the orphan keeps its hot gas */
+  /* Hot gas is not consolidated; the orphan keeps its hot gas */
   TEST_ASSERT_DOUBLE_EQUAL(halos[0].galaxy->HotGas, 5.0, 0.01,
                            "Central keeps only its own hot gas");
   TEST_ASSERT_DOUBLE_EQUAL(halos[0].galaxy->MetalsHotGas, 0.1, 0.01,
@@ -273,8 +273,8 @@ int test_orphan_hot_gas_retained(void) {
  * three satellites i = 1..3 (ejected i / 0.125 i, ICS 0.5 i / 0.0625 i, ICS_sum_mt 4 i, ICS_accrete
  * 1.0, ICS_disrupt 0.5) pool into the central: ejected 7.0 / 0.875, ICS 3.5 / 0.4375. Each
  * satellite's ICS also books as accreted (0.25 + 0.5 + 1.0 + 1.5 = 3.25) with its ICS_sum_mt
- * (2 + 4 + 8 + 12 = 26) and its own ICS_disrupt, ICS_accrete and ICS_sum_mt are zeroed (SAGE
- * parity: the central's ICS_disrupt is untouched). A fourth satellite without ICS keeps its history
+ * (2 + 4 + 8 + 12 = 26) and its own ICS_disrupt, ICS_accrete and ICS_sum_mt are zeroed (the
+ * central's ICS_disrupt is untouched). A fourth satellite without ICS keeps its history
  * and contributes none. The budget 0.25 * 128 - (7.0 + 3.5) is 21.5. Every value is a binary
  * fraction, so all are exact literals.
  */

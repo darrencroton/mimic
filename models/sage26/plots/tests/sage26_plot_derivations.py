@@ -5,7 +5,7 @@ catalogue whose plotted answer is stated as literals: mass-function normalisatio
 ``h^3`` and bin width, the red/blue split, the star-formation-rate and stellar-mass densities, the
 Sb/c selection and the metallicity conversion, then the figures only sage26 has (the CGM curves,
 the H2 and H I lines, the regime selections and the unit conversions of the mass-loading, regime,
-accretion-rate, cooling-time and CGM-fraction figures). sage16 keeps its own copy of the rows for
+accretion-rate, cooling-rate and CGM-fraction figures). sage16 keeps its own copy of the rows for
 the figures it shares, as it keeps its own copy of the figures. A row labelled None names the
 artist tagged gid=model that carries no legend label.
 
@@ -234,20 +234,24 @@ SAGE26_DERIVATIONS = [
         "sfr_vs_halo_accretion_rate",
         # Galaxy 0: rate 1 + 1, accretion 5 + 5, stellar mass 100 (2e12 Msun). Galaxy 1 has no
         # star formation and galaxy 2 no accretion: not drawn. Galaxy 3: rate 0.25 + 0.25,
-        # accretion 0 + 50 and no stellar mass, whose colour is log10(max(M, 1)) = 0
+        # accretion 0 + 50 and no stellar mass, whose colour is log10(max(M, 1)) = 0. Galaxy 4 (a
+        # satellite) and galaxy 5 (an orphan) have a rate, an accretion and a stellar mass of their
+        # own (4, 20 and 50; 8, 40 and 10) and are not drawn: the figure draws centrals only
         {
-            "SfrDisk": [1.0, 0.0, 1.0, 0.25],
-            "SfrBulge": [1.0, 0.0, 1.0, 0.25],
-            "mdot_cool": [5.0, 5.0, 0.0, 0.0],
-            "mdot_stream": [5.0, 5.0, 0.0, 50.0],
-            "StellarMass": [100.0, 1.0, 1.0, 0.0],
+            "SfrDisk": [1.0, 0.0, 1.0, 0.25, 2.0, 4.0],
+            "SfrBulge": [1.0, 0.0, 1.0, 0.25, 2.0, 4.0],
+            "mdot_cool": [5.0, 5.0, 0.0, 0.0, 10.0, 20.0],
+            "mdot_stream": [5.0, 5.0, 0.0, 50.0, 10.0, 20.0],
+            "StellarMass": [100.0, 1.0, 1.0, 0.0, 50.0, 10.0],
+            "Type": [0, 0, 0, 0, 1, 2],
         },
         # (log10 accretion, log10 rate, log10 stellar mass)
         {None: [(1.0, 0.301030, 12.301030), (1.698970, -0.301030, 0.0)]},
     ),
     Derivation(
-        "tcool_vs_mvir",
-        "tcool_vs_mvir",
+        "cooling_rate_vs_mvir",
+        "cooling_rate_vs_mvir",
+        # The stored rate is Msun/Gyr over h, so each plotted rate is the stored one times h = 0.5.
         # Centrals 0 (regime 0), 1 (regime 1) and 2 (regime -1, coloured by 35.9 Vvir^2 = 359000 K)
         # are drawn; 3 has no cooling, 4 no Rvir and 5 no Mvir. Galaxy 6 (a satellite of regime 0),
         # galaxy 7 (an orphan of regime 1) and galaxy 8 (a satellite of regime -1) are not drawn:
@@ -264,18 +268,25 @@ SAGE26_DERIVATIONS = [
             "Type": [0, 0, 0, 0, 0, 0, 1, 2, 1],
         },
         {
-            "CGM regime": [(10.602060, 1e9)],
-            "Hot regime": [(10.903090, 2e9)],
-            "Unclassified": [(10.602060, 3e9, 359000.0)],
+            "CGM regime": [(10.602060, 5e8)],
+            "Hot regime": [(10.903090, 1e9)],
+            "Unclassified": [(10.602060, 1.5e9, 359000.0)],
         },
     ),
     Derivation(
         "cgm_fraction_vs_mvir",
         "cgm_fraction_vs_mvir",
-        # CGM 0.1 of Mvir 2 (2e9 over 4e10 Msun = 0.05) and CGM 1 of Mvir 4 (0.25): 0.17 log10 of
-        # those. A galaxy with no CGM gas and one with no halo mass have no finite value
-        {"CGMgas": [0.1, 1.0, 0.0, 1.0], "Mvir": [2.0, 4.0, 2.0, 0.0]},
-        {None: [(10.602060, -0.221175), (10.903090, -0.102350)]},
+        # The CGM fraction is the CGM gas over the baryon budget, f_b = 0.17 times Mvir, drawn as
+        # its log10: CGM 0.068 of Mvir 2 is 0.068 / 0.34 = 0.2 and CGM 0.34 of Mvir 4 is 0.34 / 0.68
+        # = 0.5. A central with no CGM gas (galaxy 2) and one with no halo mass (galaxy 3) have no
+        # finite value; galaxy 4, a satellite with CGM 1.0 of Mvir 8, and galaxy 5, an orphan with
+        # CGM 2.0 of Mvir 16, are not drawn: the figure draws centrals only
+        {
+            "CGMgas": [0.068, 0.34, 0.0, 1.0, 1.0, 2.0],
+            "Mvir": [2.0, 4.0, 2.0, 0.0, 8.0, 16.0],
+            "Type": [0, 0, 0, 0, 1, 2],
+        },
+        {None: [(10.602060, -0.698970), (10.903090, -0.301030)]},
     ),
 ]
 

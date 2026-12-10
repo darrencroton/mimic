@@ -3,20 +3,18 @@
 """
 SAGE26 Concentration Against Halo Mass Plot
 
-Follows the "Plotting concentration vs Mvir colored by stellar mass (centrals & satellites)" section
-of SAGE26's plotting script: the halo concentration against halo mass in two panels side by side,
-centrals on the left and satellites on the right, with the points coloured by stellar mass on a
-shared scale. Where it differs from SAGE26 the difference is stated below.
+The halo concentration against halo mass of galaxies with a stellar mass above 1e8 Msun, in two
+panels side by side, centrals on the left and satellites (orphans included) on the right, with the
+points coloured by stellar mass on a shared scale.
 
 Requires: Concentration, Mvir, StellarMass, Type
 
 Fields read (units): Concentration (dimensionless), Mvir and StellarMass (1e10 Msun/h, converted to
-Msun as SAGE26 converts them: x 1e10 / hubble_h) and Type (0 central, above 0 satellite). The
-redshift in the titles is metadata["redshift"].
+Msun: x 1e10 / hubble_h) and Type (0 central, above 0 satellite or orphan). The redshift in the
+titles is metadata["redshift"].
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, drawn centrals
-first and then satellites from that one stream, not from SAGE26's script-wide stream (seeded once),
-so the drawn subset differs when a panel's candidates exceed DILUTE.
+Sampling: each panel draws at most DILUTE galaxies, a seeded random sample (figures._sampling) taken
+with the figure's own random.Random(2222), centrals first and then satellites, then sorted.
 """
 
 import random
@@ -24,14 +22,14 @@ import random
 import matplotlib.pyplot as plt
 import numpy as np
 from figures import AXIS_LABEL_SIZE, setup_plot_fonts
-from figures._sampling import draw_sorted_sample
+from figures._sampling import draw_sample
 from output_utils import (
     check_required_fields,
     get_profile_axes,
     save_and_close_figure,
 )
 
-# Number of galaxies drawn at most per panel: SAGE26's `dilute` as in force at this figure
+# Number of galaxies drawn at most per panel
 DILUTE = 100000
 
 
@@ -100,10 +98,10 @@ def plot(
     setup_plot_fonts(ax_cen)
     setup_plot_fonts(ax_sat)
 
-    # Centrals then satellites, from one stream
+    # Centrals then satellites, from one random stream
     sc = None
     for ax, w, title in [(ax_cen, w_cen, "Centrals"), (ax_sat, w_sat, "Satellites")]:
-        sel = draw_sorted_sample(w, rng, DILUTE)
+        sel = np.sort(draw_sample(w, rng, DILUTE))
         sc = ax.scatter(
             np.log10(mvir[sel]),
             concentration[sel],

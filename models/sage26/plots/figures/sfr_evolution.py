@@ -3,21 +3,18 @@
 """
 SAGE26 Star Formation Rate Evolution Plot
 
-Follows the SFR_evolution figure of SAGE26's history plotting script: the mean star formation rate
-of galaxies against stellar mass, in the fifteen redshift bins, with the standard error of the mean
-over the snapshots of a bin as a shaded band. Where it differs from SAGE26 the difference is stated
-below.
+The mean of log10 of the star formation rate of galaxies with a positive rate, against stellar
+mass, in the fifteen redshift bins of ``Z_BINS``, with the standard error of the mean over the
+snapshots of a bin as a shaded band.
 
 Requires: StellarMass, SfrDisk, SfrBulge
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h) and SfrDisk and SfrBulge (Msun/yr; the rate is their sum).
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and SfrDisk
+and SfrBulge (Msun/yr; the rate is their sum).
 
 Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
-snapshot 63 (z = 0) falls in none, as in SAGE26.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64, so a bin may hold a single snapshot, and its standard error is then zero.
+snapshot 63 (z = 0) falls in none. A bin with no written snapshot draws nothing, and a bin of a
+single snapshot has a standard error of zero.
 """
 
 import matplotlib.pyplot as plt
@@ -41,7 +38,7 @@ def mass_bins_for(index):
     """
     Return the stellar-mass bin edges of redshift bin ``index``.
 
-    As in SAGE26: `np.arange(8.0, 12.5, 0.1)` for the last four z bins (`i >= len(z_bins) - 4`),
+    The edges are `np.arange(8.0, 12.5, 0.1)` for the last four z bins (`i >= len(Z_BINS) - 4`),
     else `np.arange(7.2, 12.5, 0.1)`.
     """
     if index >= len(Z_BINS) - N_HIGH_Z_BINS:
@@ -53,7 +50,7 @@ def select_star_forming(stellar_mass, sfr_total):
     """
     Return the indices of galaxies with positive stellar mass and positive star formation rate.
 
-    As in SAGE26: `np.where((StellarMassFull > 0.0) & (sfr_total > 0.0))[0]`.
+    The selection is `np.where((stellar_mass > 0.0) & (sfr_total > 0.0))[0]`.
     """
     return np.where((stellar_mass > 0.0) & (sfr_total > 0.0))[0]
 

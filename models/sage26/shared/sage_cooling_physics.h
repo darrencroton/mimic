@@ -114,6 +114,8 @@ mimic_sage_interpolate_clustering_mass(const double z, const double omega,
 
   const double *table = mstar_mill;
   int uchuu = 0;
+  // SAGE parity: an Omega not within 0.01 of 0.3089 silently takes the Millennium (WMAP1) table,
+  // whatever the run's cosmology
   if (fabs(omega - 0.3089) < 0.01) {
     table = mstar_uchuu;
     uchuu = 1;
@@ -236,7 +238,6 @@ static inline int mimic_sage_cold_stream_cooling(
     f_stream = 1.0;
   } else {
     double exponent = log10(ratio) / MIMIC_SAGE_STREAM_THRESHOLD_WIDTH_DEX;
-    // SAGE parity: the exponent is clamped above 300 and then below -300 before 10^exponent
     if (exponent > 300.0) {
       exponent = 300.0;
       s->exponent_capped_high = 1;
@@ -250,8 +251,8 @@ static inline int mimic_sage_cold_stream_cooling(
   }
   s->f_stream_criterion = f_stream;
 
-  // SAGE parity: streams are switched off for a halo above the shock mass once f M_* reaches it,
-  // a step at z_crit SAGE26 keeps
+  // Streams are switched off for a halo above the shock mass once f M_* reaches it, a step at
+  // z_crit (Dekel & Birnboim's own regime boundary)
   s->cutoff = 0;
   if (fMstar >= M_shock && mass_ratio > 1.0) {
     f_stream = 0.0;
@@ -342,7 +343,7 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
     return 0;
   }
 
-  // SAGE parity: tcool is the float Rvir / Vvir stored in a double, used by every cooling branch
+  // tcool is the float Rvir / Vvir widened, used by every cooling branch
   const double tcool = rvir / vvir;
   const double tff = M_SQRT2 * tcool;
   l->tcool = tcool;
@@ -363,8 +364,8 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
   const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
   l->lambda = lambda;
 
-  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns leave RcoolToRvir, Cooling and
-  // CoolingRate as they were
+  // SAGE parity: the lambda <= 0 and rho_rcool <= 0 early returns skip the later stores, so
+  // RcoolToRvir keeps its earlier value, and with CGMrecipeOn 0 so does CoolingRate
   if (lambda <= 0.0) {
     l->path = SAGE_COOLING_PATH_LAMBDA;
     return 0;
@@ -388,8 +389,8 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
   galaxy->RcoolToRvir = rcool / rvir;
 
   if (cgm_recipe_on == 0) {
-    // SAGE parity: rcool is uncapped, and the rapid and static branches are discontinuous by a
-    // factor 2 at rcool == Rvir, as SAGE26 keeps them
+    // rcool is uncapped, and the rapid and static branches are discontinuous by a factor 2 at
+    // rcool == Rvir
     if (rcool > rvir) {
       coolingGas = galaxy->HotGas / tcool * dt;
       l->branch = MIMIC_SAGE_HOT_BRANCH_RAPID;
@@ -450,7 +451,8 @@ struct MimicSageCgmCoolingLocals {
  *
  * Carr et al. (2023) bulk cooling of the CGM pair: logZ = -10 unless MetalsCGMgas > 0, the cooling
  * function, the lambda > 0 guard, a power-law profile with alpha 1.4 and r0 = 0.1 Rvir, the volume
- * integrals, rho0, rho_eff, tcool and tff, each written to its float diagnostic in Gyr/h, and the
+ * integrals, rho0, rho_eff, tcool and tff, each written to its float diagnostic with the hot
+ * recipe's time conversion (so the stored tcool carries h^2 and the stored tff carries h), and the
  * cap to CGMgas and floor at zero. No positive Mvir or Rvir guard is added where SAGE26 has none,
  * and neither RcoolToRvir nor Rheat is read or written. A positive CGMgas with a failed Vvir or
  * lambda guard writes nothing.
@@ -483,7 +485,8 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
   l->cooling_precap = NAN;
   l->cap = MIMIC_SAGE_CAP_NOT_REACHED;
 
-  // SAGE parity: only CGMgas and Vvir are tested; SAGE26 has no positive Mvir or Rvir guard
+  // SAGE parity: only CGMgas and Vvir are tested, so a zero Mvir (an orphan) enters the formulas
+  // below unguarded
   if (galaxy->CGMgas > 0.0 && vvir > 0.0) {
     l->entered = 1;
     const double temp = SAGE_TVIR_K_PER_SQKMS * vvir * vvir; // T_vir in Kelvin
@@ -518,10 +521,12 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
       const double tff = sqrt(2.0 * rvir / g_accel);
 
       // The diagnostics take the hot recipe's conversion to Gyr/h; the h each of these times
-      // carries is stated in tcool's and tff's notes (model_properties.yaml)
+      // carries is stated in tcool's description and tff's notes (model_properties.yaml)
       galaxy->tcool = (float)(tcool * params->UnitTime_in_s / SAGE_SEC_PER_GIGAYEAR);
       galaxy->tff = (float)(tff * params->UnitTime_in_s / SAGE_SEC_PER_GIGAYEAR);
 
+      // SAGE parity: tcool carries h^2 and tff carries h in code units and are added as they are,
+      // so the rate depends on h (up to a factor 1/h where tcool dominates)
       coolingGas = (galaxy->CGMgas / (tcool + tff)) * dt;
       l->cooling_precap = coolingGas;
 
@@ -649,8 +654,8 @@ struct MimicSageAgnLocals {
 /** @brief Whether SAGE26's heating-radius suppression applies */
 static inline int mimic_sage_agn_suppression_applies(const float rheat, const double rcool,
                                                      const int cgm_recipe_on, int *saturated) {
-  // SAGE parity: the cooling mass is suppressed only by the heating radius from earlier events;
-  // Rheat >= rcool suppresses it completely, and with CGMrecipeOn 1 so does Rheat >= 0.99 * rcool
+  // The cooling mass is suppressed only by the heating radius from earlier events; Rheat >= rcool
+  // suppresses it completely, and with CGMrecipeOn 1 so does Rheat >= 0.99 * rcool
   if (rheat < rcool && !(cgm_recipe_on == 1 && rheat >= MIMIC_SAGE_RHEAT_SATURATION * rcool)) {
     *saturated = 0;
     return 1;
@@ -738,8 +743,8 @@ mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *param
       galaxy->Heating += 0.5 * AGNheating * vvir * vvir;
   }
 
-  // SAGE parity: the AGN heating is not subtracted from the cooling mass a second
-  // time; the returned mass is the radius-suppressed one
+  // The AGN heating is not subtracted from the cooling mass a second time; the returned mass is
+  // the radius-suppressed one
   return coolingGas;
 }
 

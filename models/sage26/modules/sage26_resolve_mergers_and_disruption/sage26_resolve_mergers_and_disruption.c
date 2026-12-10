@@ -179,12 +179,11 @@ int sage26_resolve_mergers_and_disruption_disrupt(struct Halo *halos, int ngal, 
     return -1;
   }
 
-  /* SAGE parity: the passed target's own regime routes the gas, the FoF central's only
-   * when it is the target */
+  /* The passed target's own Regime routes the gas, the FoF central's only when it is the target */
   mimic_sage_disrupt_satellite_to_ics(halos[target_idx].galaxy, halos[satellite_idx].galaxy,
                                       event_time, CGM_RECIPE_ON, locals);
 
-  // SAGE parity: the satellite is marked disrupted (mergeType 4); here Type 3
+  // SAGE26's mergeType 4 (disrupted) is the package's Type 3
   halos[satellite_idx].Type = 3;
   record_action("disrupt", satellite_idx, target_idx, 0.0);
   return 0;
@@ -218,7 +217,7 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
   struct GalaxyData *satellite = halos[satellite_idx].galaxy;
   struct GalaxyData *target = halos[target_idx].galaxy;
 
-  // SAGE parity: the ratio and the morphology flag before the addition
+  // The ratio and the morphology flag before the addition
   const double mass_ratio = mimic_sage_merger_mass_ratio(satellite, target, merger_locals);
   const int is_disk_dominated = mimic_sage_merger_target_disk_dominated(target, merger_locals);
   /* SAGE26 saves the target's disk radius before the addition for the burst; the burst
@@ -238,7 +237,7 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
         target, satellite, merger_locals != NULL ? &merger_locals->remnant : NULL);
   }
 
-  // SAGE parity: add_galaxies_together before the black hole and the burst
+  // add_galaxies_together before the black hole and the burst
   mimic_sage_add_galaxies_together(target, satellite, &sizes, SF_PRESCRIPTION, CGM_RECIPE_ON,
                                    add_locals);
 
@@ -248,20 +247,20 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
   target->MergerDiskDominated = is_disk_dominated;
   target->MergerEventTime = event_time;
 
-  /* SAGE parity: grow_black_hole, then the burst, for every merger, ratio 0 included;
-   * the consumers run inside the emission */
+  /* grow_black_hole, then the burst, for every merger, ratio 0 included; the consumers run inside
+   * the emission */
   if (emit(ctx, halos, satellite_idx, target_idx, mass_ratio, source_dt) != 0) {
     return -1;
   }
 
-  // SAGE parity: strictly above the threshold is major, everything else minor
+  /* SAGE parity: major is strictly above ThresholdMajorMerger, the burst's minor tests strictly
+   * below it, so a ratio equal to it is minor with no recheck and an all-escaping yield */
   const int major_merger = mass_ratio > THRESHOLD_MAJOR_MERGER;
   if (BULGE_SIZE_ON == MIMIC_SAGE_BULGE_SIZE_TONINI) {
-    // SAGE parity: the target's bulge radius is synchronised after the addition and the burst
+    // The target's bulge radius is synchronised after the addition and the burst
     (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
     if (major_merger) {
-      /* SAGE parity: the whole disk history moves to the bulge after the event's burst;
-       * DiskScaleRadius is not zeroed */
+      // The whole disk history moves to the bulge after the event's burst; DiskScaleRadius is kept
       mimic_sage_move_disk_histories_to_bulge(target, 1.0);
       mimic_sage_make_bulge_from_burst(target);
       target->MergerBulgeRadius = (float)new_merger_radius;
@@ -270,21 +269,21 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
     } else {
       target->TimeOfLastMinorMerger = event_time;
       if (is_disk_dominated) {
-        /* SAGE parity: a minor merger onto a target that was disk-dominated before the
-         * addition discards the remnant radius it formed and only synchronises */
+        /* A minor merger onto a target that was disk-dominated before the addition discards the
+         * remnant radius and only synchronises */
         (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
       } else {
-        // SAGE parity: onto a spheroid-dominated target the remnant radius is kept
+        // Onto a spheroid-dominated target the remnant radius is kept
         target->MergerBulgeRadius = (float)new_merger_radius;
         (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
       }
     }
   } else {
-    /* SAGE parity: with BulgeSizeOn 0 the remnant radius SAGE26 forms never reaches the state,
-     * so it is not formed here */
+    /* With BulgeSizeOn 0 the remnant radius SAGE26 forms never reaches the state, so it is not
+     * formed here */
     mimic_sage_reset_bulge_radii(target);
     if (major_merger) {
-      // SAGE parity: the whole disk history moves to the bulge just before the merger bulge
+      // The whole disk history moves to the bulge just before the merger bulge
       mimic_sage_move_disk_histories_to_bulge(target, 1.0);
       mimic_sage_make_bulge_from_burst(target);
       mimic_sage_reset_bulge_radii(target);
@@ -345,7 +344,7 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
   for (int i = 0; i < ngal; i++) {
     struct MimicSagePassRecord *record = (records != NULL) ? &records[i] : NULL;
 
-    // SAGE parity: a Type 1 or 2 not yet merged; a merged row is the package's Type 3
+    // A Type 1 or 2 not yet merged; a merged row is the package's Type 3
     if ((halos[i].Type != 1 && halos[i].Type != 2) || halos[i].galaxy == NULL) {
       continue;
     }
@@ -372,7 +371,7 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       record->deltaT = deltaT;
     }
 
-    // SAGE parity: SAGE26 aborts unless the clock is below 999; a NaN fails too
+    // SAGE26 aborts unless the clock is below 999; a NaN fails too
     if (!(satellite->MergTime < SAGE_MERGTIME_UNSET_THRESHOLD)) {
       ERROR_LOG("Satellite %lld has MergTime %g, not below %.1f "
                 "(SAGE26 aborts here)",
@@ -380,17 +379,15 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       return -1;
     }
 
-    // SAGE parity: the float clock less the double substep interval
     satellite->MergTime -= deltaT / num_substeps;
 
-    /* SAGE parity: the interpolated Mvir with no floor at zero, written as fma() to match
-     * SAGE26's result */
+    /* SAGE parity: the interpolated Mvir, not floored at zero, is one fma, as SAGE26's build
+     * contracts its expression */
     const double current_mvir =
         fma(-halos[i].deltaMvir, 1.0 - ((double)step + 1.0) / (double)num_substeps, halos[i].Mvir);
-    // SAGE parity: the float sum of two float members, widened on assignment
+    // The float sum of two float members, widened on assignment
     const double galaxy_baryons = satellite->StellarMass + satellite->ColdGas;
     const int gate_zero_baryons = (galaxy_baryons == 0.0);
-    // SAGE parity: zero baryons, or positive baryons with the ratio at the threshold or below
     const int gate_passed =
         gate_zero_baryons ||
         (galaxy_baryons > 0.0 && (current_mvir / galaxy_baryons <= THRESHOLD_SAT_DISRUPTION));
@@ -404,7 +401,8 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       continue;
     }
 
-    // SAGE parity: the target and its one-hop redirect
+    /* SAGE parity: a merged target is redirected once, through its CentralHalo; a merged Type 1's
+     * is itself, so its orphans go into the merged galaxy, lost to the output */
     int redirected = 0;
     const int target_idx =
         mimic_resolve_immediate_target_index(halos, ngal, i, fof_central_idx, &redirected);
@@ -416,7 +414,7 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       return -1;
     }
 
-    // SAGE parity: a non-finite clock leaves the satellite as it is
+    // A non-finite clock leaves the satellite as it is
     const int clock_finite = isfinite(satellite->MergTime);
     if (record != NULL) {
       record->clock_finite = clock_finite;
@@ -427,14 +425,13 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       continue;
     }
 
-    /* SAGE parity: the event time Age[SnapNum] - (step + 0.5) * (deltaT / N) from the
-     * satellite's own interval */
+    // The event time Age[SnapNum] - (step + 0.5) * (deltaT / N) from the satellite's own interval
     const double event_time = mimic_sage_substep_event_time(ctx->time, deltaT, step, num_substeps);
     if (record != NULL) {
       record->event_time = event_time;
     }
 
-    // SAGE parity: a positive clock disrupts the satellite to the ICS
+    // A positive clock disrupts the satellite to the ICS
     if (satellite->MergTime > 0.0) {
       if (sage26_resolve_mergers_and_disruption_disrupt(halos, ngal, i, target_idx, event_time,
                                                         NULL) != 0) {
@@ -446,7 +443,7 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       continue;
     }
 
-    // SAGE parity: otherwise a merger, in the substep's history bin
+    // Otherwise a merger, in the substep's history bin
     if (record != NULL) {
       record->step_bin = mimic_sage_sfr_step_bin(step, num_substeps);
       record->dt = dt;
@@ -514,8 +511,8 @@ int sage26_resolve_mergers_and_disruption_init(void) {
     return -1;
   }
 
-  /* SAGE parity: the merger transaction grows the black hole before the burst; the event
-   * reaches its consumers in YAML order */
+  /* The merger transaction grows the black hole before the burst; the event reaches its consumers
+   * in YAML order */
   if (modules_in_same_substep_phase("sage26_quasar_mode", PROCESSING_MODE_PER_EVENT,
                                     "sage26_starburst_feedback", PROCESSING_MODE_PER_EVENT) &&
       !module_precedes_in_substep_phase("sage26_quasar_mode", PROCESSING_MODE_PER_EVENT,

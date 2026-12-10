@@ -3,17 +3,15 @@
 """
 SAGE26 Star Formation Rate Plot
 
-Follows the "Plotting the SFR" section of SAGE26's plotting script: the star formation rate of
-galaxies with a stellar mass above 0.01 Msun against stellar mass. Where it differs from SAGE26 the
-difference is stated below.
+The star formation rate of galaxies with a stellar mass above 0.01 Msun against stellar mass.
 
 Requires: StellarMass, SfrDisk, SfrBulge
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum).
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h), SfrDisk and
+SfrBulge (Msun/yr; the rate is their sum).
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
+Sampling: at most DILUTE galaxies are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222).
 """
 
 import random
@@ -29,15 +27,13 @@ from output_utils import (
     setup_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26's own `dilute_sfr`
+# Number of galaxies drawn at most
 DILUTE = 10000
 
 
 def total_sfr(sfr_disk, sfr_bulge):
     """
     Return the star formation rate of each galaxy, the disk plus the bulge rate.
-
-    As in SAGE26: `SfrDisk[w2] + SfrBulge[w2]`.
     """
     return sfr_disk + sfr_bulge
 
@@ -95,7 +91,7 @@ def plot(
 
     fig, ax = setup_figure()
 
-    # A galaxy with no star formation has log10(0) = -inf and is not drawn, as in SAGE26.
+    # A galaxy with no star formation has log10(0) = -inf and is not drawn.
     with np.errstate(divide="ignore", invalid="ignore"):
         log_sfr = np.log10(starformationrate)
     ax.scatter(mass, log_sfr, c="k", marker="x", s=1, alpha=0.9, gid="model")

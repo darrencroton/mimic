@@ -78,11 +78,10 @@ static double RADIO_MODE_EFFICIENCY;
  * @brief With CGMrecipeOn 1, require exactly one entry, immediately after sage26_apply_cooling
  *
  * SAGE26 cools each galaxy once per substep, in cooling_recipe_regime_aware, at the point of the
- * substep where the classic trio runs: the module must have
- * exactly one entry, in a substep phase (galaxy_physics in the run files), as process_by_galaxy,
- * directly after sage26_apply_cooling's by-galaxy entry, and none in pre_timestep or
- * post_timestep. The entries are counted with the registry's phase queries; the adjacency is read
- * from the phase's entry list.
+ * substep where the classic trio runs: the module must have exactly one entry, in a substep phase
+ * (galaxy_physics in the run files), as process_by_galaxy, directly after sage26_apply_cooling's
+ * by-galaxy entry, and none in pre_timestep or post_timestep. The entries are counted with the
+ * registry's phase queries; the adjacency is read from the phase's entry list.
  *
  * @return 0 when placed correctly; -1 otherwise
  */
@@ -174,8 +173,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   float hot_tcool = -1.0f;
   int hot_diagnostics_valid = 0;
 
-  // SAGE parity: the float mdot rates are reset on every regime-aware call and are assigned only
-  // on the hot recipe's cold-stream path below; here they are the raw state properties
+  // The float mdot rates are reset on every call and assigned only on the hot recipe's cold-stream
+  // path below; here they are the raw state properties
   galaxy->mdot_cool_raw = 0.0f;
   galaxy->mdot_stream_raw = 0.0f;
 
@@ -203,16 +202,16 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
         galaxy->mdot_cool_raw = t->hot.stream.mdot_cool;
         galaxy->mdot_stream_raw = t->hot.stream.mdot_stream;
       }
-      // SAGE parity: "valid" needs only Vvir > 0 and the float tcool > 0 after the hot call, not
-      // a positive cooling mass or a completed lambda or rho_rcool step
+      // "Valid" needs only Vvir > 0 and the float tcool > 0 after the hot call, not a positive
+      // cooling mass or a completed lambda or rho_rcool step
       if ((float)halo->Vvir > 0.0 && galaxy->tcool > 0.0) {
         hot_tcool = galaxy->tcool;
         hot_diagnostics_valid = 1;
       }
     }
 
-    // SAGE parity: residual CGM gas cools in a hot-regime galaxy too, with no AGN call; without
-    // CGM gas the diagnostics are reset only when the hot ones are invalid
+    // Residual CGM gas cools in a hot-regime galaxy too, with no AGN call; without CGM gas the
+    // diagnostics are reset only when the hot ones are invalid
     if (galaxy->CGMgas > 0.0) {
       cgm_cooling = mimic_sage_cooling_recipe_cgm(halo, params, dt, &t->cgm);
       t->cgm_called = 1;
@@ -221,8 +220,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       t->reset_called = 1;
     }
 
-    // SAGE parity: valid hot diagnostics restore the saved float tcool and set tff to -1, even
-    // after CGM cooling wrote its own
+    // Valid hot diagnostics restore the saved float tcool and set tff to -1, even after CGM
+    // cooling wrote its own
     if (hot_diagnostics_valid) {
       galaxy->tcool = hot_tcool;
       galaxy->tff = -1.0f;
@@ -234,8 +233,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // SAGE parity: the CGM mass is applied before the hot mass, each capped and moved at its
-  // reservoir's metallicity, with no "move all metals on equality" branch
+  // SAGE parity: a capped transfer moves metallicity * mass, not all the reservoir's metals as
+  // cool_gas_onto_galaxy does, so a rounding residue of metals can stay in an emptied reservoir.
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;
@@ -268,8 +267,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   t->cgm_applied = cgm_cooling;
   t->hot_applied = hot_cooling;
 
-  // SAGE parity: CoolingRate is always overwritten with the total applied, after both caps, even
-  // where a nested recipe returned early
+  // CoolingRate is always overwritten with the total applied, after both caps, even where a
+  // nested recipe returned early
   const double total_cooling = cgm_cooling + hot_cooling;
   galaxy->CoolingRate = mimic_sage_cooling_rate(total_cooling, dt, params);
   t->total_cooling = total_cooling;
@@ -318,16 +317,16 @@ int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *
     return -1;
   }
 
-  // SAGE parity: with CGMrecipeOn 0 SAGE26 calls cooling_recipe_hot, which the classic modules
-  // run; this module writes nothing
+  // With CGMrecipeOn 0 SAGE26 calls cooling_recipe_hot, which the classic modules run; this module
+  // writes nothing
   if (CGM_RECIPE_ON == 0) {
     return 0;
   }
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: cooling runs for every non-merged galaxy, Type 2 orphans included: SAGE26 calls
-  // cooling_recipe for every galaxy with mergeType 0 before the merger pass
+  // Cooling runs for every non-merged galaxy, Type 2 orphans included: SAGE26 calls cooling_recipe
+  // for every galaxy with mergeType 0 before the merger pass
   if (halo->galaxy == NULL) {
     return 0;
   }

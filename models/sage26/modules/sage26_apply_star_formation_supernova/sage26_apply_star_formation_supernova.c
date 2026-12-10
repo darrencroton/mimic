@@ -15,7 +15,7 @@
  * row whose FFBRegime is 1 is left to sage26_ffb_star_formation: this step writes nothing on it.
  *
  * With no FoF central galaxy the history is sampled but nothing committed; on the
- * initial-snapshot boundary (no positive interval) nothing is sampled.
+ * initial-snapshot boundary (no positive interval) the module writes nothing.
  *
  * Reference: Croton et al. (2006, 2016)
  *
@@ -64,25 +64,14 @@ static bool SUPERNOVA_CALCULATOR_PRESENT;
 /**
  * @brief Sample the disk star-formation history of this substep
  *
- * SAGE parity: sampled on every ordinary (non-FFB) call, zero stars included, after the
- * supernova renormalisation of stars and before any reservoir update.
+ * Sampled on every ordinary (non-FFB) call, zero stars included, after the supernova
+ * renormalisation of stars and before any reservoir update.
  *
- * @return 0, or -1 on an invalid interval or substep
+ * @param dt  The galaxy's positive substep interval
+ * @return 0, or -1 on an invalid substep
  */
 static int sample_disk_history(const struct ModuleContext *ctx, const struct Halo *halo,
-                               struct GalaxyData *gal) {
-  double dt = 0.0;
-  const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt);
-  if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-    return 0;
-  }
-  if (dt_status != MIMIC_OBJECT_TIME_OK) {
-    ERROR_LOG("Invalid disk SF history dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, "
-              "status=%s)",
-              halo->HaloNr, halo->SnapNum, halo->dT, (ctx != NULL) ? ctx->num_substeps : -1,
-              mimic_object_time_status_str(dt_status));
-    return -1;
-  }
+                               struct GalaxyData *gal, const double dt) {
   const int bin = mimic_sage_sfr_step_bin(ctx->substep_number, ctx->num_substeps);
   if (mimic_sage_sample_disk_sfr(gal, bin, gal->NewStellarMass, dt) != 0) {
     ERROR_LOG("Invalid disk SF history bin for halo %lld (substep %d of %d)", halo->HaloNr,
@@ -174,10 +163,24 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
     return 0;
   }
 
-  /* SAGE parity: an FFBRegime 1 row goes to starformation_ffb before the history sample and
-   * commits, so this module writes nothing on it */
+  /* An FFBRegime 1 row goes to starformation_ffb before the history sample and commits, so this
+   * module writes nothing on it */
   if (halo->galaxy->FFBRegime == 1) {
     return 0;
+  }
+
+  /* The initial-snapshot boundary writes nothing */
+  double dt = 0.0;
+  const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt);
+  if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+    return 0;
+  }
+  if (dt_status != MIMIC_OBJECT_TIME_OK) {
+    ERROR_LOG("Invalid disk SF history dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, "
+              "status=%s)",
+              halo->HaloNr, halo->SnapNum, halo->dT, (ctx != NULL) ? ctx->num_substeps : -1,
+              mimic_object_time_status_str(dt_status));
+    return -1;
   }
 
   // Cold-gas cap. With sage26_calculate_supernova_feedback present it renormalises stars and
@@ -193,7 +196,7 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   // DISK SF HISTORY: sampled before any reservoir update
   // ========================================================================
 
-  if (sample_disk_history(ctx, halo, halo->galaxy) != 0) {
+  if (sample_disk_history(ctx, halo, halo->galaxy, dt) != 0) {
     return -1;
   }
 
@@ -210,8 +213,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   double reheated_mass = gal->SupernovaReheatedMass;
   const double ejected_mass = gal->SupernovaEjectedMass;
 
-  /* SAGE parity: the commits run on every ordinary (non-FFB) call, zero stars included, so
-   * their clamps and caps still run */
+  /* The commits run on every ordinary (non-FFB) call, zero stars included, so their clamps and
+   * caps still run */
 
   // ========================================================================
   // STAR FORMATION: Update gas and stars with recycling
@@ -221,8 +224,8 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         NULL);
 
-  /* SAGE parity: the disk histories take the committed stars, with the pre-commit metallicity,
-   * in the bin of the snapshot being evolved to */
+  /* The disk histories take the committed stars, with the pre-commit metallicity, in the bin of
+   * the snapshot being evolved to */
   (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
                                         metallicity, RECYCLE_FRACTION);
 
@@ -239,14 +242,14 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   // Recompute the metallicity of the cold phase after star formation
   metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
 
-  /* SAGE parity: the reheated mass is clamped to the cold gas left after star
-   * formation before update_from_feedback, which clamps it again */
+  /* The reheated mass is clamped to the cold gas left after star formation before
+   * update_from_feedback, which clamps it again */
   if (reheated_mass > gal->ColdGas) {
     reheated_mass = gal->ColdGas;
   }
 
-  /* SAGE parity: the FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime
-   * selects the pair with CGMrecipeOn 1 */
+  /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair
+   * with CGMrecipeOn 1 */
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity,
                                   SF_PRESCRIPTION, CGM_RECIPE_ON, NULL);
 

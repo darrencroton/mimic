@@ -24,7 +24,9 @@ module:
       - MetalsEjectedGas
       - UnstableDiskGasFraction
       - Vvir
-      - dT              # read: the unstable galaxy's interval, for the instability growth's time
+      - SnapNum         # read: the instability channel's initial-boundary test
+      - dT              # read: the unstable galaxy's interval, for the instability growth's time,
+                        # and the instability channel's initial-boundary test
       - MergerEventTime # read: the merger growth's time, carried on the target
       - TimeOfLastQuasarBurst
     parameters:

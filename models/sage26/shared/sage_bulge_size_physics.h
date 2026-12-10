@@ -24,6 +24,9 @@
  * though they are also stored in the float fields, and M_old is recovered from the post-store
  * float channel mass, as SAGE26 does.
  *
+ * SAGE parity: each explicit fma (the Shen logarithm, the weighted average's numerator, eq. 15's
+ * numerator) is a multiply-add SAGE26's build contracts into one rounding.
+ *
  * @note Used by sage26_set_disk_scale_radius (the FoF central's synchronisation after its disk
  *       radius), by the disk-instability transfer (sage_disk_instability_physics.h), by the
  *       satellite disk-star transfer of add_galaxies_together (sage_merger_physics.h), by the
@@ -43,6 +46,7 @@
 
 #include "error.h"
 #include "types.h"
+#include "shared/sage_exp10.h"
 
 /** @brief BulgeSizeOn 0: no bulge sizes, every radius zeroed */
 #define MIMIC_SAGE_BULGE_SIZE_OFF 0
@@ -187,8 +191,8 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
                                                  struct MimicSageBulgeRadiusLocals *locals) {
   mimic_sage_bulge_radius_locals_reset(locals);
 
-  /* SAGE parity: BulgeSizeOn 0 zeroes the three radii and returns 0; the package accepts only 0
-   * and 3 (mimic_sage_validate_bulge_size_on), so every other mode here is 0 */
+  /* BulgeSizeOn 0 zeroes the three radii and returns 0; the package accepts only 0 and 3
+   * (mimic_sage_validate_bulge_size_on), so every other mode here is 0 */
   if (sizes->bulge_size_on != MIMIC_SAGE_BULGE_SIZE_TONINI) {
     gal->BulgeRadius = 0.0f;
     gal->MergerBulgeRadius = 0.0f;
@@ -198,8 +202,8 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
 
   const double h = sizes->hubble_h;
 
-  /* SAGE parity: the two float channel masses are widened separately and summed in double; the
-   * combined size is weighted by the channels, not BulgeMass */
+  /* The two float channel masses are widened separately and summed in double; the combined size
+   * is weighted by the channels, not BulgeMass */
   const double M_merger = gal->MergerBulgeMass;
   const double M_instability = gal->InstabilityBulgeMass;
   const double M_total = M_merger + M_instability;
@@ -229,15 +233,15 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
     gal->InstabilityBulgeRadius = 0.0f;
   }
 
-  /* SAGE parity: a positive merger mass with a non-positive radius takes the Shen et al. 2003
-   * eq. 33 fallback, read after the zeroing */
+  /* A positive merger mass with a non-positive radius takes the Shen et al. 2003 eq. 33 fallback,
+   * read after the zeroing */
   double R_merger = gal->MergerBulgeRadius;
   const int merger_fallback = M_merger > 0.0 && R_merger <= 0.0;
   if (merger_fallback) {
     const double M_merger_sun = M_merger * 1.0e10 / h;
     const double log_R_kpc =
         fma(MIMIC_SAGE_SHEN03_SLOPE_HIGH, log10(M_merger_sun), MIMIC_SAGE_SHEN03_INTERCEPT_HIGH);
-    R_merger = pow(10.0, log_R_kpc) * 1.0e-3 * h;
+    R_merger = mimic_sage_exp10(log_R_kpc) * 1.0e-3 * h;
     gal->MergerBulgeRadius = (float)R_merger;
     if (locals != NULL) {
       locals->M_merger_sun = M_merger_sun;
@@ -245,8 +249,8 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
     }
   }
 
-  /* SAGE parity: a positive instability mass with a non-positive radius takes 0.2 DiskScaleRadius
-   * when positive, else the Shen fallback */
+  /* A positive instability mass with a non-positive radius takes 0.2 DiskScaleRadius when
+   * positive, else the Shen fallback */
   double R_instability = gal->InstabilityBulgeRadius;
   int instability_fallback = 0;
   if (M_instability > 0.0 && R_instability <= 0.0) {
@@ -261,7 +265,7 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
       const double M_inst_sun = M_instability * 1.0e10 / h;
       const double log_R_kpc =
           fma(MIMIC_SAGE_SHEN03_SLOPE_HIGH, log10(M_inst_sun), MIMIC_SAGE_SHEN03_INTERCEPT_HIGH);
-      R_instability = pow(10.0, log_R_kpc) * 1.0e-3 * h;
+      R_instability = mimic_sage_exp10(log_R_kpc) * 1.0e-3 * h;
       instability_fallback = 2;
       if (locals != NULL) {
         locals->M_inst_sun = M_inst_sun;
@@ -271,8 +275,7 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
     gal->InstabilityBulgeRadius = (float)R_instability;
   }
 
-  /* The channel-mass-weighted average of the double radii (Tonini et al. 2016 eq. 25).
-   * SAGE parity: the numerator is one fma, as SAGE26's build evaluates it */
+  // The channel-mass-weighted average of the double radii (Tonini et al. 2016 eq. 25)
   const double R_bulge = fma(M_merger, R_merger, M_instability * R_instability) / M_total;
   gal->BulgeRadius = (float)R_bulge;
 
@@ -306,8 +309,8 @@ static inline void mimic_sage_update_instability_bulge_radius(
     const struct MimicSageBulgeSize *sizes, struct MimicSageInstabilityRadiusLocals *locals) {
   mimic_sage_instability_radius_locals_reset(locals);
 
-  /* SAGE parity: mode 0 returns at once, leaving every radius as it was, stale ones included;
-   * so does a non-positive transfer. Neither synchronises */
+  /* Mode 0 returns at once, leaving every radius as it was; so does a non-positive transfer.
+   * Neither synchronises */
   if (sizes->bulge_size_on != MIMIC_SAGE_BULGE_SIZE_TONINI) {
     if (locals != NULL) {
       locals->returned_early = 1;
@@ -336,8 +339,7 @@ static inline void mimic_sage_update_instability_bulge_radius(
   double R_new;
   const int incremental = M_old > 0.0 && R_old > 0.0;
   if (incremental) {
-    /* Tonini et al. 2016 eq. 15, in kpc. SAGE parity: the numerator is one fma, as SAGE26's
-     * build evaluates it */
+    // Tonini et al. 2016 eq. 15, in kpc
     const double R_old_kpc = R_old * 1.0e3 / h;
     const double M_new = gal->InstabilityBulgeMass;
     const double R_new_kpc = fma(R_old_kpc, M_old, R_new_contribution_kpc * delta_mass) / M_new;

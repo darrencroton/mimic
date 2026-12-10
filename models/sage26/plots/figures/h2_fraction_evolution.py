@@ -3,29 +3,24 @@
 """
 SAGE26 H2 Fraction Evolution Plot
 
-Follows the H2FractionEvolution figure of SAGE26's history plotting script: the mean molecular
-fraction of the cold gas, M_H2 / (M_cold x 0.74), of galaxies against stellar mass, in the fifteen
-redshift bins, with the standard error of the mean over the snapshots of a bin as a shaded band.
-Where it differs from SAGE26 the difference is stated below.
+The mean molecular fraction of the cold gas, M_H2 / (M_cold x 0.74), of galaxies against stellar
+mass, in the fifteen redshift bins of ``Z_BINS``, with the standard error of the mean over the
+snapshots of a bin as a shaded band. The legend lies outside the axes, to their right, so it hides
+no curve.
 
 Requires: StellarMass, ColdGas, H2gas
 
-Fields read (units): StellarMass, ColdGas and H2gas (1e10 Msun/h each, converted to Msun as SAGE26
-converts them: x 1e10 / hubble_h).
+Fields read (units): StellarMass, ColdGas and H2gas (1e10 Msun/h each, converted to Msun: x 1e10 /
+hubble_h). The fraction is clipped to [0, 1].
 
 Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
-snapshot 63 (z = 0) falls in none, as in SAGE26.
-
-SAGE26 prints diagnostics of the first snapshots and of each bin; they change nothing drawn and are
-not reproduced.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64, so a bin may hold a single snapshot, and its standard error is then zero.
+snapshot 63 (z = 0) falls in none. A bin with no written snapshot draws nothing, and a bin of a
+single snapshot has a standard error of zero.
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figures import AXIS_LABEL_SIZE
+from figures import AXIS_LABEL_SIZE, setup_legend
 from figures._binning import binned_mean_and_std, mean_and_error
 from figures._snapshot_selection import Z_BINS, snapshots_in_z_range
 from matplotlib.ticker import MultipleLocator
@@ -44,7 +39,7 @@ def mass_bins():
     """
     Return the stellar-mass bin edges, the same for every redshift bin.
 
-    As in SAGE26: `np.arange(7.2, 12.5, 0.1)`.
+    The edges are `np.arange(7.2, 12.5, 0.1)`.
     """
     return np.arange(7.2, 12.5, 0.1)
 
@@ -53,7 +48,7 @@ def select_with_cold_gas(stellar_mass, cold_gas):
     """
     Return the indices of galaxies with positive stellar mass and positive cold gas.
 
-    As in SAGE26: `np.where((mstar > 0.0) & (cold > 0.0))[0]`.
+    The selection is `np.where((mstar > 0.0) & (cold > 0.0))[0]`.
     """
     return np.where((stellar_mass > 0.0) & (cold_gas > 0.0))[0]
 
@@ -62,7 +57,7 @@ def molecular_fraction(h2_gas, cold_gas):
     """
     Return the molecular fraction of the cold gas, clipped to 0 to 1.
 
-    As in SAGE26: `np.clip(h2[w] / (cold[w] * HYDROGEN_MASS_FRAC), 0.0, 1.0)`.
+    The fraction is `np.clip(h2 / (cold * HYDROGEN_MASS_FRAC), 0.0, 1.0)`.
     """
     return np.clip(h2_gas / (cold_gas * HYDROGEN_MASS_FRAC), 0.0, 1.0)
 
@@ -163,8 +158,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     )
     ax.xaxis.set_minor_locator(MultipleLocator(0.1))
     if ax.get_legend_handles_labels()[0]:
-        # SAGE parity: SAGE26 places the legend at upper left over the curves; mirrored as written
-        ax.legend(loc="upper left", frameon=False)
+        setup_legend(ax, loc="upper left", bbox_to_anchor=(1.01, 1.0))
 
     fig.tight_layout()
     plot_path = save_and_close_figure(

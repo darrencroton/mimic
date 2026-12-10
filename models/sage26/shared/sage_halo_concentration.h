@@ -39,12 +39,12 @@
 /** ConcentrationOn 3: the Vmax/Vvir inversion, infall-frozen for a former satellite */
 #define MIMIC_SAGE_CONCENTRATION_VMAX_VVIR 3
 
-/* SAGE parity: SAGE26's literal 0.21621 (its comments say 0.2162) */
+/* SAGE26's literal 0.21621 (its comments say 0.2162) */
 #define MIMIC_SAGE_CONCENTRATION_A 0.21621
-/* SAGE parity: the initial bracket [1, 200], with no rejection of a ratio outside f's range */
+/* The initial bracket [1, 200], with no rejection of a ratio outside f's range */
 #define MIMIC_SAGE_CONCENTRATION_C_LO 1.0
 #define MIMIC_SAGE_CONCENTRATION_C_HI 200.0
-/* SAGE parity: exactly 60 bisection steps, with no convergence test */
+/* Exactly 60 bisection steps, with no convergence test */
 #define MIMIC_SAGE_CONCENTRATION_ITERATIONS 60
 
 /**
@@ -140,7 +140,7 @@ mimic_sage_concentration_from_vmax_vvir(const double Vmax, const double Vvir,
     mimic_sage_concentration_locals_reset(locals);
   }
 
-  // SAGE parity: Vvir tested first, then Vmax; a NaN velocity passes
+  // Vvir is tested first, then Vmax; a NaN velocity passes
   if (Vvir <= 0.0 || Vmax <= 0.0) {
     if (locals != NULL) {
       locals->guard_returned = 1;
@@ -158,7 +158,8 @@ mimic_sage_concentration_from_vmax_vvir(const double Vmax, const double Vvir,
 
   double c_lo = MIMIC_SAGE_CONCENTRATION_C_LO, c_hi = MIMIC_SAGE_CONCENTRATION_C_HI;
 
-  // SAGE parity: only a ratio below 1 is rejected; a large ratio saturates at c_hi
+  // SAGE parity: only a ratio below 1 is rejected, so a ratio beyond f(200) saturates at c = 200
+  // instead of being refused
   if (ratio_sq < 1.0) {
     if (locals != NULL) {
       locals->below_one = 1;
@@ -169,8 +170,8 @@ mimic_sage_concentration_from_vmax_vvir(const double Vmax, const double Vvir,
     locals->below_one = 0;
   }
 
-  // SAGE parity: exactly 60 steps and the strict f_mid < ratio_sq, on an f that is not monotonic
-  // below about 2.16 (see this file's header)
+  // SAGE parity: the bisection assumes f(c) = A c / mu(c) rises with c, but it falls below about
+  // 2.16, so every squared ratio in [1, 1.0050] returns c = 1 (see this file's header)
   int iterations = 0;
   for (int iter = 0; iter < MIMIC_SAGE_CONCENTRATION_ITERATIONS; iter++) {
     const double c_mid = 0.5 * (c_lo + c_hi);
@@ -207,8 +208,8 @@ static inline struct MimicSageConcentrationPair
 mimic_sage_concentration_mode3_pair(const int type, const float vmax, const float vvir,
                                     const float infall_vmax, const float infall_vvir) {
   struct MimicSageConcentrationPair pair;
-  // SAGE parity: only Type 0 takes the current pair; a former satellite returning to the centre
-  // takes its infall-frozen pair
+  // SAGE parity: the Type tested is the one before progenitor joining, so a former satellite now
+  // a central takes its infall-frozen pair, not its current one
   if (type == 0) {
     pair.infall = 0;
     pair.vmax = vmax;
@@ -251,7 +252,7 @@ mimic_sage_get_halo_concentration(const int concentration_on, const int type, co
     mimic_sage_concentration_locals_reset(inversion);
   }
 
-  // SAGE parity: mode 0 returns 0
+  // Mode 0 returns 0
   if (concentration_on == MIMIC_SAGE_CONCENTRATION_OFF) {
     return 0.0;
   }

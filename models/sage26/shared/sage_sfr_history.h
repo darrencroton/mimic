@@ -393,12 +393,9 @@ static inline int mimic_sage_record_history_stars(struct GalaxyData *gal,
   const double locked_fraction = 1.0 - recycle_fraction;
   *mass_bin = (float)fma(locked_fraction, stars, (double)*mass_bin);
 
-  /* SAGE26's fma(metallicity * (1 - R), stars, locked_dust) with locked_dust = +0: an explicit
-   * fma is rounded on every conforming compiler, so the add below stays a second rounding. A plain
-   * product would not be: under -ffp-contract=fast (GCC's GNU-dialect default; the Makefile sets
-   * no -ffp-contract) the compiler may fuse it into the add, even across statements. No compiler
-   * may fold fma(a, b, +0.0) to a * b without -fno-signed-zeros, since the two differ when a * b
-   * is -0. */
+  /* SAGE26's fma(metallicity * (1 - R), stars, locked_dust), locked_dust = +0, written as an
+   * explicit fma: a plain product could be fused into the add below under -ffp-contract=fast
+   * (GCC's GNU-dialect default), and no compiler folds fma(a, b, +0.0) to a * b */
   const double locked_metals = fma(metallicity * locked_fraction, stars, 0.0);
   *metal_bin = (float)((double)*metal_bin + locked_metals);
   return 0;
@@ -413,8 +410,8 @@ static inline int mimic_sage_record_history_stars(struct GalaxyData *gal,
  *   (and the same for MHMetalsBulge from MHMetalsDisk and MHMetalsBulge)
  *
  * All of the satellite's stars join the target's bulge, so both of its histories go to the
- * target's bulge histories. SAGE parity: float arithmetic throughout, the satellite's two bins
- * summed in float before the add; the satellite's bins are left as they are.
+ * target's bulge histories, in float arithmetic throughout (the satellite's two bins summed in
+ * float before the add); the satellite's bins are left as they are.
  *
  * @param target     SAGE26's t
  * @param satellite  SAGE26's p
@@ -448,8 +445,8 @@ static inline int mimic_sage_add_satellite_histories(struct GalaxyData *target,
  * moved stars carry that fraction of every disk bin, and of every disk metal bin. A major merger
  * moves fraction 1 (deal_with_galaxy_merger, before make_bulge_from_burst); a disk instability
  * moves unstable_stars / (StellarMass - BulgeMass) before BulgeMass grows (check_disk_instability).
- * SAGE parity: the moved mass is the double product rounded to float, subtracted and added in
- * float; since f <= 1 it is at most the bin, so no disk bin goes negative.
+ * The moved mass is the double product rounded to float, subtracted and added in float; since
+ * f <= 1 it is at most the bin, so no disk bin goes negative.
  *
  * @param gal       The galaxy whose disk stars join its bulge
  * @param fraction  The fraction of the disk moved; at most 1 is used, and nothing moves for a

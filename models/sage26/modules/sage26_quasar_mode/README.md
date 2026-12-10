@@ -17,8 +17,8 @@ On a feedback-free-burst row the instability trigger keeps its per-snapshot rese
 ## Processing Contract
 
 - Supported modes: `process_by_galaxy`, `process_per_event`
-- `process_by_galaxy` acts on the disk instability's gas branch in `galaxy_physics`, after `sage26_disk_instability` and before `sage26_starburst_feedback`. It never acts on a feedback-free-burst galaxy (`FFBRegime` 1), whose `UnstableDiskGasFraction` stays 0.
-- `process_per_event` consumes `merger` events from `sage26_resolve_mergers_and_disruption` in `satellite_mergers`, growing the target's black hole before the merger burst, on any target including an FFB one. An event whose target holds a negative or non-finite `MergerEventTime` is refused (an error naming source and target).
+- `process_by_galaxy` acts on the disk instability's gas branch in `galaxy_physics`, after `sage26_disk_instability` and before `sage26_starburst_feedback`. It never acts on a feedback-free-burst galaxy (`FFBRegime` 1), whose `UnstableDiskGasFraction` stays 0, and writes nothing in the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive).
+- `process_per_event` consumes `merger` events from `sage26_resolve_mergers_and_disruption` in `satellite_mergers`, growing the target's black hole before the merger burst, on any target including an FFB one. With `AGNrecipe 2`, an event whose target holds a negative or non-finite `MergerEventTime` is refused (an error naming source and target); with `AGNrecipe 0` the time is not read.
 
 ## Ordering
 
@@ -29,7 +29,7 @@ On a feedback-free-burst row the instability trigger keeps its per-snapshot rese
 
 ## Properties
 
-- Reads: `ColdGas`, `MetalsColdGas`, `H1gas`, `H2gas`, `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (the host's), `EjectedGas`, `MetalsEjectedGas`, `UnstableDiskGasFraction`, `Vvir`, `dT` (the instability channel's time), `MergerEventTime` (the merger channel's time)
+- Reads: `ColdGas`, `MetalsColdGas`, `H1gas`, `H2gas`, `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (the host's), `EjectedGas`, `MetalsEjectedGas`, `UnstableDiskGasFraction`, `Vvir`, `dT` (the instability channel's time and, with `SnapNum`, its boundary state's check), `MergerEventTime` (the merger channel's time)
 - Writes: `BlackHoleMass`, `QuasarModeBHaccretionMass`, `TimeOfLastQuasarBurst`, `ColdGas`, `MetalsColdGas`, `HotGas` and `MetalsHotGas` or `CGMgas` and `MetalsCGMgas` (the wind's selected reservoir), `EjectedGas`, `MetalsEjectedGas`, and with `SFprescription 1` `H1gas` and `H2gas`
 
 ## Parameters

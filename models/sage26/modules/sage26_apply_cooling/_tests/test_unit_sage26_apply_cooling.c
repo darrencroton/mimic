@@ -18,7 +18,7 @@
  *   - test_early_return_skips_tail: lambda/rho_rcool early returns leave Cooling, CoolingRate
  *   - test_zero_mass_writes_zero_rate: the outer guard and a zero-mass tail write CoolingRate 0
  *   - test_no_interval_is_noop: no positive interval (snapshot-zero birth) changes nothing
- *   - test_type2_orphan_cools: Type 2 orphans cool their own hot gas (SAGE parity)
+ *   - test_type2_orphan_cools: Type 2 orphans cool their own hot gas
  *   - test_null_galaxy: NULL galaxy handled gracefully
  *   - test_invalid_ngal: Error when ngal != 1
  */
@@ -386,7 +386,7 @@ int test_no_interval_is_noop(void) {
 
 /**
  * @test    test_type2_orphan_cools
- * @brief   SAGE parity: Type 2 orphans cool their own hot gas (NOT skipped).
+ * @brief   Type 2 orphans cool their own hot gas (NOT skipped).
  *          SAGE evolve_galaxies cools every non-merged galaxy; the apply step
  *          just commits the budget's CoolingGas.
  *

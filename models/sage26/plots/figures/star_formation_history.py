@@ -3,14 +3,12 @@
 """
 SAGE26 Star Formation History Plot
 
-The package's own figure of its star-formation history arrays: the mean star formation, net of
-recycling, of the galaxies at the plotted snapshot in four bins of stellar mass, against the age of
-the universe. SAGE26 v1.0.1's plotting scripts draw no history array.
+The mean star formation, net of recycling, of the galaxies at the plotted snapshot in four bins of
+stellar mass, against the age of the universe, from the star-formation history arrays.
 
 Requires: StellarMass, SFHMassDisk, SFHMassBulge
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h) selects the galaxies of each stellar-mass bin, log10(M_* / Msun) in [9.5, 10), [10, 10.5),
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) selects the galaxies of each stellar-mass bin, log10(M_* / Msun) in [9.5, 10), [10, 10.5),
 [10.5, 11) and [11, 11.5), whatever their ``Type`` (a satellite's or orphan's history is its own).
 SFHMassDisk and SFHMassBulge (1e10 Msun/h each, one element per snapshot of the run's
 scale-factor list) hold the stellar mass formed in each snapshot interval, net of the recycled
@@ -31,8 +29,6 @@ Limitation: bin s is the interval from snapshot s - 1 to s only where a galaxy's
 snapshot s - 1. Where a halo's first progenitor lies more than one snapshot back (26,210 of the
 1,444,004 haloes with a first progenitor in the mini-Millennium trees, 1.8 percent, all two
 snapshots back), the stars of that step all fall in its last bin, so that bin's rate is overstated.
-
-Differences from SAGE26: none; the figure has no SAGE26 counterpart.
 """
 
 import numpy as np

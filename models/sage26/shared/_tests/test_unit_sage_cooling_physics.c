@@ -104,7 +104,7 @@ int test_clustering_table_grid_points(void) {
 int test_clustering_table_between_and_clamps(void) {
   struct MimicSageClusteringLocals l;
   const double mid = mimic_sage_interpolate_clustering_mass(2.25, 0.25, &l);
-  /* SAGE parity: a fused multiply-add of the first product, as SAGE26 writes it */
+  /* SAGE parity: a fused multiply-add of the first product, as SAGE26's build computes it */
   const double expected_mid = fma(TEST_MSTAR_MILL[4], 1.0 - 0.5, TEST_MSTAR_MILL[5] * 0.5);
   TEST_ASSERT(mid == expected_mid, "z = 2.25 interpolates entries 4 and 5 with fz 0.5");
   TEST_ASSERT(l.iz == 4 && l.fz == 0.5, "iz 4 and fz 0.5 between grid points");

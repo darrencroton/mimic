@@ -8,8 +8,8 @@
  * BulgeSizeOn 0 it zeroes the three bulge radii, with BulgeSizeOn 3 it recombines them from the
  * two bulge channels.
  *
- * SAGE parity: recomputed for the FoF central only; a Type 1 keeps the radius it last had as a
- * central
+ * The radius is recomputed for the FoF central only; a Type 1 keeps the radius it last had as a
+ * central.
  *
  * Reference: Mo, Mao & White (1998), Bullock et al. (2001)
  *
@@ -32,9 +32,10 @@
 // CONSTANTS
 // ============================================================================
 
-/* SAGE parity: SQRT_REPLACEMENT is SAGE26's truncated literal 1.414 in place of sqrt(2) */
 static const double DISK_RADIUS_FALLBACK_FRAC = 0.1;
 static const double DISK_CONCENTRATION_FACTOR = 1.0;
+// SAGE parity: SQRT_REPLACEMENT is SAGE26's truncated 1.414 in place of sqrt(2), so every
+// spin-derived disk radius is 0.03% too large.
 static const double SQRT_REPLACEMENT = 1.414;
 
 // ============================================================================
@@ -52,17 +53,17 @@ static int BULGE_SIZE_ON;
 /**
  * @brief SAGE26's get_disk_radius
  *
- * @param Spin  The halo's specific angular momentum vector (float, as SAGE26's
- *              halo_data holds it)
- * @param Vvir  The galaxy's virial velocity as SAGE26 holds it, a float
- * @param Rvir  The galaxy's virial radius as SAGE26 holds it, a float
+ * SAGE parity: Spin, Vvir and Rvir are the floats SAGE26 holds, and the spin-component products
+ * and their sum are float; only the sum is widened for sqrt.
+ *
+ * @param Spin  The halo's specific angular momentum vector
+ * @param Vvir  The galaxy's virial velocity
+ * @param Rvir  The galaxy's virial radius
  * @return      The disk scale radius (double; the caller stores it as float)
  */
 static double get_disk_radius(const float Spin[3], const float Vvir, const float Rvir) {
   double r_disk;
   if (Vvir > 0.0 && Rvir > 0.0) {
-    /* SAGE parity: the spin-component products and their sum are float; only the sum is widened
-     * for sqrt */
     double SpinMagnitude = sqrt(Spin[0] * Spin[0] + Spin[1] * Spin[1] + Spin[2] * Spin[2]);
 
     double SpinParameter = SpinMagnitude / (SQRT_REPLACEMENT * Vvir * Rvir);
@@ -112,18 +113,17 @@ int sage26_set_disk_scale_radius_process(struct ModuleContext *ctx, struct Halo 
   const struct MimicSageBulgeSize sizes = {BULGE_SIZE_ON, hubble_h};
 
   for (int i = 0; i < ngal; i++) {
-    // SAGE parity: recomputed only for the FoF central (Type 0); Type 1 satellites keep theirs
+    // Recomputed only for the FoF central (Type 0); Type 1 satellites keep theirs
     if (halos[i].galaxy == NULL || halos[i].Type != 0) {
       continue;
     }
 
-    // SAGE parity: Vvir and Rvir are read as the floats SAGE26 holds; the double
-    // result is stored in the float field
+    // The double result is stored in the float field
     halos[i].galaxy->DiskScaleRadius =
         get_disk_radius(halos[i].Spin, (float)halos[i].Vvir, (float)halos[i].Rvir);
 
-    /* SAGE parity: the central's bulge radius is synchronised right after its disk radius; the
-     * returned double is discarded */
+    /* The central's bulge radius is synchronised right after its disk radius; the returned
+     * double is discarded */
     (void)mimic_sage_get_bulge_radius(halos[i].galaxy, &sizes, NULL);
 
     DEBUG_LOG("Type=%d: DiskScaleRadius=%.3e, Rvir=%.3e, Vvir=%.3e", halos[i].Type,

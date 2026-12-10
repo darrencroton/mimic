@@ -9,8 +9,9 @@ ReionizationOn and DiskInstabilityOn at 0 are refused with the way to switch the
 (remove the module and the key), SupernovaRecipeOn at 0 as unsupported, because removing its
 module removes only the disk path's feedback and the bursts keep theirs. Mimic refuses a run
 file key that no configured module reads, in main() and not in any module's init(), so these
-cases run the binary on the package's mini-Millennium run file, redirected to a temporary output
-directory and to its first tree file.
+cases run the binary on the package's pipeline (the mini-Millennium run file's modules block,
+model parameters and timestep keys) on the committed single-file test trees, redirected to a
+temporary output directory.
 
 Six parameters that only a mode the package refuses would read (H2DiskAreaOption,
 ConcentrationScatter, DustSNIIYields, DustSNIaYields, DustBinaryFraction, DustGrowthMaxDtoZ) are
@@ -33,10 +34,9 @@ Test cases:
     - test_parameter_of_a_refused_mode_is_refused: each of the six parameters is refused naming
       the key
     - test_halo_mass_definition_switch_is_refused: UseM200c at 1 and at 0 is refused naming the
-      key; the run file without it starts and completes
+      key and the value; the run file without it starts and completes
 """
 
-import copy
 import shutil
 import sys
 import tempfile
@@ -46,6 +46,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from framework import (
     MIMIC_EXE,
@@ -56,8 +57,8 @@ from framework import (
     compiled_simulation,
     run_mimic,
     run_test_suite,
-    shipped_run_file,
 )
+from sage26_run_helpers import package_pipeline_document
 
 # switch -> (module it is read by, the other run-file keys only that module reads)
 MODULE_SWITCHES = {
@@ -93,15 +94,12 @@ def require_pair():
 
 
 def edited_run(name, remove_modules=(), remove_keys=(), set_keys=None):
-    """Run Mimic on the package's mini-Millennium run file with the edits; return its result."""
-    with open(shipped_run_file(), encoding="utf-8") as handle:
-        document = yaml.safe_load(handle)
-    document = copy.deepcopy(document)
+    """Run Mimic on the package's pipeline on the test trees with the edits; return its result."""
+    document = package_pipeline_document()
 
     temp_dir = Path(tempfile.mkdtemp(prefix=f"sage26_switch_{name}_"))
     TEMP_DIRS.append(temp_dir)
     document["output"]["output_directory"] = str(temp_dir / "output")
-    document.setdefault("input", {}).update({"first_file": 0, "last_file": 0})
 
     def without(entries):
         return [entry for entry in entries if next(iter(entry)) not in remove_modules]
@@ -202,8 +200,8 @@ def test_halo_mass_definition_switch_is_refused():
     without it starts.
 
     Mimic takes the halo mass definition from the simulation package, so no module reads the key
-    and a run file that carries it is refused at any value; the unread-key refusal names the key,
-    not the value.
+    and a run file that carries it is refused at any value; the unread-key refusal names the key
+    and the value the run file gave.
     """
     require_pair()
     returncode, output = edited_run("without_UseM200c")
@@ -214,8 +212,8 @@ def test_halo_mass_definition_switch_is_refused():
         returncode, output = edited_run(f"carries_UseM200c_{value}", set_keys={"UseM200c": value})
         assert returncode != 0, f"a run file carrying UseM200c = {value} must be refused"
         assert (
-            "'UseM200c' is not read by any configured module" in output
-        ), f"the refusal of UseM200c = {value} must name the key:\n{output[-1500:]}"
+            f"'UseM200c' is not read by any configured module (value '{value}';" in output
+        ), f"the refusal of UseM200c = {value} must name the key and the value:\n{output[-1500:]}"
 
 
 def main():

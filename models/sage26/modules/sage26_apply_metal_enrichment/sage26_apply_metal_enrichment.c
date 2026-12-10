@@ -37,6 +37,7 @@
 #include "shared/sage_constants.h"
 #include "shared/sage_metal_yield_physics.h"
 #include "shared/sage_physics_switches.h"
+#include "shared/time_parity.h"
 #include "module_system/parameter_helpers.h"
 
 // ============================================================================
@@ -83,8 +84,8 @@ int sage26_apply_metal_enrichment_init(void) {
     return -1;
   }
 
-  /* ERROR: SAGE parity requires the disk-instability chain to run BEFORE the
-   * disk yield is added (SAGE26 adds the yield after check_disk_instability). */
+  /* ERROR: SAGE26 adds the disk yield after check_disk_instability, so the disk-instability chain
+   * must run BEFORE it */
   if (module_in_substep_phase("sage26_starburst_feedback", PROCESSING_MODE_BY_GALAXY) &&
       !module_precedes_in_substep_phase("sage26_starburst_feedback", PROCESSING_MODE_BY_GALAXY,
                                         "sage26_apply_metal_enrichment",
@@ -115,9 +116,15 @@ int sage26_apply_metal_enrichment_process(struct ModuleContext *ctx, struct Halo
     return 0;
   }
 
-  /* SAGE parity: SAGE26 hands an FFBRegime 1 row to starformation_ffb before this yield, so
-   * this module writes nothing on it */
+  /* SAGE26 hands an FFBRegime 1 row to starformation_ffb before this yield, so this module writes
+   * nothing on it */
   if (halo->galaxy->FFBRegime == 1) {
+    return 0;
+  }
+
+  /* The initial-snapshot boundary writes nothing */
+  double dt = 0.0;
+  if (mimic_object_substep_dt(halo, ctx, &dt) == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
     return 0;
   }
 
@@ -134,13 +141,13 @@ int sage26_apply_metal_enrichment_process(struct ModuleContext *ctx, struct Halo
   const double stars = gal->NewStellarMass;
   gal->NewStellarMass = 0.0;
 
-  /* SAGE parity: the yield is applied on every ordinary (non-FFB) call, also when no stars
-   * formed; adding a +0.0 yield turns a -0.0 metal reservoir into +0.0. */
+  /* SAGE parity: the yield runs on every ordinary (non-FFB) call, zero stars included, and a +0.0
+   * yield turns a -0.0 metal reservoir into +0.0 */
 
   // Formation of new metals - instantaneous recycling approximation - only SNII: the retained
   // metals into the cold gas above the 1e-8 floor, the escaping metals to the FoF central's
-  // selected metals by its Regime. SAGE parity: the Krumholz & Dekel (2011) scale reads the FoF
-  // central's float Mvir.
+  // selected metals by its Regime. The Krumholz & Dekel (2011) scale reads the FoF central's float
+  // Mvir.
   mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, stars, YIELD,
                               FRAC_Z_LEAVE_DISK, CGM_RECIPE_ON, NULL);
 

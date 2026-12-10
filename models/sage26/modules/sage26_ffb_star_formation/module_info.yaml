@@ -16,7 +16,7 @@ module:
       - HaloNr          # read: error logs only
       - Type            # read: debug log only
       - dT
-      - SnapNum         # read: the boundary state's check only; the FIRE redshift is the context's snapshot
+      - SnapNum         # read: the boundary state's check and an error log; the FIRE redshift is the context's snapshot
       - Mvir            # read: the FoF central's (narrowed to SAGE26's float), for the yield
       - Vvir            # read: the row's own (narrowed to SAGE26's float)
       - FFBRegime       # read: 1 selects the transaction

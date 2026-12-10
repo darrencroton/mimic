@@ -17,6 +17,7 @@
 #include "cooling_tables.h"
 #include "numeric.h"
 #include "module_system/physical_constants.h"
+#include "shared/sage_exp10.h"
 
 #define COOLING_TABLE_COUNT 8
 #define COOLING_TABLE_SIZE 91
@@ -61,8 +62,8 @@ static double get_rate(int tab, double logTemp) {
     logTemp = LOG_TEMP_MIN;
   }
 
-  // SAGE parity: only the low end is clamped; above 8.5 the rate extrapolates linearly along
-  // the last interval
+  // SAGE parity: only the low end of logTemp is clamped; above 8.5 the rate extrapolates linearly
+  // along the last table interval
   int index = (int)((logTemp - LOG_TEMP_MIN) * inv_dlogT);
   if (index >= TEMP_INDEX_MAX) {
     index = TEMP_INDEX_MAX - 1;
@@ -163,7 +164,7 @@ double get_metaldependent_cooling_rate(double logTemp, double logZ) {
   const double rate = rate1 + (rate2 - rate1) / (metallicities[i + 1] - metallicities[i]) *
                                   (logZ - metallicities[i]);
 
-  return pow(10.0, rate);
+  return mimic_sage_exp10(rate);
 }
 
 /**

@@ -38,7 +38,7 @@ Cooling runs before the merger pass, and a Type 2 orphan cools from the last `Rv
 
 ## Notes
 
-The transport properties are not output and reset once per snapshot. `tcool` and `tff = sqrt(2) * tcool` are written in Gyr/h (`value * UnitTime_in_s / SEC_PER_GIGAYEAR`), the conversion the CGM recipe uses; the physics keeps the code-unit `tcool`. The early returns leave `RcoolToRvir`, `Cooling` and `CoolingRate` as they were. The `CGMrecipeOn 1` cooling pieces (the clustering-mass table, cold streams and bulk CGM cooling) live in the same shared header and are called by `sage26_regime_aware_cooling`.
+The transport properties are not output and reset once per snapshot. `tcool` and `tff = sqrt(2) * tcool` are written as `value * UnitTime_in_s / SEC_PER_GIGAYEAR`, the conversion the CGM recipe uses, so on this module's hot path each is h times the time in Gyr; the physics keeps the code-unit `tcool`. That holds for the hot path only: the CGM recipe's `tcool` is h² times its time in Gyr, which is why `tcool` is declared `units: Internal` and says so in its description in `model_properties.yaml`. The early returns leave `RcoolToRvir`, `Cooling` and `CoolingRate` as they were. The `CGMrecipeOn 1` cooling pieces (the clustering-mass table, cold streams and bulk CGM cooling) live in the same shared header and are called by `sage26_regime_aware_cooling`.
 
 ## Tests
 

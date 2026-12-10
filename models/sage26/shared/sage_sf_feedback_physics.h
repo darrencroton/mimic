@@ -5,8 +5,8 @@
  * Implements SAGE26's update_from_star_formation and update_from_feedback, through which SAGE26
  * commits every star-formation and supernova-feedback event, plus the supernova code derivation
  * (EnergySNcode, EtaSNcode from the EnergySN and EtaSN parameters) and the FeedbackReheatingEpsilon
- * validator. Callers: sage26_apply_star_formation_supernova (disk star formation,
- * starformation_and_feedback), sage26_ffb_star_formation (starformation_ffb) and
+ * and FeedbackEjectionEfficiency validators. Callers: sage26_apply_star_formation_supernova (disk
+ * star formation, starformation_and_feedback), sage26_ffb_star_formation (starformation_ffb) and
  * mimic_apply_collisional_starburst (shared/sage_starburst_physics.h, collisional_starburst_recipe)
  * for both burst channels.
  *
@@ -21,8 +21,8 @@
  * (sage_agn_physics.h) and the merger's addition of the two galaxies' phases
  * (sage_merger_physics.h).
  *
- * Every reservoir is a float and every mass and metallicity a double, so each `+=`/`-=` widens the
- * reservoir, operates in double and narrows the result.
+ * SAGE parity: reservoirs are floats and masses and metallicities doubles, so each update widens,
+ * operates in double and narrows; each explicit fma is one SAGE26's build contracts.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
@@ -131,6 +131,32 @@ static inline int mimic_sage_validate_feedback_reheating_epsilon(const char *mod
   return 0;
 }
 
+/** @brief The upper bound of FeedbackEjectionEfficiency's accepted range, [0, 10] */
+#define MIMIC_SAGE_FEEDBACK_EJECTION_EFFICIENCY_MAX 10.0
+
+/**
+ * @brief Refuse a FeedbackEjectionEfficiency outside the package's one accepted range
+ *
+ * FeedbackEjectionEfficiency is the fraction of the supernova energy available to eject gas
+ * (before the FIRE scaling). SAGE26 registers it with no range check. Every reader in the package
+ * (the supernova, burst and feedback-free-burst modules) accepts the same range, [0, 10]; a value
+ * outside it, or NaN, is refused, naming the parameter and the value.
+ *
+ * @param module_name  The calling module, for the error message
+ * @param value        The loaded FeedbackEjectionEfficiency
+ * @return 0 for a value in [0, 10]; -1 (with an error naming the parameter) otherwise
+ */
+static inline int mimic_sage_validate_feedback_ejection_efficiency(const char *module_name,
+                                                                   const double value) {
+  if (!(value >= 0.0 && value <= MIMIC_SAGE_FEEDBACK_EJECTION_EFFICIENCY_MAX)) {
+    ERROR_LOG("%s: FeedbackEjectionEfficiency = %g is not valid: the ejection efficiency must be "
+              "in [0, %g]",
+              module_name, value, MIMIC_SAGE_FEEDBACK_EJECTION_EFFICIENCY_MAX);
+    return -1;
+  }
+  return 0;
+}
+
 /**
  * @brief The locals of one hydrogen cap, for tests that inspect the intermediate values
  *
@@ -197,7 +223,6 @@ static inline void mimic_sage_update_from_star_formation(struct GalaxyData *gal,
                                                          const double recycle_fraction,
                                                          const int sf_prescription,
                                                          struct MimicSageHydrogenCapLocals *caps) {
-  // SAGE parity: each of the four updates is one multiply-add, as SAGE26's build computes them
   const double locked_fraction = 1.0 - recycle_fraction;
   const double metals_fraction = metallicity * locked_fraction;
 
@@ -282,14 +307,13 @@ mimic_sage_update_from_feedback(struct GalaxyData *gal, struct GalaxyData *centr
                                 double reheated_mass, double ejected_mass, const double metallicity,
                                 const int sf_prescription, const int cgm_recipe_on,
                                 struct MimicSageFeedbackLocals *locals) {
-  // SAGE parity: the clamp to the remaining cold gas, for floating-point overshoot
+  // The clamp to the remaining cold gas, for floating-point overshoot
   const int reheat_clamp_binds = reheated_mass > gal->ColdGas;
   if (reheat_clamp_binds) {
     reheated_mass = gal->ColdGas;
   }
 
-  // Remove reheated mass from cold gas. SAGE parity: the metal debit is one multiply-subtract,
-  // as SAGE26's build computes it.
+  // Remove reheated mass from cold gas
   gal->ColdGas -= reheated_mass;
   gal->MetalsColdGas = (float)fma(-metallicity, reheated_mass, (double)gal->MetalsColdGas);
 
@@ -308,12 +332,11 @@ mimic_sage_update_from_feedback(struct GalaxyData *gal, struct GalaxyData *centr
   float *const selected_metals =
       reservoir_cgm ? &central_gal->MetalsCGMgas : &central_gal->MetalsHotGas;
 
-  // Add reheated gas to the selected pair. SAGE parity: the metal credit is one multiply-add,
-  // as SAGE26's build computes it.
+  // Add reheated gas to the selected pair
   *selected_gas += reheated_mass;
   *selected_metals = (float)fma(metallicity, reheated_mass, (double)*selected_metals);
 
-  // SAGE parity: the ejection is capped to the selected gas AFTER the reheating
+  // The ejection is capped to the selected gas AFTER the reheating
   const float selected_gas_at_cap = *selected_gas;
   const int ejected_cap_binds = ejected_mass > *selected_gas;
   if (ejected_cap_binds) {
@@ -321,7 +344,7 @@ mimic_sage_update_from_feedback(struct GalaxyData *gal, struct GalaxyData *centr
   }
   const double metallicity_selected = mimic_get_metallicity(*selected_gas, *selected_metals);
 
-  // SAGE parity: the metal transfer is capped on its own to the selected metals
+  // The metal transfer is capped on its own to the selected metals
   const double metals_to_eject = metallicity_selected * ejected_mass;
   double metals_to_eject_capped = metals_to_eject;
   const float selected_metals_at_cap = *selected_metals;
@@ -336,8 +359,8 @@ mimic_sage_update_from_feedback(struct GalaxyData *gal, struct GalaxyData *centr
   central_gal->EjectedGas += ejected_mass;
   central_gal->MetalsEjectedGas += metals_to_eject_capped;
 
-  /* SAGE parity: OutflowRate accumulates the undivided reheated mass in float; it becomes a
-   * rate only at the end-of-halo normalisation */
+  /* OutflowRate accumulates the undivided reheated mass in float; it becomes a rate only at the
+   * end-of-halo normalisation */
   gal->SupernovaOutflowRate += reheated_mass;
 
   if (locals != NULL) {

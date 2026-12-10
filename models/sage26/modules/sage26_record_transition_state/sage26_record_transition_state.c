@@ -115,8 +115,8 @@ int sage26_record_transition_state_process(struct ModuleContext *ctx, struct Hal
 
     gal->PreviousType = type;
 
-    // SAGE parity: SAGE26's writer stores the members for Type != 0 and 0.0 for a Type 0,
-    // without changing the members
+    // SAGE26's writer stores the members for Type != 0 and 0.0 for a Type 0, without changing the
+    // members
     if (type != 0) {
       gal->infallStellarMass = gal->infallStellarMassState;
       gal->TimeOfInfall = gal->TimeOfInfallState;

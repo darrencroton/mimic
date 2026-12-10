@@ -3,28 +3,25 @@
 """
 SAGE26 Central and Satellite Counts Plot
 
-Follows the CentralSatelliteCounts figure of SAGE26's history plotting script: the average number of
-central galaxies and of satellite galaxies (orphans included) over the snapshots in each of the
-fifteen redshift bins, as pairs of bars. Where it differs from SAGE26 the difference is stated
-below.
+The average number of central galaxies and of satellite galaxies (orphans included) over the
+snapshots in each of the fifteen redshift bins of ``Z_BINS``, as pairs of bars, the centrals in a
+solid colour and the satellites lighter. The legend names the two populations; the colour of a pair
+follows its redshift bin, which the horizontal axis labels.
 
 Requires: Type
 
 Fields read (units): Type (0 central, 1 satellite, 2 orphan; a Type of 1 or more is a satellite).
 
 Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
-snapshot 63 (z = 0) falls in none, as in SAGE26. The bar of a bin with no snapshot is not drawn.
-
-SAGE26 draws no legend (it is commented out), so the figure draws none.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64, so a bin may hold a single snapshot.
+snapshot 63 (z = 0) falls in none. The bar of a bin with no snapshot is not drawn, and a bin may
+hold a single snapshot.
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figures import AXIS_LABEL_SIZE
+from figures import AXIS_LABEL_SIZE, setup_legend
 from figures._snapshot_selection import Z_BINS, snapshots_in_z_range
+from matplotlib.patches import Patch
 from output_utils import (
     check_required_fields,
     get_profile_axes,
@@ -37,8 +34,8 @@ def count_centrals_and_satellites(types):
     """
     Return the numbers of central and satellite galaxies.
 
-    As in SAGE26: `np.sum(types == 0)` and `np.sum(types >= 1)` (">= 1: orphans (Type 2) are
-    satellites too").
+    The centrals are `np.sum(types == 0)` and the satellites `np.sum(types >= 1)`: orphans (Type 2)
+    are counted as satellites.
     """
     return np.sum(types == 0), np.sum(types >= 1)
 
@@ -88,13 +85,11 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
 
         central_mean = np.mean(central_counts)
         satellite_mean = np.mean(satellite_counts)
-        label = f"{z_min:.1f} < z < {z_max:.1f}"
         ax.bar(
             i - 0.15,
             central_mean,
             width=0.3,
             color=colors[i],
-            label=label + " (Centrals)",
             gid="model",
         )
         ax.bar(
@@ -103,7 +98,6 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
             width=0.3,
             color=colors[i],
             alpha=0.5,
-            label=label + " (Satellites)",
             gid="model",
         )
 
@@ -120,9 +114,17 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     ax.set_xticklabels(
         [f"{z_min:.1f}-{z_max:.1f}" for z_min, z_max in Z_BINS], rotation=45, ha="right"
     )
-    # SAGE parity: SAGE26 sets no x label and comments out the legend, and no bin holds z = 0;
-    # mirrored as written
-    ax.set_ylabel("Average Count", fontsize=AXIS_LABEL_SIZE)
+    ax.set_xlabel("Redshift bin", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel("Average number per snapshot", fontsize=AXIS_LABEL_SIZE)
+    # The bars carry the colour of their redshift bin, so the legend uses neutral patches
+    setup_legend(
+        ax,
+        loc="upper right",
+        handles=[
+            Patch(facecolor="0.3", label="Centrals"),
+            Patch(facecolor="0.3", alpha=0.5, label="Satellites (orphans included)"),
+        ],
+    )
 
     fig.tight_layout()
     plot_path = save_and_close_figure(

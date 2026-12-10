@@ -744,7 +744,8 @@ int test_unset_draw_refused(void) {
 /**
  * @test    test_seam_tie
  * @brief   Through the seam, a deviate equal to the fraction gives 0 and one ulp below gives 1:
- *          SAGE26's comparison is strict. The tie is not constructible through SAGE26's hash.
+ *          SAGE26's comparison is strict. The seam supplies the deviate directly, so the tie and
+ *          its neighbours are exact without searching for a halo and snapshot that hash to them.
  */
 int test_seam_tie(void) {
   const double z = 7.0;

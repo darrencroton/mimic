@@ -1,21 +1,23 @@
 #!/usr/bin/env python
 
 """
-SAGE26 Star Formation Rate Against Halo Accretion Rate Plot
+SAGE26 Star Formation Rate Against Gas Supply Rate Plot
 
-Follows the "Plotting SFR vs halo accretion rate" section of SAGE26's plotting script: the star
-formation rate against the gas accretion rate (the cooling rate plus the cold-stream rate) of
-galaxies with both positive, coloured by stellar mass, with the line of star formation rate equal to
-accretion rate. Where it differs from SAGE26 the difference is stated below.
+The star formation rate against the gas supply rate of central galaxies with both positive,
+coloured by stellar mass, with the line of star formation rate equal to supply rate. The supply rate
+is the cooling rate plus the cold-stream rate as the cooling recipe computes them, before the
+reservoir cap and the AGN suppression are applied (the registered name says "accretion rate", but
+the x axis is this supply, not gas that reached the galaxy): a halo whose cooling is fully
+suppressed keeps its supply as its x coordinate.
 
-Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass
+Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass, Type
 
 Fields read (units): SfrDisk and SfrBulge (Msun/yr; the rate is their sum), mdot_cool and
-mdot_stream (Msun/yr; SAGE26's MdotCool and MdotStream) and StellarMass (1e10 Msun/h, converted to
-Msun as SAGE26 converts it: x 1e10 / hubble_h). The redshift in the title is metadata["redshift"].
+mdot_stream (Msun/yr), StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and Type (0
+central; only centrals are drawn). The redshift in the title is metadata["redshift"].
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
+Sampling: at most DILUTE centrals are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222).
 """
 
 import random
@@ -32,15 +34,14 @@ from output_utils import (
     setup_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26's `dilute` as in force at this figure
+# Number of galaxies drawn at most
 DILUTE = 100000
 
 
-def halo_accretion_rate(mdot_cool, mdot_stream):
+def gas_supply_rate(mdot_cool, mdot_stream):
     """
-    Return the gas accretion rate of each galaxy, the cooling rate plus the cold-stream rate.
-
-    As in SAGE26: `MdotCool + MdotStream`.
+    Return the gas supply rate of each galaxy, the cooling rate plus the cold-stream rate, before
+    the reservoir cap and the AGN suppression.
     """
     return mdot_cool + mdot_stream
 
@@ -73,7 +74,7 @@ def plot(
     """
     success, _, msg = check_required_fields(
         galaxies,
-        required_fields=["SfrDisk", "SfrBulge", "mdot_cool", "mdot_stream", "StellarMass"],
+        required_fields=["SfrDisk", "SfrBulge", "mdot_cool", "mdot_stream", "StellarMass", "Type"],
         plot_name="SFR Vs Halo Accretion Rate",
     )
     if not success:
@@ -89,13 +90,11 @@ def plot(
     stellar_mass = galaxies.StellarMass * 1.0e10 / hubble_h
 
     SFR = total_sfr(galaxies.SfrDisk, galaxies.SfrBulge)
-    HaloAccretionRate = halo_accretion_rate(galaxies.mdot_cool, galaxies.mdot_stream)
-    # SAGE parity: SAGE26 comments out `(Type == 0) &` in the selection, so satellites are drawn,
-    # while the title says "Centrals".
-    w = np.where((SFR > 0.0) & (HaloAccretionRate > 0.0))[0]
+    GasSupplyRate = gas_supply_rate(galaxies.mdot_cool, galaxies.mdot_stream)
+    w = np.where((galaxies.Type == 0) & (SFR > 0.0) & (GasSupplyRate > 0.0))[0]
     w = draw_sample(w, rng, DILUTE)
 
-    log_acc = np.log10(HaloAccretionRate[w])
+    log_supply = np.log10(GasSupplyRate[w])
     log_sfr = np.log10(SFR[w])
 
     # Colour points by stellar mass
@@ -108,7 +107,7 @@ def plot(
     fig, ax = setup_figure()
 
     sc = ax.scatter(
-        log_acc,
+        log_supply,
         log_sfr,
         c=log_mstar,
         s=2,
@@ -123,10 +122,12 @@ def plot(
 
     # 1:1 reference line
     x_ref = np.array([-4.0, 4.0])
-    ax.plot(x_ref, x_ref, "k--", lw=1.2, alpha=0.5, label="SFR = accretion rate")
+    ax.plot(x_ref, x_ref, "k--", lw=1.2, alpha=0.5, label="SFR = supply rate")
 
     ax.set_xlabel(
-        r"$\log_{10}\ \dot{M}_{\rm acc}\ (M_{\odot}\ \mathrm{yr}^{-1})$", fontsize=AXIS_LABEL_SIZE
+        "$\\log_{10}$ cooling + cold-stream supply rate\n"
+        r"(before AGN suppression) $(M_{\odot}\ \mathrm{yr}^{-1})$",
+        fontsize=AXIS_LABEL_SIZE,
     )
     ax.set_ylabel(
         r"$\log_{10}\ \mathrm{SFR}\ (M_{\odot}\ \mathrm{yr}^{-1})$", fontsize=AXIS_LABEL_SIZE
@@ -139,6 +140,7 @@ def plot(
     ax.set_ylim(y_min, y_max)
 
     setup_legend(ax, loc="upper left")
+    fig.tight_layout()
 
     plot_path = save_and_close_figure(
         fig, output_dir, "sfr_vs_halo_accretion_rate", output_format, verbose

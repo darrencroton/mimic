@@ -71,11 +71,11 @@ static inline void mimic_sage_apply_disk_yield(struct GalaxyData *gal,
   struct MimicSageDiskYieldLocals l = {-1, NAN, NAN, -1};
   l.coldgas_above_threshold = gal->ColdGas > SAGE_COLD_GAS_YIELD_THRESHOLD;
   if (l.coldgas_above_threshold) {
-    // SAGE parity: the Krumholz & Dekel (2011) ejection scale uses the FoF central's float Mvir
+    // The Krumholz & Dekel (2011) ejection scale uses the FoF central's float Mvir
     const double FracZleaveDiskVal =
         frac_z_leave_disk * exp(-1.0 * central_mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
 
-    // SAGE parity: the retained metals are one multiply-add, as SAGE26's build computes them
+    // SAGE parity: the retained metals are one fma, as SAGE26's build contracts the update
     const double yield_retained = yield * (1.0 - FracZleaveDiskVal);
     gal->MetalsColdGas = (float)fma(yield_retained, stars, (double)gal->MetalsColdGas);
 

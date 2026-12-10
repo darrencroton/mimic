@@ -79,9 +79,9 @@ void sage26_determine_regime_set_test_seam(const struct Sage26RegimeSeam *seam) 
  * @brief Refuse a placement other than once in pre_timestep, before the infall budget
  *
  * SAGE26 classifies once per FoF, between progenitor joining and infall_recipe: the module
- * must have exactly one pre_timestep entry, none
- * in a substep phase or post_timestep, and, when sage26_prepare_infall_budget runs in
- * pre_timestep, precede it, so the budget reads the regime of the current snapshot.
+ * must have exactly one pre_timestep entry, none in a substep phase or post_timestep, and, when
+ * sage26_prepare_infall_budget runs in pre_timestep, precede it, so the budget reads the regime
+ * of the current snapshot.
  *
  * @return 0 when placed correctly; -1 otherwise
  */
@@ -146,8 +146,8 @@ int sage26_determine_regime_classify(const double mvir, const double mshock,
   t->drew = 0;
 
   int new_regime;
-  // SAGE parity: only a ratio <= 0.0 takes the no-draw CGM branch, so a NaN ratio (from a
-  // NaN Mvir) takes the draw branch below
+  // Only a ratio <= 0.0 takes the no-draw CGM branch; a NaN ratio (from a NaN Mvir) takes the
+  // draw branch below and, as no draw is below a NaN hot_fraction, is classified CGM
   if (mass_ratio <= 0.0) {
     new_regime = 0;
   } else {
@@ -197,7 +197,7 @@ int sage26_determine_regime_init(void) {
 }
 
 int sage26_determine_regime_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
-  // SAGE parity: the classifier runs only with CGMrecipeOn 1
+  // The classifier runs only with CGMrecipeOn 1
   if (CGM_RECIPE_ON == 0) {
     return 0;
   }
@@ -210,8 +210,8 @@ int sage26_determine_regime_process(struct ModuleContext *ctx, struct Halo *halo
   const double Mshock = MSHOCK_MSUN * ctx->params->Hubble_h / 1.0e10;
 
   for (int p = 0; p < ngal; p++) {
-    // SAGE parity: only centrals are classified; a satellite or orphan keeps the Regime it had,
-    // as the gas of a satellite sits in the reservoir of that regime
+    // Only centrals are classified; a satellite or orphan keeps the Regime it had, as the gas of
+    // a satellite sits in the reservoir of that regime
     if (halos[p].galaxy == NULL || halos[p].Type != 0) {
       continue;
     }

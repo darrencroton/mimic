@@ -37,9 +37,12 @@ static double REINCORPORATION_FACTOR;
  * checked at init */
 static int CGM_RECIPE_ON;
 
-/* SN ejecta leave the disk at ~501 km/s; a
- * halo retains them when its escape velocity sqrt(2) * Vvir exceeds that, i.e.
- * when Vvir > 501 / sqrt(2) ~ 354.53 km/s, scaled by ReIncorporationFactor. */
+/* SN ejecta leave the disk at ~501 km/s; a halo retains them when its escape velocity
+ * sqrt(2) * Vvir exceeds that, i.e. when Vvir > 501 / sqrt(2) = 354.26 km/s, scaled by
+ * ReIncorporationFactor. */
+
+// SAGE parity: the constant is SAGE26's 354.53, not 501 / sqrt(2) = 354.26, so every halo's
+// threshold is 0.08% high.
 static const double REINC_VCRIT_KMS = 354.53;
 
 // ============================================================================
@@ -64,14 +67,17 @@ int sage26_reincorporation_init(void) {
   return 0;
 }
 
+/**
+ * SAGE parity: Vvir and Rvir are narrowed to the floats SAGE26's galaxy struct holds, so
+ * Rvir / Vvir is a float division, kept to reproduce SAGE26's results bit for bit.
+ */
 int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
   double dt_obj = 0.0;
   enum MimicObjectTimeStatus dt_status;
   struct Halo *central_halo;
   struct GalaxyData *gal;
 
-  /* SAGE parity: acts on the FOF central only, as SAGE26 calls reincorporate_gas
-   * for p == centralgal. */
+  // Acts on the FOF central only, as SAGE26 calls reincorporate_gas for the central galaxy
   if (ctx == NULL || halos == NULL || ngal <= 0 || ctx->central_galaxy == NULL) {
     return 0;
   }
@@ -102,7 +108,7 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
     return 0;
   }
 
-  // SAGE parity: Vvir and Rvir are read as the floats SAGE26 holds
+  // Vvir and Rvir are read as the floats SAGE26 holds
   const float Vvir = (float)central_halo->Vvir;
   const float Rvir = (float)central_halo->Rvir;
 
@@ -125,9 +131,8 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
     return -1;
   }
 
-  /* (Vvir/Vcrit - 1) * M_eject / (Rvir/Vvir) * dt.
-   * SAGE parity: Rvir / Vvir is a float division, as SAGE26's float fields make
-   * it, before it enters the double expression. */
+  /* (Vvir/Vcrit - 1) * M_eject / (Rvir/Vvir) * dt; Rvir / Vvir is a float division before it
+   * enters the double expression */
   double reincorporated = (Vvir / Vcrit - 1.0) * gal->EjectedGas / (Rvir / Vvir) * dt_obj;
 
   if (reincorporated < 0.0) {

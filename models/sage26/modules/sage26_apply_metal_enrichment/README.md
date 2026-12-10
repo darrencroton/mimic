@@ -13,6 +13,7 @@ A fraction `f_Z = FracZleaveDisk * exp(-Mvir_central / 30)` of the new metals es
 - Receives one galaxy at a time and uses the FoF central as the destination of the escaping metals
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written, `NewStellarMass` included: `sage26_ffb_star_formation` applies that row's yield
 - With no FoF central galaxy in the workspace the module writes nothing
+- In the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing
 
 ## Ordering
 
@@ -25,7 +26,7 @@ A fraction `f_Z = FracZleaveDisk * exp(-Mvir_central / 30)` of the new metals es
 
 ## Properties
 
-- Reads: `FFBRegime`, `Type`, `ColdGas`, `MetalsColdGas`, `NewStellarMass`, and the FoF central's `Mvir` and `Regime`
+- Reads: `FFBRegime`, `SnapNum` and `dT` (the boundary state's check only), `Type`, `ColdGas`, `MetalsColdGas`, `NewStellarMass`, and the FoF central's `Mvir` and `Regime`
 - Writes: `MetalsColdGas`, the FoF central's `MetalsHotGas` or `MetalsCGMgas`, `NewStellarMass` (zeroed after use)
 
 ## Parameters

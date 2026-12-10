@@ -3,26 +3,27 @@
 """
 SAGE26 Cooling Radius over Virial Radius Plot, Haloes above the Shock Mass
 
-Follows the RcoolToRvir_above_Mshock figure of SAGE26's history plotting script. Where it differs
-from SAGE26 the difference is stated below.
+The distribution of the cooling radius over the virial radius of haloes above the shock mass at
+the snapshots nearest z = 0, 2 and 6, each curve a normalised step histogram. The legend gives each
+snapshot's redshift, the number N of haloes above the shock mass and f_>1, the fraction of them with
+rcool / Rvir above 1 (the dashed vertical line). The axes leave room above the histograms for the
+legend.
 
 Requires: Mvir, RcoolToRvir
 
-Fields read (units): Mvir (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 / hubble_h)
-and RcoolToRvir (rcool / Rvir, dimensionless; a negative value is SAGE26's "undefined" sentinel and
-is excluded). Every galaxy row of the snapshot is read, with no Type cut, as in SAGE26.
+Fields read (units): Mvir (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and RcoolToRvir
+(rcool / Rvir, dimensionless; a negative value is the "undefined" sentinel and is excluded). Every
+galaxy row of the snapshot is read, with no Type cut.
 
 Snapshots: the written snapshot nearest z = 0, 2 and 6, chosen through ``nearest_snapshot``.
 
-Run parameter: the shock mass is the run's MShockMsun (modules.parameters), where SAGE26 writes the
-literal 6e11 Msun ("must match the C source"); the literal is the fallback, with a warning, for a
-run that does not give it.
+Run parameter: the shock mass is the run's MShockMsun (modules.parameters); 6e11 Msun is the
+fallback, with a warning, for a run that does not give it.
 
-Differences from SAGE26: the nearest snapshot is searched among the written snapshots only (SAGE26
-searches all 64), and a target whose nearest written snapshot an earlier target already drew is not
-drawn again (a sparse snapshot_list maps several targets to one snapshot, which SAGE26's 64
-snapshots never do); the measurement SAGE26 prints goes to the log (printed with --verbose), and
-only the strict fraction in each legend entry stays on the figure, as in SAGE26.
+Snapshots: the nearest snapshot is searched among the written snapshots only, and a target whose
+nearest written snapshot an earlier target already drew is not drawn again (a sparse snapshot_list
+maps several targets to one snapshot). The fraction at or above 1 is printed with --verbose; only
+the strict fraction is in each legend entry.
 """
 
 import matplotlib.pyplot as plt
@@ -36,14 +37,13 @@ from output_utils import (
     setup_figure,
 )
 
-# Mshock = 6e11 Msun, physical (SAGE26's `Mshock_Msun = 6.0e11`): the fallback when the run does not
-# give MShockMsun
+# Mshock = 6e11 Msun, physical: the fallback when the run does not give MShockMsun
 MSHOCK_MSUN = 6.0e11
 
-# Target redshifts (SAGE26's `measure_targets = [0.0, 2.0, 6.0]`)
+# Target redshifts
 TARGET_REDSHIFTS = [0.0, 2.0, 6.0]
 
-# Histogram bins (SAGE26's `rr_bins = np.arange(0.0, 2.2, 0.05)`)
+# Histogram bins
 RATIO_BINS = np.arange(0.0, 2.2, 0.05)
 
 
@@ -51,17 +51,16 @@ def select_above_mshock(mvir_msun, rcool_ratio, mshock_msun=MSHOCK_MSUN):
     """
     Return the mask of haloes above the shock mass with a defined cooling radius.
 
-    As in SAGE26: `sel = (Mvir > Mshock_Msun) & (rcool_ratio >= 0.0)`, with Mvir and the shock mass
-    in Msun.
+    The mask is `(Mvir > Mshock_Msun) & (rcool_ratio >= 0.0)`, with Mvir and the shock mass in Msun.
     """
     return (mvir_msun > mshock_msun) & (rcool_ratio >= 0.0)
 
 
 def shock_mass_text(mshock_msun):
     """
-    Return the shock mass as SAGE26's title writes it, mantissa times a power of ten.
+    Return the shock mass as the title writes it, mantissa times a power of ten.
 
-    SAGE26 writes `6\times10^{11}` for its literal 6e11.
+    6e11 is written `6\times10^{11}`.
     """
     exponent = int(np.floor(np.log10(mshock_msun)))
     return rf"{mshock_msun / 10.0**exponent:g}\times10^{{{exponent}}}"
@@ -71,7 +70,7 @@ def strict_fraction(rcool_ratio):
     """
     Return the fraction of selected haloes with rcool / Rvir above 1.
 
-    As in SAGE26: `f_strict = np.mean(rcool_ratio[sel] > 1.0)`.
+    The fraction is `np.mean(rcool_ratio > 1.0)` over the selected haloes.
     """
     return np.mean(rcool_ratio > 1.0)
 
@@ -80,7 +79,7 @@ def at_least_one_fraction(rcool_ratio):
     """
     Return the fraction of selected haloes with rcool / Rvir at or above 1.
 
-    As in SAGE26: `f_geq = np.mean(rcool_ratio[sel] >= 1.0)` (logged only).
+    The fraction is `np.mean(rcool_ratio >= 1.0)` over the selected haloes (logged only).
     """
     return np.mean(rcool_ratio >= 1.0)
 
@@ -89,7 +88,7 @@ def clip_to_bins(rcool_ratio):
     """
     Return the ratios clipped to the ends of the histogram bins.
 
-    As in SAGE26: `np.clip(rcool_ratio[sel], rr_bins[0], rr_bins[-1])`.
+    The ratios are `np.clip(rcool_ratio, RATIO_BINS[0], RATIO_BINS[-1])`.
     """
     return np.clip(rcool_ratio, RATIO_BINS[0], RATIO_BINS[-1])
 
@@ -124,7 +123,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
 
     mshock_msun = module_parameter(params, "MShockMsun", MSHOCK_MSUN)
 
-    # SAGE26 sets no axis window
+    # The axes autoscale to the data, with headroom for the legend below
     colors = plt.cm.viridis(np.linspace(0.15, 0.85, len(TARGET_REDSHIFTS)))
 
     fig, ax = setup_figure()
@@ -181,6 +180,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
         rf"$M_{{\rm vir}} > M_{{\rm shock}}\ ({shock_mass_text(mshock_msun)}\,M_\odot)$ haloes"
     )
     if ax.get_legend_handles_labels()[0]:
+        ax.set_ylim(top=1.4 * ax.get_ylim()[1])
         ax.legend(loc="upper left", frameon=False)
 
     fig.tight_layout()

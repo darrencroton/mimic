@@ -88,8 +88,8 @@ static double YIELD;
 static double FRAC_Z_LEAVE_DISK;
 
 /* The EnergySN and EtaSN parameters, and SAGE26's EnergySNcode and EtaSNcode */
-static double energy_sn_erg;
-static double eta_sn_per_msun;
+static double ENERGY_SN_ERG;
+static double ETA_SN_PER_MSUN;
 static double energy_sn_code;
 static double eta_sn_code;
 
@@ -219,8 +219,8 @@ static double ffb_stars(const float cold_gas, const float vvir, const double ref
   const double gas_for_sf = cold_gas;
   double stars;
 
-  /* SAGE parity: stars are 0 if the cold gas, the float Vvir, reff or tdyn is NaN or infinite;
-   * then only a positive tdyn and gas form stars */
+  /* Stars are 0 if the cold gas, the float Vvir, reff or tdyn is NaN or infinite; then only a
+   * positive tdyn and gas form stars */
   t->nonfinite_guard = isnan(cold_gas) || isinf(cold_gas) || isnan(vvir) || isinf(vvir) ||
                        isnan(reff) || isinf(reff) || isnan(tdyn) || isinf(tdyn);
   if (t->nonfinite_guard) {
@@ -237,8 +237,7 @@ static double ffb_stars(const float cold_gas, const float vvir, const double ref
     } else {
       stars = strdot * dt;
       t->stars_uncapped = stars;
-      /* SAGE parity: the stars are capped at the float cold gas, then rejected if NaN, infinite or
-       * negative */
+      // The stars are capped at the float cold gas, then rejected if NaN, infinite or negative
       t->stars_cap_binds = stars > cold_gas;
       if (stars > cold_gas) {
         stars = cold_gas;
@@ -366,15 +365,18 @@ int sage26_ffb_star_formation_init(void) {
               MODULE_NAME, FIRE_MODE_ON, ENHANCED_STAR_FORMATION_ON);
     return -1;
   }
-  LOAD_PARAM_DOUBLE("EnergySN", energy_sn_erg);
-  LOAD_PARAM_DOUBLE("EtaSN", eta_sn_per_msun);
+  LOAD_PARAM_DOUBLE("EnergySN", ENERGY_SN_ERG);
+  LOAD_PARAM_DOUBLE("EtaSN", ETA_SN_PER_MSUN);
   LOAD_PARAM_DOUBLE("FeedbackReheatingEpsilon", FEEDBACK_REHEATING_EPSILON);
   if (mimic_sage_validate_feedback_reheating_epsilon(MODULE_NAME, FEEDBACK_REHEATING_EPSILON) !=
       0) {
     return -1;
   }
-  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FeedbackEjectionEfficiency", FEEDBACK_EJECTION_EFFICIENCY, 0.0,
-                                    100.0, "ejection efficiency");
+  LOAD_PARAM_DOUBLE("FeedbackEjectionEfficiency", FEEDBACK_EJECTION_EFFICIENCY);
+  if (mimic_sage_validate_feedback_ejection_efficiency(MODULE_NAME, FEEDBACK_EJECTION_EFFICIENCY) !=
+      0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("Yield", YIELD, 0.0, 1.0, "metal yield");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FracZleaveDisk", FRAC_Z_LEAVE_DISK, 0.0, 1.0,
                                     "metal outflow fraction");
@@ -387,7 +389,7 @@ int sage26_ffb_star_formation_init(void) {
   }
 
   // SAGE26's EnergySNcode and EtaSNcode, from the EnergySN and EtaSN parameters
-  if (mimic_sage_derive_sn_codes(MODULE_NAME, energy_sn_erg, eta_sn_per_msun,
+  if (mimic_sage_derive_sn_codes(MODULE_NAME, ENERGY_SN_ERG, ETA_SN_PER_MSUN,
                                  MimicConfig.UnitEnergy_in_cgs, MimicConfig.UnitMass_in_g,
                                  MimicConfig.Hubble_h, &energy_sn_code, &eta_sn_code) != 0) {
     return -1;
@@ -413,8 +415,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
     return 0;
   }
 
-  /* SAGE parity: SAGE26 dispatches to starformation_ffb only with EnhancedStarFormationOn >= 1
-   * and FFBRegime 1; on any other row this module writes nothing */
+  /* SAGE26 dispatches to starformation_ffb only with EnhancedStarFormationOn >= 1 and FFBRegime 1;
+   * on any other row this module writes nothing */
   if (ENHANCED_STAR_FORMATION_ON == MIMIC_SAGE_FFB_OFF) {
     return 0;
   }
@@ -464,7 +466,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // 2. The dynamical time of the star-forming disk
   // ========================================================================
 
-  /* SAGE parity: the float Vvir and DiskScaleRadius are SAGE26's; reff and tdyn are doubles */
+  // The float Vvir and DiskScaleRadius; reff and tdyn are doubles
   const float vvir = (float)halo->Vvir;
   const double reff = STAR_FORMING_DISK_FACTOR * gal->DiskScaleRadius;
   const double tdyn = (reff > 0.0 && vvir > 0.0) ? reff / vvir : 0.0;
@@ -475,8 +477,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // 3. H2gas zeroed, then the H I block
   // ========================================================================
 
-  /* SAGE parity: FFB bypasses the BR06 law and leaves H2gas 0; the H I block then forms H1gas
-   * from the whole cold hydrogen */
+  /* FFB bypasses the BR06 law and leaves H2gas 0; the H I block then forms H1gas from the whole
+   * cold hydrogen */
   gal->H2gas = 0.0f;
   mimic_sage_calculate_h1gas(gal, ctx->params->Hubble_h);
 
@@ -535,8 +537,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
                                         &t.sf_caps);
 
-  /* SAGE parity: the per-snapshot DISK histories take the burst's stars, after the commit and
-   * with the metallicity from before it, in the bin of the snapshot being evolved to */
+  /* The per-snapshot DISK histories take the burst's stars, after the commit and with the
+   * metallicity from before it, in the bin of the snapshot being evolved to */
   (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_DISK, ctx->snapshot_number, stars,
                                         metallicity, RECYCLE_FRACTION);
 
@@ -557,7 +559,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   const double feedback_metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   t.feedback_metallicity = feedback_metallicity;
 
-  /* SAGE parity: clamped here and again inside update_from_feedback */
+  // Clamped here and again inside update_from_feedback
   t.reheat_clamp_binds = reheated_mass > gal->ColdGas;
   if (reheated_mass > gal->ColdGas) {
     reheated_mass = gal->ColdGas;
@@ -569,8 +571,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // 10. The feedback commit to the FoF central's pair
   // ========================================================================
 
-  /* SAGE parity: the FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime
-   * selects the pair with CGMrecipeOn 1 */
+  /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair
+   * with CGMrecipeOn 1 */
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass,
                                   feedback_metallicity, SF_PRESCRIPTION, CGM_RECIPE_ON, &t.commit);
 
@@ -578,7 +580,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   // 11. The yield from the stars committed
   // ========================================================================
 
-  /* SAGE parity: the Krumholz & Dekel (2011) scale reads the FoF central's float Mvir */
+  // The Krumholz & Dekel (2011) scale reads the FoF central's float Mvir
   mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, stars, YIELD,
                               FRAC_Z_LEAVE_DISK, CGM_RECIPE_ON, &t.yield);
 

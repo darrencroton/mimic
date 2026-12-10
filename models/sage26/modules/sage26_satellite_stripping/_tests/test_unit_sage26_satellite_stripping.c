@@ -4,7 +4,7 @@
  *
  * Tests the satellite stripping physics calculation in isolation using minimal mocks.
  *
- * SAGE parity: the module runs process_by_galaxy (one satellite at a time, ngal=1),
+ * The module runs process_by_galaxy (one satellite at a time, ngal=1),
  * as SAGE26 strips each Type 1 satellite in its galaxy loop, stripping it and depositing into
  * the FOF central via ctx->central_galaxy. Tests therefore call process with the single
  * satellite halo (&halos[1], 1) and the central supplied through ctx->central_galaxy.

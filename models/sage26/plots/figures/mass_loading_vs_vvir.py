@@ -3,19 +3,17 @@
 """
 SAGE26 Mass Loading Against Virial Velocity Plot
 
-Follows the "Plotting mass loading factor vs Vvir" section of SAGE26's plotting script: the
-supernova mass-loading factor of galaxies with stellar mass and a positive mass loading against the
-virial velocity. Where it differs from SAGE26 the difference is stated below.
+The supernova mass-loading factor of galaxies with stellar mass and a positive mass loading
+against the virial velocity.
 
 Requires: StellarMass, MassLoading, Vvir
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h), MassLoading (dimensionless) and Vvir (km/s).
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h),
+MassLoading (dimensionless) and Vvir (km/s).
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
-SAGE26 prints a skip notice and draws nothing when no galaxy has MassLoading > 0; this figure draws
-its empty axes instead, as it skips only for a missing field.
+Sampling: at most DILUTE galaxies are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222). With no galaxy selected the figure draws empty axes; it skips
+only for a missing field.
 """
 
 import random
@@ -29,7 +27,7 @@ from output_utils import (
     setup_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26's script-level `dilute`, in force here
+# Number of galaxies drawn at most
 DILUTE = 7500
 
 
@@ -75,7 +73,7 @@ def plot(
     w = np.where((stellar_mass > 0.0) & (galaxies.MassLoading > 0.0))[0]
     w = draw_sample(w, rng, DILUTE)
     mass_loading = galaxies.MassLoading[w]
-    # A galaxy without a halo has Vvir 0 and log10 = -inf, which is not drawn, as in SAGE26
+    # A galaxy without a halo has Vvir 0 and log10 = -inf, which is not drawn
     with np.errstate(divide="ignore"):
         log_vvir = np.log10(galaxies.Vvir[w])
 
@@ -85,7 +83,7 @@ def plot(
 
     fig, ax = setup_figure()
 
-    # SAGE26 sets no axis window here (its limits are commented out).
+    # The axes autoscale to the data.
     ax.scatter(log_vvir, mass_loading, c="k", marker="x", s=1, alpha=0.9, gid="model")
 
     ax.set_xlabel(r"$\log_{10} V_{\mathrm{vir}}\ (\mathrm{km/s})$", fontsize=AXIS_LABEL_SIZE)

@@ -24,9 +24,8 @@ from output_utils import (
 )
 
 # The seven baryon reservoirs, in drawing order: (key, output field). Each field is optional:
-# a reservoir the run does not write is left out of the total and not drawn. SAGE26's
-# counterpart sums the same seven into its total, forms the circumgalactic medium's per-halo
-# fraction and its bin mean, and draws it as its own curve.
+# a reservoir the run does not write is left out of the total and not drawn. The total sums the
+# seven reservoirs.
 BARYON_RESERVOIRS = (
     ("stars", "StellarMass"),
     ("cold", "ColdGas"),
@@ -116,7 +115,7 @@ def plot(
     hubble_h = metadata["hubble_h"]
 
     # The cosmic baryon fraction is the run's GlobalBaryonFraction (modules.parameters); 0.17,
-    # SAGE26's own, only when the run does not give it
+    # the model's default, only when the run does not give it
     baryon_frac = module_parameter(params, "GlobalBaryonFraction", 0.17)
 
     # Check which optional baryonic properties are available

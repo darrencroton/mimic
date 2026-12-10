@@ -3,9 +3,8 @@
 """
 SAGE26 Central and Satellite Fraction Plot
 
-Follows the CentralSatelliteFraction figure of SAGE26's history plotting script: the fractions of
-galaxies that are central and that are satellites (orphans included) against redshift. Where it
-differs from SAGE26 the difference is stated below.
+The fractions of galaxies that are central and that are satellites (orphans included) against
+redshift.
 
 Requires: Type
 
@@ -14,9 +13,6 @@ snapshot's redshift is its metadata["redshift"].
 
 Snapshots: every written snapshot, chosen through ``all_snapshots``; a snapshot without galaxies is
 skipped.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64.
 """
 
 import numpy as np
@@ -35,8 +31,8 @@ def central_and_satellite_fractions(types):
     """
     Return the fractions of galaxies that are central and that are satellite.
 
-    As in SAGE26: `n_total = len(types)`, `n_cen = np.sum(types == 0)`, `n_sat = np.sum(types >= 1)`
-    (">= 1: orphans (Type 2) are satellites too") and `n_cen / n_total`, `n_sat / n_total`.
+    The fractions are `n_cen / n_total` and `n_sat / n_total`, with `n_total = len(types)`,
+    `n_cen = np.sum(types == 0)` and `n_sat = np.sum(types >= 1)`: orphans (Type 2) are satellites.
     """
     n_total = len(types)
     n_cen = np.sum(types == 0)
@@ -103,7 +99,14 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     fig, ax = setup_figure(figsize=(10, 7))
 
     ax.plot(z_arr_cs, central_frac, color="steelblue", lw=2.5, label="Centrals", gid="model")
-    ax.plot(z_arr_cs, satellite_frac, color="firebrick", lw=2.5, label="Satellites", gid="model")
+    ax.plot(
+        z_arr_cs,
+        satellite_frac,
+        color="firebrick",
+        lw=2.5,
+        label="Satellites (orphans included)",
+        gid="model",
+    )
 
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)

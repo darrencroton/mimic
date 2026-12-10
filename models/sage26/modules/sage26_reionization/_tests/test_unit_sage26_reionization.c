@@ -330,7 +330,7 @@ int test_reionization_modifier_table(void) {
  * Expected: One process call over a Type 0 (Mvir 100), a Type 1 (Mvir 0.5) and a Type 2
  *           (Mvir 10) halo at z = 2 gives each the modifier of its own mass, with the central
  *           named as ctx->central_galaxy; a second call over stale values restores them
- * Validates: SAGE parity: strip_from_satellite() calls do_reionization(gal, ...) on the
+ * Validates: SAGE26's strip_from_satellite() calls do_reionization(gal, ...) on the
  *            satellite itself, reading the satellite's own Mvir, so a satellite receives its own
  *            suppression modifier, not the central's
  */

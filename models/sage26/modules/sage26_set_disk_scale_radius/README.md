@@ -14,7 +14,7 @@ Immediately after, the bulge radii are synchronised (`shared/sage_bulge_size_phy
 
 - Supported mode: `process_full_halo`, expected in `pre_timestep`
 - Receives the full FoF workspace
-- Updates only the Type 0 central; satellites keep the radii inherited from their last time as a central (`SAGE parity:`, SAGE26 recomputes only the FoF central's radius). There is no end-of-snapshot radius pass.
+- Updates only the Type 0 central; satellites keep the radii inherited from their last time as a central (SAGE26 recomputes only the FoF central's radius). There is no end-of-snapshot radius pass.
 
 ## Ordering
 

@@ -12,25 +12,36 @@ Validates: each of the package's run files (models/sage26/input/sage26_*.yaml) a
            The driver is the file's simulation package's input.processing_order, read by
            scripts/discovery.py (package_processing_order), never inferred from a name.
            The model parameters are the keys the package's module_info.yaml files declare under
-           dependencies.parameters, read from those files; a parameter is compared by presence and
-           value, so an optional parameter absent from both files agrees. A parameter key in a run
+           dependencies.parameters, read from those files; a parameter is compared by presence, type
+           and value (1 differs from 1.0 and from on), so an optional parameter absent from both
+           files agrees. A parameter key in a run
            file that no module_info.yaml declares fails, naming it. The keys that legitimately
            differ by simulation are listed, with the reason, in NOT_COMPARED; a top-level key that
            is neither compared nor listed there fails, so no key escapes the comparison unnamed.
+           The two references are also compared with each other, so a value changed in every file
+           of one driver, references included, is caught.
 
 The test reads files only: it runs no Mimic and needs no build, and it compares every file under
 whichever pair runs it. Registered in this directory's module_info.yaml, it runs in the
 integration tier of the pairs whose model tests are registered (FULL_MODEL_TEST_SIMULATIONS in
 scripts/discovery.py), the horizontal files included, and from any pair when run directly. Each
-file compared emits its own result marker, and three known-bad copies, written to a temporary
-directory, show that the comparison fails naming the file and the key.
+file compared emits its own result marker, and known-bad copies, written to a temporary
+directory, show that the comparisons fail naming the file and the key.
 
 Test cases:
     - test_matches_reference__<file>: one per run file compared, the file agrees with its driver's
       reference (the two references are compared with themselves, which also checks their own
       keys against the declared parameters and NOT_COMPARED)
+    - test_horizontal_reference_matches_vertical_reference: the horizontal reference holds the
+      same modules block, model parameters with their values and timestep keys as the vertical
+      one, so a value changed in every horizontal file, or in every vertical file, fails
     - test_known_bad_parameter_value_is_caught: a copy with SfrEfficiency changed fails naming
       the copy and modules.parameters.SfrEfficiency
+    - test_known_bad_parameter_type_is_caught: copies with ReionizationOn written 1.0 and on
+      instead of 1 fail naming the copy and modules.parameters.ReionizationOn
+    - test_known_bad_horizontal_reference_is_caught: a copy of the horizontal reference with
+      SfrEfficiency changed fails against the vertical reference, naming the copy, the vertical
+      reference and the key
     - test_known_bad_module_removed_is_caught: a copy with sage26_disk_instability removed from
       the galaxy_physics phase fails naming the copy and modules.phases.galaxy_physics
     - test_known_bad_scheme_removed_is_caught: a copy with the TimestepScheme line removed fails
@@ -47,9 +58,11 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from discovery import package_processing_order
 from framework import run_test_suite
+from sage26_run_helpers import TIMESTEP_KEYS
 
 PACKAGE_DIR = REPO_ROOT / "models" / "sage26"
 MODULES_DIR = PACKAGE_DIR / "modules"
@@ -63,8 +76,6 @@ REFERENCE_FILES = {
     "vertical": INPUT_DIR / "sage26_mini-millennium.yaml",
     "horizontal": INPUT_DIR / "sage26_mini-millennium-horizontal.yaml",
 }
-
-TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
 
 # The top-level keys not compared, each with the reason. Everything else in a run file is
 # compared: the modules block and the timestep keys.
@@ -123,47 +134,35 @@ def ordered(value):
 
 
 def as_value(value):
-    """A parameter value for comparison: PyYAML (YAML 1.1) loads 6.0e11 as a string, so a
-    numeric string compares as the number it spells and 6.0e11 equals 6e11."""
+    """A value for comparison, equal only to a value of the same type and number.
+
+    PyYAML (YAML 1.1) loads 6.0e11 as a string, so a numeric string compares as the float it
+    spells and 6.0e11 equals 6e11. The type is part of the value: 1 differs from 1.0, and from
+    the true that YAML 1.1 loads for on and yes, which Python would otherwise equate with it.
+    """
     if isinstance(value, str):
         try:
-            return float(value)
+            value = float(value)
         except ValueError:
-            return value
-    return value
+            pass
+    return (type(value).__name__, value)
 
 
-def differences(run_file, parameters):
-    """The keys at which a run file differs from its driver's reference, each with its detail.
+def differences_from(document, reference, parameters):
+    """The keys at which a run file's timestep keys, modules block and parameters differ.
 
     Args:
-        run_file: path of the run file to compare
+        document: the run file's contents
+        reference: the contents of the file it is compared with
         parameters: the declared model parameters (declared_parameters())
 
     Returns:
-        (reference path, list of (key, detail)); the list is empty when the file agrees.
+        A list of (key, detail), empty when the two agree.
     """
-    document = load_yaml(run_file)
-    simulation = (document.get("simulation") or {}).get("name")
-    if not simulation:
-        return None, [("simulation.name", "missing: the driver cannot be read without it")]
-    driver = package_processing_order(simulation)
-    reference_file = REFERENCE_FILES[driver]
-    reference = load_yaml(reference_file)
     found = []
-
-    model = (document.get("model") or {}).get("name")
-    if model != "sage26":
-        found.append(("model.name", f"{model!r}, not 'sage26'"))
-
-    compared = {"modules", *TIMESTEP_KEYS}
-    for key in document:
-        if key not in compared and key not in NOT_COMPARED:
-            found.append((key, "a top-level key neither compared nor listed in NOT_COMPARED"))
-
     for key in TIMESTEP_KEYS:
         value, expected = document.get(key, ABSENT), reference.get(key, ABSENT)
-        if value != expected:
+        if as_value(value) != as_value(expected):
             found.append((key, f"{value!r}, reference {expected!r}"))
 
     modules = document.get("modules") or {}
@@ -194,17 +193,60 @@ def differences(run_file, parameters):
         value, expected = values.get(key, ABSENT), reference_values.get(key, ABSENT)
         if as_value(value) != as_value(expected):
             found.append((f"modules.parameters.{key}", f"{value!r}, reference {expected!r}"))
+    return found
+
+
+def differences(run_file, parameters):
+    """The keys at which a run file differs from its driver's reference, each with its detail.
+
+    Args:
+        run_file: path of the run file to compare
+        parameters: the declared model parameters (declared_parameters())
+
+    Returns:
+        (reference path, list of (key, detail)); the list is empty when the file agrees.
+    """
+    document = load_yaml(run_file)
+    simulation = (document.get("simulation") or {}).get("name")
+    if not simulation:
+        return None, [("simulation.name", "missing: the driver cannot be read without it")]
+    driver = package_processing_order(simulation)
+    reference_file = REFERENCE_FILES[driver]
+    found = []
+
+    model = (document.get("model") or {}).get("name")
+    if model != "sage26":
+        found.append(("model.name", f"{model!r}, not 'sage26'"))
+
+    compared = {"modules", *TIMESTEP_KEYS}
+    for key in document:
+        if key not in compared and key not in NOT_COMPARED:
+            found.append((key, "a top-level key neither compared nor listed in NOT_COMPARED"))
+
+    found.extend(differences_from(document, load_yaml(reference_file), parameters))
     return reference_file, found
+
+
+def failure_text(run_file, reference_file, found):
+    """The failure message: the first line names the file and every differing key."""
+    reference = rel(reference_file) if reference_file else "its driver's reference"
+    keys = ", ".join(key for key, _detail in found)
+    details = "\n".join(f"  {key}: {detail}" for key, detail in found)
+    return f"{rel(run_file)} differs from {reference} at {keys}\n{details}"
 
 
 def assert_matches_reference(run_file, parameters):
     """Fail naming the file and every differing key; the first line carries both."""
     reference_file, found = differences(run_file, parameters)
     if found:
-        reference = rel(reference_file) if reference_file else "its driver's reference"
-        keys = ", ".join(key for key, _detail in found)
-        details = "\n".join(f"  {key}: {detail}" for key, detail in found)
-        raise AssertionError(f"{rel(run_file)} differs from {reference} at {keys}\n{details}")
+        raise AssertionError(failure_text(run_file, reference_file, found))
+
+
+def assert_references_agree(horizontal_file, vertical_file, parameters):
+    """Fail naming both files and every key at which the horizontal one differs."""
+    found = differences_from(load_yaml(horizontal_file), load_yaml(vertical_file), parameters)
+    if found:
+        raise AssertionError(failure_text(horizontal_file, vertical_file, found))
 
 
 def run_files():
@@ -245,6 +287,51 @@ def assert_caught(copy, key):
         print(f"  caught as expected: {first_line}")
         return
     raise AssertionError(f"{copy} must fail at {key}, but it was accepted")
+
+
+def test_horizontal_reference_matches_vertical_reference():
+    """The horizontal driver's reference configures the same model as the vertical one's: the
+    same modules block, model parameters with their values and timestep keys."""
+    assert_references_agree(
+        REFERENCE_FILES["horizontal"], REFERENCE_FILES["vertical"], declared_parameters()
+    )
+
+
+def test_known_bad_parameter_type_is_caught():
+    """Copies of the micro-Uchuu run file with ReionizationOn written 1.0 and on instead of 1 fail,
+    naming the key: a value matches only a value of its own type."""
+    for spelling in ("1.0", "on"):
+        copy = known_bad_copy(
+            f"type_{spelling}",
+            INPUT_DIR / "sage26_micro-uchuu.yaml",
+            "    ReionizationOn: 1 ",
+            f"    ReionizationOn: {spelling} ",
+        )
+        assert_caught(copy, "modules.parameters.ReionizationOn")
+
+
+def test_known_bad_horizontal_reference_is_caught():
+    """A copy of the horizontal reference with SfrEfficiency changed fails against the vertical
+    reference, naming the copy, the vertical reference and the key."""
+    copy = known_bad_copy(
+        "reference",
+        REFERENCE_FILES["horizontal"],
+        "    SfrEfficiency: 0.05 ",
+        "    SfrEfficiency: 0.06 ",
+    )
+    try:
+        assert_references_agree(copy, REFERENCE_FILES["vertical"], declared_parameters())
+    except AssertionError as error:
+        first_line = str(error).splitlines()[0]
+        for expected in (
+            str(copy),
+            rel(REFERENCE_FILES["vertical"]),
+            "modules.parameters.SfrEfficiency",
+        ):
+            assert expected in first_line, f"the failure must name {expected}: {first_line}"
+        print(f"  caught as expected: {first_line}")
+        return
+    raise AssertionError(f"{copy} must differ from the vertical reference, but it was accepted")
 
 
 def test_known_bad_parameter_value_is_caught():
@@ -289,7 +376,10 @@ def main():
         return run_test_suite(
             [
                 *(file_case(run_file) for run_file in run_files()),
+                test_horizontal_reference_matches_vertical_reference,
                 test_known_bad_parameter_value_is_caught,
+                test_known_bad_parameter_type_is_caught,
+                test_known_bad_horizontal_reference_is_caught,
                 test_known_bad_module_removed_is_caught,
                 test_known_bad_scheme_removed_is_caught,
             ],

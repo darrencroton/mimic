@@ -94,14 +94,15 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
     tot_MetalsCGMgas += gal->MetalsCGMgas;
 
     if (i != central_idx) {
-      // SAGE parity: satellites surrender ejected gas and ICS (and CGM only with CGMrecipeOn 0);
-      // hot gas is not consolidated
+      // Satellites surrender ejected gas and ICS (and CGM only with CGMrecipeOn 0); hot gas is
+      // not consolidated
       gal->EjectedGas = gal->MetalsEjectedGas = 0.0f;
 
-      // A satellite carrying ICS was a former group central: its ICS and its
-      // assembly history go to the central's ex-situ (accreted) channel.
-      // SAGE parity: this runs every snapshot for every satellite, so ICS a
-      // progenitor group built in situ is re-booked as accreted once it falls in.
+      // A satellite carrying ICS was a former group central: its ICS and its assembly history go
+      // to the central's ex-situ (accreted) channel.
+
+      // SAGE parity: this runs every snapshot for every satellite, so ICS a progenitor group built
+      // in situ is re-booked as accreted once it falls in.
       if (gal->ICS > 0.0) {
         central->ICS_accrete += gal->ICS;
         central->ICS_sum_mt += gal->ICS_sum_mt;
@@ -111,8 +112,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       }
       gal->ICS = gal->MetalsICS = 0.0f;
 
-      // SAGE parity: with CGMrecipeOn 1 a satellite keeps its CGM, neither zeroed nor given to
-      // the central; otherwise it is zeroed here
+      // With CGMrecipeOn 1 a satellite keeps its CGM, neither zeroed nor given to the central;
+      // otherwise it is zeroed here
       if (CGM_RECIPE_ON != MIMIC_SAGE_CGM_RECIPE_ON) {
         gal->CGMgas = gal->MetalsCGMgas = 0.0f;
       }
@@ -125,8 +126,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
                                (tot_stellarMass + tot_coldMass + tot_hotMass + tot_ejected +
                                 tot_BHMass + tot_ICS + tot_CGMgas);
 
-  // The central galaxy keeps all the ejected mass. SAGE parity: SAGE26 caps metals
-  // to mass first, then zeros a negative mass and its metals, then floors negative metals.
+  // The central galaxy keeps all the ejected mass. SAGE26 caps metals to mass first, then zeros a
+  // negative mass and its metals, then floors negative metals.
   central->EjectedGas = tot_ejected;
   central->MetalsEjectedGas = tot_ejectedMetals;
 
@@ -143,8 +144,7 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
   }
 
   if (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON) {
-    // SAGE parity: the FoF CGM totals, which include the satellites' kept CGM, are not given to
-    // the central
+    // The FoF CGM totals, which include the satellites' kept CGM, are not given to the central
     if (central->Regime == MIMIC_SAGE_REGIME_CGM) {
       // CGM-regime central: its hot gas folds into its CGM
       central->CGMgas += central->HotGas;
@@ -159,8 +159,8 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       central->MetalsCGMgas = 0.0f;
     }
   } else {
-    // SAGE parity: with CGMrecipeOn 0 the group's CGM totals go to the central's hot gas and its
-    // CGMgas is not cleared
+    // With CGMrecipeOn 0 the group's CGM totals go to the central's hot gas and its CGMgas is not
+    // cleared
     central->HotGas += tot_CGMgas;
     central->MetalsHotGas += tot_MetalsCGMgas;
   }

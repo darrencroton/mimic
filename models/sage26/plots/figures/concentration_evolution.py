@@ -3,21 +3,16 @@
 """
 SAGE26 Concentration Evolution Plot
 
-Follows the ConcentrationEvolution figure of SAGE26's history plotting script: the median halo
-concentration, with a 16th to 84th percentile band, against redshift in four halo-mass bins. Where
-it differs from SAGE26 the difference is stated below.
+The median halo concentration, with a 16th to 84th percentile band, against redshift in four
+halo-mass bins. The legend is titled with the halo mass the bins are of.
 
 Requires: Concentration, Mvir
 
 Fields read (units): Concentration (dimensionless; a galaxy needs a positive value) and Mvir (1e10
-Msun/h, converted to Msun as SAGE26 converts it: x 1e10 / hubble_h). Every galaxy row is read, with
-no Type cut, as in SAGE26.
+Msun/h, converted to Msun: x 1e10 / hubble_h). Every galaxy row is read, with no Type cut.
 
 Snapshots: every written snapshot, chosen through ``all_snapshots``, taken in increasing snapshot
 number; a snapshot without galaxies is skipped.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64.
 """
 
 import numpy as np
@@ -49,8 +44,9 @@ def concentration_statistics(concentration, mvir_msun, mass_lo, mass_hi):
     """
     Return the median and the 16th and 84th percentiles of the concentration in one mass bin.
 
-    As in SAGE26: `w = np.where((conc > 0) & (mvir >= mlo) & (mvir < mhi))[0]`; with `len(w) >= 5`
-    the median and the 16th and 84th percentiles of `conc[w]`, else NaN for all three.
+    The galaxies are `np.where((conc > 0) & (mvir >= mlo) & (mvir < mhi))[0]`; with at least 5 the
+    result is the median and the 16th and 84th percentiles of their concentration, else NaN for all
+    three.
     """
     w = np.where((concentration > 0) & (mvir_msun >= mass_lo) & (mvir_msun < mass_hi))[0]
     if len(w) >= MIN_GALAXIES:
@@ -138,7 +134,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     ax.set_xlabel(r"Redshift $z$", fontsize=AXIS_LABEL_SIZE)
     ax.set_ylabel(r"Concentration $c$", fontsize=AXIS_LABEL_SIZE)
     if ax.get_legend_handles_labels()[0]:
-        ax.legend(loc="upper right", frameon=False)
+        ax.legend(loc="upper right", frameon=False, title=r"Halo mass $M_{\rm vir}$")
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
 

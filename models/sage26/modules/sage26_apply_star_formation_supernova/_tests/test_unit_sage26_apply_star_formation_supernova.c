@@ -19,7 +19,7 @@
  *     pair at the post-star-formation metallicity, the ejection capped after the reheating and
  *     its metals at the central's metallicity after the reheating, the reheated mass clamped to
  *     the remaining cold gas, the cold-gas cap without the supernova calculator (stars above and
- *     at zero cold gas), the StarFormationRate guard on a non-positive interval, and
+ *     at zero cold gas), nothing written on the initial-snapshot boundary, and
  *     SupernovaOutflowRate accumulating the undivided mass. Every row also asserts that the
  *     forming galaxy's own hot and ejected pairs and the central's other reservoirs are
  *     untouched, that NewStellarMass is left for the enrichment module, that the consumed
@@ -523,9 +523,10 @@ static int expect_float(const char *row, const char *field, const float actual,
  * cold gas to the central's hot gas at the post-star-formation metallicity; the ejected mass
  * (capped at the central's hot gas after the reheating) moves from the central's hot gas to its
  * ejected gas at the central's metallicity after the reheating; SupernovaOutflowRate gains the
- * undivided reheated mass; StarFormationRate gains stars / dT when dT is positive. Without the
- * supernova calculator the apply step caps stars at the cold gas (zero for none). NewStellarMass
- * is left, the reheated and ejected masses are zeroed.
+ * undivided reheated mass; StarFormationRate gains stars / dT. On the initial-snapshot boundary
+ * (SnapNum -1, no positive dT) nothing is written. Without the supernova calculator the apply step
+ * caps stars at the cold gas (zero for none). NewStellarMass is left, the reheated and ejected
+ * masses are zeroed.
  *
  * The "metals after star formation" row is the one a stale pre-star-formation metallicity
  * would get wrong: the cold gas 2.0 holds 0.1f metals, the stars take 0.5 * 0.75 of it, and the
@@ -661,16 +662,15 @@ int test_commit_table(void) {
        .x_new_stars = 0.5f},
       /* no cold gas: the cap is zero (not a negative or the stars), so nothing is formed */
       {.name = "stars capped at no cold gas", .recycle = 0.25, .dt = 0.5, .stars = 1.0},
-      /* a substep with no positive dt (SnapNum -1) is not an error; the stars still form but no
-       * rate is accumulated (a rate of 1.0 / -1.0 would be -1) */
+      /* a substep on the initial-snapshot boundary (SnapNum -1, no positive dt) is not an error
+       * and writes nothing: no stars form and no rate is accumulated */
       {.name = "no positive interval",
        .recycle = 0.25,
        .dt = -1.0,
        .initial_interval = 1,
        .cold = 10.0f,
        .stars = 1.0,
-       .x_cold = 9.25f,
-       .x_stellar = 0.75f,
+       .x_cold = 10.0f,
        .x_new_stars = 1.0f},
   };
 

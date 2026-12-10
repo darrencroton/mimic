@@ -63,12 +63,11 @@
 /** EnhancedStarFormationOn 1: the Li et al. (2024) classifier (SAGE26's default) */
 #define MIMIC_SAGE_FFB_LI24 1
 
-/* SAGE parity: the double FFB_THRESHOLD_SLOPE, -6.2 */
+/* SAGE26's FFB_THRESHOLD_SLOPE, the double -6.2 */
 #define MIMIC_SAGE_FFB_THRESHOLD_SLOPE (-6.2)
-/* SAGE parity: the threshold's normalisation at z = 9, 10^10.8 Msun as the literal 0.8 of the
- * code-unit log */
+/* The threshold's normalisation at z = 9, 10^10.8 Msun, as the literal 0.8 of the code-unit log */
 #define MIMIC_SAGE_FFB_THRESHOLD_LOG_NORM 0.8
-/* SAGE parity: the sigmoid width delta_log_M, 0.15 dex */
+/* The sigmoid width delta_log_M, 0.15 dex */
 #define MIMIC_SAGE_FFB_DELTA_LOG_M 0.15
 
 /** SAGE26's locals of one calculate_ffb_threshold_mass call (each double as SAGE26 forms it) */
@@ -104,7 +103,8 @@ static inline double mimic_sage_ffb_threshold_mass(const double z, const double 
     locals->z_norm = z_norm;
     locals->log_Mvir_ffb_code = log_Mvir_ffb_code;
   }
-  /* SAGE parity: exp10, as SAGE26's build evaluates pow(10.0, ...) here */
+  /* SAGE parity: exp10, not pow, as SAGE26's build evaluates pow(10.0, x); the two can differ in
+   * the last bit */
   return mimic_sage_exp10(log_Mvir_ffb_code);
 }
 
@@ -129,7 +129,7 @@ static inline double mimic_sage_ffb_fraction(const double Mvir, const double z,
     locals->x = NAN;
   }
 
-  /* SAGE parity: only a non-positive Mvir or threshold returns 0; a NaN passes */
+  /* Only a non-positive Mvir or threshold returns 0; a NaN passes (see the header) */
   if (Mvir <= 0.0 || Mvir_ffb <= 0.0) {
     if (locals != NULL) {
       locals->guard_returned = 1;

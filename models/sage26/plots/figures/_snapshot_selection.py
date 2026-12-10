@@ -2,20 +2,17 @@
 Snapshot selection for the SAGE26 evolution figures.
 
 The plotting engine hands an evolution figure ``{snapshot: (galaxies, volume, metadata)}`` ordered
-by increasing redshift, with the snapshot's redshift in ``metadata["redshift"]``. SAGE26's
-history script indexes its snapshots by number and scans them in increasing snapshot number. These
-helpers first order the written snapshots by increasing snapshot number, so a figure that selects
-through them sees the snapshots in SAGE26's order whatever order the engine supplies, and return
-snapshot numbers in that order.
-
-Difference from SAGE26: SAGE26 searches all 64 snapshots because it writes all 64; the candidates here
-are the snapshots the run wrote (for example eight for the mini-Millennium run files).
+by increasing redshift, with the snapshot's redshift in ``metadata["redshift"]``. These helpers
+first order the written snapshots by increasing snapshot number, so a figure that selects through
+them sees the snapshots in one order whatever order the engine supplies, and return snapshot
+numbers in that order. The candidates are the snapshots the run wrote (for example eight for the
+mini-Millennium run files).
 """
 
 import numpy as np
 
-# The fifteen redshift bins of SAGE26's history script. A snapshot at redshift 0 falls in none of
-# them.
+# The fifteen redshift bins of the evolution figures that bin by redshift. A snapshot at redshift 0
+# falls in none of them.
 Z_BINS = [
     (0.2, 0.5),
     (0.5, 0.8),
@@ -36,7 +33,7 @@ Z_BINS = [
 
 
 def _ordered(snapshots):
-    """Return the snapshot numbers in increasing order, as SAGE26 scans them."""
+    """Return the snapshot numbers in increasing order."""
     return sorted(snapshots)
 
 
@@ -49,8 +46,7 @@ def snapshots_in_z_range(snapshots, z_min, z_max):
     """
     Return the snapshots with ``z_min <= z <= z_max``, both ends inclusive.
 
-    As SAGE26's `find_snapshots_in_z_range`: `if z_min <= z <= z_max: snapshot_indices.append(i)`,
-    scanning in snapshot-number order.
+    The snapshots are scanned in snapshot-number order.
 
     Args:
         snapshots: Mapping of snapshot number to (galaxies, volume, metadata).
@@ -67,8 +63,9 @@ def nearest_snapshot(snapshots, z_target):
     """
     Return the snapshot whose redshift is nearest ``z_target``.
 
-    SAGE26 takes `np.argmin(np.abs(np.array(redshifts) - target_z))`, which returns the first
-    minimum in snapshot-number order, so a tie goes to the lower snapshot number.
+    The nearest is the `np.argmin` of the absolute redshift difference over the snapshots in
+    snapshot-number order, which returns the first minimum, so a tie goes to the lower snapshot
+    number.
 
     Args:
         snapshots: Mapping of snapshot number to (galaxies, volume, metadata).
@@ -87,8 +84,6 @@ def nearest_snapshot(snapshots, z_target):
 def all_snapshots(snapshots):
     """
     Return every written snapshot in increasing snapshot-number order.
-
-    SAGE26 loops `for snap in range(FirstSnap, LastSnap + 1)`.
 
     Args:
         snapshots: Mapping of snapshot number to (galaxies, volume, metadata).

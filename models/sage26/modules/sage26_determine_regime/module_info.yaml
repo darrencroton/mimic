@@ -15,6 +15,7 @@ module:
       - Type            # read: only Type 0 rows are classified
       - Mvir            # read
       - MostBoundID     # read: the halo key of the first-sighting draw
+      - UniqueGalaxyID  # read: names the row in the error log when its draw is unset
       - RegimeDraw      # read, and written once when still unset (CGMrecipeOn 1 only)
       - Regime          # written (CGMrecipeOn 1 only)
     parameters:

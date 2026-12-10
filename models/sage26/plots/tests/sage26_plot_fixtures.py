@@ -159,12 +159,12 @@ def build_catalogue(seed=20261107, n_halos=1500, epoch=0.0):
     regime[10:n_halos:10] = -1
     regime[:2] = [0, 1]  # both Regime values are always present among the centrals
 
-    # Fields of the SAGE26 z = 0 figures
+    # Fields of the single-snapshot figures
     merger_fraction = rng.uniform(0.0, 1.0, n)  # share of the bulge built by mergers
     merger_bulge = bulge * merger_fraction
     instability_bulge = bulge - merger_bulge
     mass_loading = rng.uniform(0.5, 10.0, n)  # dimensionless, positive for every galaxy
-    # Cooling rate, Msun/Gyr: positive for about 80% of the galaxies, zero for the rest
+    # Cooling rate as stored, Msun/Gyr over h: positive for about 80% of the galaxies, zero for the rest
     cooling_rate = np.where(rng.random(n) < 0.8, 10.0 ** rng.uniform(8.0, 10.5, n), 0.0)
     # Gas accretion, Msun/yr: cooling in 1-300 and cold streams in 0-5, each for a share of
     # the galaxies, so the logarithm of the sum falls inside the figure's 0 to 4 window
@@ -172,8 +172,8 @@ def build_catalogue(seed=20261107, n_halos=1500, epoch=0.0):
     mdot_stream = np.where(rng.random(n) < 0.2, rng.uniform(0.0, 5.0, n), 0.0)
     concentration = rng.uniform(3.0, 20.0, n)  # every row, central or satellite, draws its own
 
-    # Field of the SAGE26 history figures, drawn after every earlier field so the values above stay
-    # what they were: rcool / Rvir from -0.5 to 2.5, the negative values being SAGE26's "undefined"
+    # Field of the evolution figures, drawn after every earlier field so the values above stay
+    # what they were: rcool / Rvir from -0.5 to 2.5, the negative values being the "undefined"
     # sentinel, so some haloes are excluded and some exceed 1
     rcool_to_rvir = rng.uniform(-0.5, 2.5, n)
 

@@ -79,8 +79,7 @@ static inline double mimic_sage_ionized_gas_fraction(const double coldgas_code,
  * @param hubble_h  The run's Hubble_h
  */
 static inline void mimic_sage_calculate_h1gas(struct GalaxyData *gal, const double hubble_h) {
-  /* SAGE parity: ColdGas * HYDROGEN_MASS_FRAC - H2gas is evaluated as one fma, as SAGE26's
-   * build computes it */
+  // SAGE parity: ColdGas * HYDROGEN_MASS_FRAC - H2gas is one fma, as SAGE26's build contracts it
   double atomicH = fma((double)gal->ColdGas, SAGE_HYDROGEN_MASS_FRAC, -(double)gal->H2gas);
   if (atomicH < 0.0) {
     atomicH = 0.0;

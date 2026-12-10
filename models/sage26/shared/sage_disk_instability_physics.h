@@ -13,6 +13,9 @@
  * continuations are sage26_quasar_mode and sage26_starburst_feedback, which read the
  * fraction through the UnstableDiskGasFraction transport property.
  *
+ * SAGE parity: arithmetic on float members rounds in float before any widening, as SAGE26's
+ * expressions do, and the bulge-metal update is one fma, as its build contracts it.
+ *
  * @note Used by sage26_disk_instability (every substep) and by the minor-merger
  *       instability recheck in sage_starburst_physics.h.
  *
@@ -85,15 +88,13 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
   struct GalaxyData *gal = halo->galaxy;
   double unstable_gas_fraction = 0.0;
 
-  /* SAGE parity: the disk mass is a float sum of the float reservoirs, widened once */
   const double diskmass = gal->ColdGas + (gal->StellarMass - gal->BulgeMass);
   if (locals != NULL) {
     locals->diskmass = diskmass;
   }
-  /* SAGE parity: SAGE26 tests diskmass > 0.0, so a NaN disk mass skips the routine */
+  /* SAGE26 tests diskmass > 0.0, so a NaN disk mass skips the routine */
   if (diskmass > 0.0) {
-    /* SAGE parity: the float Vmax * Vmax product times TOOMRE_DISK_FACTOR * DiskScaleRadius,
-     * divided by G and capped at the disk mass */
+    // Mcrit, capped at the disk mass
     double mcrit = halo->Vmax * halo->Vmax * (star_forming_disk_factor * gal->DiskScaleRadius) /
                    ctx->params->G;
     if (mcrit > diskmass) {
@@ -110,20 +111,18 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
       locals->unstable_stars = unstable_stars;
     }
 
-    /* SAGE parity: the disk radius is saved before any transfer, for the incremental
-     * instability-bulge radius */
+    // The disk radius is saved before any transfer, for the incremental instability-bulge radius
     const double old_disk_radius = gal->DiskScaleRadius;
 
     if (unstable_stars > 0.0) {
-      /* SAGE parity: the disk metallicity from the float disk differences */
       const double metallicity = mimic_get_metallicity(
           gal->StellarMass - gal->BulgeMass, gal->MetalsStellarMass - gal->MetalsBulgeMass);
       if (locals != NULL) {
         locals->metallicity = metallicity;
       }
 
-      /* SAGE parity: the moved stars take their share of the disk histories, unstable_stars over
-       * the float disk mass before BulgeMass grows */
+      /* The moved stars take their share of the disk histories, unstable_stars over the disk mass
+       * before BulgeMass grows */
       const double disk_stars = gal->StellarMass - gal->BulgeMass;
       if (disk_stars > 0.0) {
         mimic_sage_move_disk_histories_to_bulge(gal, unstable_stars / disk_stars);
@@ -133,7 +132,6 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
        * float rounding above StellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
-      /* SAGE parity: the bulge-metal update is one multiply-add, as SAGE26's build computes it */
       gal->MetalsBulgeMass = (float)fma(metallicity, unstable_stars, (double)gal->MetalsBulgeMass);
 
       /* The instability-bulge radius follows the three stores; with BulgeSizeOn 0 it
@@ -144,8 +142,8 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
                 unstable_stars);
     }
 
-    /* SAGE parity: the gas branch needs unstable_gas > 0.0 and ColdGas > 0.0; its fraction
-     * goes on to sage26_quasar_mode and sage26_starburst_feedback */
+    /* The gas branch needs unstable_gas > 0.0 and ColdGas > 0.0; its fraction goes on to
+     * sage26_quasar_mode and sage26_starburst_feedback */
     if (unstable_gas > 0.0 && gal->ColdGas > 0.0) {
       unstable_gas_fraction = unstable_gas / gal->ColdGas;
       if (locals != NULL) {
@@ -156,27 +154,6 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
   }
 
   return unstable_gas_fraction;
-}
-
-/**
- * @brief SAGE26's check_disk_instability with BulgeSizeOn 0
- *
- * mimic_sage_check_disk_instability_with_sizes() with BulgeSizeOn 0, in which the radius
- * update returns at once.
- *
- * @param halo                     Halo holding the galaxy
- * @param ctx                      Module context with the gravitational constant G
- * @param star_forming_disk_factor SAGE26's TOOMRE_DISK_FACTOR, 3.0
- * @param locals                   Optional (NULL allowed): receives SAGE26's locals
- * @return The unstable cold-gas fraction where SAGE26's gas branch is taken, else 0.0
- */
-static inline double mimic_sage_check_disk_instability(struct Halo *halo,
-                                                       const struct ModuleContext *ctx,
-                                                       const double star_forming_disk_factor,
-                                                       struct MimicSageInstabilityLocals *locals) {
-  const struct MimicSageBulgeSize r0_sizes = {MIMIC_SAGE_BULGE_SIZE_OFF, 0.0};
-  return mimic_sage_check_disk_instability_with_sizes(halo, ctx, star_forming_disk_factor,
-                                                      &r0_sizes, locals);
 }
 
 /**

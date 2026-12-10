@@ -55,7 +55,7 @@ static const double TVIR_VCHAR_COEFF = 36.0;
 /**
  * @brief SAGE26's dmax: comparison-based maximum
  *
- * SAGE parity: a comparison rather than fmax, so a NaN in the first argument selects the second.
+ * A comparison rather than fmax, so a NaN in the first argument selects the second.
  */
 static inline double sage26_dmax(const double x, const double y) { return (x > y) ? x : y; }
 
@@ -94,8 +94,10 @@ static int sage26_validate_reionization_redshifts(const double z0, const double 
 /**
  * @brief SAGE26's do_reionization for one galaxy
  *
+ * SAGE parity: Mvir is the float SAGE26 holds, widened where it enters the double expressions.
+ *
  * @param Zcurr  Redshift of the call (SAGE26 ZZ[halo_snapnum]; Mimic ctx->redshift)
- * @param Mvir   The galaxy's virial mass as SAGE26 holds it, a float
+ * @param Mvir   The galaxy's virial mass, a float
  * @return       The suppression factor 1 / (1 + 0.26 M / Mvir)^3; Mvir = 0 gives 0
  */
 static double do_reionization(const struct ModuleContext *ctx, const double Zcurr,
@@ -121,7 +123,8 @@ static double do_reionization(const struct ModuleContext *ctx, const double Zcur
                  (1.0 / (2.0 + alpha) - 2.0 * pow(a_on_a0, -0.5) / (5.0 + 2.0 * alpha)) +
              a * a / 10.0 - (a0 * a0 / 10.0) * (5.0 - 4.0 * pow(a_on_a0, -0.5));
   } else {
-    // SAGE parity: pow(x, -0.5) and 1 / sqrt(x) are both used, as SAGE26 writes them
+    // SAGE parity: pow(x, -0.5) and 1 / sqrt(x) are both used as SAGE26 writes them; the two can
+    // differ in the last bit
     f_of_a = (3.0 / a) *
              (a0 * a0 * (1.0 / (2.0 + alpha) - 2.0 * pow(a_on_a0, -0.5) / (5.0 + 2.0 * alpha)) +
               (ar * ar / 10.0) * (5.0 - 4.0 * pow(a_on_ar, -0.5)) -
@@ -141,7 +144,7 @@ static double do_reionization(const struct ModuleContext *ctx, const double Zcur
   const double xZ = omegaZ - 1.0;
   // Bryan & Norman (1998) overdensity criterion
   const double deltacritZ = 18.0 * M_PI * M_PI + BN98_DELTA_LIN * xZ - BN98_DELTA_QUAD * xZ * xZ;
-  /* SAGE parity: Hubble is H0 in code units with no factor of h, as SAGE26 sets it */
+  /* Hubble is H0 in code units, with no factor of h */
   const double HubbleZ = ctx->params->Hubble * sqrt(ctx->params->Omega * SAGE26_CUBE(1.0 + Zcurr) +
                                                     ctx->params->OmegaLambda);
 
@@ -209,8 +212,7 @@ int sage26_reionization_process(struct ModuleContext *ctx, struct Halo *halos, i
     }
 
     /* Centrals and satellites alike use their own Mvir, as SAGE26 does. The formula is
-     * evaluated for every Mvir with no gate: Mvir = 0 (an orphan) gives 1 / inf = 0.
-     * SAGE parity: Mvir is read as the float SAGE26 holds. */
+     * evaluated for every Mvir with no gate: Mvir = 0 (an orphan) gives 1 / inf = 0. */
     const double reionization_modifier = do_reionization(ctx, ctx->redshift, (float)halos[i].Mvir);
     halos[i].galaxy->HaloBaryonFraction = reionization_modifier * GLOBAL_BARYON_FRAC;
 

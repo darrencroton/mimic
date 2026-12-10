@@ -19,7 +19,7 @@ Both commits run on every substep a galaxy takes the ordinary chain, also when n
 - Expected phase: `galaxy_physics`, after `sage26_calculate_star_formation` and `sage26_calculate_supernova_feedback`
 - Receives one galaxy at a time and uses the FoF central for the feedback transfers
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written: `sage26_ffb_star_formation` runs that row's transaction
-- Without a positive interval (the core's snapshot-zero birth) nothing is sampled and no `StarFormationRate` accrues, while the commits still run on the transport fields as they stand; any other non-positive interval is an error. With no FoF central galaxy the module samples the history but commits nothing and writes no per-snapshot bin
+- In the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing; any other non-positive interval is an error. With no FoF central galaxy the module samples the history but commits nothing and writes no per-snapshot bin
 
 ## Ordering
 

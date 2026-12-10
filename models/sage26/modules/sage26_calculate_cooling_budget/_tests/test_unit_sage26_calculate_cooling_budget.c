@@ -321,7 +321,7 @@ int test_no_interval_marks_not_evaluated(void) {
  * Expected: with SAGE26's chain written inline from the float Rvir and Vvir (tcool = Rvir / Vvir,
  * T = 35.9 Vvir^2, x, rho_rcool = x / tcool * 1.5 * 0.59, rho0 = HotGas / (4 pi Rvir), rcool), a
  * galaxy with rcool <= Rvir is carried (HotGas / Rvir) * (rcool / (2 tcool)) * dt, one with
- * rcool > Rvir HotGas / tcool * dt (the two differ by a factor 2 at rcool = Rvir, SAGE parity),
+ * rcool > Rvir HotGas / tcool * dt (the two differ by a factor 2 at rcool = Rvir, as in SAGE26),
  * and a mass above HotGas is carried as exactly HotGas. dt is dT / num_substeps. Each row names
  * the branch and cap it must reach, checked against the inline rcool, so an input change cannot
  * silently move a row to another branch. The cooling function lambda comes from the tables

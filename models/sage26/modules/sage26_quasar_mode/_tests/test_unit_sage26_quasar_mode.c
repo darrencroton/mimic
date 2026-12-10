@@ -25,7 +25,7 @@
  *     growth), for the instability channel and the merger event
  *   - test_per_event_refuses_invalid_event_time: a merger event whose target holds a negative or
  *     non-finite MergerEventTime is refused with an error naming source and target, writing
- *     nothing; 0 is accepted
+ *     nothing; 0 is accepted; with AGNrecipe 0 the time is not read, so a NaN is not refused
  *   - test_quasar_burst_time_channels: TimeOfLastQuasarBurst is -1 at creation and survives the
  *     per-snapshot reset (MergerEventTime does not); the instability channel stores the float of
  *     the substep's lookback time from the unstable row's own dT, the merger channel the float of
@@ -554,25 +554,30 @@ int test_process_guards(void) {
  * @test    test_per_event_refuses_invalid_event_time
  * @brief   A merger event whose target holds a negative or non-finite MergerEventTime (the
  *          resolver writes the event time on the target before each event) is refused: an error
- *          naming the field, the source and the target, status -1, nothing written; 0 is accepted
+ *          naming the field, the source and the target, status -1, nothing written; 0 is accepted.
+ *          With AGNrecipe 0 the merger grows no black hole and the time is not read: a NaN gives
+ *          status 0 and writes nothing
  */
 int test_per_event_refuses_invalid_event_time(void) {
   const struct {
     const char *name;
     double event_time;
     int refused;
+    const char *agn_recipe;
   } rows[] = {
-      {"MergerEventTime -1 (no event written)", -1.0, 1},
-      {"MergerEventTime just below 0", -0x1p-60, 1},
-      {"MergerEventTime NaN", NAN, 1},
-      {"MergerEventTime +inf", INFINITY, 1},
-      {"MergerEventTime 0", 0.0, 0},
+      {"MergerEventTime -1 (no event written)", -1.0, 1, "2"},
+      {"MergerEventTime just below 0", -0x1p-60, 1, "2"},
+      {"MergerEventTime NaN", NAN, 1, "2"},
+      {"MergerEventTime +inf", INFINITY, 1, "2"},
+      {"MergerEventTime 0", 0.0, 0, "2"},
+      {"MergerEventTime NaN with AGNrecipe 0 (not read)", NAN, 0, "0"},
   };
   int ok = 1;
   init_memory_system(0);
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     reset_config();
     setup_test_parameters(0.01, 0.001);
+    set_model_parameter("AGNrecipe", rows[r].agn_recipe);
     TEST_ASSERT(sage26_quasar_mode_init() == 0, "init must succeed");
     struct Halo halo;
     struct GalaxyData gal;
@@ -593,10 +598,12 @@ int test_per_event_refuses_invalid_event_time(void) {
       log = read_captured_log(capture);
     }
     const int untouched = memcmp(&before, &gal, sizeof(gal)) == 0;
+    const int agn_off = strcmp(rows[r].agn_recipe, "0") == 0;
     const int row_ok = rows[r].refused
                            ? (status == -1 && untouched && strstr(log, "MergerEventTime") != NULL &&
                               strstr(log, "source=1, target=0") != NULL)
-                           : (status == 0 && gal.BlackHoleMass > before.BlackHoleMass);
+                       : agn_off ? (status == 0 && untouched)
+                                 : (status == 0 && gal.BlackHoleMass > before.BlackHoleMass);
     if (!row_ok) {
       printf("\n  %s: status %d, untouched %d, log '%s'", rows[r].name, status, untouched, log);
       ok = 0;
@@ -607,7 +614,8 @@ int test_per_event_refuses_invalid_event_time(void) {
     sage26_quasar_mode_cleanup();
   }
   check_memory_leaks();
-  TEST_ASSERT(ok, "each invalid MergerEventTime must be refused and 0 accepted");
+  TEST_ASSERT(ok, "each invalid MergerEventTime must be refused, 0 accepted, and with AGNrecipe 0 "
+                  "the time left unread");
   return TEST_PASS;
 }
 

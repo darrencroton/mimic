@@ -255,7 +255,7 @@ static double metallicity_of(const double gas, const double metals) {
 
 /** SAGE26's ionized_gas_fraction, written out */
 static double f_ion_of(const double cold, const double rs, const double h) {
-  if (cold <= 0.0 || rs <= 0.0 || 0.5 <= 0.0 || h <= 0.0) {
+  if (cold <= 0.0 || rs <= 0.0 || h <= 0.0) {
     return 0.0;
   }
   const double mgas = cold * 1.0e10 / h;

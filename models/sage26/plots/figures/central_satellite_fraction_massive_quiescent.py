@@ -3,23 +3,19 @@
 """
 SAGE26 Central and Satellite Fraction of Massive Quiescent Galaxies Plot
 
-Follows the CentralSatelliteFraction_MassiveQuiescent figure of SAGE26's history plotting script:
-among the 10% most massive galaxies of a snapshot (by stellar mass) those with a specific star
+Among the 10% most massive galaxies of a snapshot (by stellar mass) those with a specific star
 formation rate below 0.2 / t_H, the fractions that are central and that are satellites (orphans
-included), against redshift. Where it differs from SAGE26 the difference is stated below.
+included), against redshift.
 
 Requires: StellarMass, SfrDisk, SfrBulge, Type
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum) and Type (0 central, 1 or more
-satellite). The cosmology (Omega, OmegaLambda, Hubble_h) is the run's, from the engine's parameters,
-where SAGE26 reads it from its file header; a snapshot's redshift is its metadata["redshift"].
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h), SfrDisk and
+SfrBulge (Msun/yr; the rate is their sum) and Type (0 central, 1 or more satellite). The cosmology
+(Omega, OmegaLambda, Hubble_h) is the run's, from the engine's parameters; a snapshot's redshift is
+its metadata["redshift"].
 
 Snapshots: every written snapshot, chosen through ``all_snapshots``; a snapshot needs at least 10
 galaxies with positive stellar mass and at least one quiescent galaxy among the most massive.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64.
 """
 
 import numpy as np
@@ -45,8 +41,8 @@ def ssfr_threshold(z, omega_m, omega_l, hubble_h):
     """
     Return the specific star formation rate [1/yr] below which a galaxy is quiescent: 0.2 / t_H.
 
-    As in SAGE26: `inv_H0_yr = (9.778 / Hubble_h) * 1.0e9`,
-    `E_z = np.sqrt(OmegaM_cs * (1.0 + z)**3 + OmegaL_cs)` and `0.2 * E_z / inv_H0_yr`.
+    The threshold is `0.2 * E_z / inv_H0_yr`, with `inv_H0_yr = (9.778 / Hubble_h) * 1.0e9` and
+    `E_z = np.sqrt(OmegaM * (1.0 + z)**3 + OmegaL)`.
     """
     inv_h0_yr = (9.778 / hubble_h) * 1.0e9
     e_z = np.sqrt(omega_m * (1.0 + z) ** 3 + omega_l)
@@ -58,11 +54,11 @@ def massive_quiescent_counts(stellar_mass, sfr_total, types, threshold):
     Return (number quiescent, number central, number satellite) among the most massive galaxies,
     or None when the snapshot is skipped.
 
-    As in SAGE26: `w = np.where(mstar > 0.0)[0]`, skipped with fewer than 10; `mass_thresh =
-    np.percentile(mstar[w], 90)`, `massive = w[mstar[w] >= mass_thresh]`; `sSFR = sfr_total[massive]
-    / mstar[massive]`, `quiescent = massive[sSFR < ssfr_thresh]`, skipped when none;
-    `np.sum(types[quiescent] == 0)` and `np.sum(types[quiescent] >= 1)` (">= 1: orphans (Type 2) are
-    satellites too").
+    The galaxies are `w = np.where(mstar > 0.0)[0]`, skipped with fewer than 10; `mass_thresh =
+    np.percentile(mstar[w], 90)` and `massive = w[mstar[w] >= mass_thresh]`; `sSFR =
+    sfr_total[massive] / mstar[massive]` and `quiescent = massive[sSFR < threshold]`, skipped when
+    none. The counts are `np.sum(types[quiescent] == 0)` and `np.sum(types[quiescent] >= 1)`:
+    orphans (Type 2) are satellites.
     """
     w = np.where(stellar_mass > 0.0)[0]
     if len(w) < MIN_GALAXIES:
@@ -160,7 +156,14 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     fig, ax = setup_figure(figsize=(10, 7))
 
     ax.plot(z_arr_mq, central_frac_mq, color="steelblue", lw=2.5, label="Centrals", gid="model")
-    ax.plot(z_arr_mq, satellite_frac_mq, color="firebrick", lw=2.5, label="Satellites", gid="model")
+    ax.plot(
+        z_arr_mq,
+        satellite_frac_mq,
+        color="firebrick",
+        lw=2.5,
+        label="Satellites (orphans included)",
+        gid="model",
+    )
 
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)

@@ -3,7 +3,7 @@
  * @brief Unit tests for the shared metallicity calculation utility
  *
  * Validates mimic_get_metallicity (shared/metallicity.h), the safe Z = M_metals / M_gas used by
- * several physics modules. SAGE parity (model_misc.c get_metallicity): the arithmetic is double,
+ * several physics modules. As SAGE26's get_metallicity (model_misc.c), the arithmetic is double,
  * the result is 0 unless both gas > 0 and metals > 0, and it is capped at 1.
  *
  * Test cases:

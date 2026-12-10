@@ -338,7 +338,7 @@ static int test_hi_paths(void) {
       {"r_s 0: f_ion 0, H1gas the atomic H", 0.5f, 0.125f, 0.0f, F_ION_ZERO},
       /* H2 above the cold hydrogen: atomicH floored at 0 */
       {"atomicH < 0 floored at +0", 1.0f, 0.875f, 0.004f, F_ION_ANY},
-      /* SAGE parity: on the FFB path H2gas is +0 and the block is the plain multiply */
+      /* On the FFB path H2gas is +0 and the block's fma is the plain multiply */
       {"H2gas +0, ColdGas 0.3", 0.3f, 0.0f, 0.004f, F_ION_ANY},
       {"H2gas +0, ColdGas 1.7", 1.7f, 0.0f, 0.004f, F_ION_ANY},
       {"H2gas +0, ColdGas 12.345", 12.345f, 0.0f, 0.004f, F_ION_ANY},

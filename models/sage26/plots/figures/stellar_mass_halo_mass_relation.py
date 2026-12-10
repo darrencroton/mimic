@@ -3,22 +3,18 @@
 """
 SAGE26 Stellar Mass - Halo Mass Relation Evolution Plot
 
-Follows the StellarMassHaloMassRelation figure of SAGE26's history plotting script: the mean stellar
-mass of galaxies against the mass of their halo, in the fifteen redshift bins, with the standard
-error of the mean over the snapshots of a bin as a shaded band. Where it differs from SAGE26 the
-difference is stated below.
+The log10 of the mean stellar mass of galaxies in bins of the mass of their halo, in the fifteen
+redshift bins of ``Z_BINS``, with the standard error of the mean over the snapshots of a bin as a
+shaded band.
 
 Requires: StellarMass, Mvir
 
-Fields read (units): StellarMass and Mvir (1e10 Msun/h each, converted to Msun as SAGE26
-converts them: x 1e10 / hubble_h). Every galaxy row is read,
-with no Type cut, as in SAGE26.
+Fields read (units): StellarMass and Mvir (1e10 Msun/h each, converted to Msun: x 1e10 /
+hubble_h). Every galaxy row is read, with no Type cut.
 
 Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
-snapshot 63 (z = 0) falls in none, as in SAGE26.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64, so a bin may hold a single snapshot, and its standard error is then zero.
+snapshot 63 (z = 0) falls in none. A bin with no written snapshot draws nothing, and a bin of a
+single snapshot has a standard error of zero.
 """
 
 import matplotlib.pyplot as plt
@@ -34,7 +30,7 @@ from output_utils import (
     setup_figure,
 )
 
-# Halo-mass bins (SAGE26's `np.arange(10.0, 15.0, 0.1)`)
+# Halo-mass bins, in log10(Mvir / Msun)
 HALO_MASS_BINS = np.arange(10.0, 15.0, 0.1)
 
 # Line styles, cycled over the redshift bins
@@ -45,7 +41,7 @@ def select_with_halo(stellar_mass, halo_mass):
     """
     Return the indices of galaxies with positive stellar mass and positive halo mass.
 
-    As in SAGE26: `np.where((StellarMassFull > 0.0) & (HaloMassFull > 0.0))[0]`.
+    The selection is `np.where((stellar_mass > 0.0) & (halo_mass > 0.0))[0]`.
     """
     return np.where((stellar_mass > 0.0) & (halo_mass > 0.0))[0]
 
@@ -54,7 +50,7 @@ def mean_stellar_mass_in_halo_bins(stellar_masses, halo_masses, halo_mass_bins):
     """
     Return the mean stellar mass (linear) in each halo-mass bin; NaN for an empty bin.
 
-    As in SAGE26: a galaxy is in bin j when `halo_masses >= halo_mass_bins[j]` and `halo_masses <
+    A galaxy is in bin j when `halo_masses >= halo_mass_bins[j]` and `halo_masses <
     halo_mass_bins[j+1]`, with halo_masses in log10.
     """
     means = np.full(len(halo_mass_bins) - 1, np.nan)
@@ -129,7 +125,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
             continue
 
         label = f"{z_min:.1f} < z < {z_max:.1f}"
-        # A mean below its error has a non-positive lower edge; its logarithm is NaN, as in SAGE26
+        # A mean below its error has a non-positive lower edge; its logarithm is NaN
         with np.errstate(divide="ignore", invalid="ignore"):
             ax.plot(
                 halo_mass_centers[valid],
@@ -152,7 +148,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
     ax.set_xlabel(r"$\log_{10} M_{\rm vir}$ [$M_\odot$]", fontsize=AXIS_LABEL_SIZE)
-    ax.set_ylabel(r"$\log_{10} M_*$ [$M_\odot$]", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel(r"$\log_{10} \langle M_* \rangle$ [$M_\odot$]", fontsize=AXIS_LABEL_SIZE)
     ax.xaxis.set_minor_locator(MultipleLocator(0.1))
     if ax.get_legend_handles_labels()[0]:
         ax.legend(loc="lower right", frameon=False, ncol=2)

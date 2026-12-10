@@ -30,6 +30,7 @@
 #include "shared/sage_bulge_size_physics.h"
 #include "shared/sage_disk_instability_physics.h"
 #include "shared/sage_physics_switches.h"
+#include "shared/time_parity.h"
 #include "module_system/parameter_helpers.h"
 #include "module_interface.h"
 #include "module_registry.h"
@@ -39,8 +40,8 @@
 // MODULE PARAMETERS
 // ============================================================================
 
-/* SAGE parity: SAGE26's TOOMRE_DISK_FACTOR is the double literal 3.0. The parameter enters
- * Mcrit exactly where that constant does; the run files hold 3.0. */
+/* SAGE26's TOOMRE_DISK_FACTOR is the double literal 3.0. The parameter enters Mcrit exactly where
+ * that constant does; the run files hold 3.0. */
 static double STAR_FORMING_DISK_FACTOR;
 
 /* SAGE26's BulgeSizeOn: 0 (no bulge sizes) or 3 (Tonini sizes), the mode of the radius update
@@ -123,8 +124,8 @@ int sage26_disk_instability_process(struct ModuleContext *ctx, struct Halo *halo
   if (gal == NULL) {
     return 0;
   }
-  /* SAGE parity: SAGE26's starformation_ffb runs no instability check, so this module writes
-   * nothing on an FFBRegime 1 row */
+  /* SAGE26's starformation_ffb runs no instability check, so this module writes nothing on an
+   * FFBRegime 1 row */
   if (gal->FFBRegime == 1) {
     return 0;
   }
@@ -133,6 +134,11 @@ int sage26_disk_instability_process(struct ModuleContext *ctx, struct Halo *halo
   if (ctx == NULL || ctx->params == NULL) {
     ERROR_LOG("sage26_disk_instability: the run configuration (G, Hubble_h) is missing");
     return -1;
+  }
+  /* The initial-snapshot boundary writes nothing */
+  double dt = 0.0;
+  if (mimic_object_substep_dt(halo, ctx, &dt) == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+    return 0;
   }
   const struct MimicSageBulgeSize sizes = {BULGE_SIZE_ON, ctx->params->Hubble_h};
   gal->UnstableDiskGasFraction =

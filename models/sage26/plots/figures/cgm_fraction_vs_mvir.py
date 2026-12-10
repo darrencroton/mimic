@@ -3,41 +3,45 @@
 """
 SAGE26 CGM Fraction Against Halo Mass Plot
 
-Follows the "CGM fraction vs Mvir" section of SAGE26's plotting script: SAGE26's
-circumgalactic-medium fraction quantity of every galaxy against halo mass. Where it differs from
-SAGE26 the difference is stated below.
+The circumgalactic-medium (CGM) fraction of central galaxies against halo mass: the CGM gas mass
+over the halo's baryon budget, the cosmic baryon fraction times the virial mass, drawn as its
+log10. A fraction of 1 (0 on the axis) is a CGM holding every baryon the halo could have. The title
+names the selection (centrals) and the baryon fraction used.
 
-Requires: CGMgas, Mvir
+Requires: CGMgas, Mvir, Type
 
-Fields read (units): CGMgas and Mvir (1e10 Msun/h, converted to Msun as SAGE26 converts them: x 1e10
-/ hubble_h).
+Fields read (units): CGMgas and Mvir (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h; the ratio
+carries no h) and Type (0 central; only centrals are drawn). A central with no CGM gas or no halo
+mass has no logarithm and is not drawn.
 
-Differences from SAGE26: none beyond the display freedoms (figure size, font sizes, colours, marker
-sizes, dpi, bbox) taken through the house helpers. SAGE26's quantity is kept although it is
-suspected wrong: a normalisation by the cosmic baryon fraction, 0.17, would divide the fraction
-(log10(CGMgas / Mvir / 0.17)), not scale its logarithm, so the plotted quantity is not a normalised
-log fraction.
+Run parameter: the baryon fraction is the run's GlobalBaryonFraction (modules.parameters); 0.17,
+the model's default, is used, with a warning, only when the run does not give it.
+
+Skip: the figure is skipped, with a message, when no central has CGM gas and a halo mass.
 """
 
 import numpy as np
 from figures import AXIS_LABEL_SIZE
+from figures._run_parameters import module_parameter
 from output_utils import (
     check_required_fields,
     get_profile_axes,
     save_and_close_figure,
     setup_figure,
+    validate_filtered_data,
 )
 
+# Cosmic baryon fraction used when the run does not give GlobalBaryonFraction
+BARYON_FRACTION = 0.17
 
-def cgm_fraction(cgm_gas, mvir):
-    """
-    Return SAGE26's CGM-fraction quantity: log10(CGMgas / Mvir) times 0.17.
 
-    As in SAGE26: `np.log10(CGMgas / Mvir) * 0.17`, commented "Normalize by cosmic baryon fraction".
+def cgm_fraction(cgm_gas, mvir, baryon_fraction):
     """
-    # SAGE parity: SAGE26 multiplies log10(CGMgas / Mvir) by 0.17 under the comment
-    # "Normalize by cosmic baryon fraction".
-    return np.log10(cgm_gas / mvir) * 0.17
+    Return the CGM fraction: the CGM gas mass over the baryon budget, baryon_fraction * mvir.
+
+    ``cgm_gas`` and ``mvir`` are in the same unit, so the fraction is dimensionless.
+    """
+    return cgm_gas / (baryon_fraction * mvir)
 
 
 def plot(
@@ -64,43 +68,48 @@ def plot(
     Returns:
         Tuple of (plot_path, skip_message):
             - plot_path (str or None): Path to saved plot file if successful
-            - skip_message (str or None): Reason for skipping if a field is missing
+            - skip_message (str or None): Reason for skipping if a field is missing or no central
+              has CGM gas
     """
     success, _, msg = check_required_fields(
         galaxies,
-        required_fields=["CGMgas", "Mvir"],
+        required_fields=["CGMgas", "Mvir", "Type"],
         plot_name="CGM Fraction Vs Mvir",
     )
     if not success:
         return None, f"Required fields missing: {msg}"
 
     hubble_h = metadata["hubble_h"]
+    baryon_fraction = module_parameter(params, "GlobalBaryonFraction", BARYON_FRACTION)
+    # The axes autoscale to the data unless the profile sets a window
     x_min, x_max, y_min, y_max = get_profile_axes(
-        params, "cgm_fraction_vs_mvir", (10.0, 12.0), (-2.5, 0.0)
+        params, "cgm_fraction_vs_mvir", (None, None), (None, None)
     )
 
-    CGMgas = galaxies.CGMgas * 1.0e10 / hubble_h
-    Mvir = galaxies.Mvir * 1.0e10 / hubble_h
+    w = np.where((galaxies.Type == 0) & (galaxies.CGMgas > 0.0) & (galaxies.Mvir > 0.0))[0]
+    is_valid, skip_msg = validate_filtered_data(w, "CGM Fraction Vs Mvir", verbose)
+    if not is_valid:
+        return None, skip_msg
 
-    # Every galaxy; a galaxy with no CGM gas or no halo mass has an
-    # infinite or undefined value and is not drawn, as in SAGE26
-    with np.errstate(divide="ignore", invalid="ignore"):
-        CGM_fraction = cgm_fraction(CGMgas, Mvir)
-        log_Mvir = np.log10(Mvir)
+    cgm_gas = galaxies.CGMgas[w] * 1.0e10 / hubble_h
+    mvir = galaxies.Mvir[w] * 1.0e10 / hubble_h
+    log_fraction = np.log10(cgm_fraction(cgm_gas, mvir, baryon_fraction))
+    log_mvir = np.log10(mvir)
 
     if verbose:
         print("CGM Fraction Vs Mvir plot debug:")
-        print(f"  Number of galaxies: {len(CGM_fraction)}")
-        print(f"  Finite CGM fractions: {int(np.count_nonzero(np.isfinite(CGM_fraction)))}")
+        print(f"  Number of centrals plotted: {len(w)}")
+        print(f"  Baryon fraction: {baryon_fraction:g}")
 
     fig, ax = setup_figure()
 
-    ax.scatter(log_Mvir, CGM_fraction, s=2, alpha=0.5, rasterized=True, gid="model")
+    ax.scatter(log_mvir, log_fraction, s=2, alpha=0.5, rasterized=True, gid="model")
 
     ax.set_xlabel(r"$\log_{10} M_{\rm vir}\ (M_{\odot})$", fontsize=AXIS_LABEL_SIZE)
-    # SAGE parity: SAGE26 labels the axis "CGM Fraction", with no log
-    # marker, for the scaled logarithm cgm_fraction returns. Mirrored as written.
-    ax.set_ylabel(r"$\mathrm{CGM\ Fraction}$", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel(
+        r"$\log_{10}\,[M_{\rm CGM}\,/\,(f_{\rm b} M_{\rm vir})]$", fontsize=AXIS_LABEL_SIZE
+    )
+    ax.set_title(rf"Centrals — $f_{{\rm b}}$ = {baryon_fraction:g}", fontsize=AXIS_LABEL_SIZE)
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
 

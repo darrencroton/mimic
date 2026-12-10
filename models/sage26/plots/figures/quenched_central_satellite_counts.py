@@ -3,32 +3,28 @@
 """
 SAGE26 Quenched Central and Satellite Counts Plot
 
-Follows the QuenchedCentralSatelliteCounts figure of SAGE26's history plotting script: the average
-number of quenched central galaxies and of quenched satellite galaxies (orphans included) over the
-snapshots in each of the fifteen redshift bins, as pairs of bars. Where it differs from SAGE26 the
-difference is stated below.
+The average number of quenched central galaxies and of quenched satellite galaxies (orphans
+included) over the snapshots in each of the fifteen redshift bins of ``Z_BINS``, as pairs of bars,
+the centrals in a solid colour and the satellites lighter. The legend names the two populations; the
+colour of a pair follows its redshift bin, which the horizontal axis labels.
 
 Requires: StellarMass, SfrDisk, SfrBulge, Type
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum) and Type (0 central, 1 or more
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h), SfrDisk and SfrBulge (Msun/yr; the rate is their sum) and Type (0 central, 1 or more
 satellite). A galaxy is quenched when its specific star formation rate is below 10^sSFRcut per year,
 sSFRcut = -11.0. A galaxy with no stellar mass has a specific rate of infinity or NaN and is never
 quenched.
 
 Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
-snapshot 63 (z = 0) falls in none, as in SAGE26.
-
-SAGE26 draws no legend (it is commented out), so the figure draws none.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64, so a bin may hold a single snapshot.
+snapshot 63 (z = 0) falls in none. The bar of a bin with no snapshot is not drawn, and a bin may
+hold a single snapshot.
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figures import AXIS_LABEL_SIZE
+from figures import AXIS_LABEL_SIZE, setup_legend
 from figures._snapshot_selection import Z_BINS, snapshots_in_z_range
+from matplotlib.patches import Patch
 from output_utils import (
     check_required_fields,
     get_profile_axes,
@@ -37,7 +33,6 @@ from output_utils import (
 )
 
 # log10 of the specific star formation rate [1/yr] dividing quiescent from star-forming galaxies
-# (SAGE26's `sSFRcut = -11.0`)
 SSFR_CUT = -11.0
 
 
@@ -45,9 +40,9 @@ def count_quenched(types, sfr_total, stellar_mass):
     """
     Return the numbers of quenched central and quenched satellite galaxies.
 
-    As in SAGE26: `sSFR_linear = sfr_total / stellar_mass`, `quenched = sSFR_linear <
-    10.0**sSFRcut`, `np.sum((types == 0) & quenched)` and `np.sum((types >= 1) & quenched)` (">= 1:
-    orphans too"), the stellar mass in Msun.
+    A galaxy is quenched when `sfr_total / stellar_mass < 10.0**SSFR_CUT`, the stellar mass in Msun.
+    The centrals counted are `np.sum((types == 0) & quenched)` and the satellites `np.sum((types >=
+    1) & quenched)`: orphans (Type 2) are counted as satellites.
     """
     with np.errstate(divide="ignore", invalid="ignore"):
         sfr_per_mass = sfr_total / stellar_mass
@@ -106,13 +101,11 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
 
         central_mean = np.mean(quenched_central_counts)
         satellite_mean = np.mean(quenched_satellite_counts)
-        label = f"{z_min:.1f} < z < {z_max:.1f}"
         ax.bar(
             i - 0.15,
             central_mean,
             width=0.3,
             color=colors[i],
-            label=label + " (Quenched Centrals)",
             gid="model",
         )
         ax.bar(
@@ -121,7 +114,6 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
             width=0.3,
             color=colors[i],
             alpha=0.5,
-            label=label + " (Quenched Satellites)",
             gid="model",
         )
 
@@ -138,9 +130,17 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     ax.set_xticklabels(
         [f"{z_min:.1f}-{z_max:.1f}" for z_min, z_max in Z_BINS], rotation=45, ha="right"
     )
-    # SAGE parity: SAGE26 sets no x label and comments out the legend, and no bin holds z = 0.
-    # Mirrored as written.
-    ax.set_ylabel("Average Count", fontsize=AXIS_LABEL_SIZE)
+    ax.set_xlabel("Redshift bin", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel("Average number quenched per snapshot", fontsize=AXIS_LABEL_SIZE)
+    # The bars carry the colour of their redshift bin, so the legend uses neutral patches
+    setup_legend(
+        ax,
+        loc="upper right",
+        handles=[
+            Patch(facecolor="0.3", label="Quenched centrals"),
+            Patch(facecolor="0.3", alpha=0.5, label="Quenched satellites (orphans included)"),
+        ],
+    )
 
     fig.tight_layout()
     plot_path = save_and_close_figure(

@@ -21,8 +21,8 @@
  *   check, and sage26_disk_instability writes nothing on such a row, so its
  *   UnstableDiskGasFraction keeps its per-snapshot reset value 0
  * - process_per_event: the merger event, on the merger target, at the merger's event time, which
- *   the resolver carries on the target in MergerEventTime; an event whose target holds a negative
- *   or non-finite MergerEventTime is refused
+ *   the resolver carries on the target in MergerEventTime; with AGNrecipe 2 an event whose target
+ *   holds a negative or non-finite MergerEventTime is refused
  *
  * The post-minor-merger recheck's black-hole growth runs inside
  * sage26_starburst_feedback's burst transaction, with this module's parameters and that
@@ -50,6 +50,7 @@
 #include "shared/sage_agn_recipe.h"
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_h2_physics.h"
+#include "shared/time_parity.h"
 #include "module_system/generated/event_contracts.h"
 #include "module_system/parameter_helpers.h"
 #include "module_interface.h"
@@ -138,6 +139,11 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
 
     const struct ModuleEvent *event = ctx->active_event;
 
+    // SAGE26's AGNrecipeOn 0 skips grow_black_hole after a merger
+    if (AGN_RECIPE_ON == MIMIC_SAGE_AGN_RECIPE_OFF) {
+      return 0;
+    }
+
     /* The merger's event time, which the resolver writes on the target before each event */
     const double merger_event_time = event_halo->galaxy->MergerEventTime;
     if (!isfinite(merger_event_time) || merger_event_time < 0.0) {
@@ -147,17 +153,12 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
       return -1;
     }
 
-    /* SAGE parity: AGNrecipeOn 0 skips grow_black_hole after a merger */
-    if (AGN_RECIPE_ON == MIMIC_SAGE_AGN_RECIPE_OFF) {
-      return 0;
-    }
-
     /* Subscription routing (see module_info.yaml events.consumes) ensures
      * only merger events reach this module — no event_id check needed. */
     const double merger_ratio = event->value0;
 
-    /* SAGE parity: grow_black_hole on the merger target, its wind included, for every merger,
-     * ratio 0 included, at the event time */
+    /* grow_black_hole on the merger target, its wind included, for every merger, ratio 0
+     * included, at the event time */
     (void)mimic_apply_black_hole_growth(event_halo, merger_ratio, merger_event_time,
                                         BLACK_HOLE_GROWTH_RATE, QUASAR_MODE_EFFICIENCY, ctx,
                                         SF_PRESCRIPTION, CGM_RECIPE_ON, NULL);
@@ -179,16 +180,22 @@ int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, in
     return 0;
   }
 
-  /* SAGE parity: AGNrecipeOn 0 skips grow_black_hole in the disk instability's gas branch */
+  // SAGE26's AGNrecipeOn 0 skips grow_black_hole in the disk instability's gas branch
   if (AGN_RECIPE_ON == MIMIC_SAGE_AGN_RECIPE_OFF) {
     return 0;
   }
 
-  /* SAGE parity: the instability's gas branch grows the unstable galaxy's own black hole, its
-   * wind included, before the burst */
+  /* The initial-snapshot boundary writes nothing */
+  double dt = 0.0;
+  if (mimic_object_substep_dt(halo, ctx, &dt) == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+    return 0;
+  }
+
+  /* The instability's gas branch grows the unstable galaxy's own black hole, its wind included,
+   * before the burst */
   if (gal->UnstableDiskGasFraction > 0.0) {
-    /* SAGE parity: the time is the substep's lookback time from the unstable galaxy's own
-     * interval, as SAGE26's driver passes it to check_disk_instability */
+    /* The time is the substep's lookback time from the unstable galaxy's own interval, as
+     * SAGE26's driver passes it to check_disk_instability */
     const double time =
         mimic_sage_substep_event_time(ctx->time, halo->dT, ctx->substep_number, ctx->num_substeps);
     (void)mimic_apply_black_hole_growth(halo, gal->UnstableDiskGasFraction, time,

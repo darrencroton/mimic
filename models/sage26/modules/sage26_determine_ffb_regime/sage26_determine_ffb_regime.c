@@ -76,11 +76,11 @@ void sage26_determine_ffb_regime_set_test_seam(const struct Sage26FfbSeam *seam)
  *        CGM classifier and the infall budget where those are configured
  *
  * SAGE26 classifies once per FoF, after determine_and_store_regime and infall_recipe and before
- * the substeps. The package keeps that order: an entry in a
- * substep phase or post_timestep, a second pre_timestep entry, another processing mode, or a
- * pre_timestep entry before sage26_determine_regime or sage26_prepare_infall_budget is refused,
- * naming the module it must follow. The check names modules and their order, never a substep
- * phase's name (phase names are run configuration).
+ * the substeps. The package keeps that order: an entry in a substep phase or post_timestep, a
+ * second pre_timestep entry, another processing mode, or a pre_timestep entry before
+ * sage26_determine_regime or sage26_prepare_infall_budget is refused, naming the module it must
+ * follow. The check names modules and their order, never a substep phase's name (phase names are
+ * run configuration).
  *
  * @return 0 when placed correctly; -1 otherwise
  */
@@ -166,7 +166,7 @@ int sage26_determine_ffb_regime_classify(const double mvir, const double hubble_
                                     : stored_draw;
   t->deviate = random_uniform;
 
-  // SAGE parity: the strict comparison, so a deviate equal to f_ffb is not FFB
+  // The comparison is strict: a deviate equal to f_ffb is not FFB
   t->ffb_regime = (random_uniform < f_ffb) ? 1 : 0;
   return 0;
 }
@@ -186,9 +186,9 @@ int sage26_determine_ffb_regime_init(void) {
     return -1;
   }
   /* At EnhancedStarFormationOn 1 the classifier's FFBRegime 1 rows bypass the ordinary
-   * star-formation chain, so without the FFB
-   * transaction every FFB row would form no stars at all: refused, naming the missing module (the
-   * transaction checks its own placement). At 0 nothing is classified and no check applies. */
+   * star-formation chain, so without the FFB transaction every FFB row would form no stars at
+   * all: refused, naming the missing module (the transaction checks its own placement). At 0
+   * nothing is classified and no check applies. */
   if (ENHANCED_STAR_FORMATION_ON != MIMIC_SAGE_FFB_OFF &&
       !module_in_substep_phase(TRANSACTION_NAME, PROCESSING_MODE_BY_GALAXY)) {
     ERROR_LOG("%s requires %s in a substep phase (process_by_galaxy) with "
@@ -208,8 +208,7 @@ int sage26_determine_ffb_regime_init(void) {
 }
 
 int sage26_determine_ffb_regime_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
-  // SAGE parity: the classifier runs only with
-  // EnhancedStarFormationOn >= 1; at 0 nothing is written
+  // The classifier runs only with EnhancedStarFormationOn 1; at 0 nothing is written
   if (ENHANCED_STAR_FORMATION_ON == MIMIC_SAGE_FFB_OFF) {
     return 0;
   }
@@ -218,8 +217,8 @@ int sage26_determine_ffb_regime_process(struct ModuleContext *ctx, struct Halo *
   }
 
   for (int p = 0; p < ngal; p++) {
-    // SAGE parity: SAGE26 skips only mergeType > 0 rows, which the package marks Type 3
-    // (removed rows, never output); no other Type and no CGM regime is excluded
+    // SAGE parity: SAGE26 skips only mergeType > 0 rows (Type 3 here), so satellites and orphans
+    // are classified on their own Mvir too, unlike the CGM regime, which is centrals only
     if (halos[p].galaxy == NULL || halos[p].Type == 3) {
       continue;
     }

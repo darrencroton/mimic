@@ -3,24 +3,23 @@
 """
 SAGE26 Stellar Mass Against Halo Mass By Regime Plot
 
-Follows the "Plotting stellar mass vs halo mass colored by regime" section of SAGE26's plotting
-script: the stellar mass of centrals against the mass of their halo, the circumgalactic-medium
-regime in blue and the hot regime in red. Where it differs from SAGE26 the difference is stated
-below.
+The stellar mass of central galaxies against the mass of their halo, the circumgalactic-medium
+regime in blue and the hot regime in red. The legend is titled "Centrals".
 
 Requires: Mvir, StellarMass, Regime, Type
 
-Fields read (units): Mvir and StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts them: x
-1e10 / hubble_h), Type (0 central; only centrals are drawn) and Regime (0 circumgalactic medium, 1
-hot; other values are drawn in neither series). Regime is set each snapshot for a central; a
+Fields read (units): Mvir and StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h),
+Type (0 central; only centrals are drawn) and Regime (0 circumgalactic medium, 1 hot; other values
+are drawn in neither series). Regime is set each snapshot for a central; a
 satellite or an orphan keeps the value it had at its last snapshot as a central, which describes
 its halo at infall, not the halo its point stands at, and a galaxy that was never a central keeps
 -1, the property's init_value (models/sage26/model_properties.yaml).
 
-Differences from SAGE26: only centrals (Type 0) are drawn, where SAGE26's script draws every galaxy
-of Regime 0 or 1 whatever its Type; the sample comes from one random.Random(2222) per figure, not
-from SAGE26's script-wide stream (seeded once), so the drawn subset differs when the candidates
-exceed DILUTE.
+Sampling: at most DILUTE centrals are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222).
+
+Skip: the figure is skipped, with a message, when no central of Regime 0 or 1 has a halo and a
+stellar mass.
 """
 
 import random
@@ -33,9 +32,10 @@ from output_utils import (
     get_profile_axes,
     save_and_close_figure,
     setup_figure,
+    validate_filtered_data,
 )
 
-# Number of galaxies drawn at most: SAGE26's script-level `dilute`, in force here
+# Number of galaxies drawn at most
 DILUTE = 7500
 
 
@@ -63,7 +63,8 @@ def plot(
     Returns:
         Tuple of (plot_path, skip_message):
             - plot_path (str or None): Path to saved plot file if successful
-            - skip_message (str or None): Reason for skipping if a field is missing
+            - skip_message (str or None): Reason for skipping if a field is missing or no central
+              of Regime 0 or 1 is selected
     """
     success, _, msg = check_required_fields(
         galaxies,
@@ -93,6 +94,12 @@ def plot(
     cgm_regime = regime_values == 0
     hot_regime = regime_values == 1
 
+    is_valid, skip_msg = validate_filtered_data(
+        np.flatnonzero(cgm_regime | hot_regime), "Stellar Vs Halo Mass By Regime", verbose
+    )
+    if not is_valid:
+        return None, skip_msg
+
     if verbose:
         print("Stellar Vs Halo Mass By Regime plot debug:")
         print(f"  Number of galaxies plotted: {len(w)}")
@@ -101,7 +108,7 @@ def plot(
 
     fig, ax = setup_figure()
 
-    # A regime with no galaxy draws nothing
+    # A regime with no central draws nothing
     if np.any(cgm_regime):
         ax.scatter(
             log10_halo_mass[cgm_regime],
@@ -128,7 +135,7 @@ def plot(
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
 
-    setup_legend(ax, loc="upper left")
+    setup_legend(ax, loc="upper left").set_title("Centrals")
 
     plot_path = save_and_close_figure(
         fig, output_dir, "stellar_vs_halo_mass_by_regime", output_format, verbose

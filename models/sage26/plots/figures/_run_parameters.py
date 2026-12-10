@@ -1,13 +1,12 @@
 """
 Run parameters read by the SAGE26 figures.
 
-The cosmology comes from the plotting engine's parameters. A
-module parameter comes from the run file's modules.parameters (params["EnabledModules"]
-["parameters"], read with output_utils.read_module_parameters, as the hod and sham figures read
-theirs), so a figure drawn from a non-default run uses that run's value. SAGE26's plotting scripts
-write those parameters as literals; a figure keeps the literal only as the fallback for a run that
-does not give the parameter (for example native SAGE output read with --input-format=sage-hdf5),
-and warns when it uses it.
+The cosmology comes from the plotting engine's parameters. A module parameter comes from the run
+file's modules.parameters (params["EnabledModules"]["parameters"], read with
+output_utils.read_module_parameters, as the hod and sham figures read theirs), so a figure drawn
+from a non-default run uses that run's value. A figure keeps a literal only as the fallback for a
+run that does not give the parameter (for example native SAGE output read with
+--input-format=sage-hdf5), and warns when it uses it.
 """
 
 from output_utils import read_module_parameters, warn
@@ -31,8 +30,7 @@ def module_parameter(params, name, fallback):
     Args:
         params: Mimic params dict (the run file's modules section is EnabledModules).
         name: Parameter name as the run file writes it.
-        fallback: Value to use when the run does not give the parameter (SAGE26's plotting
-            literal).
+        fallback: Value to use when the run does not give the parameter (the model's default).
 
     Returns:
         The parameter as a float.

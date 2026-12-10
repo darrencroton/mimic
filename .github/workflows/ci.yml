@@ -243,9 +243,9 @@ jobs:
         make MODEL=sage26 SIMULATION=mini-millennium tests-integration
 
     - name: Run scientific tests
-      # The sage26 baseline is generated on macOS; Linux gcc reproduces it to 5.5e-4
-      # relative at worst (measured 2026-11-08, Ubuntu 24.04, gcc 13). Same relaxed
-      # cross-platform gate as the default job; the strict 1e-6 default applies locally.
+      # The sage26 baseline is generated on macOS; Linux reproduces it within this relaxed
+      # gate apart from two ill-conditioned cooling diagnostics, which the baseline test
+      # holds to 1e-2 (its docstring gives the measurements). Strict 1e-6 applies locally.
       env:
         MIMIC_BASELINE_RTOL: "1e-3"
       run: |

@@ -19,8 +19,7 @@
  *     is still caught.
  *
  * The rows cover, for every parameter, a missing key where the key is required, every value that is
- * out of range or unsupported, and each distinct bound a parameter has (for example the two
- * different upper bounds of FeedbackEjectionEfficiency, 100 and 10). A second table holds the
+ * out of range or unsupported, and each distinct bound a parameter has. A second table holds the
  * accepted values: every supported switch value, one or both inclusive edges of the ranges it
  * lists, and the optional key left out each initialise the whole pipeline, so a refusal cannot
  * pass because the pipeline itself is broken.
@@ -175,7 +174,6 @@ READERS(REHEATING_EPSILON, M(ffb_star_formation), M(calculate_supernova_feedback
         M(starburst_feedback));
 READERS(EJECTION_EFFICIENCY, M(ffb_star_formation), M(calculate_supernova_feedback),
         M(starburst_feedback));
-READERS(EJECTION_ABOVE_10, M(starburst_feedback));
 READERS(FIRE_MODE, M(ffb_star_formation), M(calculate_supernova_feedback), M(starburst_feedback));
 READERS(FFB_REQUIRES_FIRE, M(ffb_star_formation));
 READERS(THRESHOLD_MAJOR_MERGER, M(starburst_feedback), M(resolve_mergers_and_disruption));
@@ -303,15 +301,13 @@ static const struct parameter_case REFUSALS[] = {
     {"EtaSN", "nan", NULL, NULL, SUPERNOVA_PARAMETER},
     {"EtaSN", "inf", NULL, NULL, SUPERNOVA_PARAMETER},
 
-    /* Stellar feedback: reheating >= 0, ejection with a bound of 100 in the supernova and
-     * feedback-free-burst modules and of 10 in the burst module, FIRE mode 0 or 1 (0 not
-     * supported with feedback-free bursts) */
+    /* Stellar feedback: reheating >= 0, ejection [0, 10], FIRE mode 0 or 1 (0 not supported with
+     * feedback-free bursts) */
     {"FeedbackReheatingEpsilon", NULL, NULL, NULL, REHEATING_EPSILON},
     {"FeedbackReheatingEpsilon", "-1.0", NULL, NULL, REHEATING_EPSILON},
     {"FeedbackEjectionEfficiency", NULL, NULL, NULL, EJECTION_EFFICIENCY},
     {"FeedbackEjectionEfficiency", "-0.1", NULL, NULL, EJECTION_EFFICIENCY},
-    {"FeedbackEjectionEfficiency", "150.0", NULL, NULL, EJECTION_EFFICIENCY},
-    {"FeedbackEjectionEfficiency", "50.0", NULL, NULL, EJECTION_ABOVE_10},
+    {"FeedbackEjectionEfficiency", "10.5", NULL, NULL, EJECTION_EFFICIENCY},
     {"FIREmodeOn", NULL, NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "2", NULL, NULL, FIRE_MODE},
     {"FIREmodeOn", "3", NULL, NULL, FIRE_MODE},
@@ -559,17 +555,19 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 /**
  * @brief Whether a refusal of `row` names the value as well as the key
  *
- * Checked for the supernova and reionization parameters, for every switch and for the radial-grid
- * settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both ("EnergySN = -1e+51",
- * "SFprescription = 7", "H2RadialNBins = 24"): the check prints the value with %g, as the
- * supernova and reionization validators print it, and the switches' and H2RadialNBins' %d and
- * H2RadialRMaxFactor's %.17g give the same text for the whole numbers and short decimals the cases
- * use; a nan or inf, which the run-file loader refuses first, is quoted as read.
+ * Checked for the supernova, ejection-efficiency and reionization parameters, for every switch and
+ * for the radial-grid settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both
+ * ("EnergySN = -1e+51", "SFprescription = 7", "H2RadialNBins = 24"): the check prints the value
+ * with %g, as the supernova, ejection-efficiency and reionization validators print it, and the
+ * switches' and H2RadialNBins' %d and H2RadialRMaxFactor's %.17g give the same text for the whole
+ * numbers and short decimals the cases use; a nan or inf, which the run-file loader refuses first,
+ * is quoted as read.
  * A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
   static const char *const VALUE_NAMING[] = {"EnergySN",
                                              "EtaSN",
+                                             "FeedbackEjectionEfficiency",
                                              "Reionization_z0",
                                              "Reionization_zr",
                                              "SFprescription",

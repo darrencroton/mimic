@@ -56,11 +56,11 @@ static const char *RECORDER_NAME = "sage26_record_transition_state";
 // MODULE-LOCAL CONSTANTS AND PARAMETERS
 // ============================================================================
 
-/* SAGE parity: SAGE26's default MergerTimeFactor */
+/* SAGE26's default MergerTimeFactor */
 static const double MERGER_TIME_FACTOR_DEFAULT = 2.0;
 
-/* SAGE parity: joining's "unset clock" tests compare the float clock with 999 (once as float,
- * once as double; both exact for a float clock) */
+/* Joining's "unset clock" tests compare the float clock with 999 (once as float, once as double;
+ * both exact for a float clock) */
 static const float MERGTIME_UNSET_ABOVE = 999.0f;
 
 static double MERGER_TIME_FACTOR = 2.0;
@@ -123,26 +123,26 @@ static int join_galaxy(struct Halo *halos, const int i, const int fof_central_id
    * writes below reads them */
   mimic_sage_reset_sfr_histories(gal);
 
-  // SAGE parity: the clock and infall assignments run only for a galaxy that was a Type 0 or 1;
-  // a Type 2 keeps its clock and infall values
+  // The clock and infall assignments run only for a galaxy that was a Type 0 or 1; a Type 2 keeps
+  // its clock and infall values
   if (previous_type == 2 || previous_type == 3) {
     return 0;
   }
 
   switch (halos[i].Type) {
   case 0:
-    // SAGE parity: every FoF central's clock is reset
+    // Every FoF central's clock is reset
     gal->MergTime = SAGE_MERGTIME_UNSET;
     break;
 
   case 1:
     if (previous_type == 0) {
-      // SAGE parity: a central becoming a satellite takes SAGE26's infall values; TimeOfInfall is
-      // the descendant halo's snapshot number as a float
+      // A central becoming a satellite takes SAGE26's infall values; TimeOfInfall is the descendant
+      // halo's snapshot number as a float
       gal->infallStellarMassState = gal->StellarMass;
       gal->TimeOfInfallState = (float)ctx->snapshot_number;
     }
-    // SAGE parity: the Type test first, then the float clock test
+    // The Type test first, then the float clock test
     if (previous_type == 0 || gal->MergTime > MERGTIME_UNSET_ABOVE) {
       if (fof_central_idx < 0) {
         ERROR_LOG("%s: satellite %lld has no Type 0 FoF central to estimate its clock against",
@@ -159,7 +159,8 @@ static int join_galaxy(struct Halo *halos, const int i, const int fof_central_id
     break;
 
   case 2:
-    // SAGE parity: the clock test first (as double), then the Type test
+    /* SAGE parity: a galaxy becoming an orphan records infallStellarMass but not TimeOfInfall, so a
+     * Type 0 that skips the Type 1 stage keeps TimeOfInfall -1 or an earlier infall's value */
     if (gal->MergTime > (double)MERGTIME_UNSET_ABOVE || previous_type == 0) {
       gal->MergTime = 0.0f;
       gal->infallStellarMassState = gal->StellarMass;
@@ -214,7 +215,7 @@ int sage26_initialise_merger_clock_process(struct ModuleContext *ctx, struct Hal
     return 0;
   }
 
-  // SAGE parity: the mother halo is the FoF's first halo, whose galaxy row is the FoF's Type 0
+  // The mother halo is the FoF's first halo, whose galaxy row is the FoF's Type 0
   const int fof_central_idx = mimic_find_fof_central_index(halos, ngal);
 
   for (int i = 0; i < ngal; i++) {

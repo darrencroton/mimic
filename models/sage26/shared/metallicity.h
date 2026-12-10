@@ -22,7 +22,7 @@
  * and unphysical negative metallicities.
  * Enforces physical limit: metallicity ≤ 1.0 (100% metal mass fraction).
  *
- * SAGE parity: double arithmetic; 0 unless gas > 0 and metals > 0; capped at 1.0
+ * SAGE26's get_metallicity: double arithmetic; 0 unless gas > 0 and metals > 0; capped at 1.0
  *
  * @param gas     Total gas mass (e.g., HotGas, ColdGas, EjectedGas)
  * @param metals  Metal mass in the gas (e.g., MetalsHotGas)

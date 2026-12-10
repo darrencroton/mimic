@@ -3,22 +3,19 @@
 """
 SAGE26 Disk Radius Against Virial Radius Plot
 
-Follows the "Plotting disk radii vs stellar mass" section of SAGE26's plotting script: the effective
-disk radius against the virial radius of galaxies with a stellar mass between 10^9.3 and 10^11.3
-Msun (the stellar mass only selects), with the median and one standard deviation of each
-virial-radius bin and the Somerville et al. (2018) stellar-to-halo size ratio. Where it differs from
-SAGE26 the difference is stated below.
+The effective disk radius against the virial radius of galaxies with a stellar mass between 10^9.3
+and 10^11.3 Msun (the stellar mass only selects), with the median and one standard deviation of
+each virial-radius bin and the Somerville et al. (2018) stellar-to-halo size ratio.
 
 Requires: DiskScaleRadius, StellarMass, Rvir
 
-Fields read (units): DiskScaleRadius (Mpc/h; SAGE26's DiskRadius), StellarMass (1e10 Msun/h,
-converted to Msun as SAGE26 converts it: x 1e10 / hubble_h) and Rvir (Mpc/h). Both radii are drawn
-in kpc/h. SAGE26's `RSRHSomerville.dat` overlay is held inline as OBS_SOMERVILLE18.
+Fields read (units): DiskScaleRadius (Mpc/h), StellarMass (1e10 Msun/h, converted to Msun: x 1e10
+/ hubble_h) and Rvir (Mpc/h). Both radii are drawn in kpc/h. The Somerville et al. (2018) overlay is
+held inline as OBS_SOMERVILLE18.
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
-SAGE26 prints a skip notice when no galaxy is selected and then fails; this figure draws its empty
-axes instead, as it skips only for a missing field.
+Sampling: at most DILUTE galaxies are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222). With no galaxy selected the figure draws empty axes; it skips
+only for a missing field.
 """
 
 import random
@@ -27,6 +24,7 @@ import numpy as np
 from figures import AXIS_LABEL_SIZE, setup_legend
 from figures._binning import binned_median_and_std
 from figures._sampling import draw_sample
+from matplotlib.ticker import LogLocator, NullFormatter, ScalarFormatter
 from output_utils import (
     check_required_fields,
     get_profile_axes,
@@ -34,13 +32,12 @@ from output_utils import (
     setup_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26's `dilute` as in force at this figure
+# Number of galaxies drawn at most
 DILUTE = 100000
 
 # Somerville et al. (2018), GAMA at z = 0.1: the stellar-to-halo size ratio SRHR (the stellar scale
-# radius over the halo radius) in eight stellar mass bins, transcribed from SAGE26's
-# data/SizesAndAM/RSRHSomerville.dat (read as SAGE26 reads it). Columns: log10(Mstar /
-# Msun), SRHR, in the file's row order. SAGE26 draws column 1 only.
+# radius over the halo radius) in eight stellar mass bins. Columns: log10(Mstar / Msun), SRHR; the
+# figure draws the SRHR column.
 OBS_SOMERVILLE18 = np.array(
     [
         [9.25168, 0.0183622],
@@ -54,6 +51,10 @@ OBS_SOMERVILLE18 = np.array(
     ]
 )
 
+# Window of log10(Mstar / Msun) of the galaxies drawn, the range of the Somerville et al. bins
+STELLAR_MASS_MIN = 9.3
+STELLAR_MASS_MAX = 11.3
+
 # Number of bin edges of the median line: np.logspace(..., 50)
 N_BIN_EDGES = 50
 
@@ -62,8 +63,8 @@ def effective_disk_radius(disk_scale_radius):
     """
     Return the effective disk radius in kpc/h from the disk scale length in Mpc/h.
 
-    As in SAGE26: the scale length times 1.0e3 (Mpc/h to kpc/h), then times 1.68 (r_e = 1.68 r_d for
-    a pure exponential disk).
+    The scale length is multiplied by 1.0e3 (Mpc/h to kpc/h) and by 1.68 (r_e = 1.68 r_d for a pure
+    exponential disk).
     """
     disk_radius = disk_scale_radius * 1.0e3  # Convert to kpc/h
     disk_radius = disk_radius * 1.68  # Scale length -> effective radius
@@ -73,8 +74,6 @@ def effective_disk_radius(disk_scale_radius):
 def virial_radius_kpc(rvir):
     """
     Return the virial radius in kpc/h from Mpc/h.
-
-    As in SAGE26: `Rvir * 1.0e3`.
     """
     return rvir * 1.0e3
 
@@ -115,7 +114,7 @@ def plot(
 
     hubble_h = metadata["hubble_h"]
     rng = random.Random(2222)
-    # SAGE26 sets only the y window; its x window is the data's
+    # Only the y window is set; the x window is the data's
     _, _, y_min, y_max = get_profile_axes(
         params, "disk_radius_vs_stellar_mass", (None, None), (10**-2, 10**2)
     )
@@ -128,7 +127,10 @@ def plot(
     with np.errstate(divide="ignore", invalid="ignore"):
         log_stellar_mass = np.log10(StellarMass)
     w = np.where(
-        (Rvir > 0.0) & (DiskRadius > 0.0) & (log_stellar_mass > 9.3) & (log_stellar_mass < 11.3)
+        (Rvir > 0.0)
+        & (DiskRadius > 0.0)
+        & (log_stellar_mass > STELLAR_MASS_MIN)
+        & (log_stellar_mass < STELLAR_MASS_MAX)
     )[0]
     w = draw_sample(w, rng, DILUTE)
 
@@ -158,7 +160,7 @@ def plot(
             medians,
             color="k",
             lw=2,
-            label="Median ± 1σ (matching Somerville+18 selection)",
+            label="Median ± 1σ",
             gid="model",
         )
 
@@ -173,7 +175,7 @@ def plot(
             color="firebrick",
             alpha=0.25,
             zorder=5,
-            label=r"Somerville+18 SRHR (9.3 < $\log M_\star$ < 11.3)",
+            label="Somerville+18 SRHR",
         )
         ax.plot(
             rvir_ref,
@@ -189,9 +191,16 @@ def plot(
     ax.set_ylim(y_min, y_max)
     ax.set_xscale("log")
     ax.set_yscale("log")
-    # SAGE parity: SAGE26 writes $\log M_\star$, whose star renders as a low subscript, and
-    # places the legend at upper left over the scatter; mirrored as written
-    setup_legend(ax, loc="upper left", frameon=False)
+    # Label the virial-radius axis at 1, 2 and 5 times each power of ten
+    ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+    ax.xaxis.set_major_formatter(ScalarFormatter())
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    # The legend sits at lower right, where the galaxies are fewest, and names the stellar-mass
+    # selection that applies to the galaxies and to the Somerville et al. bins
+    legend = setup_legend(ax, loc="lower right", frameon=False)
+    legend.set_title(
+        rf"${STELLAR_MASS_MIN:g} < \log_{{10}} M_{{*}}\ [M_{{\odot}}] < {STELLAR_MASS_MAX:g}$"
+    )
 
     plot_path = save_and_close_figure(
         fig, output_dir, "disk_radius_vs_stellar_mass", output_format, verbose

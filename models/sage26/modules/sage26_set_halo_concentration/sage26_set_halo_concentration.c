@@ -161,7 +161,7 @@ int sage26_set_halo_concentration_init(void) {
 int sage26_set_halo_concentration_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
   (void)ctx;
 
-  // SAGE parity: no call with ConcentrationOn 0
+  // SAGE26 makes no call with ConcentrationOn 0
   if (CONCENTRATION_ON == MIMIC_SAGE_CONCENTRATION_OFF) {
     return 0;
   }
@@ -171,18 +171,17 @@ int sage26_set_halo_concentration_process(struct ModuleContext *ctx, struct Halo
 
   for (int i = 0; i < ngal; i++) {
     struct GalaxyData *gal = halos[i].galaxy;
-    // SAGE parity: only the FoF central of the joined halo, whose new Type is 0, is assigned
+    // Only the FoF central of the joined halo, whose new Type is 0, is assigned
     if (gal == NULL || halos[i].Type != 0) {
       continue;
     }
     const int previous_type = gal->PreviousType;
-    // SAGE parity: a galaxy created this snapshot (-1) keeps its creation value 0, and
-    // joining passes a former Type 2 over
+    // A galaxy created this snapshot (-1) keeps its creation value 0, and joining passes a
+    // former Type 2 over
     if (previous_type != 0 && previous_type != 1) {
       continue;
     }
-    // SAGE parity: the dispatch selects by the Type before joining; each core double is
-    // SAGE26's float
+    // The dispatch selects by the Type before joining; each core double is SAGE26's float
     const double concentration = mimic_sage_get_halo_concentration(
         CONCENTRATION_ON, previous_type, (float)halos[i].Vmax, (float)halos[i].Vvir,
         (float)halos[i].infallVmax, (float)halos[i].infallVvir, NULL);

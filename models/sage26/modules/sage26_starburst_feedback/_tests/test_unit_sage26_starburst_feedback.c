@@ -753,7 +753,7 @@ static void run_rate_burst(const int merger, const double host_dt, const int num
 
 /**
  * @test    test_burst_rates_use_full_interval
- * @brief   SAGE parity: both channels' bursts normalise StarFormationRate by the host's FULL
+ * @brief   Both channels' bursts normalise StarFormationRate by the host's FULL
  *          snapshot interval (halo->dT), like the normal disk star-formation channel, so the
  *          reported rate is the snapshot mean: stars / dT, invariant to the substep count and
  *          independent of the merger event's substep dt (value1)
@@ -808,7 +808,7 @@ int test_burst_rates_use_full_interval(void) {
 
 /**
  * @test    test_merger_burst_bulge_channel
- * @brief   SAGE parity: the merger burst credits the locked stars to MergerBulgeMass for a major
+ * @brief   The merger burst credits the locked stars to MergerBulgeMass for a major
  *          merger (ratio above ThresholdMajorMerger) or a spheroid-dominated target, and to
  *          InstabilityBulgeMass for a minor merger onto a disk-dominated target, the morphology
  *          the resolver carried with the event in MergerDiskDominated

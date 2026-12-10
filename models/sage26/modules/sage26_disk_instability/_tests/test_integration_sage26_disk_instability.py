@@ -107,7 +107,7 @@ def supply_run():
 def test_property_values_physical():
     """The run leaks nothing, unstable disks occur, and the bulge stays within SAGE26's rounding.
 
-    SAGE26 caps neither the transfer nor the bulge (the SAGE parity note in
+    SAGE26 caps neither the transfer nor the bulge (the SAGE parity marker on the transfer in
     sage_disk_instability_physics.h): the disk mass ColdGas + (StellarMass - BulgeMass) is summed
     in float, unstable_stars follows from it, and the transfer goes straight into the float
     BulgeMass with no clamp to StellarMass. The one float32 rounding of the disk mass can so leave

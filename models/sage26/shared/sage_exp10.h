@@ -5,8 +5,8 @@
  * SAGE parity: on Apple platforms SAGE26's pow(10.0, x) runs as __exp10, which need not agree
  * with pow in the last bit, so the helper calls __exp10 there and pow elsewhere.
  *
- * @note Used by shared/sage_cooling_physics.h (the cold streams) and shared/sage_ffb_regime.h
- *       (the feedback-free-burst threshold).
+ * @note Every base-10 power in the package's physics goes through this helper, so a build at any
+ *       optimisation level evaluates the same function.
  */
 
 #ifndef MIMIC_SHARED_SAGE_EXP10_H

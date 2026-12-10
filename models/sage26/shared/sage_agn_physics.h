@@ -30,8 +30,8 @@
  * energy exceeds their binding energies (see mimic_apply_quasar_mode_wind). The host is the
  * galaxy that grew the black hole, never the FoF central as such.
  *
- * Every reservoir is a float and every SAGE26 local a double, so each `+=`/`-=` widens the
- * reservoir, operates in double and narrows the result. Vvir is read as SAGE26's float.
+ * SAGE parity: reservoirs and Vvir are floats and SAGE26's locals doubles, so each update widens,
+ * operates in double and narrows; each explicit fma is one SAGE26's build contracts.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
@@ -156,7 +156,7 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
   const float vvir = (float)halo->Vvir;
   const double unit_velocity = ctx->params->UnitVelocity_in_cm_per_s;
 
-  /* SAGE parity: the wind energy eta * m * c^2 with SAGE26's C = 2.9979e10 cm/s (C_CGS) over
+  /* The wind energy eta * m * c^2, c being SAGE26's 2.9979e10 cm/s (C_CGS) over
    * UnitVelocity_in_cm_per_s, formed left to right as SAGE26 writes it */
   const double quasar_energy =
       quasar_mode_efficiency * 0.1 * bh_accrete * (C_CGS / unit_velocity) * (C_CGS / unit_velocity);
@@ -172,8 +172,8 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
     gal->MetalsColdGas = 0.0;
   }
 
-  /* SAGE parity: the WIND HOST's own Regime selects the pair; the test adds the ORIGINAL cold
-   * binding energy and compares the unreduced wind energy, as SAGE26 does */
+  /* The WIND HOST's own Regime selects the pair; the test adds the ORIGINAL cold binding energy
+   * and compares the unreduced wind energy */
   const int reservoir_cgm = mimic_sage_cgm_reservoir_selected(cgm_recipe_on, gal->Regime);
   double cgm_gas_energy = NAN;
   double hot_gas_energy = NAN;
@@ -269,8 +269,7 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
     return 0.0;
   }
 
-  /* Kauffmann & Haehnelt (2000) with the low-mass suppression at BH_GROWTH_V_KMS = 280 km/s.
-   * SAGE parity: 1.0 + SQR(280.0 / Vvir) is one multiply-add, as SAGE26's build computes it */
+  // Kauffmann & Haehnelt (2000) with the low-mass suppression at BH_GROWTH_V_KMS = 280 km/s
   const float vvir = (float)halo->Vvir;
   const double v_ratio = SAGE_BH_GROWTH_V_KMS / vvir;
   const double bh_accrete_pre_cap =
@@ -286,23 +285,22 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
   const double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   gal->BlackHoleMass += bh_accrete;
   gal->ColdGas -= bh_accrete;
-  /* SAGE parity: the metal debit is one multiply-subtract, as SAGE26's build computes it; a
-   * negative result is floored at zero */
+  // The metal debit; a negative result is floored at zero
   gal->MetalsColdGas = (float)fma(-metallicity, bh_accrete, (double)gal->MetalsColdGas);
   const int metals_floor_binds = gal->MetalsColdGas < 0.0;
   if (metals_floor_binds) {
     gal->MetalsColdGas = 0.0;
   }
-  /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas.
-   * SAGE parity: the guard here is SFprescription != 0 && != 2, as SAGE26 writes it */
+  /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas;
+   * SAGE26 writes the guard inline as SFprescription != 0 && != 2 */
   struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
   hydrogen_caps.tracks_h2 = sf_prescription != 0 && sf_prescription != 2;
   if (hydrogen_caps.tracks_h2) {
     mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
   }
 
-  /* SAGE parity: the wind runs before the accreted mass is recorded, and nothing refreshes
-   * H2gas and H1gas after a wind that ejects the whole cold gas */
+  /* SAGE parity: a wind that ejects all the cold gas leaves H2gas and H1gas as they were (SAGE26
+   * zeroes them only in DarkSAGEMode), so they can exceed ColdGas */
   mimic_apply_quasar_mode_wind(halo, bh_accrete, quasar_mode_efficiency, ctx, cgm_recipe_on,
                                locals != NULL ? &locals->wind : NULL);
 

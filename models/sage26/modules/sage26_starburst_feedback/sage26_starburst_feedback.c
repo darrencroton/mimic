@@ -129,11 +129,11 @@ static int CGM_RECIPE_ON;
 static int AGN_RECIPE_ON;
 
 // ============================================================================
-// MODULE-LOCAL CONSTANTS (derived from the EnergySN and EtaSN parameters)
+// MODULE-LOCAL STATE (the EnergySN and EtaSN parameters, their code values, the recheck switches)
 // ============================================================================
 
-static double energy_sn_erg;
-static double eta_sn_per_msun;
+static double ENERGY_SN_ERG;
+static double ETA_SN_PER_MSUN;
 static double energy_sn_code;
 static double eta_sn_code;
 static bool POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED;
@@ -149,8 +149,11 @@ int sage26_starburst_feedback_init(void) {
                                                      FEEDBACK_REHEATING_EPSILON) != 0) {
     return -1;
   }
-  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FeedbackEjectionEfficiency", FEEDBACK_EJECTION_EFFICIENCY, 0.0,
-                                    10.0, "feedback ejection efficiency");
+  LOAD_PARAM_DOUBLE("FeedbackEjectionEfficiency", FEEDBACK_EJECTION_EFFICIENCY);
+  if (mimic_sage_validate_feedback_ejection_efficiency("sage26_starburst_feedback",
+                                                       FEEDBACK_EJECTION_EFFICIENCY) != 0) {
+    return -1;
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RecycleFraction", RECYCLE_FRACTION, 0.0, 1.0,
                                     "recycle fraction");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("Yield", YIELD, 0.0, 1.0, "metal yield");
@@ -171,8 +174,8 @@ int sage26_starburst_feedback_init(void) {
                                                 STARBURST_COLD_GAS_ON) != 0) {
     return -1;
   }
-  LOAD_PARAM_DOUBLE("EnergySN", energy_sn_erg);
-  LOAD_PARAM_DOUBLE("EtaSN", eta_sn_per_msun);
+  LOAD_PARAM_DOUBLE("EnergySN", ENERGY_SN_ERG);
+  LOAD_PARAM_DOUBLE("EtaSN", ETA_SN_PER_MSUN);
   /* Required, no default: a missing key fails here */
   LOAD_PARAM_INT("FIREmodeOn", FIRE_MODE_ON);
   if (mimic_sage_validate_fire_mode("sage26_starburst_feedback", FIRE_MODE_ON) != 0) {
@@ -244,13 +247,13 @@ int sage26_starburst_feedback_init(void) {
                 " sage26_quasar_mode not present as process_per_event)");
   }
 
-  /* SAGE parity: AGNrecipeOn 0 skips grow_black_hole in the post-minor-merger recheck */
+  // SAGE26's AGNrecipeOn 0 skips grow_black_hole in the post-minor-merger recheck
   POST_MERGER_QUASAR_FOLLOWUP_ENABLED =
       POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present && AGN_RECIPE_ON > 0;
 
   /* SAGE26's EnergySNcode and EtaSNcode, through the derivation and validator
    * sage26_calculate_supernova_feedback and sage26_ffb_star_formation also use */
-  if (mimic_sage_derive_sn_codes("sage26_starburst_feedback", energy_sn_erg, eta_sn_per_msun,
+  if (mimic_sage_derive_sn_codes("sage26_starburst_feedback", ENERGY_SN_ERG, ETA_SN_PER_MSUN,
                                  MimicConfig.UnitEnergy_in_cgs, MimicConfig.UnitMass_in_g,
                                  MimicConfig.Hubble_h, &energy_sn_code, &eta_sn_code) != 0) {
     return -1;
@@ -266,8 +269,8 @@ int sage26_starburst_feedback_init(void) {
   VERBOSE_LOG("  StarburstColdGasOn = %d", STARBURST_COLD_GAS_ON);
   VERBOSE_LOG("  FIREmodeOn = %d", FIRE_MODE_ON);
   VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
-  VERBOSE_LOG("  EnergySN = %.6e, energy_sn_code = %.6e", energy_sn_erg, energy_sn_code);
-  VERBOSE_LOG("  EtaSN = %.6e, eta_sn_code = %.6e", eta_sn_per_msun, eta_sn_code);
+  VERBOSE_LOG("  EnergySN = %.6e, energy_sn_code = %.6e", ENERGY_SN_ERG, energy_sn_code);
+  VERBOSE_LOG("  EtaSN = %.6e, eta_sn_code = %.6e", ETA_SN_PER_MSUN, eta_sn_code);
   VERBOSE_LOG("  post-minor-merger disk instability follow-up = %s",
               POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED ? "enabled" : "disabled");
   VERBOSE_LOG("  post-minor-merger quasar follow-up = %s",
@@ -365,12 +368,12 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
      * unaffected: rate_dt only scales that diagnostic. The outflow is committed
      * undivided by the shared feedback commit, as SAGE26's update_from_feedback
      * does. */
-    /* SAGE parity: the channel from the target's morphology BEFORE the satellite was
-     * added, which the resolver carries with the event in MergerDiskDominated */
+    /* The channel from the target's morphology BEFORE the satellite was added, which the
+     * resolver carries with the event in MergerDiskDominated */
     const int burst_to_merger_bulge = mimic_sage_merger_burst_channel(
         event->value0, THRESHOLD_MAJOR_MERGER, gal->MergerDiskDominated);
-    /* SAGE parity: old_disk_radius is the target's DiskScaleRadius saved before
-     * add_galaxies_together, which nothing since has written */
+    /* old_disk_radius is the target's DiskScaleRadius saved before add_galaxies_together, which
+     * nothing since has written */
     const double old_disk_radius = gal->DiskScaleRadius;
     /* SAGE26's whole burst transaction, the post-minor-merger instability recheck before
      * the yield included */
@@ -435,12 +438,10 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
       return -1;
     }
 
-    /* The package's snapshot-averaged StarFormationRate diagnostic uses the full
-     * interval (halo->dT), like disk SF; the outflow is committed undivided.
-     * The substep interval disk_dt
-     * is the bulge history's denominator. */
-    /* SAGE parity: the instability burst is mode 1 into the instability channel, with the current
-     * DiskScaleRadius, after the quasar module's growth */
+    /* The package's snapshot-averaged StarFormationRate diagnostic uses the full interval
+     * (halo->dT), like disk SF; the outflow is committed undivided, and the substep interval
+     * disk_dt is the bulge history's denominator. The instability burst is mode 1 into the
+     * instability channel, with the current DiskScaleRadius, after the quasar module's growth */
     if (mimic_apply_collisional_starburst(gal->UnstableDiskGasFraction, halo, central_halo, 1, 0,
                                           (double)gal->DiskScaleRadius, halo->dT, sfr_bin, disk_dt,
                                           NAN, ctx, &params, NULL) != 0) {

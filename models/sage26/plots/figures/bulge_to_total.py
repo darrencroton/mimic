@@ -3,20 +3,16 @@
 """
 SAGE26 Bulge-to-Total Plot
 
-Follows the "Plotting the bulge-to-total ratio" section of SAGE26's plotting script: the
-bulge-to-total mass ratio of every galaxy against stellar mass, with the median and 16-84th
-percentile of each stellar-mass bin, the mean merger-driven and mean instability-driven components,
-and the Moffett et al. (2016) observations. Where it differs from SAGE26 the difference is stated
-below.
+The bulge-to-total mass ratio of every galaxy with a bulge against stellar mass, with the median
+and 16-84th percentile of each stellar-mass bin, the mean merger-driven and mean
+instability-driven components, and the Moffett et al. (2016) observations. The legend lies outside
+the axes, to their right, so it hides no point.
 
 Requires: StellarMass, BulgeMass, MergerBulgeMass, InstabilityBulgeMass
 
 Fields read (units): StellarMass, BulgeMass, MergerBulgeMass and InstabilityBulgeMass, each in 1e10
-Msun/h and converted to Msun as SAGE26 converts them (x 1e10 / hubble_h). SAGE26's `Moffet16.dat`
-overlay is held inline as OBS_MOFFETT16.
-
-Differences from SAGE26: none beyond the display freedoms (figure size, font sizes, colours, marker
-sizes, dpi, bbox) taken through the house helpers.
+Msun/h and converted to Msun (x 1e10 / hubble_h). The Moffett et al. (2016) data are held inline as
+OBS_MOFFETT16.
 """
 
 import numpy as np
@@ -28,10 +24,9 @@ from output_utils import (
     setup_figure,
 )
 
-# Moffett et al. (2016, MNRAS, 462, 4336) GAMA bulge mass fractions, transcribed from SAGE26's
-# data/morphology/Moffet16.dat (read as SAGE26 reads it). Columns: log10(stellar
-# mass / Msun), fraction of mass in the bulge, statistical -1 sigma boundary, statistical
-# +1 sigma boundary, in the file's row order.
+# Moffett et al. (2016, MNRAS, 462, 4336) GAMA bulge mass fractions. Columns: log10(stellar mass /
+# Msun), fraction of mass in the bulge, statistical -1 sigma boundary, statistical +1 sigma
+# boundary.
 OBS_MOFFETT16 = np.array(
     [
         [8.09035, 0.0139795, 0.000875908, 0.0305517],
@@ -55,14 +50,13 @@ OBS_MOFFETT16 = np.array(
     ]
 )
 
-# SAGE26 shifts the Moffett masses by imf_shift('chabrier'): the dex of the selected IMF (whichimf =
-# 1, Chabrier) above the Chabrier scale minus the dex of the data's native IMF (Chabrier), both
-# 0.00.
+# Shift in dex of the Moffett et al. masses from the IMF of the data (Chabrier) to the model's IMF
+# (Chabrier): none.
 MOFFETT_IMF_SHIFT_DEX = 0.0 - 0.0
 
 # Stellar-mass bins of the percentile and mean curves: np.arange(8.5, 12.5 + binwidth, binwidth)
-# with binwidth 0.25, and the smallest bin SAGE26 summarises ("too few galaxies for a
-# meaningful percentile")
+# with binwidth 0.25, and the smallest bin that is summarised (fewer galaxies give no meaningful
+# percentile)
 BIN_WIDTH = 0.25
 BIN_START = 8.5
 BIN_STOP = 12.5
@@ -73,8 +67,8 @@ def bulge_to_total_ratios(stellar_mass, bulge_mass, merger_bulge_mass, instabili
     """
     Return (B/T, merger-driven B/T, instability-driven B/T) of the selected galaxies.
 
-    As in SAGE26: BulgeMass / StellarMass, MergerBulgeMass / StellarMass and InstabilityBulgeMass /
-    StellarMass, each over the selected galaxies.
+    The ratios are BulgeMass / StellarMass, MergerBulgeMass / StellarMass and
+    InstabilityBulgeMass / StellarMass, each over the selected galaxies.
     """
     btot = bulge_mass / stellar_mass
     btot_merger = merger_bulge_mass / stellar_mass
@@ -86,9 +80,9 @@ def bulge_to_total_bins(mass, btot, btot_merger, btot_instab):
     """
     Return the per-bin statistics of the bulge-to-total ratio.
 
-    As in SAGE26: bins from np.arange(8.5, 12.5 + 0.25, 0.25) assigned with np.digitize; a bin with
-    fewer than 5 galaxies is left at NaN; otherwise it holds the median and 16th / 84th percentiles
-    of B/T and the means of the merger- and instability-driven ratios.
+    The bins are np.arange(8.5, 12.5 + 0.25, 0.25), assigned with np.digitize; a bin with fewer
+    than 5 galaxies is left at NaN; otherwise it holds the median and 16th / 84th percentiles of B/T
+    and the means of the merger- and instability-driven ratios.
 
     Returns:
         (bin_centres, median, lower, upper, merger_mean, instability_mean), each one value
@@ -173,7 +167,7 @@ def plot(
         print(f"  Number of galaxies plotted: {len(w)}")
         print(f"  Bins summarised: {int(np.count_nonzero(np.isfinite(btot_med)))}")
 
-    fig, ax = setup_figure()
+    fig, ax = setup_figure(figsize=(10, 6))
 
     good = np.isfinite(btot_med)
     ax.fill_between(
@@ -231,8 +225,9 @@ def plot(
     ax.set_ylabel(r"$M_{\mathrm{bulge}} / M_{\mathrm{stars}}$", fontsize=AXIS_LABEL_SIZE)
     ax.set_xlabel(r"$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$", fontsize=AXIS_LABEL_SIZE)
 
-    # SAGE parity: SAGE26 places the legend at upper left over the scatter; mirrored as written
-    setup_legend(ax, loc="upper left")
+    # The legend lies outside the axes, so it hides no point
+    setup_legend(ax, loc="upper left", bbox_to_anchor=(1.01, 1.0))
+    fig.tight_layout()
 
     plot_path = save_and_close_figure(fig, output_dir, "BulgeToTotal", output_format, verbose)
     return plot_path, None

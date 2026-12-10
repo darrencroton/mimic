@@ -68,8 +68,8 @@ static const double KAUFFMANN96_SF_THRESHOLD = 0.19;
 /**
  * @brief SAGE26's H I block of starformation_and_feedback
  *
- * SAGE parity: H I is formed on every ordinary call from the pre-SF cold gas and, under
- * SFprescription 0, not resynchronised after the depletion
+ * SAGE parity: H1gas is formed from the cold gas before star formation and, under SFprescription
+ * 0, not refitted after the depletion, so it can exceed the hydrogen the cold gas then holds
  */
 static void calculate_h1gas(struct GalaxyData *gal, const double hubble_h) {
   /* ColdGas * HYDROGEN_MASS_FRAC - H2gas floored at zero, times 1 - ionized_gas_fraction */
@@ -92,16 +92,15 @@ static double sfr_br06(struct GalaxyData *gal, const float vvir, const double hu
   const double reff = STAR_FORMING_DISK_FACTOR * gal->DiskScaleRadius;
   double strdot = 0.0;
 
-  /* SAGE parity: a non-positive own Vvir sets H2gas to 0 and forms no stars, before tdyn is
-   * formed */
+  // A non-positive own Vvir sets H2gas to 0 and forms no stars, before tdyn is formed
   if (vvir <= 0.0) {
     gal->H2gas = 0.0f;
     return strdot;
   }
   const double tdyn = reff / vvir;
 
-  /* SAGE parity: the float h and the float rs_pc of CODE_LENGTH_TO_PC; a non-positive one
-   * sets H2gas to 0 and forms no stars */
+  /* The float h and the float rs_pc of CODE_LENGTH_TO_PC; a non-positive one sets H2gas to 0 and
+   * forms no stars */
   const float h = (float)hubble_h;
   const float rs_pc = (float)(gal->DiskScaleRadius * 1.0e6 / h);
   if (rs_pc <= 0.0) {
@@ -113,8 +112,8 @@ static double sfr_br06(struct GalaxyData *gal, const float vvir, const double hu
   (void)mimic_sage_h2_radial_integration(gal, hubble_h, H2_RADIAL_NBINS, H2_RADIAL_RMAX_FACTOR,
                                          NULL);
 
-  /* SAGE parity: H2gas is capped at the double ColdGas * HYDROGEN_MASS_FRAC, which also clears
-   * an H2gas the radial integration left from before when the cold gas is gone */
+  /* H2gas is capped at the double ColdGas * HYDROGEN_MASS_FRAC, which also clears an H2gas the
+   * radial integration left from before when the cold gas is gone */
   if (gal->H2gas > gal->ColdGas * SAGE_HYDROGEN_MASS_FRAC) {
     gal->H2gas = gal->ColdGas * SAGE_HYDROGEN_MASS_FRAC;
   }
@@ -194,8 +193,8 @@ int sage26_calculate_star_formation_process(struct ModuleContext *ctx, struct Ha
 
   struct GalaxyData *gal = halo->galaxy;
 
-  /* SAGE parity: an FFBRegime 1 row goes to starformation_ffb before this chain, so this module
-   * writes nothing on it */
+  /* An FFBRegime 1 row goes to starformation_ffb before this chain, so this module writes nothing
+   * on it */
   if (gal->FFBRegime == 1) {
     return 0;
   }
@@ -220,8 +219,8 @@ int sage26_calculate_star_formation_process(struct ModuleContext *ctx, struct Ha
     // sfr_croton06. The star-forming region is StarFormingDiskFactor * r_s, entering
     // where SAGE26's double SF_DISK_RADIUS_FRAC (3.0) does; the run files hold 3.0.
     const double reff = STAR_FORMING_DISK_FACTOR * gal->DiskScaleRadius;
-    /* SAGE parity: a non-positive own Vvir forms no stars, before tdyn is formed;
-     * the prescription-0 law leaves H2gas as it was */
+    /* A non-positive own Vvir forms no stars, before tdyn is formed; the prescription-0 law
+     * leaves H2gas as it was */
     if (vvir > 0.0) {
       const double tdyn = reff / vvir;
       // From Kauffmann (1996) eq7 x piR^2, (Vvir in km/s, reff in Mpc/h) in units of 10^10Msun/h

@@ -8,7 +8,7 @@
  * The module sets DiskScaleRadius = (lambda / 1.414) * Rvir with the Bullock spin parameter
  * lambda = |J| / (1.414 * Vvir * Rvir) (Mo, Mao & White 1998), which reduces to
  * |J| / (1.414^2 * Vvir). Expected values are hand-computed literals of that closed form, not a
- * copy of the module's arithmetic. SAGE parity: SAGE26 uses the truncated literal 1.414, so a
+ * copy of the module's arithmetic. SAGE26 uses the truncated literal 1.414, so a
  * full-precision sqrt(2) changes every row by 3e-4, which the 1e-6 relative tolerance (the float
  * store's precision) detects.
  *
@@ -185,7 +185,7 @@ int test_disk_radius_formula(void) {
 
 /**
  * @test    test_disk_radius_type_filter
- * @brief   SAGE parity: only the FoF central (Type 0) is recomputed
+ * @brief   Only the FoF central (Type 0) is recomputed
  *
  * Expected: a Type 1, 2 or 3 halo keeps its inherited DiskScaleRadius (the -1 sentinel) and its
  *           bulge radii; in an array with a Type 0 halo between a satellite and an orphan only

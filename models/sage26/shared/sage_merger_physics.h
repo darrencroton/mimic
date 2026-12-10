@@ -21,8 +21,10 @@
  * - mimic_sage_disrupt_satellite_to_ics(): disrupt_satellite_to_ICS.
  *
  * sage26_resolve_mergers_and_disruption composes the other six of the first seven (all but the
- * burst channel) into deal_with_galaxy_merger and calls the last from its pass. The struct GALAXY
- * members are float, so a sum of two members rounds in float before any widening, as in SAGE26.
+ * burst channel) into deal_with_galaxy_merger and calls the last from its pass.
+ *
+ * SAGE parity: a sum of float members rounds in float before any widening, as SAGE26's expressions
+ * do, and each explicit fma is a multiply-add SAGE26's build contracts into one rounding.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
@@ -216,7 +218,6 @@ static inline double mimic_sage_merger_mass_ratio(const struct GalaxyData *satel
   double mi, ma, mass_ratio;
   int path;
 
-  // SAGE parity: float sums, compared in float, widened on assignment
   if (satellite->StellarMass + satellite->ColdGas < target->StellarMass + target->ColdGas) {
     mi = satellite->StellarMass + satellite->ColdGas;
     ma = target->StellarMass + target->ColdGas;
@@ -225,7 +226,6 @@ static inline double mimic_sage_merger_mass_ratio(const struct GalaxyData *satel
     ma = satellite->StellarMass + satellite->ColdGas;
   }
 
-  // SAGE parity: both sums zero gives a ratio of 0
   if (ma > 0) {
     mass_ratio = mi / ma;
     path = 0;
@@ -347,7 +347,7 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
   int hot_to_cgm = -1;
   if (cgm_recipe_on == MIMIC_SAGE_CGM_RECIPE_ON) {
     /* The satellite's hot-phase gas, in HotGas or CGMgas, joins the reservoir of the target's
-     * regime. SAGE parity: each pair's two float members are summed in float before the add */
+     * regime */
     hot_to_cgm = mimic_sage_cgm_reservoir_selected(cgm_recipe_on, target->Regime);
     float *const gas = hot_to_cgm ? &target->CGMgas : &target->HotGas;
     float *const metals = hot_to_cgm ? &target->MetalsCGMgas : &target->MetalsHotGas;
@@ -364,7 +364,7 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
   target->EjectedGas += satellite->EjectedGas;
   target->MetalsEjectedGas += satellite->MetalsEjectedGas;
 
-  // SAGE parity: a positive satellite ICS enters as accreted, with its accumulator
+  // A positive satellite ICS enters as accreted, with its accumulator
   const int satellite_ics_positive = satellite->ICS > 0.0;
   if (satellite_ics_positive) {
     target->ICS_accrete += satellite->ICS;
@@ -374,7 +374,7 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
   target->ICS += satellite->ICS;
   target->MetalsICS += satellite->MetalsICS;
 
-  // SAGE parity: the satellite's ICS history is cleared, nothing else of it
+  // The satellite's ICS history is cleared, nothing else of it
   satellite->ICS_disrupt = satellite->ICS_accrete = satellite->ICS_sum_mt = 0.0f;
 
   target->BlackHoleMass += satellite->BlackHoleMass;
@@ -386,8 +386,8 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
   target->InstabilityBulgeMass += satellite->InstabilityBulgeMass;
   target->MergerBulgeMass += satellite->MergerBulgeMass;
 
-  /* SAGE parity: the satellite's float disk mass is classified by the target's disk
-   * fraction after the addition; only the instability branch updates the target's radius */
+  /* SAGE parity: the satellite's disk stars take the channel of the target's disk fraction after
+   * the addition, while the merger burst's channel reads it before, so the two can disagree */
   const double satellite_disk_mass = satellite->StellarMass - satellite->BulgeMass;
   const int satellite_disk_positive = satellite_disk_mass > 0.0;
   double disk_mass = NAN;
@@ -409,7 +409,7 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
     }
   }
 
-  // SAGE parity: every bin of both satellite histories into the target's bulge
+  // Every bin of both satellite step histories into the target's bulge
   for (int bin = 0; bin < MIMIC_SAGE_SFR_STEPS; bin++) {
     *mimic_sage_sfr_history(target, MIMIC_SFR_HISTORY_BULGE, bin) +=
         *mimic_sage_sfr_history(satellite, MIMIC_SFR_HISTORY_DISK, bin) +
@@ -422,7 +422,7 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
         *mimic_sage_sfr_history(satellite, MIMIC_SFR_HISTORY_BULGE_COLD_GAS_METALS, bin);
   }
 
-  // SAGE parity: every per-snapshot bin of both satellite histories into the target's bulge bins
+  // Every per-snapshot bin of both satellite histories into the target's bulge bins
   (void)mimic_sage_add_satellite_histories(target, satellite);
 
   if (locals != NULL) {
@@ -504,13 +504,12 @@ static inline void mimic_sage_disrupt_satellite_to_ics(struct GalaxyData *target
                                                        struct GalaxyData *satellite,
                                                        const double time, const int cgm_recipe_on,
                                                        struct MimicSageDisruptLocals *locals) {
-  // SAGE parity: float sums of three float members, widened on assignment
   const double total_gas = satellite->ColdGas + satellite->HotGas + satellite->CGMgas;
   const double total_metals_gas =
       satellite->MetalsColdGas + satellite->MetalsHotGas + satellite->MetalsCGMgas;
 
-  /* SAGE parity: add_gas_to_hot_reservoir on the passed target, whose own Regime selects its CGM
-   * or hot pair; each double sum added to the selected float field */
+  /* add_gas_to_hot_reservoir on the passed target, whose own Regime selects its CGM or hot pair;
+   * each double sum added to the selected float field */
   const int reservoir_cgm = mimic_sage_cgm_reservoir_selected(cgm_recipe_on, target->Regime);
   mimic_sage_add_gas_to_hot_reservoir(target, cgm_recipe_on, total_gas, total_metals_gas);
 
@@ -523,8 +522,7 @@ static inline void mimic_sage_disrupt_satellite_to_ics(struct GalaxyData *target
   target->ICS += satellite->StellarMass;
   target->MetalsICS += satellite->MetalsStellarMass;
 
-  // SAGE parity: disrupted stars are deposited at the event time; the accumulator update
-  // is one fma, as SAGE26 evaluates it
+  // Disrupted stars are deposited at the event time
   const int stars_positive = satellite->StellarMass > 0.0;
   if (stars_positive) {
     target->ICS_disrupt += satellite->StellarMass;
@@ -532,17 +530,17 @@ static inline void mimic_sage_disrupt_satellite_to_ics(struct GalaxyData *target
         (float)fma((double)satellite->StellarMass, time, (double)target->ICS_sum_mt);
   }
 
-  // SAGE parity: the black hole is transferred, not lost
   target->BlackHoleMass += satellite->BlackHoleMass;
 
-  // SAGE parity: a positive existing ICS is accreted with its accumulator
+  // A positive existing ICS is accreted with its accumulator
   const int ics_positive = satellite->ICS > 0.0;
   if (ics_positive) {
     target->ICS_accrete += satellite->ICS;
     target->ICS_sum_mt += satellite->ICS_sum_mt;
   }
 
-  // SAGE parity: exactly SAGE26's cleared fields, no others
+  /* SAGE parity: only SAGE26's fields are cleared, and no step or per-snapshot history goes to the
+   * target, so the disrupted stars' formation history leaves the output */
   satellite->ColdGas = satellite->MetalsColdGas = 0.0f;
   satellite->HotGas = satellite->MetalsHotGas = 0.0f;
   satellite->CGMgas = satellite->MetalsCGMgas = 0.0f;
@@ -593,7 +591,6 @@ static inline double mimic_sage_merger_remnant_radius(const struct GalaxyData *g
                                                       struct MimicSageRemnantLocals *locals) {
   mimic_sage_remnant_locals_reset(locals);
 
-  // SAGE parity: float sums of two float members, widened on assignment
   const double M1 = g1->StellarMass + g1->ColdGas;
   const double M2 = g2->StellarMass + g2->ColdGas;
   const double M_tot = M1 + M2;
@@ -611,8 +608,7 @@ static inline double mimic_sage_merger_remnant_radius(const struct GalaxyData *g
     return 0.0;
   }
 
-  /* SAGE parity: each progenitor's radius is formed only when its float stellar-plus-cold sum
-   * is positive; the weighted sum is one fma, as SAGE26 evaluates it */
+  // Each progenitor's radius is formed only when its float stellar-plus-cold sum is positive
   const double R1_disk_half = MIMIC_SAGE_DISK_HALF_MASS_FRAC * g1->DiskScaleRadius;
   const double R1_bulge_half = g1->BulgeRadius;
   double R1 = 0.0;
@@ -651,7 +647,7 @@ static inline double mimic_sage_merger_remnant_radius(const struct GalaxyData *g
     locals->g2_mass_positive = g2_mass_positive;
   }
 
-  // SAGE parity: the zero-radius fallbacks in SAGE26's order, R1 first
+  // The zero-radius fallbacks in SAGE26's order, R1 first
   const int r1_fallback = R1 <= 0.0;
   if (r1_fallback) {
     R1 = R2;
@@ -675,15 +671,13 @@ static inline double mimic_sage_merger_remnant_radius(const struct GalaxyData *g
     return 0.0;
   }
 
-  /* SAGE parity: the energies in double; f_gas divides the float gas sum, widened, by M_tot */
   const double E_init = (M1 * M1) / R1 + (M2 * M2) / R2;
   const double E_orb = (M1 * M2) / (R1 + R2);
   const double f_gas = (g1->ColdGas + g2->ColdGas) / M_tot;
   const double E_rad = MIMIC_SAGE_COVINGTON11_C_RAD * E_init * f_gas;
   const double E_final = E_init + E_orb + E_rad;
 
-  /* SAGE parity: a non-positive total energy falls back to the mass-weighted radius (one fma,
-   * as SAGE26 evaluates it) */
+  // A non-positive total energy falls back to the mass-weighted radius
   const int energy_nonpositive = E_final <= 0.0;
   const double new_merger_radius =
       energy_nonpositive ? fma(M1, R1, M2 * R2) / M_tot : (M_tot * M_tot) / E_final;

@@ -3,27 +3,25 @@
 """
 SAGE26 Spatial Distribution 3-D Box Plot
 
-Follows the "Plotting the spatial distribution of all galaxies in 3D Box" section of SAGE26's
-plotting script: the positions of galaxies with Mvir > 0 and a stellar mass above 1e9 Msun in the
-simulation box, coloured by the local density of the drawn points (a Gaussian kernel density
-estimate), inside the twelve edges of the box. Where it differs from SAGE26 the difference is stated
-below.
+The positions of galaxies with Mvir > 0 and a stellar mass above 1e9 Msun in the simulation box,
+coloured by the local density of the drawn points (a Gaussian kernel density estimate, with a colour
+bar), inside the twelve edges of the box.
 
 Requires: Mvir, StellarMass, Pos
 
-Fields read (units): Mvir and StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts them: x
-1e10 / hubble_h), Pos (Mpc/h; SAGE26's Posx, Posy and Posz are Pos[:, 0], Pos[:, 1] and Pos[:, 2]).
-The box size is metadata["box_size"] (Mpc/h).
+Fields read (units): Mvir and StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and
+Pos (Mpc/h; x, y and z are Pos[:, 0], Pos[:, 1] and Pos[:, 2]). The box size is
+metadata["box_size"] (Mpc/h).
 
-Differences from SAGE26: the sample comes from one random.Random(2222) per figure, not from SAGE26's
-script-wide stream (seeded once), so the drawn subset differs when the candidates exceed DILUTE.
+Sampling: at most DILUTE galaxies are drawn, a seeded random sample (figures._sampling) taken with
+the figure's own random.Random(2222); the density is computed on that sample.
 """
 
 import random
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figures import AXIS_LABEL_SIZE, setup_plot_fonts
+from figures import AXIS_LABEL_SIZE, LEGEND_FONT_SIZE, setup_plot_fonts
 from figures._sampling import draw_sample
 from output_utils import (
     check_required_fields,
@@ -31,7 +29,7 @@ from output_utils import (
     save_and_close_figure,
 )
 
-# Number of galaxies drawn at most: SAGE26's script-level `dilute`, in force here
+# Number of galaxies drawn at most
 DILUTE = 7500
 
 
@@ -39,8 +37,8 @@ def box_edges(box_size):
     """
     Return the 12 edges of the box as [start, end] pairs of corners.
 
-    As in SAGE26: the eight corners of [0, BoxSize]^3 in SAGE26's order, joined bottom square, top
-    square, then the four verticals.
+    The eight corners of [0, box_size]^3 are joined as the bottom square, the top square, then the
+    four verticals.
     """
     points = np.array(
         [
@@ -139,8 +137,12 @@ def plot(
     if len(w) > 3:
         xyz = np.vstack([xx, yy, zz])
         density = gaussian_kde(xyz)(xyz)
-        # SAGE parity: SAGE26 colours by density with no colour bar. Mirrored as written.
-        ax.scatter(xx, yy, zz, s=0.3, c=density, cmap="plasma", alpha=0.8, gid="model")
+        points = ax.scatter(xx, yy, zz, s=0.3, c=density, cmap="plasma", alpha=0.8, gid="model")
+        colorbar = fig.colorbar(points, ax=ax, shrink=0.6, pad=0.1)
+        colorbar.set_label(
+            r"Kernel density of the drawn galaxies [(Mpc/$h$)$^{-3}$]", fontsize=LEGEND_FONT_SIZE
+        )
+        colorbar.solids.set_alpha(1.0)
 
     # Box edges
     ax.add_collection3d(Line3DCollection(box_edges(box_size), colors="k"))
@@ -153,7 +155,7 @@ def plot(
     ax.set_ylim([y_min, y_max])
     ax.set_zlim([0, box_size])
 
-    # Black panes, no grid and black ticks, as SAGE26 draws them
+    # Black panes, no grid and black ticks
     ax.xaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
     ax.yaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
     ax.zaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))

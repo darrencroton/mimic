@@ -20,6 +20,7 @@ The arithmetic lives in `shared/sage_disk_instability_physics.h`, which the burs
 - Expected phase: `galaxy_physics`, after the disk radii and `sage26_apply_star_formation_supernova`, and before `sage26_quasar_mode`, `sage26_starburst_feedback` and `sage26_apply_metal_enrichment`
 - Receives one galaxy at a time
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written; its `UnstableDiskGasFraction` keeps the per-snapshot reset value 0, so the quasar and burst entries do not act on it. The burst transaction's post-merger check has no FFB test and runs on any target
+- In the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing
 
 ## Ordering
 
@@ -33,7 +34,7 @@ The arithmetic lives in `shared/sage_disk_instability_physics.h`, which the burs
 
 ## Properties
 
-- Reads: `FFBRegime`, `Vmax`, `ColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `DiskScaleRadius`; with `BulgeSizeOn 3` also `MergerBulgeMass`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
+- Reads: `FFBRegime`, `SnapNum` and `dT` (the boundary state's check only), `Vmax`, `ColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `DiskScaleRadius`; with `BulgeSizeOn 3` also `MergerBulgeMass`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
 - Writes: `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `UnstableDiskGasFraction`, `SFHMassDisk`, `SFHMassBulge`, `MHMetalsDisk` and `MHMetalsBulge` (the move); with `BulgeSizeOn 3` also `BulgeRadius`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
 
 ## Parameters

@@ -16,7 +16,10 @@
 #   entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0; H2RadialNBins, 25)
 #   and every flag or choice (CGMrecipeOn, EnhancedStarFormationOn, ConcentrationOn,
 #   SFprescription, H2RadialIntegrationOn, StarburstColdGasOn, FIREmodeOn, AGNrecipe,
-#   BulgeSizeOn) has none: a calibration spec declares each under switches.
+#   BulgeSizeOn, ReionizationOn, SupernovaRecipeOn, DiskInstabilityOn, DarkSAGEMode,
+#   DustySAGEMode, and the optional KarpovModeOn and H2DepletionMode, which the run files
+#   leave out) has none: a calibration spec declares each one the run file carries under
+#   switches.
 # * A parameter sage16 also has takes models/sage16/parameter_ranges.yaml's range and scale and
 #   is searched, unless sage26's value lies outside that range or sage16 holds it; it is then
 #   held, with the smallest range holding both sage16's range and sage26's value. Every sage26

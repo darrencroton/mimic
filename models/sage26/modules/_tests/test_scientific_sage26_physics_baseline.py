@@ -21,7 +21,14 @@ Tolerance: integers exact; floats at baseline_rtol() (1e-6 relative unless MIMIC
            (see "Range tolerance" below)
 Cross-platform floor: CI applies MIMIC_BASELINE_RTOL=1e-3 across platforms; locally on the
            capture platform the strict 1e-6 applies, and a difference beyond it there is a finding,
-           not noise
+           not noise. Under a relaxed override the two fields of ILL_CONDITIONED_FIELDS, tcool and
+           CoolingRate, are held to the larger of the override and ILL_CONDITIONED_RTOL (1e-2):
+           they are diagnostics of the last substep that scale as 1 / CGMgas and as CGMgas^2 where
+           a galaxy's CGM is almost empty, so a rounding difference between builds is amplified in
+           them. Measured against this baseline on Ubuntu 24.04 with gcc 13.3 (2026-12-10): one
+           row of 4,195 at snapshot 63 differs in CoolingRate by 1.7e-3 on x86-64 and 5.1e-3 on
+           arm64 (tcool 8.6e-4 and 2.6e-3), and every other property of every row is within
+           2.7e-4 (x86-64) and 8.4e-4 (arm64)
 
 The repository-level baseline (tests/data/output/baseline/) is physics-free and belongs to the
 default package pair, so it cannot catch drift in sage26 galaxy formation. The core scientific
@@ -74,10 +81,16 @@ If the baseline case fails after a DELIBERATE, validated change to sage26 output
 baseline. If the run file changed, first copy its timestep keys (SubSteps, TimestepScheme,
 MinDynamicSubsteps and MaxDynamicSubsteps) and modules block into the input
 (models/sage26/modules/_tests/input/test_physics_binary.yaml). Capture the baseline with an
-ordinary build (make MODEL=sage26 SIMULATION=mini-millennium), not a test build, then rerun the
-input twice into different output directories and require the two outputs byte-identical before
-copying one:
+ordinary build (make MODEL=sage26 SIMULATION=mini-millennium), not a test build. The input writes
+to one fixed directory, output/sage26-physics-binary (the test asserts it), so a second run
+overwrites the first: copy the first run's directory aside, rerun, and require the two runs'
+binary files byte-identical (cmp prints nothing and exits 0) before copying one into the baseline:
     ./mimic models/sage26/modules/_tests/input/test_physics_binary.yaml
+    cp -R output/sage26-physics-binary output/first-run
+    ./mimic models/sage26/modules/_tests/input/test_physics_binary.yaml
+    for f in model_z0.000_0 model_z7.272_0; do
+      cmp output/first-run/$f output/sage26-physics-binary/$f
+    done
     cp output/sage26-physics-binary/model_z0.000_0 \\
        output/sage26-physics-binary/model_z7.272_0 \\
        models/sage26/modules/_tests/baseline/physics-binary/
@@ -167,6 +180,12 @@ REQUIRED_ROWS = [
 # Absolute slack below MetalsColdGas's declared range; see "Range tolerance" in the docstring. The
 # check applies it to both bounds, but at the upper bound, 1e5, it is below a double's resolution
 METALS_COLD_GAS_RANGE_ATOL = 1e-15
+
+# The cooling diagnostics held to at least ILL_CONDITIONED_RTOL when the gate is relaxed (see
+# "Cross-platform floor" in this file's docstring); at the strict default they are compared like
+# every other field
+ILL_CONDITIONED_FIELDS = frozenset({"tcool", "CoolingRate"})
+ILL_CONDITIONED_RTOL = 1e-2
 
 # Set once the input has been run in this process, so the cases share one fresh run
 _fresh_run_done = False
@@ -327,18 +346,29 @@ def test_sage26_physics_baseline():
             halos_now.dtype.names, halos_ref.dtype.names, where=f"snapshot {snapshot}: "
         )
 
-        passed, report = compare_halos_comprehensive(
-            halos_now,
-            halos_ref,
-            label1="current",
-            label2="baseline",
-            rtol=baseline_rtol(),
-            warn_rtol=BASELINE_RTOL_DEFAULT,
-            atol=BASELINE_ATOL_DEFAULT,
-        )
-        print(report, end="")
-        if not passed:
-            failures.append(snapshot)
+        rtol = baseline_rtol()
+        if rtol > BASELINE_RTOL_DEFAULT:
+            others = set(halos_ref.dtype.names) - ILL_CONDITIONED_FIELDS
+            comparisons = [
+                (others, rtol),
+                (ILL_CONDITIONED_FIELDS, max(rtol, ILL_CONDITIONED_RTOL)),
+            ]
+        else:
+            comparisons = [(None, rtol)]
+        for properties, tolerance in comparisons:
+            passed, report = compare_halos_comprehensive(
+                halos_now,
+                halos_ref,
+                label1="current",
+                label2="baseline",
+                rtol=tolerance,
+                properties_to_compare=properties,
+                warn_rtol=BASELINE_RTOL_DEFAULT,
+                atol=BASELINE_ATOL_DEFAULT,
+            )
+            print(report, end="")
+            if not passed and snapshot not in failures:
+                failures.append(snapshot)
 
     assert not failures, (
         f"{RED}sage26 full-physics output does not match the committed baseline at "

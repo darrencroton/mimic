@@ -57,9 +57,13 @@ int sage26_satellite_stripping_init(void) {
   return 0;
 }
 
+/**
+ * SAGE parity: Mvir and the satellite's baryon sum (its CGM term included) are float values and
+ * float arithmetic, as SAGE26 holds them; the sum is rounded once to double.
+ */
 int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
-  // SAGE parity: stripping runs by galaxy, so a Type 1 is stripped just before it cools, as in
-  // SAGE26's galaxy loop
+  // Stripping runs by galaxy, so a Type 1 is stripped just before it cools, as in SAGE26's galaxy
+  // loop
   if (ngal != 1) {
     ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
     return -1;
@@ -87,13 +91,11 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   const double halo_baryon_frac =
       (sat_gal->HaloBaryonFraction == -1.0) ? GLOBAL_BARYON_FRAC : sat_gal->HaloBaryonFraction;
 
-  /* SAGE parity: the baryon sum is float arithmetic, its CGM term included, rounded once to
-   * double */
+  /* The baryon sum is float arithmetic, rounded once to double */
   const double satBaryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
                             sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
                             sat_gal->ICS;
 
-  // SAGE parity: Mvir is read as the float SAGE26 holds
   const float sat_Mvir = (float)halo->Mvir;
 
   /* SAGE parity: the recomputed excess is divided by the substep count every substep, so one
@@ -101,8 +103,8 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   double strippedGas = -1.0 * (halo_baryon_frac * sat_Mvir - satBaryons) / ctx->num_substeps;
 
   if (strippedGas > 0.0) {
-    /* SAGE parity: the source pair follows the satellite's regime and the destination pair the
-     * central's, chosen independently */
+    /* The source pair follows the satellite's regime and the destination pair the central's,
+     * chosen independently */
     const int take_from_cgm =
         (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON && sat_gal->Regime == MIMIC_SAGE_REGIME_CGM);
     const int give_to_cgm =

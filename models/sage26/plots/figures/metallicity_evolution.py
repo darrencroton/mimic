@@ -3,23 +3,20 @@
 """
 SAGE26 Metallicity Evolution Plot
 
-Follows the MetallicityEvolution figure of SAGE26's history plotting script: the mean of log10 of
-the stellar metal mass of galaxies against stellar mass, in the fifteen redshift bins, with the
-standard error of the mean over the snapshots of a bin as a shaded band. Where it differs from
-SAGE26 the difference is stated below.
+The mean of log10 of the stellar metallicity of galaxies, in units of the solar metallicity,
+against stellar mass, in the fifteen redshift bins of ``Z_BINS``, with the standard error of the
+mean over the snapshots of a bin as a shaded band. The stellar metallicity is the metal mass in the
+stars over the stellar mass, and the solar metallicity is 0.02, the value the z = 0 metallicity
+figure normalises the cold-gas metallicity by.
 
 Requires: StellarMass, MetalsStellarMass
 
-Fields read (units): StellarMass (1e10 Msun/h, converted to Msun as SAGE26 converts it: x 1e10 /
-hubble_h) and MetalsStellarMass (1e10 Msun/h, read as it is, with no conversion).
+Fields read (units): StellarMass and MetalsStellarMass (1e10 Msun/h each, converted to Msun: x 1e10
+/ hubble_h); the metallicity is their ratio, in which the unit and h cancel. A galaxy with no stellar mass or no stellar metals has no logarithm and is not drawn.
 
 Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
-snapshot 63 (z = 0) falls in none, as in SAGE26.
-
-SAGE26 sets no axis window (its limits are commented out), so the figure sets none.
-
-Differences from SAGE26: none beyond drawing the figure from the snapshots the run writes, where
-SAGE26 reads all 64, so a bin may hold a single snapshot, and its standard error is then zero.
+snapshot 63 (z = 0) falls in none. A bin with no written snapshot draws nothing, and a bin of a
+single snapshot has a standard error of zero. The axes autoscale to the data.
 """
 
 import matplotlib.pyplot as plt
@@ -30,12 +27,15 @@ from figures._snapshot_selection import Z_BINS, snapshots_in_z_range
 from matplotlib.ticker import MultipleLocator
 from output_utils import check_required_fields, save_and_close_figure, setup_figure
 
+# Solar metallicity (mass fraction of metals), as the z = 0 metallicity figure takes it
+SOLAR_METALLICITY = 0.02
+
 
 def mass_bins():
     """
     Return the stellar-mass bin edges, the same for every redshift bin.
 
-    As in SAGE26: `np.arange(7.2, 12.5, 0.1)`.
+    The edges are `np.arange(7.2, 12.5, 0.1)`.
     """
     return np.arange(7.2, 12.5, 0.1)
 
@@ -44,9 +44,18 @@ def select_with_metals(stellar_mass, metals):
     """
     Return the indices of galaxies with positive stellar mass and positive stellar metal mass.
 
-    As in SAGE26: `np.where((StellarMassFull > 0.0) & (MetallicityFull > 0.0))[0]`.
+    The selection is `np.where((stellar_mass > 0.0) & (metals > 0.0))[0]`.
     """
     return np.where((stellar_mass > 0.0) & (metals > 0.0))[0]
+
+
+def stellar_metallicity(metals, stellar_mass):
+    """
+    Return the stellar metallicity in solar units: the metal mass over the stellar mass, over 0.02.
+
+    ``metals`` and ``stellar_mass`` are in the same unit, so the ratio carries no h.
+    """
+    return metals / stellar_mass / SOLAR_METALLICITY
 
 
 def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
@@ -94,13 +103,11 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
             galaxies, _volume, metadata = snapshots[snap]
             hubble_h = metadata["hubble_h"]
             stellar_mass = galaxies.StellarMass * 1.0e10 / hubble_h
-            # SAGE parity: SAGE26 plots raw MetalsStellarMass under a log10 Z label, with no
-            # x 1e10 / hubble_h and no division by the stellar mass.
-            metals = galaxies.MetalsStellarMass
+            metals = galaxies.MetalsStellarMass * 1.0e10 / hubble_h
             w = select_with_metals(stellar_mass, metals)
             if len(w) > 0:
                 masses = np.log10(stellar_mass[w])
-                metallicities = np.log10(metals[w])
+                metallicities = np.log10(stellar_metallicity(metals[w], stellar_mass[w]))
                 metallicity_snapshots.append(binned_mean_and_std(masses, metallicities, bins))
 
         if len(metallicity_snapshots) == 0:
@@ -131,7 +138,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
         )
 
     ax.set_xlabel(r"$\log_{10} M_* [M_\odot]$", fontsize=AXIS_LABEL_SIZE)
-    ax.set_ylabel(r"$\log_{10} Z$", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel(r"$\log_{10}\,(Z_{*}/Z_{\odot})$, $Z_{\odot} = 0.02$", fontsize=AXIS_LABEL_SIZE)
     ax.xaxis.set_minor_locator(MultipleLocator(0.1))
     if ax.get_legend_handles_labels()[0]:
         ax.legend(loc="upper left", frameon=False)

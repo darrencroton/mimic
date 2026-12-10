@@ -13,13 +13,17 @@ Validates: the generic cases of tests/framework/plot_checks.py for every registe
            conversion; the CGM curve of baryon_fraction, the CGM series of
            mass_reservoir_scatter, the H2 and H I lines of gas_mass_function, and the selection
            and unit conversion of mass_loading_vs_vvir, stellar_vs_halo_mass_by_regime,
-           sfr_vs_halo_accretion_rate, tcool_vs_mvir and cgm_fraction_vs_mvir; the Type 0
-           selection of stellar_vs_halo_mass_by_regime and tcool_vs_mvir, which draw the regime
-           series, and the unclassified series of tcool_vs_mvir, from centrals only)
-           the labels where they carry a unit or a convention that differs from SAGE26's; the
-           colour bar of tcool_vs_mvir, absent with only regimes 0 and 1 and present on the default
+           sfr_vs_halo_accretion_rate, cooling_rate_vs_mvir and cgm_fraction_vs_mvir; the Type 0
+           selection of stellar_vs_halo_mass_by_regime, sfr_vs_halo_accretion_rate,
+           cooling_rate_vs_mvir and cgm_fraction_vs_mvir, and the unclassified series of
+           cooling_rate_vs_mvir, from centrals only; the h factor of the cooling rate and the
+           baryon-budget normalisation of the CGM fraction)
+           the labels where they carry a unit or a convention; the colour bar of
+           cooling_rate_vs_mvir, absent with only regimes 0 and 1 and present on the default
            catalogue, whose centrals of Regime -1 (rows 10, 20, ...) the fixture's rule makes; the
-           run parameters the rcool figure reads; the sampling cap of each sampled figure; a unit
+           run parameters the rcool and CGM-fraction figures read; the skip of the regime,
+           cooling-rate and CGM-fraction figures when no central is selected; the sampling cap of
+           each sampled figure and the sSFR figure's sample of the selected galaxies; a unit
            case for each figure-local helper and for the shared binning helpers; the bin,
            threshold and window constants a figure holds only inline;
            the snapshot-selection helpers (inclusive z-range ends, empty bins, nearest snapshot,
@@ -42,8 +46,8 @@ Tolerance: none for field sets, caps, selections and the reservoir helper (its l
            the closed form of the age must absorb, where its 0.31 percent on one age would be a
            third of an interval)
 
-Every expectation is a literal written from the figure's source text or from SAGE26's plotting
-scripts, never computed from the code under test. Figures render with MPLBACKEND=Agg into a
+Every expectation is a literal written from the definition of the quantity a figure draws, never
+computed from the code under test. Figures render with MPLBACKEND=Agg into a
 temporary directory under $TMPDIR, removed at the end. It needs no Mimic run.
 
 Run: mimic_venv/bin/python models/sage26/plots/tests/test_sage26_figures.py
@@ -69,7 +73,7 @@ sys.path.insert(0, str(HERE))
 
 import sage26_plot_fixtures as fixtures
 from framework.plot_checks import PlotHarness, model_lines, tagged_model_artists
-from framework.plot_derivations import derivation_cases
+from framework.plot_derivations import artist_points, derivation_cases
 from sage26_plot_derivations import DERIVATIONS, INTEGER_FIELDS
 from sage26_plot_fixtures import HUBBLE_H, build_catalogue, build_evolution_input
 
@@ -171,14 +175,14 @@ def test_reservoir_helper_returns_seven_reservoirs_and_their_exact_sum():
 
 
 # --------------------------------------------------------------------------------------
-# Labels that carry a unit or a convention, and the colour bar of tcool_vs_mvir
+# Labels that carry a unit or a convention, and the colour bar of cooling_rate_vs_mvir
 # --------------------------------------------------------------------------------------
-def test_labels__units_and_conventions_that_differ_from_sage26():
+def test_labels__units_and_conventions_a_reader_acts_on():
     """Three labels state something a reader acts on.
 
-    mass_reservoir_scatter plots masses in Msun (mass_to_msun), so its x label drops SAGE26's
-    h^-1 and its y label names the log and the unit; the figures that carry a redshift in the
-    title (concentration_vs_mvir per panel, sfr_vs_halo_accretion_rate) show the snapshot's z.
+    mass_reservoir_scatter plots masses in Msun (mass_to_msun), so its x label has no h^-1 and its
+    y label names the log and the unit; the figures that carry a redshift in the title
+    (concentration_vs_mvir per panel, sfr_vs_halo_accretion_rate) show the snapshot's z.
     """
     axes = describe_figure(HARNESS.render("mass_reservoir_scatter").fig)[0]
     assert [a["x"] for a in axes] == [r"log$_{10}$ M$_{\rm vir}$ [M$_{\odot}$]"], axes
@@ -189,22 +193,22 @@ def test_labels__units_and_conventions_that_differ_from_sage26():
     assert [a["title"] for a in axes] == ["Centrals — z = 0.00"], axes
 
 
-def test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():
-    """As in SAGE26: with only regimes 0 and 1 there is no colour bar (the default catalogue's
-    centrals of regime -1 bring the T_vir colour bar; see the derivation case)."""
+def test_labels__cooling_rate_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():
+    """With only regimes 0 and 1 there is no colour bar (the default catalogue's centrals of
+    regime -1 bring the T_vir colour bar; see the derivation case)."""
     catalogue = build_catalogue()
     catalogue.Regime = np.where(np.isin(catalogue.Regime, (0, 1)), catalogue.Regime, 0)
     assert np.all(np.isin(catalogue.Regime, (0, 1))), "a Regime outside 0 and 1 remains"
-    run = HARNESS.call_figure("tcool_vs_mvir", catalogue, "tcool-no-unclassified")
-    assert run.skip is None and run.fig is not None, f"tcool_vs_mvir skipped: {run.skip}"
+    run = HARNESS.call_figure("cooling_rate_vs_mvir", catalogue, "cooling-rate-no-unclassified")
+    assert run.skip is None and run.fig is not None, f"cooling_rate_vs_mvir skipped: {run.skip}"
     data, bars = describe_figure(run.fig)
     assert bars == [], f"colour-bar labels {bars}"
     assert len(data) == 1, f"{len(data)} data axes"
 
 
-def test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_its_colour_bar():
+def test_labels__default_catalogue_has_unclassified_centrals_and_cooling_rate_its_colour_bar():
     """The fixture's rule (every tenth central from row 10 is of Regime -1) keeps the unclassified
-    series of tcool_vs_mvir drawn: the default catalogue holds centrals (Type 0) of Regime -1, and
+    series of cooling_rate_vs_mvir drawn: the default catalogue holds centrals (Type 0) of Regime -1, and
     the figure drawn from it carries the T_vir colour bar. A satellite or an orphan is never of
     Regime -1 there, so the colour bar comes from the centrals the Type 0 selection keeps."""
     catalogue = build_catalogue()
@@ -212,7 +216,7 @@ def test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_i
     unclassified = int(np.count_nonzero(catalogue.Regime[central] == -1))
     assert unclassified == 149, f"{unclassified} centrals of Regime -1, expected 149"
     assert not np.any(catalogue.Regime[~central] == -1), "a satellite or orphan of Regime -1"
-    data, bars = describe_figure(HARNESS.render("tcool_vs_mvir").fig)
+    data, bars = describe_figure(HARNESS.render("cooling_rate_vs_mvir").fig)
     assert bars == [r"$T_{\rm vir}$ (K)"], f"colour-bar labels {bars}"
     assert len(data) == 1, f"{len(data)} data axes"
 
@@ -242,7 +246,7 @@ def rcool_run_with_mshock(mshock, label):
 
 def test_run_parameters__rcool_title_and_selection_use_the_runs_mshock_msun():
     """MShockMsun of 1e12 is in the title and in the selection, so a misspelled key could not
-    silently fall back to SAGE26's 6e11: the haloes of 1.37e12 and 8.22e11 Msun give N = 3
+    silently fall back to the default 6e11: the haloes of 1.37e12 and 8.22e11 Msun give N = 3
     above 6e11 but N = 2 above 1e12 (one of two above ratio 1)."""
     title, legend = rcool_run_with_mshock(1.0e12, "rcool-mshock-1e12")
     assert "10^{12}" in title, f"the title should carry the run's 1e12 shock mass: {title}"
@@ -252,7 +256,7 @@ def test_run_parameters__rcool_title_and_selection_use_the_runs_mshock_msun():
 
 
 def test_run_parameters__missing_key_warns_and_uses_the_fallback():
-    """Without MShockMsun in the run the figure warns and uses SAGE26's 6e11."""
+    """Without MShockMsun in the run the figure warns and uses the default 6e11."""
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         title, _ = rcool_run_with_mshock(None, "rcool-mshock-missing")
@@ -262,10 +266,66 @@ def test_run_parameters__missing_key_warns_and_uses_the_fallback():
 
 
 # --------------------------------------------------------------------------------------
+# The CGM fraction reads the run's baryon fraction; three figures skip without a central
+# --------------------------------------------------------------------------------------
+def cgm_fraction_points(params, label):
+    """Return the points of cgm_fraction_vs_mvir drawn from one central and one satellite.
+
+    The central has CGMgas 0.1 and Mvir 2.0 (1e10 Msun/h, so 2.74e10 Msun at h = 0.73: x =
+    10.43771); the satellite has CGMgas 1.0 and Mvir 8.0 and would be drawn at x = 11.0388 if the
+    figure did not select centrals.
+    """
+    catalogue = build_catalogue()
+    catalogue.Type[:] = 1
+    catalogue.CGMgas[:] = 0.0
+    catalogue.Type[0], catalogue.CGMgas[0], catalogue.Mvir[0] = 0, 0.1, 2.0
+    catalogue.Type[1], catalogue.CGMgas[1], catalogue.Mvir[1] = 1, 1.0, 8.0
+    run = HARNESS.call_figure("cgm_fraction_vs_mvir", catalogue, label, params=params)
+    assert run.skip is None and run.fig is not None, f"skipped: {run.skip}"
+    ((artist, _),) = tagged_model_artists(run.fig)
+    return artist_points(artist), data_axes(run.fig)[0].get_title()
+
+
+def test_run_parameters__cgm_fraction_uses_the_runs_baryon_fraction():
+    """The CGM fraction is CGMgas / (f_b Mvir) of the central, drawn as its log10: 0.1 / (f_b x
+    2.0) is 0.2 for the run's f_b of 0.25 (log10 = -0.69897) and 0.29412 for the default 0.17
+    (-0.53148), and the title names the f_b used. The satellite is not drawn."""
+    params = fixtures.run_parameters()
+    params["EnabledModules"]["parameters"]["GlobalBaryonFraction"] = 0.25
+    points, title = cgm_fraction_points(params, "cgm-fraction-run-fb")
+    assert len(points) == 1, f"{len(points)} points, expected the central only"
+    close(points[0], [10.43771, -0.69897], rel=1e-5)
+    assert "0.25" in title, f"the title should carry the run's baryon fraction: {title}"
+
+    del params["EnabledModules"]["parameters"]["GlobalBaryonFraction"]
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        points, title = cgm_fraction_points(params, "cgm-fraction-default-fb")
+    close(points[0], [10.43771, -0.53148], rel=1e-5)
+    out = buffer.getvalue()
+    assert "WARNING" in out and "GlobalBaryonFraction" in out, f"no fallback warning: {out!r}"
+
+
+def test_skip__figures_that_draw_centrals_return_a_message_when_none_is_selected():
+    """With every galaxy a satellite (Type 1) the regime, cooling-rate and CGM-fraction figures
+    select nothing: each returns a skip message and no figure. The regime figure also skips with
+    centrals that are all of Regime -1, which it draws in neither series."""
+    catalogue = build_catalogue()
+    catalogue.Type[:] = 1
+    for name in ("stellar_vs_halo_mass_by_regime", "cooling_rate_vs_mvir", "cgm_fraction_vs_mvir"):
+        run = HARNESS.call_figure(name, catalogue, f"{name}-no-central")
+        assert run.skip and run.fig is None and run.path is None, f"{name}: {run}"
+    catalogue = build_catalogue()
+    catalogue.Regime[:] = -1
+    name = "stellar_vs_halo_mass_by_regime"
+    run = HARNESS.call_figure(name, catalogue, f"{name}-no-regime")
+    assert run.skip and run.fig is None and run.path is None, f"{name}: {run}"
+
+
+# --------------------------------------------------------------------------------------
 # Cap cases: the sample size of each sampled figure
 # --------------------------------------------------------------------------------------
-# name -> literal cap: SAGE26's script-level `dilute` 7500, `dilute_sfr` 10000 and `dilute`
-# reassigned to 100000
+# name -> literal cap: 7500, 10000 or 100000 galaxies
 CAPS = {
     "spatial_distribution_3d_box": 7500,
     "star_formation_rate": 10000,
@@ -279,14 +339,11 @@ CAPS = {
 }
 LOWERED_CAP = 40  # below every figure's candidate count in the synthetic catalogue
 # The figures/_sampling.py helper each figure calls (draw_sample unless named here)
-SAMPLERS = {
-    "concentration_vs_mvir": "draw_sorted_sample",
-    "specific_star_formation_rate": "draw_sample_positions",
-}
+SAMPLERS = {}
 
 
 def test_cap__sampled_figures_hold_their_literal_cap_and_sample_to_it():
-    """Each sampled figure's DILUTE is SAGE26's literal, and with the cap lowered to 40 the
+    """Each sampled figure's DILUTE is its literal cap, and with the cap lowered to 40 the
     figure's sampler is asked for 40 of more candidates (twice for the two panels of
     concentration_vs_mvir) and returns 40; a plain scatter then plots exactly 40 points."""
     for name, cap in CAPS.items():
@@ -320,9 +377,47 @@ def test_cap__sampled_figures_hold_their_literal_cap_and_sample_to_it():
             assert plotted == [LOWERED_CAP], f"{name}: plotted points {plotted}"
 
 
+def test_sample__specific_star_formation_rate_samples_the_selected_galaxies():
+    """With the cap lowered to 10, the sample is drawn from the galaxies with a stellar mass and
+    no other. The forty such galaxies are rows 100 to 139 (log10 M* = 9 + 0.05 k, sSFR 1e-10 per
+    year), every other row has none: positions drawn from the forty rows' index range, 0 to 39,
+    would reach rows without a stellar mass and no galaxy would be drawn. Ten galaxies reach the
+    density, each at the mass and sSFR of one of the forty."""
+    module = HARNESS.figure_module("specific_star_formation_rate")
+    catalogue = build_catalogue()
+    catalogue.StellarMass[:] = 0.0
+    catalogue.SfrDisk[:] = 0.0
+    catalogue.SfrBulge[:] = 0.0
+    log_mass = 9.0 + 0.05 * np.arange(40)
+    catalogue.StellarMass[100:140] = 10.0**log_mass * HUBBLE_H / 1.0e10
+    catalogue.SfrDisk[100:140] = 10.0**log_mass * 1.0e-10
+    drawn = []
+    original_cap, original_contours = module.DILUTE, module.plot_density_contours
+
+    def recording_contours(ax, x, y, color, clip_above=None, clip_below=None):
+        drawn.append((np.asarray(x), np.asarray(y)))
+        return False
+
+    module.DILUTE = 10
+    module.plot_density_contours = recording_contours
+    try:
+        HARNESS.call_figure("specific_star_formation_rate", catalogue, "ssfr-sample")
+    finally:
+        module.DILUTE = original_cap
+        module.plot_density_contours = original_contours
+    drawn = [population for population in drawn if len(population[0]) > 0]
+    assert len(drawn) == 1, f"{len(drawn)} populations reached the density, expected one"
+    x, y = drawn[0]
+    assert len(x) == 10, f"{len(x)} galaxies drawn, expected 10"
+    assert len(set(x.tolist())) == 10, "a galaxy was drawn twice"
+    for value in x:
+        assert np.isclose(log_mass, value, rtol=0, atol=1e-5).any(), f"mass {value} is not one's"
+    close(y, [-10.0] * 10, rel=1e-5)
+
+
 # --------------------------------------------------------------------------------------
-# Unit cases of the helpers the figures add. Each expectation is a literal written from SAGE26's
-# expression, not computed by the helper.
+# Unit cases of the helpers the figures add. Each expectation is a literal written from the
+# helper's definition, not computed by the helper.
 # --------------------------------------------------------------------------------------
 # (figure, helper, arguments, expected): the one-expression helpers, each pinning the quantity a
 # figure plots or the order of its arguments
@@ -341,23 +436,15 @@ ONE_LINERS = [
         (np.array([1.5, 0.25]), np.array([0.5, 2.0])),
         [2.0, 2.25],
     ),
-    # MdotCool + MdotStream
+    # MdotCool + MdotStream, the supply rate
     (
         "sfr_vs_halo_accretion_rate",
-        "halo_accretion_rate",
+        "gas_supply_rate",
         (np.array([1.5, 0.0]), np.array([0.5, 2.0])),
         [2.0, 2.0],
     ),
     # 35.9 * Vvir**2: Vvir 10 and 100 km/s give 3590 and 359000 K
-    ("tcool_vs_mvir", "virial_temperature", (np.array([10.0, 100.0]),), [3590.0, 359000.0]),
-    # np.log10(CGMgas / Mvir) * 0.17 (SAGE26's scaling of the logarithm, kept as written): CGMgas
-    # 1 over Mvir 10 and 100 is -1 and -2, so -0.17 and -0.34
-    (
-        "cgm_fraction_vs_mvir",
-        "cgm_fraction",
-        (np.array([1.0, 1.0]), np.array([10.0, 100.0])),
-        [-0.17, -0.34],
-    ),
+    ("cooling_rate_vs_mvir", "virial_temperature", (np.array([10.0, 100.0]),), [3590.0, 359000.0]),
     # DiskRadius * 1e3 * 1.68: 0.01 and 0.002 Mpc/h give 16.8 and 3.36 kpc/h
     (
         "disk_radius_vs_stellar_mass",
@@ -367,7 +454,7 @@ ONE_LINERS = [
     ),
     # Rvir * 1e3: 0.25 and 0.5 Mpc/h give 250 and 500 kpc/h
     ("disk_radius_vs_stellar_mass", "virial_radius_kpc", (np.array([0.25, 0.5]),), [250.0, 500.0]),
-    # np.sum(types == 0) and np.sum(types >= 1): orphans (Type 2) are satellites
+    # np.sum(types == 0) and np.sum(types >= 1): orphans (Type 2) are counted as satellites
     (
         "central_satellite_counts",
         "count_centrals_and_satellites",
@@ -378,7 +465,7 @@ ONE_LINERS = [
 
 
 def test_unit__one_expression_helpers():
-    """Each one-expression helper returns the literal of SAGE26's expression (see ONE_LINERS)."""
+    """Each one-expression helper returns the literal of its expression (see ONE_LINERS)."""
     for figure, helper, arguments, expected in ONE_LINERS:
         got = getattr(HARNESS.figure_module(figure), helper)(*arguments)
         try:
@@ -388,7 +475,7 @@ def test_unit__one_expression_helpers():
 
 
 def test_unit__bulge_to_total_bins():
-    """As in SAGE26: 0.25 dex bins from 8.5 to 12.5, a bin needs 5 galaxies.
+    """0.25 dex bins from 8.5 to 12.5, a bin needs 5 galaxies.
 
     Bin 0 (8.5 to 8.75) holds 4 galaxies, so it is not summarised; bin 1 (8.75 to 9.0) holds
     exactly 5 B/T of 0.1 to 0.5, whose median is 0.3 and whose 16th and 84th percentiles (linear
@@ -421,19 +508,21 @@ def test_unit__bulge_to_total_bins():
 
 
 def test_unit__log_specific_sfr():
-    """As in SAGE26: log10((SfrDisk + SfrBulge) / StellarMass), -99 where the stellar mass is not
-    above zero. Rates 2, 0, 4, 4 over masses 4, 0, 16, 0 give log10 0.5, -99, log10 0.25, -99."""
+    """log10((SfrDisk + SfrBulge) / StellarMass), finite only where both are positive. Rates 2, 0,
+    4, 4 over masses 4, 16, 16, 0 give log10 0.5, minus infinity (no star formation), log10 0.25
+    and plus infinity (no stellar mass)."""
     helper = HARNESS.figure_module("specific_star_formation_rate").log_specific_sfr
     got = helper(
         np.array([1.0, 0.0, 3.0, 3.0]),
         np.array([1.0, 0.0, 1.0, 1.0]),
-        np.array([4.0, 0.0, 16.0, 0.0]),
+        np.array([4.0, 16.0, 16.0, 0.0]),
     )
-    close(got, [math.log10(0.5), -99.0, math.log10(0.25), -99.0])
+    close([got[0], got[2]], [math.log10(0.5), math.log10(0.25)])
+    assert np.isneginf(got[1]) and np.isposinf(got[3]), f"non-finite values {got.tolist()}"
 
 
 def test_unit__smoothed_histogram():
-    """As in SAGE26: ten galaxies in one cell at (10.0, -10.0).
+    """Ten galaxies in one cell at (10.0, -10.0).
 
     The cell is Gaussian-smoothed with sigma 1.5 cells, so the peak is 10 / (2 pi 1.5^2) =
     0.7074 (the kernel is cut at 4 sigma) and the total stays 10. Rows above the clip line are
@@ -463,7 +552,7 @@ def test_unit__smoothed_histogram():
 
 
 def test_unit__sigma_levels():
-    """As in SAGE26: the cells 60, 20, 10, 5, 3, 1, 1 (and zeros) sum to 100, so the cumulative
+    """The cells 60, 20, 10, 5, 3, 1, 1 (and zeros) sum to 100, so the cumulative
     fractions are .60 .80 .90 .95 .98 .99 1.0; the first at or above 0.997 is the last cell (1),
     at or above 0.95 the fourth (5), at or above 0.68 the second (20)."""
     helper = HARNESS.figure_module("specific_star_formation_rate").sigma_levels
@@ -473,7 +562,7 @@ def test_unit__sigma_levels():
 
 
 def test_unit__ejection_efficiency():
-    """As in SAGE26 (epsilon_disk 2.9, epsilon_halo 0.3, V_sn 501).
+    """With epsilon_disk 2.9, epsilon_halo 0.3 and V_sn 501.
 
     (1) MassLoading 2.9 (f = 1), rate 1, Vvir 100: E_fb = 0.5 * 0.3 * 1 * 1 * 251001 = 37650.15,
     E_lift = 0.5 * 2.9 * 1e4 = 14500, eject = 23150.15 / 5000 = 4.63003, efficiency 4.63003.
@@ -496,8 +585,8 @@ def test_unit__ejection_efficiency():
 # Bin, threshold and window constants the figures hold only inline
 # --------------------------------------------------------------------------------------
 def test_bins__specific_star_formation_rate_constants():
-    """As in SAGE26: np.linspace(8.0, 12.2, 100) and np.linspace(-13, -8, 100); sSFRcut = -11.0
-    (drawn as the dashed line); -99 for a galaxy with no stellar mass."""
+    """np.linspace(8.0, 12.2, 100) and np.linspace(-13, -8, 100); sSFRcut = -11.0 (drawn as the
+    dashed line)."""
     module = HARNESS.figure_module("specific_star_formation_rate")
     assert len(module.X_BINS) == 100, f"{len(module.X_BINS)} x edges"
     close([module.X_BINS[0], module.X_BINS[-1]], [8.0, 12.2])
@@ -506,7 +595,6 @@ def test_bins__specific_star_formation_rate_constants():
     close([module.Y_BINS[0], module.Y_BINS[-1]], [-13.0, -8.0])
     close(module.Y_BINS[1] - module.Y_BINS[0], 5.0 / 99)
     assert module.SSFR_CUT == -11.0, f"SSFR_CUT {module.SSFR_CUT}"
-    assert module.NO_SSFR == -99.0, f"NO_SSFR {module.NO_SSFR}"
     cut_lines = [
         line
         for ax in HARNESS.render("specific_star_formation_rate").fig.axes
@@ -518,7 +606,7 @@ def test_bins__specific_star_formation_rate_constants():
 
 
 def test_bins__ejection_efficiency_edges():
-    """As in SAGE26: np.arange(1.0, 3.0, 0.1), 20 edges from 1.0 to 2.9 and 19 centres 1.05,
+    """np.arange(1.0, 3.0, 0.1), 20 edges from 1.0 to 2.9 and 19 centres 1.05,
     1.15, ... 2.85, which the median line is drawn at."""
     module = HARNESS.figure_module("ejection_efficiency_vs_vvir")
     assert len(module.BIN_EDGES) == 20, f"{len(module.BIN_EDGES)} edges"
@@ -558,7 +646,7 @@ def catalogue_with_stellar_masses(masses_msun):
 
 
 def test_bins__disk_radius_edges():
-    """As in SAGE26: Rvir is multiplied by 1e3 (kpc/h) and the bin edges are
+    """Rvir is multiplied by 1e3 (kpc/h) and the bin edges are
     np.logspace(log10(Rvir[w].min()), log10(Rvir[w].max()), 50), so 49 centres.
 
     Eleven galaxies of log M* 10 (inside the window) with Rvir 0.20, 0.21, ... 0.30 Mpc/h, so
@@ -573,11 +661,7 @@ def test_bins__disk_radius_edges():
     assert np.allclose(catalogue.Rvir[:11], 0.2 + 0.01 * np.arange(11)), "fixture Rvir changed"
     run = HARNESS.call_figure("disk_radius_vs_stellar_mass", catalogue, "disk-bins")
     assert run.skip is None and run.fig is not None, f"skipped: {run.skip}"
-    lines = [
-        a
-        for a, _ in tagged_model_artists(run.fig)
-        if a.get_label() == "Median ± 1σ (matching Somerville+18 selection)"
-    ]
+    lines = [a for a, _ in tagged_model_artists(run.fig) if a.get_label() == "Median ± 1σ"]
     assert len(lines) == 1, f"{len(lines)} median lines"
     centres = np.asarray(lines[0].get_xdata(), dtype=float)
     assert len(centres) == 49, f"{len(centres)} median-line points"
@@ -626,8 +710,7 @@ def population_catalogue(n_star_forming, n_quiescent):
 
 
 def test_threshold__specific_star_formation_rate_population_minimum_is_10():
-    """As in SAGE26: `if len(x) < 10: return`, so a population of fewer than 10 galaxies draws no
-    contour and one of 10 or more does, each population on its own side of sSFRcut.
+    """A population of fewer than 10 galaxies draws no contour and one of 10 or more does, each population on its own side of sSFRcut.
 
     9 star-forming and 12 quiescent galaxies: only the quiescent contours (below -11) are drawn.
     10 star-forming and 9 quiescent: only the star-forming contours (above -11) are drawn.
@@ -675,8 +758,8 @@ MASS_CUTS = [
 
 
 def test_threshold__stellar_mass_cuts_and_windows_of_the_scatter_figures():
-    """As in SAGE26: only galaxies above each figure's stellar-mass cut (or inside the disk-radius
-    window) are drawn. The masses are in Msun and the catalogue stores x h / 1e10, so a figure
+    """Only galaxies above each figure's stellar-mass cut (or inside the disk-radius window) are
+    drawn. The masses are in Msun and the catalogue stores x h / 1e10, so a figure
     that dropped the conversion would draw a different number of points."""
     for name, masses, expected in MASS_CUTS:
         run = HARNESS.call_figure(name, catalogue_with_stellar_masses(masses), name + "-cut")
@@ -706,7 +789,7 @@ ENGINE_ORDER = [63, 37, 32, 27, 23, 20, 18, 16]
 DECREASING_ORDER = [16, 18, 20, 23, 27, 32, 37, 63]
 SHUFFLED_ORDER = [27, 16, 63, 20, 37, 18, 32, 23]
 
-# The fifteen redshift bins of SAGE26's history plotting script
+# The fifteen redshift bins of the binned evolution figures, written out
 SAGE26_Z_BINS = [
     (0.2, 0.5),
     (0.5, 0.8),
@@ -738,7 +821,7 @@ def snapshots_with_redshifts(redshift_by_snapshot, order=None):
 
 
 def test_selection__z_range_includes_both_ends():
-    """As in SAGE26: `z_min <= z <= z_max`. Snapshot 11 sits at z = 1.5, which is z_max of the
+    """A snapshot is in a bin when `z_min <= z <= z_max`. Snapshot 11 sits at z = 1.5, which is z_max of the
     bin (1.1, 1.5) and z_min of (1.5, 2.0); snapshot 10 sits at z_min = 1.0 and snapshot 12 at
     z_max = 2.0.
 
@@ -760,7 +843,7 @@ def test_selection__z_range_includes_both_ends():
 
 
 def test_selection__empty_bin_returns_no_snapshot():
-    """A bin no written snapshot falls in returns nothing (SAGE26 then skips the bin); no written
+    """A bin no written snapshot falls in returns nothing; no written
     snapshot at all gives no nearest snapshot and no snapshot."""
     module = selection_module()
     snapshots = snapshots_with_redshifts(RUN_REDSHIFTS, ENGINE_ORDER)
@@ -771,7 +854,7 @@ def test_selection__empty_bin_returns_no_snapshot():
 
 
 def test_selection__nearest_snapshot_for_the_target_redshifts():
-    """SAGE26's target redshifts (0, 2, 6) and (0.1, 1, 2, 4, 6, 8) on the written snapshots:
+    """The target redshifts (0, 2, 6) and (0.1, 1, 2, 4, 6, 8) on the written snapshots:
     0 -> 63, 2 -> 32, 6 -> 18; 0.1 -> 63, 1.0 -> 37, 2.0 -> 32, 4.0 -> 23, 6.0 -> 18, 8.0 -> 16."""
     helper = selection_module().nearest_snapshot
     snapshots = snapshots_with_redshifts(RUN_REDSHIFTS, ENGINE_ORDER)
@@ -781,7 +864,7 @@ def test_selection__nearest_snapshot_for_the_target_redshifts():
 
 
 def test_selection__nearest_tie_returns_the_lower_snapshot_number():
-    """As in SAGE26: `np.argmin` returns the first minimum in snapshot-number order. Snapshots 10
+    """`np.argmin` returns the first minimum in snapshot-number order. Snapshots 10
     (z = 1.0) and 20 (z = 3.0) are both 1.0 from the target 2.0; the lower number wins whichever
     order they are supplied in.
 
@@ -807,7 +890,7 @@ def test_selection__nearest_tie_returns_the_lower_snapshot_number():
 
 
 def test_unit__arange_bin_edge_constants():
-    """The edges SAGE26 builds, written from its np.arange calls: (0.0, 2.2, 0.05),
+    """The edges of the binned figures, written from their np.arange calls: (0.0, 2.2, 0.05),
     (8.0 / 7.2 to 12.5), (10.0 to 15.0), (6.0 to 11.5), (8.0 / 7.2 to 13.5) and (7.2 to 12.5).
     np.arange stops short of its stop when the
     width does not divide the range exactly, so the counts and last edges are the literals NumPy
@@ -836,7 +919,7 @@ def test_unit__arange_bin_edge_constants():
 
 # ---- rcool_to_rvir_above_mshock ----
 def test_unit__rcool_helpers():
-    """As in SAGE26: `(Mvir > Mshock_Msun) & (rcool_ratio >= 0.0)`, `np.mean(r > 1.0)` and
+    """`(Mvir > Mshock_Msun) & (rcool_ratio >= 0.0)`, `np.mean(r > 1.0)` and
     `np.mean(r >= 1.0)`, and `np.clip` to the first and last bin edge (0.0 and 2.15)."""
     module = HARNESS.figure_module("rcool_to_rvir_above_mshock")
     assert module.MSHOCK_MSUN == 6.0e11, f"Mshock {module.MSHOCK_MSUN}"
@@ -852,7 +935,7 @@ def test_unit__rcool_helpers():
 
 
 def test_legend__rcool_to_rvir_above_mshock():
-    """As in SAGE26: `z = {actual_z:.1f}  (N={N}, f$_{{>1}}$={f_strict:.2f})` for the snapshots
+    """The legend reads `z = {actual_z:.1f}  (N={N}, f$_{{>1}}$={f_strict:.2f})` for the snapshots
     nearest z = 0, 2 and 6 (snapshots 63, 32, 18). Mvir is in 1e10 Msun/h, so Msun = Mvir x 1e10
     / 0.73. Snapshot 63: three haloes above 6e11 Msun with ratios 0.5, 1.5, 1.5 (one is -1,
     undefined, one is below Mshock), N = 3, 2 of 3 above 1. Snapshot 32: four above, one of them
@@ -879,7 +962,7 @@ def test_legend__rcool_to_rvir_above_mshock():
         "z = 2.1  (N=4, f$_{>1}$=0.25)",
         "z = 6.2  (N=3, f$_{>1}$=0.00)",
     ]
-    assert texts == sorted(expected), f"legend {texts}, SAGE26 gives {sorted(expected)}"
+    assert texts == sorted(expected), f"legend {texts}, expected {sorted(expected)}"
 
 
 def legend_texts(name):
@@ -894,8 +977,8 @@ def legend_texts(name):
 # Legend text that names data: the redshift bins the eight snapshots populate (bins 3, 5, 7, 8, 9,
 # 10 and 11: snapshots 37, 32, 27, 23, 20, 18 and 16, written from SAGE26_Z_BINS and
 # RUN_REDSHIFTS) for the binned figures, and the redshift of each snapshot drawn for the black-hole
-# mass function (`z = {actual_z:.1f} (SAGE)`: 63 -> 0.0, 37 -> 1.4, 32 -> 2.1, 23 -> 4.2, 18 -> 6.2,
-# 16 -> 7.3) with `z = {target_z:.1f} (Obs)` for the six targets
+# mass function (`z = {actual_z:.1f} (Model)`: 63 -> 0.0, 37 -> 1.4, 32 -> 2.1, 23 -> 4.2, 18 ->
+# 6.2, 16 -> 7.3) with `z = {target_z:.1f} (TRINITY)` for the six targets
 POPULATED_BIN_LABELS = [
     "1.1 < z < 1.5",
     "2.0 < z < 2.5",
@@ -909,8 +992,8 @@ DATA_LEGENDS = [
     ("sfr_evolution", POPULATED_BIN_LABELS),
     (
         "black_hole_mass_function",
-        [f"z = {z} (SAGE)" for z in ("0.0", "1.4", "2.1", "4.2", "6.2", "7.3")]
-        + [f"z = {z} (Obs)" for z in ("0.1", "1.0", "2.0", "4.0", "6.0", "8.0")],
+        [f"z = {z} (Model)" for z in ("0.0", "1.4", "2.1", "4.2", "6.2", "7.3")]
+        + [f"z = {z} (TRINITY)" for z in ("0.1", "1.0", "2.0", "4.0", "6.0", "8.0")],
     ),
 ]
 
@@ -920,20 +1003,21 @@ def test_legend__entries_that_name_the_redshifts_drawn():
     black-hole mass function the redshift of each snapshot drawn and of each observation."""
     for name, expected in DATA_LEGENDS:
         got = legend_texts(name)
-        assert got == sorted(expected), f"{name} legend {got}, SAGE26 {sorted(expected)}"
+        assert got == sorted(expected), f"{name} legend {got}, expected {sorted(expected)}"
 
 
 # ---- sfr_evolution, quenched_fraction_evolution, metallicity_evolution, h2_fraction_evolution:
 # the helpers they share the form of ----
 def test_unit__sfr_evolution_helpers():
-    """As in SAGE26 (`(M > 0.0) & (sfr_total > 0.0)`, and `(M > 0.0) & (metals > 0.0)` for
-    metallicity_evolution), and the binning helpers the history figures share (_binning.py).
+    """The selections `(M > 0.0) & (sfr_total > 0.0)`, and `(M > 0.0) & (metals > 0.0)` for
+    metallicity_evolution, and the binning helpers the history figures share (_binning.py).
 
     Masses 8.05, 8.07 and 8.35 over the bins 8.0, 8.1, 8.2, 8.3, 8.4 hold the values 1, 3 and 5:
     the first bin has mean 2 and standard deviation 1 (`np.std` of 1 and 3), the last mean 5 and
-    standard deviation 0, and the empty middle bins are NaN. The stack [[1, nan], [3, nan]] has
-    the mean over snapshots 2 in the first bin (`np.nanmean`), its error `np.nanstd([1, 3]) /
-    np.sqrt(2)` = 1 / 1.41421356, and the empty second bin is not valid. Values 1, 3 in the bin
+    standard deviation 0, and the empty middle bins are NaN. The stack [[1, nan], [3, nan], [nan,
+    nan], [nan, nan]] (two snapshots with a value and two without) has the mean over snapshots 2 in
+    the first bin (`np.nanmean`), its error `np.nanstd([1, 3]) / np.sqrt(2)` = 1 / 1.41421356 (the
+    two contributing snapshots, not the four), and the empty second bin is not valid. Values 1, 3 in the bin
     1.0-1.1, 2, 4, 9 in 1.1-1.2 and one beyond the last edge have the medians 2, 4 and none and
     the population standard deviations 1, sqrt(26 / 3) and none.
     """
@@ -954,7 +1038,9 @@ def test_unit__sfr_evolution_helpers():
     close(stds[[0, 3]], [1.0, 0.0])
     assert np.isnan(stds).tolist() == [False, True, True, False], f"stds {stds.tolist()}"
 
-    mean, err, valid = module.mean_and_error(np.array([[1.0, np.nan], [3.0, np.nan]]))
+    mean, err, valid = module.mean_and_error(
+        np.array([[1.0, np.nan], [3.0, np.nan], [np.nan, np.nan], [np.nan, np.nan]])
+    )
     close(mean[:1], [2.0])
     close(err[:1], [0.7071067811865476])
     assert valid.tolist() == [True, False], f"valid {valid.tolist()}"
@@ -971,7 +1057,7 @@ def test_unit__sfr_evolution_helpers():
 
 
 def test_unit__h2_fraction_evolution_helpers():
-    """As in SAGE26: the hydrogen fraction 0.74, `(mstar > 0.0) & (cold > 0.0)` and `np.clip(h2 /
+    """The hydrogen fraction 0.74, `(mstar > 0.0) & (cold > 0.0)` and `np.clip(h2 /
     (cold * 0.74), 0.0, 1.0)`. H2 of 0.37, 0.9 and 0.0 over cold gas 1.0 give 0.5, 1 (0.9 / 0.74
     = 1.216 is clipped) and 0."""
     module = HARNESS.figure_module("h2_fraction_evolution")
@@ -987,7 +1073,7 @@ def test_unit__h2_fraction_evolution_helpers():
 
 
 def test_unit__stellar_mass_halo_mass_relation_helpers():
-    """As in SAGE26: `(M > 0.0) & (Mhalo > 0.0)` and the mean of the linear stellar mass in each
+    """`(M > 0.0) & (Mhalo > 0.0)` and the mean of the linear stellar mass in each
     log10 halo-mass bin. Halo masses 10.05, 10.07 and 10.35 over the bins 10.0, 10.1,
     10.2, 10.3, 10.4 hold stellar masses 10, 30 and 50: the first bin has mean 20, the last 50,
     the middle bins NaN."""
@@ -1004,7 +1090,7 @@ def test_unit__stellar_mass_halo_mass_relation_helpers():
 
 # ---- quenched_fraction_evolution ----
 def test_unit__quenched_fraction_helpers():
-    """As in SAGE26: sSFRcut -11.0, `sfr / M < 10.0**sSFRcut`, and the fraction of the selected
+    """sSFRcut -11.0, `sfr / M < 10.0**sSFRcut`, and the fraction of the selected
     galaxies that are quenched in each mass bin. A galaxy of 1e10 Msun
     forming 0.09 Msun/yr has 9e-12 per year and is quenched, one forming 0.11 has 1.1e-11 and is
     not. In the bins 8.0 to 8.1 and 8.1 to 8.2, masses 8.05, 8.06, 8.07 and 8.15, quenched True,
@@ -1025,14 +1111,14 @@ def test_unit__quenched_fraction_helpers():
     assert np.isnan(fractions[2]), f"empty bin {fractions[2]}"
 
 
-def test_figure__quenched_fraction_orphans_are_in_neither_curve():
-    """As in SAGE26 (rate = SfrDisk + SfrBulge, over the stellar mass in Msun): centrals are
-    `gtype == 0` and satellites `gtype == 1`, so an orphan (Type 2) is in neither. One snapshot
-    at z = 1.39 (the bin 1.1 to 1.5) with three galaxies of 1.37e10 Msun (StellarMass 1.0 x 1e10
-    / 0.73) in one mass bin: a central and an orphan forming 0.05 + 0.05 = 0.1 Msun/yr (7.3e-12
-    per year, quenched) and a satellite forming 0.09 + 0.09 = 0.18 (1.3e-11, not quenched). The
-    central curve is 1.0 and the satellite curve 0.0; counting the orphan as a satellite would
-    give 0.5, and taking only the disk rate would quench the satellite (6.6e-12) and give 1.0."""
+def test_figure__quenched_fraction_orphans_are_satellites():
+    """The rate is SfrDisk + SfrBulge, over the stellar mass in Msun; centrals are `gtype == 0`
+    and satellites `gtype >= 1`, so an orphan (Type 2) is a satellite. One snapshot at z = 1.39
+    (the bin 1.1 to 1.5) with three galaxies of 1.37e10 Msun (StellarMass 1.0 x 1e10 / 0.73) in one
+    mass bin: a central and an orphan forming 0.05 + 0.05 = 0.1 Msun/yr (7.3e-12 per year,
+    quenched) and a satellite forming 0.09 + 0.09 = 0.18 (1.3e-11, not quenched). The central
+    curve is 1.0 and the satellite curve 0.5 (one of two); leaving the orphan out would give 0.0,
+    and taking only the disk rate would quench the satellite (6.6e-12) and give 1.0."""
     spec = {
         37: (
             RUN_REDSHIFTS[37],
@@ -1050,13 +1136,34 @@ def test_figure__quenched_fraction_orphans_are_in_neither_curve():
     central, satellite = lines
     assert central.get_linestyle() == "-" and satellite.get_linestyle() == ":", "line styles"
     assert central.get_ydata().tolist() == [1.0], f"central {central.get_ydata().tolist()}"
-    assert satellite.get_ydata().tolist() == [0.0], f"satellite {satellite.get_ydata().tolist()}"
+    assert satellite.get_ydata().tolist() == [0.5], f"satellite {satellite.get_ydata().tolist()}"
     close(central.get_xdata(), [10.15])
+
+
+def test_window__quenched_fraction_spans_every_fraction():
+    """A quenched fraction reaches 1, so the window runs from 0 to 1.05, above the 0.8 that would
+    clip a fraction of 0.9. One central at z = 1.39 forming nothing is quenched (fraction 1.0)."""
+    spec = {
+        37: (
+            RUN_REDSHIFTS[37],
+            {
+                "StellarMass": f32([1.0]),
+                "SfrDisk": f32([0.0]),
+                "SfrBulge": f32([0.0]),
+                "Type": np.array([0], dtype=np.int32),
+            },
+        )
+    }
+    run = HARNESS.run_hand_built("quenched_fraction_evolution", spec, "quenched-window")
+    ax = data_axes(run.fig)[0]
+    close(ax.get_ylim(), [0.0, 1.05])
+    (central,) = [line for line in model_lines(run.fig) if line.get_linestyle() == "-"]
+    close(central.get_ydata(), [1.0])
 
 
 # ---- concentration_evolution ----
 def test_unit__concentration_statistics():
-    """As in SAGE26 (the four mass bins): `(conc > 0) & (mvir >= mlo) & (mvir < mhi)`; with at
+    """The four mass bins: `(conc > 0) & (mvir >= mlo) & (mvir < mhi)`; with at
     least 5 galaxies the median and the 16th and 84th percentiles, else NaN. Concentrations 1 to
     5 give the median 3 and, by linear interpolation at 0.64 and 3.36 of 4 intervals, 1.64 and
     4.36; four give NaN; a concentration of 0 and a halo exactly at the upper edge are not
@@ -1095,7 +1202,7 @@ def test_unit__concentration_statistics():
 
 # ---- star_formation_efficiency ----
 def test_unit__star_formation_efficiency_helpers():
-    """As in SAGE26: f_b = 0.17, `(gtype == 0) & (mstar > 0) & (mvir > 0)`, at least 5 galaxies,
+    """f_b = 0.17, `(gtype == 0) & (mstar > 0) & (mvir > 0)`, at least 5 galaxies,
     `sfe = mstar / (mvir * f_baryon)`, and the median and 16th and 84th percentiles. Stellar
     masses 17, 34, 51, 68, 85 over halo masses of 100 give 1, 2, 3, 4, 5: median 3, percentiles
     1.64 and 4.36 (linear interpolation at 0.64 and 3.36 of 4 intervals); four galaxies give
@@ -1115,7 +1222,7 @@ def test_unit__star_formation_efficiency_helpers():
 
 
 def test_unit__age_of_the_universe():
-    """As in SAGE26: (9.778 / h) x the integral of dz / ((1 + z) E(z)) from z to 1000 (trapezoid
+    """(9.778 / h) x the integral of dz / ((1 + z) E(z)) from z to 1000 (trapezoid
     rule on 10000 points). For a flat universe with Omega_lambda = 1 (E = 1) the integral is
     ln(1001 / (1 + z)), so with h = 0.5 the age at z = 0 is 19.556 x ln(1001) = 135.1076 and at
     z = 1 is 19.556 x ln(1001 / 2) = 121.5524. For Omega_m = 1 (E = (1 + z)^1.5) the integral is
@@ -1139,7 +1246,7 @@ def test_unit__age_of_the_universe():
 
 # ---- central_satellite_counts and quenched_central_satellite_counts ----
 def test_unit__quenched_counts_helper():
-    """As in SAGE26 (sSFRcut -11.0): `sfr / M < 10.0**sSFRcut`, with `(types == 0) &
+    """With sSFRcut -11.0: `sfr / M < 10.0**sSFRcut`, with `(types == 0) &
     quenched` and `(types >= 1) & quenched`. Five galaxies of 1e10 Msun with Types 0, 0, 1, 2, 1
     and rates 0.09, 0.11, 0.05, 0.01, 0.2: the quenched are the first, third and fourth, so one
     central and two satellites; a galaxy with no stellar mass is never quenched (its rate is
@@ -1172,10 +1279,10 @@ COUNT_TICKS = [
 ]
 
 
-def test_figure__counts_figures_label_the_redshift_bins_and_draw_no_legend():
-    """The two counts figures label SAGE26's fifteen redshift bins at 45 degrees on a window of
-    -0.5 to 14.5, draw no legend, and set the top limit 1.155 x the tallest bar (matplotlib's 5
-    percent margin above 1.1 x the autoscaled top)."""
+def test_figure__counts_figures_label_the_redshift_bins():
+    """The two counts figures label the fifteen redshift bins at 45 degrees on a window of -0.5 to
+    14.5, and set the top limit 1.155 x the tallest bar (matplotlib's 5 percent margin above 1.1 x
+    the autoscaled top)."""
     for name in ("central_satellite_counts", "quenched_central_satellite_counts"):
         fig = HARNESS.render(name).fig
         ax = data_axes(fig)[0]
@@ -1183,14 +1290,13 @@ def test_figure__counts_figures_label_the_redshift_bins_and_draw_no_legend():
         assert ticks == COUNT_TICKS, f"{name} ticks {ticks}"
         rotations = {t.get_rotation() for t in ax.get_xticklabels()}
         assert rotations == {45.0}, f"{name} rotation {rotations}"
-        assert ax.get_legend() is None, f"{name} draws a legend, SAGE26 has none"
         close(ax.get_xlim(), [-0.5, 14.5])
         heights = [artist.get_height() for artist, _ in tagged_model_artists(fig)]
         close([ax.get_ylim()[0], ax.get_ylim()[1] / max(heights)], [0.0, 1.155], rel=1e-9)
 
 
 def test_figure__central_satellite_counts_bars_are_the_mean_counts():
-    """As in SAGE26: a bar of the mean central count at i - 0.15 and one of the mean satellite
+    """A bar of the mean central count at i - 0.15 and one of the mean satellite
     count at i + 0.15, both of width 0.3. Snapshot 37 (z = 1.39, bin 3) holds Types 0, 0, 1, 2,
     1: 2 centrals and 3 satellites (the orphan counts as one)."""
     spec = {37: (RUN_REDSHIFTS[37], {"Type": np.array([0, 0, 1, 2, 1], dtype=np.int32)})}
@@ -1206,7 +1312,7 @@ def test_figure__central_satellite_counts_bars_are_the_mean_counts():
 
 # ---- central_satellite_fraction ----
 def test_unit__central_satellite_fractions_helper():
-    """As in SAGE26: `n_cen / n_total` and `n_sat / n_total` with `types >= 1` for satellites.
+    """`n_cen / n_total` and `n_sat / n_total` with `types >= 1` for satellites.
     Types 0, 0, 1, 2 give 0.5 and 0.5; Types 0, 1, 1, 1 give 0.25 and 0.75."""
     helper = HARNESS.figure_module("central_satellite_fraction").central_and_satellite_fractions
     close(helper(np.array([0, 0, 1, 2])), [0.5, 0.5])
@@ -1214,7 +1320,7 @@ def test_unit__central_satellite_fractions_helper():
 
 
 def test_figure__central_satellite_fraction_window_ends_at_the_largest_redshift():
-    """As in SAGE26: x from 0 to the largest z drawn, y from 0 to 1.05. Two snapshots (z = 1.39
+    """x from 0 to the largest z drawn, y from 0 to 1.05. Two snapshots (z = 1.39
     and 2.07) with Types 0, 1 and 0, 0, 0, 1: the lines are drawn at those redshifts, centrals
     0.5 and 0.75, satellites 0.5 and 0.25."""
     spec = {
@@ -1233,7 +1339,7 @@ def test_figure__central_satellite_fraction_window_ends_at_the_largest_redshift(
 
 # ---- central_satellite_fraction_massive_quiescent ----
 def test_unit__ssfr_threshold():
-    """As in SAGE26: `0.2 * E_z / ((9.778 / h) * 1e9)` with E_z = sqrt(Om (1 + z)^3 + OL). For Om
+    """`0.2 * E_z / ((9.778 / h) * 1e9)` with E_z = sqrt(Om (1 + z)^3 + OL). For Om
     = 1, OL = 0, h = 1: at z = 0, E = 1 and 0.2 / 9.778e9; at z = 3, E = 8 and 1.6 / 9.778e9. For
     Om = 0, OL = 1, h = 0.5: E = 1 and 0.2 / (19.556e9)."""
     helper = HARNESS.figure_module("central_satellite_fraction_massive_quiescent").ssfr_threshold
@@ -1294,7 +1400,7 @@ def test_figure__cosmology_missing_from_the_run_is_a_skip_with_a_message():
 
 # ---- ffb_fraction_cut_down ----
 def test_unit__ffb_fraction_helper():
-    """As in SAGE26 (MIN_PARTICLES 20): rows with `Len >= 20`, then `np.sum(ffb == 1) / len(ffb)`,
+    """With MIN_PARTICLES 20: rows with `Len >= 20`, then `np.sum(ffb == 1) / len(ffb)`,
     NaN with no such row. Rows with Len 19, 20, 25, 100 and
     FFBRegime 1, 1, 0, 1: the Len 19 row is left out, so 1 of 3 (the Len 20 and Len 100 rows are
     FFB). With every Len below 20 the fraction is NaN, not 0."""
@@ -1309,7 +1415,7 @@ def test_unit__ffb_fraction_helper():
 
 
 def test_unit__ffb_step_edges_for_the_written_snapshots():
-    """As in SAGE26: `z <= 15`, then the edges 15.0, the midpoint of each consecutive pair of
+    """`z <= 15`, then the edges 15.0, the midpoint of each consecutive pair of
     redshifts in increasing snapshot number, 0.0. The eight written snapshots 16, 18, 20, 23, 27,
     32, 37, 63 (z = 7.272, 6.197, 5.289, 4.179, 3.060, 2.070, 1.386, 0) give 15.0, the seven
     midpoints 6.7345, 5.7428, 4.7341, 3.6199, 2.5652, 1.7279, 0.6929 and 0.0 (midpoints of the
@@ -1373,7 +1479,7 @@ def test_figure__ffb_fraction_step_values_and_axes():
 
 
 def test_window__star_formation_efficiency_runs_from_the_age_today_down_to_0_3_gyr():
-    """As in SAGE26: log y, x from the age of the universe at z = 0 down to 0.3 Gyr (a reversed
+    """Log y, x from the age of the universe at z = 0 down to 0.3 Gyr (a reversed
     axis), y from 1e-6 to 1.0. For Omega_m = 0.25, Omega_lambda = 0.75, h = 0.73 the age today is
     (9.778 / 0.73) x 2 / (3 sqrt(0.75)) x asinh(sqrt(0.75 / 0.25)) = 13.394 x 1.0139 = 13.58 Gyr
     (the closed form of flat LCDM; the integral to z = 1000 is 0.003 Gyr short)."""
@@ -1385,27 +1491,33 @@ def test_window__star_formation_efficiency_runs_from_the_age_today_down_to_0_3_g
     assert ax.get_yscale() == "log", f"y scale {ax.get_yscale()}"
 
 
-# ---- metallicity_evolution: the SAGE26 plotting defect mirrored as written ----
-def test_figure__metallicity_evolution_draws_the_raw_metal_mass():
-    """SAGE26 reads MetalsStellarMass with no x 1e10 / h and draws its log10. A galaxy of
-    stellar mass 1.0 (1.37e10 Msun, log10 = 10.137, h = 0.73) with MetalsStellarMass 0.01 is
-    drawn at log10(0.01) = -2, not at log10(0.01 x 1e10 / 0.73) = 8.14; the mass-bin centre is
-    10.15 (the bin 10.1 to 10.2)."""
+# ---- metallicity_evolution ----
+def test_figure__metallicity_evolution_draws_the_mean_log_stellar_metallicity_in_solar_units():
+    """The stellar metallicity is MetalsStellarMass / StellarMass over the solar 0.02, and the line
+    is the mean of its log10. Three galaxies of stellar mass 2.0 (2.74e10 Msun, log10 = 10.438,
+    h = 0.73; the mass bin 10.4 to 10.5, centre 10.45) with MetalsStellarMass 0.01, 0.04 and 0:
+    the first two have Z = 0.005 and 0.02, that is 0.25 and 1 solar, log10 -0.60206 and 0, whose
+    mean is -0.30103 (the log10 of the mean metallicity would be -0.20412, the raw metal mass
+    log10 would be -2 and -1.4, and a metallicity not divided by 0.02 would be -2.3 and -1.7); the
+    galaxy with no metals has no logarithm and is not counted."""
     spec = {
         37: (
             RUN_REDSHIFTS[37],
-            {"StellarMass": f32([1.0, 1.0]), "MetalsStellarMass": f32([0.01, 0.01])},
+            {
+                "StellarMass": f32([2.0, 2.0, 2.0]),
+                "MetalsStellarMass": f32([0.01, 0.04, 0.0]),
+            },
         )
     }
-    run = HARNESS.run_hand_built("metallicity_evolution", spec, "metallicity-raw")
+    run = HARNESS.run_hand_built("metallicity_evolution", spec, "metallicity-solar")
     (line,) = model_lines(run.fig)
-    close(line.get_xdata(), [10.15])
-    close(line.get_ydata(), [-2.0], rel=1e-6)
+    close(line.get_xdata(), [10.45])
+    close(line.get_ydata(), [-0.30103], rel=1e-5)
 
 
 # ---- black_hole_mass_function: helper and observations ----
 def test_unit__black_hole_mass_function_helper():
-    """As in SAGE26: `np.histogram(np.log10(M), bins=np.arange(6.0, 11.5, 0.1))` over `volume *
+    """`np.histogram(np.log10(M), bins=np.arange(6.0, 11.5, 0.1))` over `volume *
     bin_width`, the bin width being `bins[1] - bins[0]` = 0.1, and a bin is drawn when `phi > 0`;
     only galaxies with `M > 0` count. Black holes of 10^6.05 (twice) and 10^6.15 Msun and one of
     no mass, in a volume of 100 Mpc^3: 2 / (100 x 0.1) = 0.2 in the bin centred 6.05 and 1 / 10 =
@@ -1421,9 +1533,9 @@ def test_unit__black_hole_mass_function_helper():
     assert module.mass_function(np.zeros(3), 100.0) is None, "no black hole"
 
 
-def test_unit__black_hole_mass_function_observations_have_the_shape_of_the_files():
-    """SAGE26's fig4_bhmf_z{0.1,1.0,2.0,4.0,6.0,8.0}.txt data files hold 66 rows each of 4
-    columns (log10 Mbh, best, 16th, 84th percentile), which the inline arrays reproduce."""
+def test_unit__black_hole_mass_function_observations_have_the_shape_of_the_tables():
+    """The TRINITY tables at z = 0.1, 1.0, 2.0, 4.0, 6.0 and 8.0 hold 66 rows each of 4 columns
+    (log10 Mbh, best, 16th, 84th percentile), which the inline arrays reproduce."""
     module = HARNESS.figure_module("black_hole_mass_function")
     assert sorted(module.OBS_TRINITY) == [0.1, 1.0, 2.0, 4.0, 6.0, 8.0], "redshifts"
     for z, obs in module.OBS_TRINITY.items():
@@ -1438,7 +1550,7 @@ LOG_UNIT_MASS = 10.136677  # log10(1e10 / 0.73)
 
 
 def test_figure__sfr_evolution_converts_mass_and_adds_the_two_rates():
-    """As in SAGE26: x 1e10 / h, SfrDisk + SfrBulge and the log10 of both. One galaxy
+    """x 1e10 / h, SfrDisk + SfrBulge and the log10 of both. One galaxy
     of StellarMass 1.0 forming 1.0 + 1.0 Msun/yr at z = 1.39: drawn at the bin centre 10.15, y =
     log10(2) = 0.30103."""
     spec = {
@@ -1453,7 +1565,7 @@ def test_figure__sfr_evolution_converts_mass_and_adds_the_two_rates():
 
 
 def test_figure__stellar_mass_halo_mass_relation_converts_both_masses():
-    """As in SAGE26: both x 1e10 / h, the stellar mass stays linear, the halo mass is log10, and
+    """Both x 1e10 / h, the stellar mass stays linear, the halo mass is log10, and
     the mean stellar mass is log10. One galaxy of StellarMass 1.0 in a halo of
     Mvir 10.0 at z = 1.39: drawn at the halo-mass bin centre 11.15, y = 10.136677."""
     spec = {
@@ -1467,7 +1579,7 @@ def test_figure__stellar_mass_halo_mass_relation_converts_both_masses():
 
 
 def test_figure__h2_fraction_evolution_converts_the_three_masses():
-    """As in SAGE26: x 1e10 / h and H2 / (cold x 0.74). One galaxy with StellarMass 1.0,
+    """x 1e10 / h and H2 / (cold x 0.74). One galaxy with StellarMass 1.0,
     ColdGas 1.0 and H2gas 0.37 at z = 1.39: drawn at 10.15, with the fraction 0.37 / 0.74 = 0.5."""
     spec = {
         37: (
@@ -1481,7 +1593,7 @@ def test_figure__h2_fraction_evolution_converts_the_three_masses():
 
 
 def test_figure__concentration_evolution_converts_the_halo_mass_and_is_drawn_at_the_redshift():
-    """As in SAGE26: x 1e10 / h, and the redshift of the snapshot. Five haloes of Mvir 8.0
+    """x 1e10 / h, and the redshift of the snapshot. Five haloes of Mvir 8.0
     at z = 0, with concentrations 1 to 5: 8.0 x 1e10 / 0.73 = 1.096e11 Msun is in the bin 1e11 to
     1e12 (without the division by h it would be 8e10 Msun, in the bin 1e10 to 1e11). One line,
     labelled for the 1e11 bin, at the median 3."""
@@ -1499,7 +1611,7 @@ def test_figure__concentration_evolution_converts_the_halo_mass_and_is_drawn_at_
 
 
 def test_figure__black_hole_mass_function_converts_mass_and_volume():
-    """As in SAGE26: x 1e10 / h; volume = (BoxSize / h)^3, so the engine's volume in (Mpc/h)^3
+    """x 1e10 / h; volume = (BoxSize / h)^3, so the engine's volume in (Mpc/h)^3
     over h^3; counts over volume x bin width. Two black holes of 10^6.55
     Msun (BlackHoleMass 10^6.55 x 0.73 / 1e10 = 2.6e-4) in the only snapshot fall in the bin 6.5
     to 6.6 (centre 6.55); the volume is 62.5^3 / 0.73^3 = 627,566 Mpc^3, so phi = 2 / (627,566 x
@@ -1514,7 +1626,7 @@ def test_figure__black_hole_mass_function_converts_mass_and_volume():
 
 
 def test_figure__star_formation_efficiency_converts_masses_and_ages_the_snapshot():
-    """As in SAGE26: M_* / (M_vir x f_b), at the age of the universe at the snapshot's redshift.
+    """M_* / (M_vir x f_b), at the age of the universe at the snapshot's redshift.
     Five centrals of StellarMass 1.0 in haloes of Mvir 10.0 at z = 1.39: 1.0 / (10.0 x 0.17) =
     0.58824, at the age of a flat universe with Omega_m = 0.25 and h = 0.73 at z = 1.386: (9.778
     / 0.73) x 2 / (3 sqrt(0.75)) x asinh(sqrt(3) / 2.386^1.5) = 4.68 Gyr."""
@@ -1536,7 +1648,7 @@ def test_figure__star_formation_efficiency_converts_masses_and_ages_the_snapshot
 
 
 def test_figure__quenched_counts_convert_the_mass_and_add_the_two_rates():
-    """As in SAGE26: the rate is SfrDisk + SfrBulge. Two centrals of 1.37e10 Msun (StellarMass
+    """The rate is SfrDisk + SfrBulge. Two centrals of 1.37e10 Msun (StellarMass
     1.0): one forming 0.05 + 0.05 = 0.1 Msun/yr (7.3e-12 per year, quenched) and one forming 0.09
     + 0.09 = 0.18 (1.3e-11, not): one quenched central, no quenched satellite. Taking only the
     disk rate would quench both."""
@@ -1746,12 +1858,15 @@ def test_figure__star_formation_history_skips_with_the_cause_named():
 
 CASES = [
     test_reservoir_helper_returns_seven_reservoirs_and_their_exact_sum,
-    test_labels__units_and_conventions_that_differ_from_sage26,
-    test_labels__tcool_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar,
-    test_labels__default_catalogue_has_unclassified_centrals_and_tcool_vs_mvir_its_colour_bar,
+    test_labels__units_and_conventions_a_reader_acts_on,
+    test_labels__cooling_rate_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar,
+    test_labels__default_catalogue_has_unclassified_centrals_and_cooling_rate_its_colour_bar,
     test_run_parameters__rcool_title_and_selection_use_the_runs_mshock_msun,
     test_run_parameters__missing_key_warns_and_uses_the_fallback,
+    test_run_parameters__cgm_fraction_uses_the_runs_baryon_fraction,
+    test_skip__figures_that_draw_centrals_return_a_message_when_none_is_selected,
     test_cap__sampled_figures_hold_their_literal_cap_and_sample_to_it,
+    test_sample__specific_star_formation_rate_samples_the_selected_galaxies,
     test_unit__one_expression_helpers,
     test_unit__bulge_to_total_bins,
     test_unit__log_specific_sfr,
@@ -1775,12 +1890,13 @@ CASES = [
     test_unit__h2_fraction_evolution_helpers,
     test_unit__stellar_mass_halo_mass_relation_helpers,
     test_unit__quenched_fraction_helpers,
-    test_figure__quenched_fraction_orphans_are_in_neither_curve,
+    test_figure__quenched_fraction_orphans_are_satellites,
+    test_window__quenched_fraction_spans_every_fraction,
     test_unit__concentration_statistics,
     test_unit__star_formation_efficiency_helpers,
     test_unit__age_of_the_universe,
     test_unit__quenched_counts_helper,
-    test_figure__counts_figures_label_the_redshift_bins_and_draw_no_legend,
+    test_figure__counts_figures_label_the_redshift_bins,
     test_figure__central_satellite_counts_bars_are_the_mean_counts,
     test_unit__central_satellite_fractions_helper,
     test_figure__central_satellite_fraction_window_ends_at_the_largest_redshift,
@@ -1791,9 +1907,9 @@ CASES = [
     test_unit__ffb_step_edges_for_the_written_snapshots,
     test_figure__ffb_fraction_step_values_and_axes,
     test_window__star_formation_efficiency_runs_from_the_age_today_down_to_0_3_gyr,
-    test_figure__metallicity_evolution_draws_the_raw_metal_mass,
+    test_figure__metallicity_evolution_draws_the_mean_log_stellar_metallicity_in_solar_units,
     test_unit__black_hole_mass_function_helper,
-    test_unit__black_hole_mass_function_observations_have_the_shape_of_the_files,
+    test_unit__black_hole_mass_function_observations_have_the_shape_of_the_tables,
     test_figure__sfr_evolution_converts_mass_and_adds_the_two_rates,
     test_figure__stellar_mass_halo_mass_relation_converts_both_masses,
     test_figure__h2_fraction_evolution_converts_the_three_masses,

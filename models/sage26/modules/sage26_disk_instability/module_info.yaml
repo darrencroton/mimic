@@ -11,6 +11,8 @@ module:
   dependencies:
     properties:
       - FFBRegime       # read: 1 returns at once, writing nothing (SAGE26's FFB dispatch)
+      - SnapNum         # read: the initial-boundary test, which returns at once
+      - dT              # read: the initial-boundary test
       - Vmax
       - ColdGas
       - StellarMass

@@ -26,9 +26,22 @@ def setup_plot_fonts(ax):
     return ax
 
 
-def setup_legend(ax, loc="best", frameon=False, ncol=1):
-    """Create a consistently styled legend."""
-    leg = ax.legend(loc=loc, numpoints=1, labelspacing=0.1, frameon=frameon, ncol=ncol)
+def setup_legend(ax, loc="best", frameon=False, ncol=1, handles=None, bbox_to_anchor=None):
+    """
+    Create a consistently styled legend.
+
+    ``handles`` lists the artists to show (the labelled artists of ``ax`` when None) and
+    ``bbox_to_anchor`` places the legend relative to the axes, in axes coordinates, when given.
+    """
+    leg = ax.legend(
+        handles=handles,
+        loc=loc,
+        numpoints=1,
+        labelspacing=0.1,
+        frameon=frameon,
+        ncol=ncol,
+        bbox_to_anchor=bbox_to_anchor,
+    )
     for text in leg.get_texts():
         text.set_fontsize(LEGEND_FONT_SIZE)
     return leg
@@ -130,6 +143,7 @@ from . import (
     cold_gas_function,
     concentration_evolution,
     concentration_vs_mvir,
+    cooling_rate_vs_mvir,
     disk_radius_vs_stellar_mass,
     ejection_efficiency_vs_vvir,
     ffb_fraction_cut_down,
@@ -163,7 +177,6 @@ from . import (
     stellar_mass_function,
     stellar_mass_halo_mass_relation,
     stellar_vs_halo_mass_by_regime,
-    tcool_vs_mvir,
     velocity_distribution,
 )
 
@@ -188,7 +201,7 @@ SNAPSHOT_PLOTS = [
     "bulge_mass_fraction",
     "quiescent_fraction",
     "mass_reservoir_scatter",
-    # Figures that follow SAGE26's local plotting script
+    # Galaxy and halo property relations at one snapshot
     "bulge_to_total",
     "spatial_distribution_3d_box",
     "star_formation_rate",
@@ -197,11 +210,11 @@ SNAPSHOT_PLOTS = [
     "specific_star_formation_rate",
     "concentration_vs_mvir",
     "sfr_vs_halo_accretion_rate",
-    "tcool_vs_mvir",
+    "cooling_rate_vs_mvir",
     "cgm_fraction_vs_mvir",
     "ejection_efficiency_vs_vvir",
     "disk_radius_vs_stellar_mass",
-    # The package's own figure of its star-formation history arrays
+    # Star-formation history arrays
     "star_formation_history",
 ]
 
@@ -212,7 +225,7 @@ EVOLUTION_PLOTS = [
     "smf_evolution",
     "sfr_density_evolution",
     "stellar_mass_density_evolution",
-    # Figures that follow SAGE26's history plotting script
+    # Evolution of galaxy and halo properties, binned by redshift
     "rcool_to_rvir_above_mshock",
     "sfr_evolution",
     "stellar_mass_halo_mass_relation",
@@ -226,8 +239,7 @@ EVOLUTION_PLOTS = [
     "central_satellite_fraction",
     "central_satellite_fraction_massive_quiescent",
     "quenched_central_satellite_counts",
-    # Figure 8 of SAGE26's paper2_plots.py (plot_23c_ffb_fraction_bk25), cut down to the snapshots a
-    # run writes (no MBK25 run)
+    # Feedback-free-burst fraction at the snapshots a run writes
     "ffb_fraction_cut_down",
 ]
 
@@ -268,7 +280,7 @@ PLOT_REQUIREMENTS = {
         "EjectedGas",
         "ICS",
     ],
-    # Figures that follow SAGE26's local plotting script
+    # Galaxy and halo property relations at one snapshot
     "bulge_to_total": ["StellarMass", "BulgeMass", "MergerBulgeMass", "InstabilityBulgeMass"],
     "spatial_distribution_3d_box": ["Mvir", "StellarMass", "Pos"],
     "star_formation_rate": ["StellarMass", "SfrDisk", "SfrBulge"],
@@ -282,16 +294,17 @@ PLOT_REQUIREMENTS = {
         "mdot_cool",
         "mdot_stream",
         "StellarMass",
+        "Type",
     ],
-    "tcool_vs_mvir": ["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir", "Type"],
-    "cgm_fraction_vs_mvir": ["CGMgas", "Mvir"],
+    "cooling_rate_vs_mvir": ["CoolingRate", "Mvir", "Rvir", "Regime", "Vvir", "Type"],
+    "cgm_fraction_vs_mvir": ["CGMgas", "Mvir", "Type"],
     "ejection_efficiency_vs_vvir": ["SfrDisk", "SfrBulge", "MassLoading", "Vvir", "Mvir"],
     "disk_radius_vs_stellar_mass": ["DiskScaleRadius", "StellarMass", "Rvir"],
-    # The package's own figure of its star-formation history arrays
+    # Star-formation history arrays
     "star_formation_history": ["StellarMass", "SFHMassDisk", "SFHMassBulge"],
     "sfr_density_evolution": ["StarFormationRate", "StellarMass"],
     "stellar_mass_density_evolution": ["StellarMass"],
-    # Figures that follow SAGE26's history plotting script
+    # Evolution of galaxy and halo properties, binned by redshift
     "rcool_to_rvir_above_mshock": ["Mvir", "RcoolToRvir"],
     "sfr_evolution": ["StellarMass", "SfrDisk", "SfrBulge"],
     "stellar_mass_halo_mass_relation": ["StellarMass", "Mvir"],
@@ -374,7 +387,7 @@ PLOT_FUNCS = {
     "specific_star_formation_rate": specific_star_formation_rate.plot,
     "concentration_vs_mvir": concentration_vs_mvir.plot,
     "sfr_vs_halo_accretion_rate": sfr_vs_halo_accretion_rate.plot,
-    "tcool_vs_mvir": tcool_vs_mvir.plot,
+    "cooling_rate_vs_mvir": cooling_rate_vs_mvir.plot,
     "cgm_fraction_vs_mvir": cgm_fraction_vs_mvir.plot,
     "ejection_efficiency_vs_vvir": ejection_efficiency_vs_vvir.plot,
     "disk_radius_vs_stellar_mass": disk_radius_vs_stellar_mass.plot,

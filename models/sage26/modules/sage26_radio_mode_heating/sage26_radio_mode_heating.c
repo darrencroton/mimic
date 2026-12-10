@@ -110,18 +110,17 @@ int sage26_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *ha
 
   struct Halo *halo = &halos[0];
 
-  // SAGE parity: radio-mode heating suppresses each non-merged galaxy's own cooling with its own
-  // black hole, Type 2 orphans included
+  // Radio-mode heating suppresses each non-merged galaxy's own cooling with its own black hole,
+  // Type 2 orphans included
   if (halo->galaxy == NULL) {
     return 0;
   }
 
   struct GalaxyData *galaxy = halo->galaxy;
 
-  // SAGE26 calls do_AGN_heating only with AGNrecipeOn > 0 and a positive
-  // post-cap cooling mass; otherwise every
-  // field, the carried mass included, is left as it is. With CGMrecipeOn 1 the budget
-  // carries CoolingGas 0, so this module writes nothing (sage26_regime_aware_cooling runs
+  // SAGE26 calls do_AGN_heating only with AGNrecipeOn > 0 and a positive post-cap cooling mass;
+  // otherwise every field, the carried mass included, is left as it is. With CGMrecipeOn 1 the
+  // budget carries CoolingGas 0, so this module writes nothing (sage26_regime_aware_cooling runs
   // the hot recipe's AGN call itself).
   if (!(AGN_RECIPE_ON > 0 && galaxy->CoolingGas > 0.0)) {
     return 0;
