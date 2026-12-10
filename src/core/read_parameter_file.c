@@ -101,6 +101,97 @@ struct YamlFile {
   yaml_node_t *root;
 };
 
+/* Size of the buffer holding a mapping's path in a repeated-key refusal; a deeper path is cut */
+#define YAML_KEY_PATH_SIZE 512
+
+/**
+ * @brief   Refuse a repeated key in every mapping reachable from @p node
+ *
+ * get_mapping_value() returns the first of two equal keys, while PyYAML, which the
+ * test gates, the bench and the plotting system read a run file with, keeps the
+ * last, so a file with a repeated key would mean one thing to the run and another
+ * to the tools around it. Two scalar keys of one mapping are equal when they are
+ * equal as C strings, which is how get_mapping_value() and every parser that copies
+ * a key compare them. Each node is checked once, so a mapping an alias reaches again (an alias to
+ * an enclosing node included) ends the walk there.
+ *
+ * @param   doc      Loaded document
+ * @param   node     Node to check, with everything below it
+ * @param   path     Path of @p node, "" for the root (e.g. "modules.parameters",
+ *                   "modules.pre_timestep[0]"); extended while descending and restored
+ *                   before returning. YAML_KEY_PATH_SIZE bytes.
+ * @param   visited  One flag per document node, in document order
+ * @param   what     Kind of file, for the message (e.g. "parameter file")
+ * @param   fname    Path of the file, for the message
+ */
+static void refuse_repeated_keys(yaml_document_t *doc, yaml_node_t *node, char *path,
+                                 unsigned char *visited, const char *what, const char *fname) {
+  if (node == NULL || visited[node - doc->nodes.start]) {
+    return;
+  }
+  visited[node - doc->nodes.start] = 1;
+
+  const size_t length = strlen(path);
+  if (node->type == YAML_SEQUENCE_NODE) {
+    size_t index = 0;
+    for (yaml_node_item_t *item = node->data.sequence.items.start;
+         item < node->data.sequence.items.top; item++, index++) {
+      snprintf(path + length, YAML_KEY_PATH_SIZE - length, "[%zu]", index);
+      refuse_repeated_keys(doc, yaml_document_get_node(doc, *item), path, visited, what, fname);
+      path[length] = '\0';
+    }
+    return;
+  }
+  if (node->type != YAML_MAPPING_NODE) {
+    return;
+  }
+
+  for (yaml_node_pair_t *pair = node->data.mapping.pairs.start; pair < node->data.mapping.pairs.top;
+       pair++) {
+    yaml_node_t *key = yaml_document_get_node(doc, pair->key);
+    if (key == NULL || key->type != YAML_SCALAR_NODE) {
+      continue;
+    }
+    for (yaml_node_pair_t *earlier = node->data.mapping.pairs.start; earlier < pair; earlier++) {
+      yaml_node_t *earlier_key = yaml_document_get_node(doc, earlier->key);
+      if (earlier_key != NULL && earlier_key->type == YAML_SCALAR_NODE &&
+          strcmp((const char *)earlier_key->data.scalar.value,
+                 (const char *)key->data.scalar.value) == 0) {
+        if (length == 0) {
+          FATAL_ERROR("%s '%s': key '%s' appears more than once at the top level (Mimic would "
+                      "read the first and the Python tools the last)",
+                      what, fname, (const char *)key->data.scalar.value);
+        }
+        FATAL_ERROR("%s '%s': key '%s' appears more than once in mapping '%s' (Mimic would read "
+                    "the first and the Python tools the last)",
+                    what, fname, (const char *)key->data.scalar.value, path);
+      }
+    }
+  }
+
+  for (yaml_node_pair_t *pair = node->data.mapping.pairs.start; pair < node->data.mapping.pairs.top;
+       pair++) {
+    yaml_node_t *key = yaml_document_get_node(doc, pair->key);
+    const char *name = get_scalar_value(key);
+    snprintf(path + length, YAML_KEY_PATH_SIZE - length, "%s%s", length > 0 ? "." : "",
+             name != NULL ? name : "?");
+    refuse_repeated_keys(doc, key, path, visited, what, fname);
+    refuse_repeated_keys(doc, yaml_document_get_node(doc, pair->value), path, visited, what, fname);
+    path[length] = '\0';
+  }
+}
+
+/**
+ * @brief   Open, load and check one YAML file through libyaml's document API
+ *
+ * Fatal when the file cannot be opened or parsed, when its root is not a mapping,
+ * and when any mapping in it repeats a key (refuse_repeated_keys()), so every value
+ * read afterwards is the only one of its name in its mapping.
+ *
+ * @param   yf      Handles to fill; release them with yaml_file_close()
+ * @param   fname   Path of the file
+ * @param   what    Kind of file, for messages (e.g. "parameter file")
+ */
 static void yaml_file_open(struct YamlFile *yf, const char *fname, const char *what) {
   yf->fh = fopen(fname, "r");
   if (!yf->fh) {
@@ -122,6 +213,13 @@ static void yaml_file_open(struct YamlFile *yf, const char *fname, const char *w
   if (!yf->root || yf->root->type != YAML_MAPPING_NODE) {
     FATAL_ERROR("%s '%s': YAML root must be a mapping", what, fname);
   }
+
+  const size_t node_count = (size_t)(yf->document.nodes.top - yf->document.nodes.start);
+  unsigned char *visited = mymalloc_cat(node_count, MEM_UTILITY); /* fatal on failure */
+  memset(visited, 0, node_count);
+  char path[YAML_KEY_PATH_SIZE] = "";
+  refuse_repeated_keys(&yf->document, yf->root, path, visited, what, fname);
+  myfree(visited);
 }
 
 static void yaml_file_close(struct YamlFile *yf) {
@@ -1331,8 +1429,10 @@ static int phase_name_is_reserved(const char *name) {
 /**
  * @brief   Append one parsed middle phase to MimicConfig.substep_phases.
  *
- * Validates the phase name (non-empty, not reserved, unique) before parsing the
- * module sequence. Fatal on any violation so misconfiguration fails at startup.
+ * Validates the phase name (non-empty, not too long, not reserved) before parsing
+ * the module sequence. Fatal on any violation so misconfiguration fails at startup.
+ * Names are unique because they are the keys of one mapping, and a repeated key
+ * was refused when the file was loaded (refuse_repeated_keys()).
  */
 static void add_substep_phase(yaml_document_t *doc, const char *name, yaml_node_t *phase_node) {
   if (name == NULL || name[0] == '\0') {
@@ -1344,11 +1444,6 @@ static void add_substep_phase(yaml_document_t *doc, const char *name, yaml_node_
   }
   if (phase_name_is_reserved(name)) {
     FATAL_ERROR("Substep phase name '%s' is reserved", name);
-  }
-  for (int i = 0; i < MimicConfig.num_substep_phases; i++) {
-    if (strcmp(MimicConfig.substep_phases[i].name, name) == 0) {
-      FATAL_ERROR("Duplicate substep phase name '%s'", name);
-    }
   }
   if (MimicConfig.num_substep_phases >= MAX_SUBSTEP_PHASES) {
     FATAL_ERROR("Too many substep phases (max %d)", MAX_SUBSTEP_PHASES);
@@ -1553,7 +1648,8 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section) {
 
   /* Reject any unrecognised key under modules: so stale or mistyped pipelines
    * (e.g. the removed phase_1/phase_2/enabled forms) fail loudly at startup
-   * rather than silently dropping physics. */
+   * rather than silently dropping physics. A repeated key was refused when the
+   * file was loaded (refuse_repeated_keys()). */
   for (yaml_node_pair_t *pair = section->data.mapping.pairs.start;
        pair < section->data.mapping.pairs.top; pair++) {
     yaml_node_t *key = yaml_document_get_node(doc, pair->key);
@@ -1567,14 +1663,6 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section) {
       FATAL_ERROR("Unknown key 'modules.%s'; supported keys are pre_timestep, "
                   "phases, post_timestep, post_snapshot, rate_integration, parameters",
                   key_name);
-    }
-    /* get_mapping_value() returns the first match, so a repeated key would have its second
-     * value ignored without a word (a second `parameters:` would escape the unread check) */
-    for (yaml_node_pair_t *earlier = section->data.mapping.pairs.start; earlier < pair; earlier++) {
-      const char *earlier_name = get_scalar_value(yaml_document_get_node(doc, earlier->key));
-      if (earlier_name != NULL && strcmp(earlier_name, key_name) == 0) {
-        FATAL_ERROR("Key 'modules.%s' appears more than once", key_name);
-      }
     }
   }
 

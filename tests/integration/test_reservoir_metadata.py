@@ -423,7 +423,7 @@ def _compile_and_run(galaxy_props, program, tmp_path):
     """Generate property_defs.h and reservoir_table.h, compile `program` with -Werror, run it."""
     halo_props = _selected_halo_properties()
     (tmp_path / "property_defs.h").write_text(
-        generate_property_defs_h(halo_props, galaxy_props, "0" * 32)
+        generate_property_defs_h(halo_props, galaxy_props, "0" * 32, None)
     )
     (tmp_path / "reservoir_table.h").write_text(generate_reservoir_table_h(galaxy_props, "0" * 32))
     (tmp_path / "main.c").write_text(program)

@@ -37,7 +37,9 @@ leg come from one driver). HDF5 creation properties (chunking, compression, fill
 compared. The only permitted differences are named provenance (``RunProperties/Version`` build
 attributes, ``RunEndTime``, ``metadata/version_info.json``, worktree or scratch path prefixes, and a
 ``metadata/output_schema.json`` that differs only in ``source_md5`` where each side's value is its
-own build's digest (``tests/framework/parity_gate.py``)).
+own build's digest (``tests/framework/parity_gate.py``)), and the ``RunProperties`` attributes
+named in ``CANDIDATE_ONLY_ATTRIBUTES`` (``MinDynamicSubsteps``) where only HEAD's master file holds
+them, so a reference from before they were recorded can be used.
 
 The reference is built in a worktree cached per ``(commit, model, simulation)`` under
 ``output/snapshot-global-identity/worktrees/`` (the snapshot-global battery's cache and name
@@ -74,10 +76,13 @@ have no stage, and its package need not exist at either commit nor match between
 checks that concern the whole run, and every check of a selected leg, are unchanged. Any other
 value (an unknown name, a different case, a repeat, an empty element, or a character other than a
 space or tab around a name) is refused before the worktree lock is taken: the gate prints why on
-standard error and exits 2, writing no log and no archive. The first stage logs the selection and
+standard error, then one ``REFUSED: tests-reference-identity: ...`` line naming the variable and
+value, and exits 2, writing no log and no archive. The first stage logs the selection and
 records it in ``evidence.json`` (``selection``: the value as given, or ``null`` when unset, and the
 models selected); the verdict stage reports every leg that is not selected as ``not selected``,
-never as a pass.
+never as a pass. When the selection excludes a leg the closing line names it, as
+``PASS: tests-reference-identity [models: sage26; 4 of 12 legs] (log: ...)``; with every model
+selected it reads ``PASS: tests-reference-identity (log: ...)``.
 
 Runs, logs and ``evidence.json`` are archived under ``archive/reference-identity/<stamp>/``. The
 console output is also written to ``build/reference_identity.log``. Every selected leg emits one
@@ -158,6 +163,9 @@ MODELS_VARIABLE = "REFERENCE_IDENTITY_MODELS"
 
 #: The reported verdict of a leg whose model is not selected; it never counts as a pass.
 NOT_SELECTED = "not selected"
+
+#: The make target, named in the closing ``PASS:``/``FAIL:`` line and in the ``REFUSED:`` line.
+TARGET = "tests-reference-identity"
 
 #: Run-log lines worth keeping beside a leg's verdict: the dataset's population and the memory
 #: profile's output-population and peak figures.
@@ -257,7 +265,8 @@ def leg_verdicts(
     ``verdicts`` holds the legs that had a stage, by name. Every leg of the gate is reported: a
     selected leg by its verdict (``did not run`` when absent or carrying ``NOT_SELECTED``), any
     other leg as ``NOT_SELECTED``. The gate passes only when every selected leg's verdict is
-    ``PASS`` and ``verdicts`` holds no entry for an unselected leg or for a name that is not a leg.
+    ``PASS`` and ``verdicts`` holds no entry for an unselected leg or for a name that is not a leg;
+    an empty selection fails.
     """
     chosen = [leg.name for leg in selected_legs(models)]
     reported = {}
@@ -270,6 +279,8 @@ def leg_verdicts(
             reported[leg.name] = verdicts[leg.name]
     unexpected = [name for name in verdicts if name not in chosen]
     excluded = len(LEGS) - len(chosen)
+    if not chosen:
+        return reported, False, "no leg is selected; a gate that runs nothing cannot pass"
     bad = [name for name in chosen if reported[name] != "PASS"]
     extra = f"unexpected entries for unselected or unknown legs: {unexpected}"
     if bad:
@@ -283,6 +294,24 @@ def leg_verdicts(
     if excluded:
         return reported, True, f"{len(chosen)} of {len(LEGS)} legs passed, {excluded} not selected"
     return reported, True, f"all {len(LEGS)} legs passed"
+
+
+def closing_target(models: tuple[str, ...]) -> str:
+    """The target as the closing line names it: bare when every leg runs, else followed by the
+    selection, e.g. ``tests-reference-identity [models: sage26; 4 of 12 legs]``."""
+    legs = selected_legs(models)
+    if len(legs) == len(LEGS):
+        return TARGET
+    return f"{TARGET} [models: {', '.join(models)}; {len(legs)} of {len(LEGS)} legs]"
+
+
+def refusal_line(value: str) -> str:
+    """The fixed line printed after a refused ``REFERENCE_IDENTITY_MODELS`` value, which exits 2
+    with no gate run and no log written."""
+    return (
+        f"REFUSED: {TARGET}: {MODELS_VARIABLE}={value!r} selects no run (no gate ran and no log "
+        "was written, so any earlier log is not this run's)"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -684,17 +713,20 @@ class ReferenceIdentity:
 def main() -> int:
     """Run every stage while holding the worktree-root lock; see ``run_manual_gate``.
 
-    The model selection is parsed first: a refused value returns 2 before the lock is taken.
+    The model selection is parsed first: a refused value returns 2 before the lock is taken, after
+    the reason and a ``REFUSED:`` line on standard error. The closing ``PASS:``/``FAIL:`` line
+    carries the selection (``closing_target``) when it excludes a leg.
     """
     value = os.environ.get(MODELS_VARIABLE)
     try:
         models = parse_model_selection(value)
     except SelectionError as error:
         print(error, file=sys.stderr)
+        print(refusal_line(value), file=sys.stderr)
         return 2
     with worktree_root_lock():
         stages = ReferenceIdentity(models, value).stages()
-        return run_manual_gate(stages, "Reference identity", LOG_PATH, "tests-reference-identity")
+        return run_manual_gate(stages, "Reference identity", LOG_PATH, closing_target(models))
 
 
 if __name__ == "__main__":

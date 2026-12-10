@@ -2651,7 +2651,8 @@ static int parse_int_strict(const char *str, int *out, const char *param_name) {
  *
  * Every model_get_*() reader and model_has_param() goes through here, so
  * module_system_refuse_unread_parameters() sees each lookup. The first entry of
- * that name wins; a duplicate is never looked up and so stays unread.
+ * that name wins; a repeated entry (which the run-file reader refuses before any
+ * module starts) would never be looked up and so would stay unread.
  *
  * @param   param_name   Parameter name
  * @return  Index into MimicConfig.ModelParams, or -1 if the run file does not set it
@@ -2757,9 +2758,9 @@ int module_system_refuse_unread_parameters(void) {
 
   for (int i = 0; i < MimicConfig.NumModelParams; i++) {
     if (!model_param_read[i]) {
-      ERROR_LOG("modules.parameters: '%s' is not read by any configured module (misspelt, "
-                "duplicated, its module not configured, or read only beside another module)",
-                MimicConfig.ModelParams[i].param_name);
+      ERROR_LOG("modules.parameters: '%s' is not read by any configured module (value '%s'; "
+                "misspelt, its module not configured, or read only beside another module)",
+                MimicConfig.ModelParams[i].param_name, MimicConfig.ModelParams[i].value);
       unread++;
     }
   }

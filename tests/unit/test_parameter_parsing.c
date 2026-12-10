@@ -324,10 +324,35 @@ static int write_timestep_scheme_fixture(char *path, size_t path_size, const cha
 }
 
 /**
- * Write a copy of the shared run file with `keys` (full YAML lines) prepended.
+ * @brief   Whether a top-level line of a run file sets a key that `keys` also sets.
  *
- * A prepended key shadows the same key later in the file: get_mapping_value() returns the
- * first match, so the fixture's own SubSteps line is overridden by the prepended one.
+ * `keys` holds full top-level YAML lines ("SubSteps: 2\n..."). An indented line, a comment
+ * and a line with no colon never match.
+ */
+static int top_level_key_in(const char *line, const char *keys) {
+  const char *colon = strchr(line, ':');
+  if (line[0] == ' ' || line[0] == '\t' || line[0] == '#' || colon == NULL) {
+    return 0;
+  }
+  const size_t key_length = (size_t)(colon - line);
+  for (const char *at = keys; *at != '\0';) {
+    if (strncmp(at, line, key_length + 1) == 0) {
+      return 1;
+    }
+    const char *newline = strchr(at, '\n');
+    if (newline == NULL) {
+      break;
+    }
+    at = newline + 1;
+  }
+  return 0;
+}
+
+/**
+ * Write a copy of the shared run file with `keys` (full top-level YAML lines) prepended.
+ *
+ * The shared file's own line for each prepended key (its SubSteps) is dropped, since the
+ * reader refuses a key that appears twice in one mapping.
  */
 static int write_substep_keys_fixture(char *path, size_t path_size, const char *label,
                                       const char *keys) {
@@ -355,12 +380,62 @@ static int write_substep_keys_fixture(char *path, size_t path_size, const char *
 
   fputs(keys, dst);
   while (fgets(line, sizeof(line), src) != NULL) {
-    fputs(line, dst);
+    if (!top_level_key_in(line, keys)) {
+      fputs(line, dst);
+    }
   }
 
   fclose(dst);
   fclose(src);
   return 0;
+}
+
+/**
+ * @brief   Write a copy of the shared core run file with one line replaced and text prepended.
+ *
+ * Copies test_cosmology_param_file(), which parses for every compiled pair. `prefix` (NULL for
+ * none) is written first. The first source line that starts with `find` (NULL for none) is
+ * replaced by `replacement`. Returns -1 when `find` is given and no line starts with it, so a
+ * fixture never silently keeps the shared file's text.
+ */
+static int write_edited_run_fixture(char *path, size_t path_size, const char *label,
+                                    const char *prefix, const char *find, const char *replacement) {
+  char line[1024];
+  int replaced = 0;
+
+  if (mkdir("archive", 0777) != 0 && errno != EEXIST) {
+    return -1;
+  }
+  if (mkdir("archive/test-fixtures", 0777) != 0 && errno != EEXIST) {
+    return -1;
+  }
+
+  snprintf(path, path_size, "archive/test-fixtures/test_edited_run_%s.yaml", label);
+  FILE *src = fopen(test_cosmology_param_file(), "r");
+  if (src == NULL) {
+    return -1;
+  }
+  FILE *dst = fopen(path, "w");
+  if (dst == NULL) {
+    fclose(src);
+    return -1;
+  }
+
+  if (prefix != NULL) {
+    fputs(prefix, dst);
+  }
+  while (fgets(line, sizeof(line), src) != NULL) {
+    if (find != NULL && !replaced && strncmp(line, find, strlen(find)) == 0) {
+      fputs(replacement, dst);
+      replaced = 1;
+    } else {
+      fputs(line, dst);
+    }
+  }
+
+  fclose(dst);
+  fclose(src);
+  return (find == NULL || replaced) ? 0 : -1;
 }
 
 static int write_max_dynamic_substeps_fixture(char *path, size_t path_size, const char *label,
@@ -1271,6 +1346,96 @@ int test_substep_keys_reject_out_of_range_values(void) {
     TEST_ASSERT(result != -1, "Substep-bound child should not crash");
     TEST_ASSERT(result == 1, cases[i].message);
   }
+
+  /* ===== CLEANUP ===== */
+  teardown_test();
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_repeated_keys_are_refused
+ * @brief   A key repeated in one mapping is refused at load, naming the key, its mapping and
+ *          the file; the same key in different mappings is accepted
+ *
+ * Rows: the shared run file as it is; SubSteps twice at the top level; one key twice under
+ * modules.parameters; `name` once each in model, simulation and modules.parameters; and a
+ * simulation config file (the second file the reader loads) with `input` twice.
+ * Validates: Mimic, which reads the first of two equal keys, and the PyYAML-based tools, which
+ * read the last, can never be given one file that means two things.
+ */
+int test_repeated_keys_are_refused(void) {
+  char fixture_path[MAX_STRING_LEN];
+  char simulation_path[MAX_STRING_LEN];
+  char simulation_line[MAX_STRING_LEN + 16];
+
+  /* ===== SETUP ===== */
+  setup_test();
+  TEST_ASSERT((mkdir("archive", 0777) == 0 || errno == EEXIST) &&
+                  (mkdir("archive/test-fixtures", 0777) == 0 || errno == EEXIST),
+              "Should create the fixture directory");
+  snprintf(simulation_path, sizeof(simulation_path),
+           "archive/test-fixtures/test_repeated_keys_simulation.yaml");
+  FILE *simulation = fopen(simulation_path, "w");
+  TEST_ASSERT(simulation != NULL, "Should create the repeated-key simulation config");
+  fputs("input:\n  first_file: 0\ninput:\n  last_file: 0\n", simulation);
+  fclose(simulation);
+  snprintf(simulation_line, sizeof(simulation_line), "  config: %s\n", simulation_path);
+
+  const struct {
+    const char *label;
+    const char *prefix;  /* text written before the shared file, or NULL */
+    const char *find;    /* start of the shared file's line to replace, or NULL */
+    const char *replace; /* its replacement */
+    const char *refusal; /* NULL: the file parses; otherwise text the refusal must contain */
+  } rows[] = {
+      {"known_good", NULL, NULL, NULL, NULL},
+      {"top_level", "SubSteps: 2\n", NULL, NULL,
+       "key 'SubSteps' appears more than once at the top level"},
+      {"nested", NULL,
+       "  parameters:", "  parameters:\n    TestRepeatedKey: 1\n    TestRepeatedKey: 2\n",
+       "key 'TestRepeatedKey' appears more than once in mapping 'modules.parameters'"},
+      {"two_mappings", NULL, "  parameters:", "  parameters:\n    name: 5\n", NULL},
+      {"simulation_config", NULL, "  config:", simulation_line,
+       "simulation config file 'archive/test-fixtures/test_repeated_keys_simulation.yaml': "
+       "key 'input' appears more than once at the top level"},
+  };
+
+  /* ===== EXECUTE / VALIDATE ===== */
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    TEST_ASSERT(write_edited_run_fixture(fixture_path, sizeof(fixture_path), rows[r].label,
+                                         rows[r].prefix, rows[r].find, rows[r].replace) == 0,
+                rows[r].label);
+    char output[4096];
+    const int fatal = read_parameter_file_capture_fatal(fixture_path, output, sizeof(output));
+    TEST_ASSERT(fatal != -1, rows[r].label);
+    if (rows[r].refusal == NULL) {
+      TEST_ASSERT(fatal == 0, rows[r].label);
+      continue;
+    }
+    TEST_ASSERT(fatal == 1, rows[r].label);
+    if (strstr(output, rows[r].refusal) == NULL) {
+      printf("  %s: expected '%s' in:\n%s\n", rows[r].label, rows[r].refusal, output);
+    }
+    TEST_ASSERT(strstr(output, rows[r].refusal) != NULL, rows[r].label);
+    if (strcmp(rows[r].label, "simulation_config") != 0) {
+      TEST_ASSERT(strstr(output, fixture_path) != NULL, rows[r].label);
+    }
+  }
+
+  /* The same key in three mappings is three values, each read from its own mapping */
+  TEST_ASSERT(write_edited_run_fixture(fixture_path, sizeof(fixture_path), "two_mappings", NULL,
+                                       "  parameters:", "  parameters:\n    name: 5\n") == 0,
+              "Should rewrite the two-mappings fixture");
+  read_parameter_file(fixture_path);
+  TEST_ASSERT(strcmp(MimicConfig.ModelName, MIMIC_COMPILED_MODEL) == 0,
+              "model.name should be read from model:");
+  TEST_ASSERT(strcmp(MimicConfig.SimulationName, MIMIC_COMPILED_SIMULATION) == 0,
+              "simulation.name should be read from simulation:");
+  TEST_ASSERT_EQUAL(MimicConfig.NumModelParams, 1, "modules.parameters should hold one entry");
+  TEST_ASSERT(strcmp(MimicConfig.ModelParams[0].param_name, "name") == 0 &&
+                  strcmp(MimicConfig.ModelParams[0].value, "5") == 0,
+              "modules.parameters.name should be read from modules.parameters:");
 
   /* ===== CLEANUP ===== */
   teardown_test();
@@ -2298,6 +2463,7 @@ int main(int argc, char **argv) {
   TEST_RUN(test_max_dynamic_substeps_rejects_invalid_value);
   TEST_RUN(test_min_dynamic_substeps_default_and_explicit);
   TEST_RUN(test_substep_keys_reject_out_of_range_values);
+  TEST_RUN(test_repeated_keys_are_refused);
   TEST_RUN(test_model_parameter_rejects_non_finite_double);
   TEST_RUN(test_integer_parameters);
   TEST_RUN(test_float_parameters);

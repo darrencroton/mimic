@@ -174,8 +174,8 @@ FOREST_ID_BLOCK_ROWS = 1 << 20
 COMPARATOR_RELATIVE = Path("scripts") / "compare_cross_format_identity.py"
 COMPARATOR_SCRIPT = REPO_ROOT / COMPARATOR_RELATIVE
 
-#: The run-file key that names a leg's timestep scheme. Mimic's parameter reader
-#: takes the first matching key, so a leg never adds a second one: a run file
+#: The run-file key that names a leg's timestep scheme. Mimic refuses a run file
+#: that repeats a key, so a leg never adds a second one: a run file
 #: declaring no scheme runs as it is in the fixed leg and with this key added
 #: (``dynamic_variant``) in the dynamic leg; a run file declaring one scheme runs
 #: as it is in that scheme's leg and with its one line set to the other scheme
@@ -438,6 +438,9 @@ def declared_timestep_scheme(run_file: Path) -> tuple[str, int] | None:
     its parsed top-level key is present but no stripped line starts
     ``TimestepScheme:`` (a quoted key or a flow mapping); or when one such line
     exists but the parsed top-level key is absent (an indented or nested key).
+
+    The gates assert the scheme a run recorded in ``RunProperties`` against its leg's; they do not
+    assert ``MinDynamicSubsteps`` or ``MaxDynamicSubsteps``, which every variant leaves as written.
     """
     text = run_file.read_text()
     lines = [
@@ -449,8 +452,8 @@ def declared_timestep_scheme(run_file: Path) -> tuple[str, int] | None:
     present = isinstance(parsed, dict) and TIMESTEP_SCHEME_KEY in parsed
     if len(lines) > 1:
         raise AssertionError(
-            f"{run_file}: {len(lines)} lines start '{TIMESTEP_SCHEME_KEY}:'; the reader takes "
-            f"the first matching key, so a leg could silently run another scheme"
+            f"{run_file}: {len(lines)} lines start '{TIMESTEP_SCHEME_KEY}:'; Mimic refuses a "
+            f"run file that repeats a key"
         )
     if present and not lines:
         raise AssertionError(
@@ -512,18 +515,8 @@ def fixed_variant(run_file: Path, scratch: Path) -> Path:
     it is. A file that declares ``dynamic`` once is written to ``scratch`` as
     ``<stem>_fixed.yaml`` with that one line replaced by ``TimestepScheme:
     fixed``, verified to differ from the file in that line only and to parse as
-    fixed; every other line, ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps``
-    included, is unchanged. ``scratch`` must hold no earlier file of that name.
-
-    Refused (AssertionError naming the file and the reason) when the file has
-    more than one line starting ``TimestepScheme:``; when its declared value
-    is neither fixed nor dynamic; when a top-level key parses but no stripped
-    line starts ``TimestepScheme:`` (a quoted key or a flow mapping); or when
-    such a line exists but no top-level key parses (an indented or nested key).
-
-    ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps`` are not checked by the
-    gates: ``RunProperties`` records ``MaxDynamicSubsteps`` but not
-    ``MinDynamicSubsteps``, so neither is a recorded-scheme check.
+    fixed; every other line is unchanged. ``scratch`` must hold no earlier file
+    of that name. Refused as ``declared_timestep_scheme`` refuses.
     """
     declared = declared_timestep_scheme(run_file)
     if declared is None or declared[0] == "fixed":
@@ -545,20 +538,8 @@ def dynamic_variant(run_file: Path, scratch: Path) -> Path:
     it is. A file that declares ``fixed`` once is written to ``scratch`` as
     ``<stem>_dynamic.yaml`` with that one line replaced by ``TimestepScheme:
     dynamic``, verified to differ from the file in that line only and to parse
-    as dynamic; every other line, ``MinDynamicSubsteps`` and
-    ``MaxDynamicSubsteps`` included, is unchanged. ``scratch`` must hold no
-    earlier file of that name.
-
-    Refused (AssertionError naming the file and the reason) when the file has
-    more than one line starting ``TimestepScheme:``, since the parameter reader
-    takes the first matching key; when its declared value is neither fixed nor
-    dynamic; when a top-level key parses but no stripped line starts
-    ``TimestepScheme:`` (a quoted key or a flow mapping); or when such a line
-    exists but no top-level key parses (an indented or nested key).
-
-    ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps`` are not checked by the
-    gates: ``RunProperties`` records ``MaxDynamicSubsteps`` but not
-    ``MinDynamicSubsteps``, so neither is a recorded-scheme check.
+    as dynamic; every other line is unchanged. ``scratch`` must hold no earlier
+    file of that name. Refused as ``declared_timestep_scheme`` refuses.
     """
     declared = declared_timestep_scheme(run_file)
     if declared is not None:
@@ -1152,6 +1133,11 @@ VERSION_ATTRIBUTES = ("version", "git_commit", "git_branch", "git_date", "build_
 #: ``RunProperties`` attribute that necessarily differs between two runs.
 RUN_END_TIME = "RunEndTime"
 
+#: Attributes, by group path, that a candidate may hold and a baseline need not: run metadata that a
+#: reference commit from before it was recorded does not carry. The galaxies do not depend on its
+#: presence, so only the baseline lacking it is permitted, never the reverse and never another name.
+CANDIDATE_ONLY_ATTRIBUTES = {"RunProperties": ("MinDynamicSubsteps",)}
+
 #: Errors kept per comparison in the evidence and logged per failed leg; the count is exact.
 ERROR_CAP = 200
 
@@ -1579,10 +1565,15 @@ def permitted_attribute(path: str, name: str) -> str | None:
 
 def compare_attributes(where: str, path: str, a, b, base: OutputRun, other: OutputRun, report):
     names_a, names_b = set(a.attrs), set(b.attrs)
-    if names_a != names_b:
+    candidate_only = sorted(names_b - names_a)
+    for name in candidate_only[:]:
+        if name in CANDIDATE_ONLY_ATTRIBUTES.get(path, ()):
+            report.allow(f"{path}@{name} (candidate only)")
+            candidate_only.remove(name)
+    if names_a - names_b or candidate_only:
         report.error(
             f"{where}:{path}: attribute names differ (only baseline {sorted(names_a - names_b)}, "
-            f"only candidate {sorted(names_b - names_a)})"
+            f"only candidate {candidate_only})"
         )
     for name in sorted(names_a & names_b):
         left = attribute_signature(a.attrs[name], a.attrs.get_id(name))
@@ -1831,9 +1822,9 @@ def compare_outputs(
 ) -> Report:
     """Compare a candidate run with the baseline; every failure is in ``Report.errors``.
 
-    With no hook, only the named provenance attributes, the path prefixes and a
-    ``metadata/output_schema.json`` that differs in ``source_md5`` alone (each side's value its own
-    build digest, see ``schema_provenance_problem``) may differ.
+    With no hook, only the named provenance attributes, the ``CANDIDATE_ONLY_ATTRIBUTES``, the
+    path prefixes and a ``metadata/output_schema.json`` that differs in ``source_md5`` alone (each
+    side's value its own build digest, see ``schema_provenance_problem``) may differ.
     ``check_shared`` sees the files both runs wrote, right after the file-set comparison.
     ``strict_galaxies`` also requires byte-equal ``Galaxies`` datasets (see
     ``compare_hdf5_file``).

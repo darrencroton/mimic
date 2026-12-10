@@ -243,8 +243,9 @@ void read_snap_list(void) {
  * integrated from a = 1/(1+z) to a = 1, in internal time units.
  */
 double time_to_present(double z) {
-  /* Absolute tolerance 1e-9/H gives SAGE-parity precision for lookback times
-   * of order 1/H (sage-code core_init.c used 1e-9 relative tolerance). */
+  /* The tolerance 1e-10 is absolute on the dimensionless integral, which is of
+   * order 1 at high redshift, so the lookback time's tolerance is 1e-10/H
+   * (sage-code core_init.c asked for a 1e-9 relative tolerance). */
   double result = integrate_adaptive_simpson(integrand_time_to_present, NULL,
                                              safe_div(1.0, z + 1, 1.0), 1.0, 1.0e-10, NULL);
 

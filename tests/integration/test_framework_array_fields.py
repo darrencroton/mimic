@@ -3,13 +3,13 @@
 Array fields in the test framework's comparators and checks: how compare_halos_comprehensive
 (tests/framework/comparison.py), validate_range and find_nonfinite
 (tests/framework/data_loader.py) and record_dtype_of (tests/framework/plot_checks.py) judge a
-field with a second dimension, such as a per-snapshot property of width N (the simulation's
-snapshot count), beside the scalar and three-component vector fields.
+field with a second dimension, such as a vector (width 3) or a per-snapshot property of width N
+(the simulation's snapshot count), beside a scalar field.
 
-"Width" is a field's second dimension. A field of width 3 is a vector, by width alone; any other
-width is an array, judged element by element. Each rule has a known-good and a known-bad case.
-The scalar and vector report is pinned to a literal, the report compare_halos_comprehensive gives
-on the input ``rule2_halos()`` builds.
+"Width" is a field's second dimension. Every width is judged the same way, element by element,
+each element by its dtype: a float at the tolerances, an integer exactly. Width 3 is run beside
+width 64 in each rule, so that no case can pass by a rule that holds for one width only. Each rule
+has a known-good and a known-bad case.
 
 Synthetic structured arrays only; needs no dataset, build or run.
 Run with: python3 tests/integration/test_framework_array_fields.py
@@ -35,9 +35,14 @@ from framework.plot_checks import (  # noqa: E402
 )
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_BAND = re.compile(
+    r"Property '\w+' (mismatches|relaxed-tolerance warnings) \(showing worst \d+ of (\d+)"
+)
 
 ROWS = 4
 WIDTH = 64
+#: A scalar field, a vector and a per-snapshot property
+WIDTHS = (None, 3, WIDTH)
 
 
 def _plain(text):
@@ -60,8 +65,12 @@ def _record(**fields):
 
 
 def _history(width=WIDTH, dtype=np.float64):
-    """A ROWS x width array of distinct positive values, all of order 1 to 300."""
-    return (1.0 + np.arange(ROWS * width, dtype=np.float64).reshape(ROWS, width)).astype(dtype)
+    """A ROWS x width array of distinct positive values, all of order 1 to 300.
+
+    A width of None gives the scalar field: ROWS values.
+    """
+    shape = (ROWS,) if width is None else (ROWS, width)
+    return (1.0 + np.arange(np.prod(shape), dtype=np.float64).reshape(shape)).astype(dtype)
 
 
 def _halo_lines(report):
@@ -69,261 +78,152 @@ def _halo_lines(report):
     return [line.strip() for line in _plain(report).splitlines() if line.strip().startswith("Halo")]
 
 
+def _compare(test, base, dtype, **kwargs):
+    """Compare one field, test against baseline: (passed, failures, warnings, report).
+
+    The failure and warning counts are read from the report's headers, each the total of its band
+    and not the ten shown.
+    """
+    passed, report = compare_halos_comprehensive(
+        _record(Field=(dtype, test)), _record(Field=(dtype, base)), "test", "baseline", **kwargs
+    )
+    bands = {kind: int(count) for kind, count in _BAND.findall(_plain(report))}
+    return passed, bands.get("mismatches", 0), bands.get("relaxed-tolerance warnings", 0), report
+
+
 # --------------------------------------------------------------------------------------
-# Rule 1: a second dimension of any width but 3 is compared element by element
+# Rule 1: every element of a field is judged by its dtype, whatever the width
 # --------------------------------------------------------------------------------------
-def test_equal_width_64_float_and_integer_arrays_pass():
-    """Two equal width-64 arrays, float and integer, pass with no element line."""
-    halos = _record(
-        History=(np.float64, _history()),
-        Counts=(np.int32, _history(dtype=np.int32)),
-    )
-    passed, report = compare_halos_comprehensive(halos, halos.copy(), "test", "baseline", rtol=1e-6)
-    assert passed, _plain(report)
-    assert _halo_lines(report) == [], _plain(report)
-    assert "✓ All 2 properties match for all 4 halos" in _plain(report), _plain(report)
+TOLERANCES = dict(rtol=1e-3, warn_rtol=1e-6, atol=1e-12)
+
+#: (case, change, tolerances, expected (passed, failures, warnings)); a change is a list of
+#: (index, kind, amount) edits to the element at that row and column: "rel" scales it by
+#: 1 + amount, "set" replaces it, "add" adds to it, "base" sets the baseline there to ``amount`` first
+FLOAT_CASES = [
+    ("equal", [], TOLERANCES, (True, 0, 0)),
+    ("within the strict tolerance", [((2, 1), "rel", 1e-9)], TOLERANCES, (True, 0, 0)),
+    ("between the tolerances warns", [((2, 1), "rel", 1e-4)], TOLERANCES, (True, 0, 1)),
+    ("beyond the gate fails", [((2, 1), "rel", 0.5)], TOLERANCES, (False, 1, 0)),
+    ("NaN fails", [((2, 1), "set", np.nan)], TOLERANCES, (False, 1, 0)),
+    (
+        "one of each band",
+        [((0, 0), "rel", 0.5), ((2, 1), "rel", 1e-4), ((3, 2), "rel", 1e-9)],
+        TOLERANCES,
+        (False, 1, 1),
+    ),
+    (
+        "dust against zero inside atol",
+        [((2, 1), "base", 0), ((2, 1), "set", 1e-13)],
+        TOLERANCES,
+        (True, 0, 0),
+    ),
+    (
+        "dust against zero beyond atol",
+        [((2, 1), "base", 0), ((2, 1), "set", 1e-13)],
+        dict(TOLERANCES, atol=0.0),
+        (False, 1, 0),
+    ),
+]
+
+#: Integer cases: the float tolerance never excuses a difference, however small the ratio
+INT_CASES = [
+    ("equal", [], TOLERANCES, (True, 0, 0)),
+    ("off by one", [((2, 1), "add", 1)], TOLERANCES, (False, 1, 0)),
+    (
+        "off by one in a large value, a ratio inside the gate",
+        [((2, 1), "base", 100000), ((2, 1), "add", 1)],
+        TOLERANCES,
+        (False, 1, 0),
+    ),
+    ("off by one against a huge tolerance", [((2, 1), "add", 1)], dict(rtol=1.0), (False, 1, 0)),
+    ("two changed", [((0, 0), "add", -7), ((3, 2), "add", 2)], TOLERANCES, (False, 2, 0)),
+]
 
 
-def test_a_float_element_beyond_tolerance_fails_with_its_row_and_column():
-    """Changed elements in columns past 3 fail, are listed worst-first and summarised."""
-    base = _history()
-    test = base.copy()
-    test[2, 37] = 2.0 * base[2, 37]  # rel_diff 1.0
-    test[1, 60] = 1.5 * base[1, 60]  # rel_diff 0.5, listed second although earlier in the array
-    passed, report = compare_halos_comprehensive(
-        _record(History=(np.float64, test)),
-        _record(History=(np.float64, base)),
-        "test",
-        "baseline",
-        rtol=1e-3,
-    )
-    text = _plain(report)
-    assert not passed, text
-    # base[2, 37] = 1 + 2*64 + 37 = 166; base[1, 60] = 1 + 64 + 60 = 125
-    assert _halo_lines(report) == [
-        "Halo 2 [37]: test=3.320000e+02, baseline=1.660000e+02 (rel_diff=1.00e+00)",
-        "Halo 1 [60]: test=1.875000e+02, baseline=1.250000e+02 (rel_diff=5.00e-01)",
-    ], text
-    # 2 of 4 x 64 = 256 elements: 0.78125%
-    assert "  Summary: 2 element mismatches across 256 total elements (0.78%)" in text, text
-    assert "❌ Property 'History' mismatches (showing worst 2 of 2" in text, text
+def _edited(base, change):
+    """A (test, baseline) pair: the baseline with ``change`` applied to a copy of it as the test."""
+    base, test = base.copy(), base.copy()
+    for index, kind, amount in change:
+        index = index[:1] if base.ndim == 1 else index
+        if kind == "base":
+            base[index] = test[index] = amount
+        elif kind == "rel":
+            test[index] = base[index] * (1.0 + amount)
+        elif kind == "add":
+            test[index] = base[index] + amount
+        else:
+            test[index] = amount
+    return test, base
 
 
-def test_an_array_float_element_inside_atol_passes_and_fails_without_it():
-    """The absolute floor applies to array elements: 1e-13 against 0 passes only at atol=1e-12."""
-    base = _history()
-    base[2, 40] = 0.0
-    test = base.copy()
-    test[2, 40] = 1e-13
-    halos1 = _record(History=(np.float64, test))
-    halos2 = _record(History=(np.float64, base))
-    passed, report = compare_halos_comprehensive(
-        halos1, halos2, "test", "baseline", rtol=1e-3, atol=1e-12
-    )
-    assert passed, _plain(report)
-    assert _halo_lines(report) == [], _plain(report)
-
-    passed, report = compare_halos_comprehensive(
-        halos1, halos2, "test", "baseline", rtol=1e-3, atol=0.0
-    )
-    text = _plain(report)
-    assert not passed, text
-    # Against a zero baseline rel_diff is |test| itself
-    assert _halo_lines(report) == [
-        "Halo 2 [40]: test=1.000000e-13, baseline=0.000000e+00 (rel_diff=1.00e-13)"
-    ], text
-    # 1 of 256 elements: 0.390625%
-    assert "  Summary: 1 element mismatches across 256 total elements (0.39%)" in text, text
+def test_every_element_is_judged_by_its_dtype_at_every_width():
+    """Float elements gate at the tolerances and integer elements exactly, at widths 3 and 64."""
+    for width in WIDTHS:
+        for dtype, cases in (
+            (np.float64, FLOAT_CASES),
+            (np.float32, FLOAT_CASES[:6]),
+            (np.int32, INT_CASES),
+        ):
+            for case, change, tolerances, expected in cases:
+                test, base = _edited(_history(width, dtype), change)
+                passed, failures, warnings, report = _compare(test, base, dtype, **tolerances)
+                name = f"width {width}, {np.dtype(dtype).name}, {case}"
+                assert (passed, failures, warnings) == expected, f"{name}:\n{_plain(report)}"
+                assert passed == ("✓ All" in _plain(report)), f"{name}:\n{_plain(report)}"
 
 
-def test_a_float_element_within_rtol_but_beyond_warn_rtol_warns():
-    """An element inside rtol but outside warn_rtol passes with a pooled warning."""
-    base = _history()
-    test = base.copy()
-    test[3, 5] = base[3, 5] * (1.0 + 1e-4)
-    passed, report = compare_halos_comprehensive(
-        _record(History=(np.float64, test)),
-        _record(History=(np.float64, base)),
-        "test",
-        "baseline",
-        rtol=1e-3,
-        warn_rtol=1e-6,
-    )
-    text = _plain(report)
-    assert passed, text
-    # base[3, 5] = 1 + 3*64 + 5 = 198
-    assert _halo_lines(report) == [
-        "Halo 3 [5]: test=1.980198e+02, baseline=1.980000e+02 (rel_diff=1.00e-04)"
-    ], text
-    assert (
-        "  Summary: 1 elements within relaxed rtol=1.0e-03 but exceed strict rtol=1.0e-06" in text
-    ), text
-    assert "⚠️ Property 'History' relaxed-tolerance warnings" in text, text
+def test_changed_elements_are_named_by_row_and_column_worst_first():
+    """A band lists its elements as Halo {row} [{column}], worst first, the worst ten of them."""
+    for width in (3, WIDTH):
+        float_test, float_base = _edited(
+            _history(width), [((1, 2), "rel", 0.5), ((2, 1), "rel", 1.0)]
+        )
+        int_test, int_base = _edited(
+            _history(width, np.int32), [((1, 2), "add", 2), ((2, 1), "add", 7)]
+        )
+        for dtype, test, base in (
+            (np.float64, float_test, float_base),
+            (np.int32, int_test, int_base),
+        ):
+            # Rank by the size of the difference, not by position: (2, 1) is the later element
+            _passed, _failures, _warnings, report = _compare(test, base, dtype, rtol=1e-3)
+            names = [line.split(":")[0] for line in _halo_lines(report)]
+            assert names == ["Halo 2 [1]", "Halo 1 [2]"], f"width {width}, {dtype}: {names}"
 
-
-def test_a_changed_integer_element_fails_exactly_ranked_by_gap():
-    """Integer elements are compared exactly and ranked by the absolute integer gap."""
-    base = _history(dtype=np.int32)
-    test = base.copy()
-    test[1, 10] = base[1, 10] + 2  # gap 2
-    test[0, 50] = base[0, 50] - 7  # gap 7, listed first
-    passed, report = compare_halos_comprehensive(
-        _record(Counts=(np.int32, test)),
-        _record(Counts=(np.int32, base)),
-        "test",
-        "baseline",
-        rtol=1.0,  # a float tolerance never excuses an integer element
-    )
-    text = _plain(report)
-    assert not passed, text
-    # base[0, 50] = 51; base[1, 10] = 1 + 64 + 10 = 75
-    assert _halo_lines(report) == [
-        "Halo 0 [50]: test=44, baseline=51",
-        "Halo 1 [10]: test=77, baseline=75",
-    ], text
-    assert "  Summary: 2 element mismatches across 256 total elements (0.78%)" in text, text
+        every = _history(width) * 2.0
+        _passed, failures, _warnings, report = _compare(
+            every, _history(width), np.float64, rtol=1e-3
+        )
+        text = _plain(report)
+        assert failures == ROWS * width, text
+        assert len(_halo_lines(report)) == 10, text
+        assert f"... and {ROWS * width - 10} more" in text, text
+        total = ROWS * width
+        assert (
+            f"Summary: {total} element mismatches across {total} total elements (100.00%)" in text
+        )
 
 
 def test_an_array_of_another_dtype_keeps_the_whole_field_report():
-    """A boolean array is compared whole, as a field of unknown type always was."""
-    flags = np.zeros((ROWS, WIDTH), dtype=bool)
-    changed = flags.copy()
-    changed[2, 40] = True
-    passed, report = compare_halos_comprehensive(
-        _record(Flags=(np.bool_, changed)), _record(Flags=(np.bool_, flags)), "test", "baseline"
-    )
-    text = _plain(report)
-    assert not passed, text
-    assert "⚠️  Property 'Flags' (type bool) differs but comparison method unknown" in text, text
-    passed, report = compare_halos_comprehensive(
-        _record(Flags=(np.bool_, flags)), _record(Flags=(np.bool_, flags.copy()))
-    )
-    assert passed, _plain(report)
-
-
-# --------------------------------------------------------------------------------------
-# Rule 2: scalar and width-3 fields are reported as the pinned literal states
-# --------------------------------------------------------------------------------------
-def rule2_halos():
-    """The fixed (test, baseline) input whose report is pinned in RULE2_REPORT.
-
-    Twelve rows of a scalar float, a scalar integer, a width-3 float and a width-3 integer field,
-    each with differences beyond rtol=1e-3 and some within it but beyond warn_rtol=1e-6, and
-    near-zero values inside atol=1e-12.
-    """
-    rows = 12
-    mvir = np.linspace(1.0, 12.0, rows).astype(np.float32)
-    mvir_test = mvir.copy()
-    mvir_test[:11] *= 1.0 + 0.01 * np.arange(1, 12, dtype=np.float32)  # 11 failures
-    mvir_test[11] *= np.float32(1.0 + 1e-4)  # a warning
-
-    cold = np.linspace(0.5, 6.0, rows)
-    cold[3] = cold[7] = 0.0
-    cold_test = cold.copy()
-    cold_test[3] = 1e-13  # inside atol
-    cold_test[5] *= 1.0 + 1e-5  # a warning
-    cold_test[7] = 1.0  # a failure against zero
-
-    length = np.arange(20, 20 + rows, dtype=np.int32)
-    length_test = length.copy()
-    length_test[2] += 1
-    length_test[9] -= 40
-
-    pos = np.arange(1.0, 1.0 + 3 * rows, dtype=np.float32).reshape(rows, 3)
-    pos[8, 0] = 0.0
-    pos_test = pos.copy()
-    pos_test[4, 1] *= 1.5  # a failure
-    pos_test[6, 2] *= np.float32(1.0 + 2e-5)  # a warning
-    pos_test[8, 0] = 1e-13  # inside atol
-
-    spin = (np.arange(3 * rows, dtype=np.int32) + 10).reshape(rows, 3)
-    spin[10, 0] = 100000
-    spin_test = spin.copy()
-    spin_test[1, 2] += 1  # a failure: 15 against 16
-    spin_test[10, 0] += 1  # a warning: rel_diff 1e-5
-
-    def build(m, c, n, p, s):
-        return _record(
-            Mvir=(np.float32, m),
-            ColdGas=(np.float64, c),
-            Len=(np.int32, n),
-            Pos=(np.float32, p),
-            Spin=(np.int32, s),
+    """A boolean array of any width is compared whole, as a field of unknown type always was."""
+    for width in (3, WIDTH):
+        flags = np.zeros((ROWS, width), dtype=bool)
+        changed = flags.copy()
+        changed[2, 1] = True
+        passed, report = compare_halos_comprehensive(
+            _record(Flags=(np.bool_, changed)), _record(Flags=(np.bool_, flags)), "test", "baseline"
         )
-
-    return (
-        build(mvir_test, cold_test, length_test, pos_test, spin_test),
-        build(mvir, cold, length, pos, spin),
-    )
-
-
-#: compare_halos_comprehensive(*rule2_halos(), "test", "baseline", rtol=1e-3, warn_rtol=1e-6,
-#: atol=1e-12), colour codes stripped.
-RULE2_REPORT = (
-    "\n"
-    "Comparing 12 halos across all 5 properties...\n"
-    "\n"
-    "❌ Property 'ColdGas' mismatches (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 7: test=1.000000e+00, baseline=0.000000e+00 (rel_diff=1.00e+00)\n"
-    "  Summary: 1 of 12 halos differ (8.33%)\n"
-    "\n"
-    "⚠️ Property 'ColdGas' relaxed-tolerance warnings (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 5: test=3.000030e+00, baseline=3.000000e+00 (rel_diff=1.00e-05)\n"
-    "  Summary: 1 of 12 halos within relaxed rtol=1.0e-03 but exceed strict rtol=1.0e-06\n"
-    "\n"
-    "❌ Property 'Len' mismatches (showing worst 2 of 2 by descending diff):\n"
-    "  Halo 9: test=-11, baseline=29\n"
-    "  Halo 2: test=23, baseline=22\n"
-    "  Summary: 2 of 12 halos differ (16.67%)\n"
-    "\n"
-    "❌ Property 'Mvir' mismatches (showing worst 10 of 11 by descending diff):\n"
-    "  Halo 10: test=1.221000e+01, baseline=1.100000e+01 (rel_diff=1.10e-01)\n"
-    "  Halo 9: test=1.100000e+01, baseline=1.000000e+01 (rel_diff=1.00e-01)\n"
-    "  Halo 8: test=9.810000e+00, baseline=9.000000e+00 (rel_diff=9.00e-02)\n"
-    "  Halo 7: test=8.640000e+00, baseline=8.000000e+00 (rel_diff=8.00e-02)\n"
-    "  Halo 6: test=7.490000e+00, baseline=7.000000e+00 (rel_diff=7.00e-02)\n"
-    "  Halo 5: test=6.360000e+00, baseline=6.000000e+00 (rel_diff=6.00e-02)\n"
-    "  Halo 4: test=5.250000e+00, baseline=5.000000e+00 (rel_diff=5.00e-02)\n"
-    "  Halo 3: test=4.160000e+00, baseline=4.000000e+00 (rel_diff=4.00e-02)\n"
-    "  Halo 2: test=3.090000e+00, baseline=3.000000e+00 (rel_diff=3.00e-02)\n"
-    "  Halo 1: test=2.040000e+00, baseline=2.000000e+00 (rel_diff=2.00e-02)\n"
-    "  ... and 1 more\n"
-    "  Summary: 11 of 12 halos differ (91.67%)\n"
-    "\n"
-    "⚠️ Property 'Mvir' relaxed-tolerance warnings (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 11: test=1.200120e+01, baseline=1.200000e+01 (rel_diff=1.00e-04)\n"
-    "  Summary: 1 of 12 halos within relaxed rtol=1.0e-03 but exceed strict rtol=1.0e-06\n"
-    "\n"
-    "❌ Property 'Pos' mismatches (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 4 [y]: test=2.100000e+01, baseline=1.400000e+01 (rel_diff=5.00e-01)\n"
-    "  Summary: 1 component mismatches across 36 total components (2.78%)\n"
-    "\n"
-    "⚠️ Property 'Pos' relaxed-tolerance warnings (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 6 [z]: test=2.100042e+01, baseline=2.100000e+01 (rel_diff=2.00e-05)\n"
-    "  Summary: 1 components within relaxed rtol=1.0e-03 but exceed strict rtol=1.0e-06\n"
-    "\n"
-    "❌ Property 'Spin' mismatches (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 1 [z]: test=1.600000e+01, baseline=1.500000e+01 (rel_diff=6.67e-02)\n"
-    "  Summary: 1 component mismatches across 36 total components (2.78%)\n"
-    "\n"
-    "⚠️ Property 'Spin' relaxed-tolerance warnings (showing worst 1 of 1 by descending diff):\n"
-    "  Halo 10 [x]: test=1.000010e+05, baseline=1.000000e+05 (rel_diff=1.00e-05)\n"
-    "  Summary: 1 components within relaxed rtol=1.0e-03 but exceed strict rtol=1.0e-06\n"
-)
-
-
-def test_scalar_and_vector_fields_report_matches_the_pinned_literal():
-    """The scalar and width-3 report equals the pinned literal RULE2_REPORT."""
-    test, baseline = rule2_halos()
-    passed, report = compare_halos_comprehensive(
-        test, baseline, "test", "baseline", rtol=1e-3, warn_rtol=1e-6, atol=1e-12
-    )
-    assert not passed
-    assert _plain(report) == RULE2_REPORT, _plain(report)
+        text = _plain(report)
+        assert not passed, text
+        assert "Property 'Flags' (type bool) differs but comparison method unknown" in text, text
+        passed, report = compare_halos_comprehensive(
+            _record(Flags=(np.bool_, flags)), _record(Flags=(np.bool_, flags.copy()))
+        )
+        assert passed, _plain(report)
 
 
 # --------------------------------------------------------------------------------------
-# Rule 3: a field shaped differently on the two sides fails, with no element compared
+# Rule 2: a field shaped differently on the two sides fails, with no element compared
 # --------------------------------------------------------------------------------------
 def test_a_shape_mismatch_fails_naming_both_shapes_in_either_order():
     """Two widths, or a second dimension on one side only, fail and compare no element."""
@@ -352,44 +252,48 @@ def test_a_shape_mismatch_fails_naming_both_shapes_in_either_order():
 
 
 # --------------------------------------------------------------------------------------
-# Rule 4: validate_range checks every element of an array field
+# Rule 3: validate_range checks every element of an array field
 # --------------------------------------------------------------------------------------
 def test_validate_range_counts_and_names_array_elements():
-    """Out-of-range elements of a width-64 field are counted and named by (row, column)."""
-    data = np.full((ROWS, WIDTH), 0.5)
-    for row, column, value in ((3, 1, 9.0), (1, 60, 5.0), (1, 2, 4.0), (0, 63, -1.0)):
-        data[row, column] = value
-    for column in range(10, 14):
-        data[2, column] = 2.0  # four more above: seven in all, five shown
-    result = validate_range(_record(History=(np.float64, data)), "History", 0.0, 1.0)
-    assert not result["passed"]
-    assert result["count_above"] == 7 and result["count_below"] == 1, result
-    assert result["min_value"] == -1.0 and result["max_value"] == 9.0, result
-    assert result["examples_below"] == [((0, 63), -1.0)], result
-    assert result["examples_above"] == [
-        ((1, 2), 4.0),
-        ((1, 60), 5.0),
-        ((2, 10), 2.0),
-        ((2, 11), 2.0),
-        ((2, 12), 2.0),
-    ], result
-    for (row, column), _value in result["examples_above"] + result["examples_below"]:
-        assert type(row) is int and type(column) is int, result
+    """Out-of-range elements are counted and named by (row, column), at widths 3 and 64."""
+    for width in (3, WIDTH):
+        data = np.full((ROWS, width), 0.5)
+        for row, column, value in (
+            (3, 1, 9.0),
+            (1, 2, 4.0),
+            (0, 2, -1.0),
+            (2, 0, 2.0),
+            (2, 1, 2.0),
+            (2, 2, 2.0),
+            (0, 0, 3.0),
+            (0, 1, 3.0),
+        ):
+            data[row, column] = value
+        result = validate_range(_record(History=(np.float64, data)), "History", 0.0, 1.0)
+        assert not result["passed"]
+        assert result["count_above"] == 7 and result["count_below"] == 1, result
+        assert result["min_value"] == -1.0 and result["max_value"] == 9.0, result
+        assert result["examples_below"] == [((0, 2), -1.0)], result
+        assert result["examples_above"] == [  # the first five, in row-major order
+            ((0, 0), 3.0),
+            ((0, 1), 3.0),
+            ((1, 2), 4.0),
+            ((2, 0), 2.0),
+            ((2, 1), 2.0),
+        ], result
+        for (row, column), _value in result["examples_above"] + result["examples_below"]:
+            assert type(row) is int and type(column) is int, result
 
-    clean = validate_range(
-        _record(History=(np.float64, np.full((ROWS, WIDTH), 0.5))), "History", 0, 1
-    )
-    assert clean["passed"] and clean["examples_above"] == [] == clean["examples_below"], clean
+        clean = np.full((ROWS, width), 0.5)
+        result = validate_range(_record(History=(np.float64, clean)), "History", 0, 1)
+        assert result["passed"] and result["examples_above"] == [] == result["examples_below"]
 
 
-def test_validate_range_keeps_the_vector_magnitude_and_the_scalar_row():
-    """A width-3 field is judged by its magnitude and a scalar field names its int row."""
+def test_validate_range_judges_a_vector_by_its_elements_and_a_scalar_by_its_row():
+    """No element of [3, 4, 0] exceeds 4.5, whatever the vector's length; a scalar names its row."""
     pos = np.array([[3.0, 4.0, 0.0], [0.1, 0.1, 0.1], [0.0, 0.0, 0.0], [1.0, 2.0, 2.0]])
-    vector = validate_range(_record(Pos=(np.float64, pos)), "Pos", 0.0, 4.5)
-    assert vector["count_above"] == 1 and vector["count_below"] == 0, vector
-    assert vector["examples_above"] == [(0, 5.0)], vector
-    assert type(vector["examples_above"][0][0]) is int, vector
-    assert vector["max_value"] == 5.0 and vector["min_value"] == 0.0, vector
+    result = validate_range(_record(Pos=(np.float64, pos)), "Pos", 0.0, 4.5)
+    assert result["passed"] and result["max_value"] == 4.0, result
 
     scalar = validate_range(_record(Mvir=(np.float64, [0.5, 7.0, -2.0, 0.1])), "Mvir", 0.0, 1.0)
     assert scalar["examples_above"] == [(1, 7.0)], scalar
@@ -398,51 +302,50 @@ def test_validate_range_keeps_the_vector_magnitude_and_the_scalar_row():
 
 
 # --------------------------------------------------------------------------------------
-# Rule 5: the non-finite scan gives (row, column) examples for an array field
+# Rule 4: the non-finite scan gives (row, column) examples for an array field
 # --------------------------------------------------------------------------------------
 def test_find_nonfinite_names_array_elements():
-    """NaN and Inf elements of a width-64 field are counted and named in row-major order."""
-    data = _history()
-    data[3, 2] = np.nan
-    data[1, 50] = np.nan
-    data[0, 7] = np.inf
-    report = find_nonfinite(
-        _record(History=(np.float64, data), Clean=(np.float64, _history())), max_examples=5
-    )
-    nan = report["nan"]
-    assert set(nan) == {"History"}, report
-    assert nan["History"]["count"] == 2, report
-    indices = [index for index, _value in nan["History"]["examples"]]
-    assert indices == [(1, 50), (3, 2)], report
-    assert all(math.isnan(value) for _index, value in nan["History"]["examples"]), report
-    assert all(type(r) is int and type(c) is int for r, c in indices), report
-    assert report["inf"] == {"History": {"count": 1, "examples": [((0, 7), math.inf)]}}, report
+    """NaN and Inf elements are counted and named in row-major order, at widths 3 and 64."""
+    for width in (3, WIDTH):
+        data = _history(width)
+        data[3, 2] = np.nan
+        data[1, 0] = np.nan
+        data[0, 1] = np.inf
+        report = find_nonfinite(
+            _record(History=(np.float64, data), Clean=(np.float64, _history(width))),
+            max_examples=5,
+        )
+        nan = report["nan"]
+        assert set(nan) == {"History"}, report
+        assert nan["History"]["count"] == 2, report
+        indices = [index for index, _value in nan["History"]["examples"]]
+        assert indices == [(1, 0), (3, 2)], report
+        assert all(math.isnan(value) for _index, value in nan["History"]["examples"]), report
+        assert all(type(r) is int and type(c) is int for r, c in indices), report
+        assert report["inf"] == {"History": {"count": 1, "examples": [((0, 1), math.inf)]}}, report
 
-    many = _history()
-    many[:, 20] = np.nan
-    limited = find_nonfinite(_record(History=(np.float64, many)), max_examples=3)["nan"]
-    assert limited["History"]["count"] == ROWS, limited
-    assert [index for index, _v in limited["History"]["examples"]] == [(0, 20), (1, 20), (2, 20)]
+        many = _history(width)
+        many[:, 2] = np.nan
+        limited = find_nonfinite(_record(History=(np.float64, many)), max_examples=3)["nan"]
+        assert limited["History"]["count"] == ROWS, limited
+        assert [index for index, _v in limited["History"]["examples"]] == [(0, 2), (1, 2), (2, 2)]
 
-    clean = find_nonfinite(_record(History=(np.float64, _history())))
-    assert clean == {"nan": {}, "inf": {}}, clean
+        clean = find_nonfinite(_record(History=(np.float64, _history(width))))
+        assert clean == {"nan": {}, "inf": {}}, clean
 
 
-def test_find_nonfinite_keeps_vector_and_scalar_examples():
-    """A width-3 field gives its count and no examples; a scalar field names its int row."""
-    pos = np.ones((ROWS, 3))
-    pos[2, 1] = np.nan
+def test_find_nonfinite_names_a_scalar_by_its_int_row():
+    """A scalar field's example index is its row."""
     mvir = np.ones(ROWS)
     mvir[3] = np.nan
-    report = find_nonfinite(_record(Pos=(np.float64, pos), Mvir=(np.float64, mvir)))
-    assert report["nan"]["Pos"] == {"count": 1, "examples": []}, report
+    report = find_nonfinite(_record(Mvir=(np.float64, mvir)))
     [(row, value)] = report["nan"]["Mvir"]["examples"]
     assert row == 3 and type(row) is int and math.isnan(value), report
     assert report["nan"]["Mvir"]["count"] == 1, report
 
 
 # --------------------------------------------------------------------------------------
-# Rule 6: record_dtype_of types a per-snapshot property with one column per snapshot
+# Rule 5: record_dtype_of types a per-snapshot property with one column per snapshot
 # --------------------------------------------------------------------------------------
 def _galaxy_properties(directory, entries):
     """Write a galaxy property file declaring (name, type) output properties; return its pair."""
@@ -580,18 +483,14 @@ if __name__ == "__main__":
     sys.exit(
         run_test_suite(
             [
-                test_equal_width_64_float_and_integer_arrays_pass,
-                test_a_float_element_beyond_tolerance_fails_with_its_row_and_column,
-                test_an_array_float_element_inside_atol_passes_and_fails_without_it,
-                test_a_float_element_within_rtol_but_beyond_warn_rtol_warns,
-                test_a_changed_integer_element_fails_exactly_ranked_by_gap,
+                test_every_element_is_judged_by_its_dtype_at_every_width,
+                test_changed_elements_are_named_by_row_and_column_worst_first,
                 test_an_array_of_another_dtype_keeps_the_whole_field_report,
-                test_scalar_and_vector_fields_report_matches_the_pinned_literal,
                 test_a_shape_mismatch_fails_naming_both_shapes_in_either_order,
                 test_validate_range_counts_and_names_array_elements,
-                test_validate_range_keeps_the_vector_magnitude_and_the_scalar_row,
+                test_validate_range_judges_a_vector_by_its_elements_and_a_scalar_by_its_row,
                 test_find_nonfinite_names_array_elements,
-                test_find_nonfinite_keeps_vector_and_scalar_examples,
+                test_find_nonfinite_names_a_scalar_by_its_int_row,
                 test_an_explicit_count_types_each_per_snapshot_property,
                 test_the_count_is_read_from_the_one_simulation_given,
                 test_an_existing_call_needs_no_snapshot_helper,

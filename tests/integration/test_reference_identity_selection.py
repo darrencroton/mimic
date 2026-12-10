@@ -6,8 +6,9 @@ The reference-identity gate's model selection (``REFERENCE_IDENTITY_MODELS``).
 twelve legs when it is unset. These tests load the gate's module from its path and check, without
 a build, a worktree or the real data: the parsing of the value and its refusals; the legs, stages,
 build pairs and input checks a selection gives, and those of no selection; that ``main()`` refuses
-a bad value before taking the worktree lock; the selection's record in the log and in
-``evidence.json``; that an unselected leg has no stage and so no marker; and the verdict function.
+a bad value before taking the worktree lock, with a ``REFUSED:`` line, and names a selection that
+excludes a leg in the closing line; the selection's record in the log and in ``evidence.json``;
+that an unselected leg has no stage and so no marker; and the verdict function.
 Every collaborator that would touch git, a worktree, a build or the main tree's ``archive/`` is
 stubbed, and the variable is passed explicitly or cleared from the environment, because
 ``make tests`` inherits the caller's.
@@ -16,7 +17,6 @@ Run with: python3 tests/integration/test_reference_identity_selection.py
 """
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -28,7 +28,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from framework import run_test_suite  # noqa: E402
+from framework import load_module_from_path, parity_gate, run_test_suite  # noqa: E402
 
 GATE_PATH = Path(__file__).resolve().parents[1] / "manual" / "test_reference_identity.py"
 VARIABLE = "REFERENCE_IDENTITY_MODELS"
@@ -58,28 +58,16 @@ REFERENCE = "a" * 40
 HEAD = "b" * 40
 
 
-def _load_gate():
-    """The gate's module, loaded from its path under a private name.
-
-    It is registered in ``sys.modules`` before it runs, as an import would, because its dataclasses
-    look their module up there.
-    """
-    spec = importlib.util.spec_from_file_location("reference_identity_gate", GATE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-GATE = _load_gate()
+GATE = load_module_from_path(GATE_PATH, "reference_identity_selection_gate")
 
 
 @contextlib.contextmanager
 def _environment(**values):
-    """``os.environ`` with ``REFERENCE_IDENTITY_MODELS`` cleared and ``values`` set, restored after."""
+    """``os.environ`` with ``REFERENCE_IDENTITY_MODELS`` cleared and ``values`` set (a value of
+    None leaves its variable unset), restored after."""
     with mock.patch.dict(os.environ):
         os.environ.pop(VARIABLE, None)
-        os.environ.update(values)
+        os.environ.update({name: value for name, value in values.items() if value is not None})
         yield
 
 
@@ -203,29 +191,55 @@ def test_unknown_repeated_or_empty_names_are_refused():
 # ---------------------------------------------------------------------------
 
 
-def test_a_selection_gives_its_legs_stages_and_build_pairs_only():
-    gate = _gate("sage16,halos-only")
-    assert tuple(leg.name for leg in gate.legs) == SELECTED_LEGS, [leg.name for leg in gate.legs]
-    names = [stage.__name__ for stage in gate.stages()]
-    expected = [*RUN_WIDE_STAGES, *(f"test_leg_{name}" for name in SELECTED_LEGS), VERDICT_STAGE]
-    assert names == expected, names
-    with tempfile.TemporaryDirectory() as directory:
-        built = _stubbed_build(gate, Path(directory))
-    assert built == _expected_pairs(("halos-only", "sage16")), built
+#: Each selection the gate wiring is checked for: (value, the legs it runs, the closing line's
+#: target as ``main()`` names it).
+SELECTIONS = (
+    (
+        "sage16,halos-only",
+        SELECTED_LEGS,
+        "tests-reference-identity [models: halos-only, sage16; 8 of 12 legs]",
+    ),
+    (" sage16 ", ALL_LEGS[4:8], "tests-reference-identity [models: sage16; 4 of 12 legs]"),
+    ("sage26", UNSELECTED_LEGS, "tests-reference-identity [models: sage26; 4 of 12 legs]"),
+    (None, ALL_LEGS, "tests-reference-identity"),
+    ("sage26,sage16,halos-only", ALL_LEGS, "tests-reference-identity"),
+)
 
 
-def test_no_selection_gives_the_base_legs_stages_and_build_pairs():
+def test_a_selection_gives_its_legs_stages_and_closing_target_only():
+    """Each selection gives its legs, and so its stages (the run-wide ones, one per leg, the
+    verdict), both from the gate object and as ``main()`` hands them to the gate runner, and the
+    closing line's target."""
+    for value, legs, target in SELECTIONS:
+        with _environment():
+            gate = _gate(value)
+        assert tuple(leg.name for leg in gate.legs) == legs, (
+            value,
+            [leg.name for leg in gate.legs],
+        )
+        expected = [*RUN_WIDE_STAGES, *(f"test_leg_{name}" for name in legs), VERDICT_STAGE]
+        names = [stage.__name__ for stage in gate.stages()]
+        assert names == expected, f"{value!r}: {names}"
+        status, stderr, entered, ran, targets = _drive_main(value)
+        assert (status, stderr, entered) == (0, "", [True]), (value, status, stderr, entered)
+        assert ran == [expected] and targets == [target], f"{value!r}: {ran}, {targets}"
+
+
+def test_a_selection_gives_its_build_pairs_only():
+    """The legs' build pairs are those of the selected models, both packages each."""
+    for value, models in (("sage16,halos-only", ("halos-only", "sage16")), (None, ACCEPTED)):
+        with tempfile.TemporaryDirectory() as directory, _environment():
+            built = _stubbed_build(_gate(value), Path(directory))
+        assert built == _expected_pairs(models), f"{value!r}: {built}"
+
+
+def test_no_selection_checks_the_paths_of_every_model():
+    """With no selection the gate queries every model's three committed paths at both commits
+    (34 in all: the legs' run files, each model's properties, each package's info)."""
     with _environment():
         gate = _gate(os.environ.get(VARIABLE))
     assert gate.selection_value is None
-    assert tuple(leg.name for leg in gate.legs) == ALL_LEGS
     assert tuple(leg.name for leg in GATE.LEGS) == ALL_LEGS
-    names = [stage.__name__ for stage in gate.stages()]
-    assert len(names) == 2 + 12 + 1, names
-    assert names == [*RUN_WIDE_STAGES, *(f"test_leg_{name}" for name in ALL_LEGS), VERDICT_STAGE]
-    with tempfile.TemporaryDirectory() as directory:
-        built = _stubbed_build(gate, Path(directory))
-    assert len(built) == 12 and built == _expected_pairs(ACCEPTED), built
     queried = []
     with mock.patch.object(GATE, "git", _fake_git(set(), queried)):
         gate.check_selected_paths(REFERENCE, HEAD)
@@ -277,8 +291,10 @@ def test_a_selected_package_absent_at_one_commit_is_refused():
 
 
 def _drive_main(value):
-    """``main()`` with the variable set to ``value``, the lock and the gate runner stubbed."""
-    entered, ran = [], []
+    """``main()`` with the variable set to ``value`` (None: unset), the lock and the gate runner
+    stubbed: (status, standard error, lock entries, the stage names given to the runner, the
+    targets given to it)."""
+    entered, ran, targets = [], [], []
 
     @contextlib.contextmanager
     def lock():
@@ -287,31 +303,44 @@ def _drive_main(value):
 
     def run(stages, title, log_path, target):
         ran.append([stage.__name__ for stage in stages])
+        targets.append(target)
         return 0
 
     stderr = io.StringIO()
     with _environment(**{VARIABLE: value}), contextlib.redirect_stderr(stderr):
         with mock.patch.multiple(GATE, worktree_root_lock=lock, run_manual_gate=run):
             status = GATE.main()
-    return status, stderr.getvalue(), entered, ran
+    return status, stderr.getvalue(), entered, ran, targets
 
 
 def test_main_refuses_a_bad_value_before_the_lock():
+    """A refused value exits 2 with the reason and then one fixed ``REFUSED:`` line naming the
+    variable and the value, before the lock is taken or any stage or log is opened."""
     for value in ("SAGE16", "sage16,", "sage16\n"):
-        status, stderr, entered, ran = _drive_main(value)
+        status, stderr, entered, ran, _ = _drive_main(value)
         assert status == 2, f"{value!r}: main() returned {status}"
         assert not entered, f"{value!r}: the worktree lock was taken"
         assert not ran, f"{value!r}: the gate's stages were run (and its log opened)"
-        assert VARIABLE in stderr and repr(value) in stderr, stderr
-        assert all(name in stderr for name in ACCEPTED), stderr
-        assert len(stderr.strip().splitlines()) == 1, f"not one message: {stderr!r}"
+        reason, refused = stderr.strip().splitlines()
+        assert VARIABLE in reason and repr(value) in reason, reason
+        assert all(name in reason for name in ACCEPTED), reason
+        assert refused == GATE.refusal_line(value), refused
+        assert refused.startswith("REFUSED: tests-reference-identity"), refused
+        assert f"{VARIABLE}={value!r}" in refused, refused
 
 
-def test_main_runs_a_good_selection_under_the_lock():
-    status, stderr, entered, ran = _drive_main(" sage16 ")
-    assert status == 0 and not stderr and entered == [True], (status, stderr, entered)
-    expected = [*RUN_WIDE_STAGES, *(f"test_leg_{name}" for name in ALL_LEGS[4:8]), VERDICT_STAGE]
-    assert ran == [expected], ran
+def test_the_closing_line_names_the_selection_only_when_it_excludes_a_leg():
+    """The runner's closing line is ``PASS: <target> (log: ...)``, with the selection in the
+    target when a leg is excluded and byte-identical to the unqualified line when none is."""
+    for value, legs, target in SELECTIONS:
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "gate.log"
+            console = io.StringIO()
+            with contextlib.redirect_stdout(console):
+                parity_gate.run_manual_gate([lambda: None], "Controls", log_path, target)
+        closing = console.getvalue().splitlines()[-1]
+        assert closing == f"PASS: {target} (log: {log_path})", f"{value!r}: {closing}"
+        assert ("[" in closing) == (len(legs) < len(ALL_LEGS)), closing
 
 
 # ---------------------------------------------------------------------------
@@ -408,8 +437,6 @@ def test_a_resolved_run_records_the_selection_and_reads_selected_run_files():
 
 def test_an_unselected_leg_emits_no_marker():
     gate = _gate("halos-only,sage16")
-    names = [stage.__name__ for stage in gate.stages()]
-    assert not [name for name in names if any(leg in name for leg in UNSELECTED_LEGS)], names
 
     def leg(chosen):
         gate.verdicts[chosen.name] = "PASS"
@@ -471,6 +498,15 @@ def test_failure_messages_count_selected_legs_and_name_extra_entries():
     assert not passed and message == f"1 of 12 legs did not pass: ['{ALL_LEGS[11]}']", message
 
 
+def test_an_empty_selection_fails_the_gate():
+    """No selected leg is not a pass, whatever the verdicts hold."""
+    for verdicts in ({}, {"halos_only__vertical__fixed": "PASS"}):
+        reported, passed, message = GATE.leg_verdicts((), verdicts)
+        assert not passed, f"an empty selection passed with {verdicts}"
+        assert set(reported.values()) == {"not selected"}, reported
+        assert message.startswith("no leg is selected"), message
+
+
 def test_incomplete_or_misreported_verdicts_fail_the_gate():
     models = ("halos-only", "sage16")
     target = SELECTED_LEGS[3]
@@ -506,17 +542,19 @@ if __name__ == "__main__":
                 test_unset_empty_or_blank_selects_every_model,
                 test_names_select_their_models_in_gate_order,
                 test_unknown_repeated_or_empty_names_are_refused,
-                test_a_selection_gives_its_legs_stages_and_build_pairs_only,
-                test_no_selection_gives_the_base_legs_stages_and_build_pairs,
+                test_a_selection_gives_its_legs_stages_and_closing_target_only,
+                test_a_selection_gives_its_build_pairs_only,
+                test_no_selection_checks_the_paths_of_every_model,
                 test_an_unselected_package_need_not_exist_at_either_commit,
                 test_a_selected_package_absent_at_one_commit_is_refused,
                 test_main_refuses_a_bad_value_before_the_lock,
-                test_main_runs_a_good_selection_under_the_lock,
+                test_the_closing_line_names_the_selection_only_when_it_excludes_a_leg,
                 test_a_failed_resolution_still_logs_the_selection,
                 test_a_resolved_run_records_the_selection_and_reads_selected_run_files,
                 test_an_unselected_leg_emits_no_marker,
                 test_selected_passes_pass_the_gate_and_unselected_legs_read_not_selected,
                 test_failure_messages_count_selected_legs_and_name_extra_entries,
+                test_an_empty_selection_fails_the_gate,
                 test_incomplete_or_misreported_verdicts_fail_the_gate,
             ],
             "Reference-identity model selection (test_reference_identity_selection.py)",

@@ -61,8 +61,14 @@ try:
     import sage_native_hdf5
 
     SAGE_NATIVE_AVAILABLE = sage_native_hdf5.H5PY_AVAILABLE
+    SageNativeWidthError = sage_native_hdf5.SageNativeWidthError
 except ImportError:
     SAGE_NATIVE_AVAILABLE = False
+
+    class SageNativeWidthError(Exception):
+        """Stands in for the add-on's refusal, which cannot be raised without the add-on."""
+
+
 # <<< SAGE-NATIVE-HDF5 <<<
 
 from output_schema import dtype_from_schema, load_schema, units_from_schema
@@ -1436,6 +1442,12 @@ def generate_snapshot_plots(params, args, output_dir, selected_plots):
         metadata["redshift"] = redshift
         if args.verbose:
             print(f"Read {len(galaxies)} galaxies from volume {volume:.2f} (Mpc/h)³")
+    # >>> SAGE-NATIVE-HDF5 (isolated add-on) >>>
+    # A width mismatch is a refusal to report, not a missing-data condition to skip.
+    except SageNativeWidthError as e:
+        error(str(e))
+        sys.exit(1)
+    # <<< SAGE-NATIVE-HDF5 <<<
     except Exception as e:
         if not args.quiet:
             if args.verbose:
@@ -1598,6 +1610,12 @@ def generate_evolution_plots(params, args, output_dir, selected_plots):
             snapshot_data[snap] = (galaxies, volume, metadata)
             if args.verbose:
                 print(f"  Read {len(galaxies)} galaxies at z={redshift:.2f}")
+        # >>> SAGE-NATIVE-HDF5 (isolated add-on) >>>
+        # A width mismatch is a refusal to report, not a snapshot to skip.
+        except SageNativeWidthError as e:
+            error(str(e))
+            sys.exit(1)
+        # <<< SAGE-NATIVE-HDF5 <<<
         except Exception as e:
             if args.verbose:
                 warn(f"Could not read snapshot {snap}: {e}")

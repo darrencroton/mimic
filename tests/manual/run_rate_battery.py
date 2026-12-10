@@ -126,11 +126,13 @@ from framework.battery import (  # noqa: E402
     TIMEOUT_STATUS,
     Battery,
     LegStopped,
+    attribute_text,
     chunk_log_phrase,
     expected_layout,
     load_run_file,
     partition_files,
     read_master,
+    read_timestep_scheme,
     with_forest_chunks,
     write_run_file,
 )
@@ -847,12 +849,6 @@ def fof_groups(run_dir: Path, base: str) -> dict[tuple[str, int], tuple[int, ...
     return {key: tuple(rows) for key, rows in groups.items()}
 
 
-def attribute_text(value) -> str:
-    """A string attribute's text; RunProperties strings are one-element fixed-width arrays."""
-    value = np.asarray(value).ravel()[0]
-    return value.decode() if isinstance(value, bytes) else str(value)
-
-
 def read_run_properties(master: Path) -> dict[str, bytes]:
     """Every attribute (``<group path>@<name>``) and dataset (its path) under the master file's
     ``RunProperties``, as raw bytes, but those in RUN_PROPERTIES_EXCLUDED."""
@@ -882,11 +878,6 @@ def read_statistics(master: Path) -> Statistics:
             entries[name] = np.asarray(group[name][()]).tobytes()
         segments = int(group["StepTotals"][0]["segments"])
         return Statistics(entries, segments, attribute_text(group.attrs["scheme"]))
-
-
-def read_timestep_scheme(master: Path) -> str:
-    with h5py.File(master, "r") as handle:
-        return attribute_text(handle["RunProperties"].attrs["TimestepScheme"])
 
 
 def read_enabled_modules(master: Path) -> list[str]:

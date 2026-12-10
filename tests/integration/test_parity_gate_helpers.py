@@ -7,21 +7,23 @@ dataset by every stage, the scratch-tree removal the gates share, and the
 identity-gate services: the output comparison on synthetic runs, the runtime-edit
 and worktree refusals on a throwaway git repository created under TMPDIR (which
 must lie outside this repository), the build-mode marker check, the worktree-root
-lock and the output repointing.
+lock and the output repointing; and the cross-format gate's wrappers around the comparator (its
+summary-line pattern, the snapshot coverage and recorded-scheme checks, the recorded galaxy counts
+and a whole leg on synthetic runs with the comparator stubbed).
 Needs no dataset or build. Run with: python3 tests/integration/test_parity_gate_helpers.py
 """
 
+import contextlib
 import hashlib
-import importlib.util
+import io
 import json
-import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import h5py
@@ -30,9 +32,18 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from framework import run_test_suite  # noqa: E402
+from framework import (  # noqa: E402
+    GALAXY_DTYPE,
+    GALAXY_ROWS,
+    git_output,
+    isolated_git,
+    load_module_from_path,
+    refusal_message,
+    run_test_suite,
+)
 from framework.fs import remove_tree  # noqa: E402
 from framework.parity_gate import (  # noqa: E402
+    COMPARATOR_PASS_RE,
     REPO_ROOT,
     SCHEMA_PROVENANCE_LABEL,
     VERTICAL_DATASET_KEYS,
@@ -44,6 +55,8 @@ from framework.parity_gate import (  # noqa: E402
     assert_horizontal_run_file_diff,
     assert_manifest_inventory,
     assert_own_worktree,
+    assert_snapshot_coverage,
+    comparator,
     compare_outputs,
     dataset_variant,
     dynamic_variant,
@@ -100,7 +113,7 @@ def test_dynamic_variant_adds_one_line_and_never_a_second_scheme():
         assert schemes == ["TimestepScheme: dynamic"], f"a declaring file ran {schemes}"
 
 
-#: Run files that declare their scheme as a ``sage26`` run file will: the scheme line between
+#: Run files that declare their scheme as the ``sage26`` run files do: the scheme line between
 #: ``SubSteps`` and the dynamic bounds, which must survive either leg's variant unchanged.
 DECLARING_DYNAMIC = VERTICAL.replace(
     "SubSteps: 1\n",
@@ -115,7 +128,7 @@ def _top_level_scheme(path: Path):
 
 
 def test_fixed_variant_returns_a_file_declaring_no_scheme_as_it_is():
-    """Rule 2: the fixed leg of a file declaring no scheme runs the given path, writing nothing."""
+    """The fixed leg of a file declaring no scheme runs the given path, writing nothing."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         base, scratch = _write(root, "base.yaml", VERTICAL), root / "scratch"
@@ -126,8 +139,8 @@ def test_fixed_variant_returns_a_file_declaring_no_scheme_as_it_is():
 
 
 def test_a_file_declaring_dynamic_runs_as_it_is_dynamic_and_set_to_fixed_otherwise():
-    """Rule 3: the dynamic leg runs the given path; the fixed leg a copy whose one scheme line
-    reads fixed, every other line (the dynamic bounds included) unchanged."""
+    """For a file declaring dynamic, the dynamic leg runs the given path; the fixed leg a copy
+    whose one scheme line reads fixed, every other line (the dynamic bounds included) unchanged."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         base, scratch = _write(root, "base.yaml", DECLARING_DYNAMIC), root / "scratch"
@@ -145,7 +158,7 @@ def test_a_file_declaring_dynamic_runs_as_it_is_dynamic_and_set_to_fixed_otherwi
 
 
 def test_a_file_declaring_fixed_runs_as_it_is_fixed_and_set_to_dynamic_otherwise():
-    """Rule 3, the mirror image: the fixed leg runs the given path; the dynamic leg a copy whose
+    """For a file declaring fixed, the fixed leg runs the given path; the dynamic leg a copy whose
     one scheme line reads dynamic, with no line added and the dynamic bounds unchanged."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -164,7 +177,7 @@ def test_a_file_declaring_fixed_runs_as_it_is_fixed_and_set_to_dynamic_otherwise
 
 
 def _assert_both_refuse(texts: tuple[str, ...], reason: str) -> None:
-    """Rule 4: ``fixed_variant`` and ``dynamic_variant`` each refuse every text, naming the file
+    """``fixed_variant`` and ``dynamic_variant`` each refuse every text, naming the file
     and ``reason``, and write no variant."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -173,7 +186,7 @@ def _assert_both_refuse(texts: tuple[str, ...], reason: str) -> None:
         for number, text in enumerate(texts):
             run_file = _write(root, f"refused{number}.yaml", text)
             for function in (fixed_variant, dynamic_variant):
-                message = _refusal(partial(function, run_file, scratch))
+                message = refusal_message(partial(function, run_file, scratch))
                 assert str(run_file) in message and reason in message, (function, message)
         assert not any(scratch.iterdir()), f"a refused file wrote {sorted(scratch.iterdir())}"
 
@@ -204,23 +217,11 @@ def test_both_variants_refuse_a_plain_line_with_no_top_level_key():
 REFERENCE_GATE_PATH = REPO_ROOT / "tests" / "manual" / "test_reference_identity.py"
 
 
-def _load_reference_gate():
-    """The reference-identity gate's module, registered in ``sys.modules`` before it runs, as an
-    import would, because its dataclasses look their module up there."""
-    spec = importlib.util.spec_from_file_location(
-        "reference_identity_helpers_gate", REFERENCE_GATE_PATH
-    )
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_reference_identity_legs_take_their_run_files_through_the_two_variants():
-    """Rule 5, the reference-identity gate: ``run_file_for`` gives the fixed leg a file parsing as
+    """The reference-identity gate's ``run_file_for`` gives the fixed leg a file parsing as
     fixed (or carrying no scheme) and the dynamic leg one parsing as dynamic, for a file declaring
     ``dynamic`` and for one declaring no scheme."""
-    gate_module = _load_reference_gate()
+    gate_module = load_module_from_path(REFERENCE_GATE_PATH, "reference_identity_helpers_gate")
     cases = (
         (
             DECLARING_DYNAMIC,
@@ -246,7 +247,7 @@ def test_reference_identity_legs_take_their_run_files_through_the_two_variants()
 
 
 def test_parity_gate_legs_take_their_run_files_through_the_two_variants():
-    """Rule 5, the cross-format gate: ``execute_run`` hands ``run_in_worktree`` a fixed-leg file
+    """The cross-format gate's ``execute_run`` hands ``run_in_worktree`` a fixed-leg file
     parsing as fixed (or carrying no scheme) and a dynamic-leg file parsing as dynamic, for a file
     declaring ``dynamic`` and for one declaring no scheme, read from a fake worktree."""
     package = GatePackage(
@@ -498,15 +499,6 @@ CONVERTED_PAIR = dict(
 )
 
 
-def _refusal(call) -> str:
-    """The AssertionError message ``call`` raises, or "" when it raises none."""
-    try:
-        call()
-    except AssertionError as error:
-        return str(error) or type(error).__name__
-    return ""
-
-
 def _ready(package: GatePackage) -> ParityGate:
     """A gate whose preconditions stage is taken as done, with its vertical inventory read."""
     gate = ParityGate(package)
@@ -620,9 +612,10 @@ def test_a_named_vertical_dataset_is_used_by_every_stage():
         )
         assert _refuses(other_range), "a file_range other than the vertical dataset's was accepted"
         both = ParityGate(replace(package, manifest=lhalo / "manifest.json")).stage_preconditions
-        assert "both a conversion manifest" in _refusal(both), _refusal(both)
+        refusal = refusal_message(both)
+        assert "both a conversion manifest" in refusal, refusal
         # The L-Halo files themselves are absent from the synthetic dataset.
-        missing = _refusal(ParityGate(package).stage_preconditions)
+        missing = refusal_message(ParityGate(package).stage_preconditions)
         assert f"missing {lhalo / 'shin-uchuu-cut.0'}" in missing, missing
 
         worktree = root / "worktree"
@@ -706,10 +699,10 @@ def test_header_source_format_is_pinned_apart_from_the_tree_type():
         gate = _converted_pair(Path(tmp))
         gate.stage_dataset_provenance()
         unpinned = _ready(replace(gate.package, header_source_format=None))
-        refusal = _refusal(unpinned.stage_dataset_provenance)
+        refusal = refusal_message(unpinned.stage_dataset_provenance)
         assert "header source_format is 'consistent_trees_ascii'" in refusal, refusal
         other_reader = replace(gate.package, source_format="consistent_trees_ascii")
-        refusal = _refusal(ParityGate(other_reader).read_vertical_inventory)
+        refusal = refusal_message(ParityGate(other_reader).read_vertical_inventory)
         assert "input.tree_type is 'lhalo_binary'" in refusal, refusal
 
 
@@ -731,8 +724,8 @@ def test_the_vertical_manifest_proves_the_inventory():
             manifest = json.loads(json.dumps(matching))
             mutate(manifest)
             path.write_text(json.dumps(manifest))
-            refusal = _refusal(_ready(gate.package).stage_dataset_provenance)
-            assert str(path) in refusal, f"{what}: {refusal or 'accepted'}"
+            refusal = refusal_message(_ready(gate.package).stage_dataset_provenance)
+            assert str(path) in refusal, f"{what}: {refusal}"
 
 
 def test_remove_tree_retries_once_then_refuses_a_tree_that_remains():
@@ -771,21 +764,6 @@ def test_remove_tree_retries_once_then_refuses_a_tree_that_remains():
 # --------------------------------------------------------------------------
 # Identity-gate services
 # --------------------------------------------------------------------------
-
-GALAXY_DTYPE = numpy.dtype([("UniqueGalaxyID", "<i8"), ("Mvir", "<f4")])
-
-#: Three galaxies of one snapshot; the last is a created row (UniqueGalaxyID < 0).
-GALAXY_ROWS = [(1, 1.0), (2, 2.0), (-1, 3.0)]
-
-#: Git isolated from the user's and the system's configuration, with a fixed identity.
-GIT_ENV = {
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "Parity Gate Test",
-    "GIT_AUTHOR_EMAIL": "parity-gate-test@example.invalid",
-    "GIT_COMMITTER_NAME": "Parity Gate Test",
-    "GIT_COMMITTER_EMAIL": "parity-gate-test@example.invalid",
-}
 
 
 def _write_run(directory: Path, rows, partition: bool = True) -> OutputRun:
@@ -1066,15 +1044,6 @@ def test_identical_schemas_need_no_label_and_a_pinned_hook_keeps_its_own_verdict
         assert not report.permitted, report.permitted
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
-
-
-def _git_output(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
-    return done.stdout.strip()
-
-
 def _throwaway_repo(parent: Path) -> Path:
     """A committed repository with one runtime source and one non-runtime document."""
     repo = parent / "repo"
@@ -1082,9 +1051,9 @@ def _throwaway_repo(parent: Path) -> Path:
     (repo / "docs").mkdir()
     (repo / "src" / "main.c").write_text("int main(void) { return 0; }\n")
     (repo / "docs" / "notes.md").write_text("notes\n")
-    _git(repo, "init", "--quiet")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "--quiet", "--no-gpg-sign", "-m", "initial")
+    git_output(repo, "init", "--quiet")
+    git_output(repo, "add", ".")
+    git_output(repo, "commit", "--quiet", "--no-gpg-sign", "-m", "initial")
     return repo
 
 
@@ -1093,7 +1062,7 @@ def test_runtime_tree_differences_reports_tracked_and_untracked_edits_unless_exe
     are each one entry, an edit outside them is not reported, and ``exempt`` removes one."""
     parent = Path(tempfile.mkdtemp()).resolve()
     try:
-        with mock.patch.dict(os.environ, GIT_ENV):
+        with isolated_git():
             repo = _throwaway_repo(parent)
             (repo / "src" / "main.c").write_text("int main(void) { return 1; }\n")
             (repo / "models").mkdir()
@@ -1114,14 +1083,16 @@ def test_assert_own_worktree_accepts_only_a_registered_linked_worktree_under_the
     checkout, a worktree outside the root and the main checkout itself are refused."""
     parent = Path(tempfile.mkdtemp()).resolve()
     try:
-        with mock.patch.dict(os.environ, GIT_ENV):
+        with isolated_git():
             repo = _throwaway_repo(parent)
             root = parent / "worktrees"
-            _git(repo, "worktree", "add", "--quiet", "--detach", str(root / "linked"), "HEAD")
+            git_output(repo, "worktree", "add", "--quiet", "--detach", str(root / "linked"), "HEAD")
             assert_own_worktree(root / "linked", root, repo=repo)
             (root / "plain").mkdir()
             (root / "link").symlink_to(repo)
-            _git(repo, "worktree", "add", "--quiet", "--detach", str(parent / "outside"), "HEAD")
+            git_output(
+                repo, "worktree", "add", "--quiet", "--detach", str(parent / "outside"), "HEAD"
+            )
             refused = {
                 "a plain directory": (root / "plain", root, "does not name it"),
                 "a symlink to the main checkout": (root / "link", root, "is a symlink"),
@@ -1129,20 +1100,20 @@ def test_assert_own_worktree_accepts_only_a_registered_linked_worktree_under_the
                 "the main checkout": (repo, parent, "the main checkout"),
             }
             for what, (path, under, needle) in refused.items():
-                refusal = _refusal(partial(assert_own_worktree, path, under, repo=repo))
-                assert needle in refusal, f"{what}: {refusal or 'accepted'}"
+                refusal = refusal_message(partial(assert_own_worktree, path, under, repo=repo))
+                assert needle in refusal, f"{what}: {refusal}"
             # The refusal happens before head_worktree checks out anything: a cache entry that
             # is a symlink to the main checkout leaves that checkout's HEAD where it was.
             (root / "head__m__s").symlink_to(repo)
-            head_before = _git_output(repo, "rev-parse", "HEAD")
-            refusal = _refusal(
+            head_before = git_output(repo, "rev-parse", "HEAD")
+            refusal = refusal_message(
                 partial(
                     head_worktree, "HEAD", "m", "s", root=root, log_line=lambda _: None, repo=repo
                 )
             )
-            assert "is a symlink" in refusal, refusal or "accepted"
-            assert _git_output(repo, "rev-parse", "HEAD") == head_before
-            assert _git_output(repo, "symbolic-ref", "HEAD").startswith("refs/heads/")
+            assert "is a symlink" in refusal, refusal
+            assert git_output(repo, "rev-parse", "HEAD") == head_before
+            assert git_output(repo, "symbolic-ref", "HEAD").startswith("refs/heads/")
     finally:
         shutil.rmtree(parent)
 
@@ -1153,16 +1124,16 @@ def test_build_flag_check_reads_the_makefile_mode_markers():
     compile_mode = "TEST_BUILD=no\nCC=cc\nEXTRA_CFLAGS={}\n"
     with tempfile.TemporaryDirectory() as tmp:
         worktree = Path(tmp)
-        refusal = _refusal(partial(assert_build_flags, worktree, {}))
-        assert "no build mode marker" in refusal, refusal or "accepted"
+        refusal = refusal_message(partial(assert_build_flags, worktree, {}))
+        assert "no build mode marker" in refusal, refusal
         (worktree / "build").mkdir()
         (worktree / "build" / ".last_exec_mode").write_text("TEST_BUILD=no\nEXTRA_LDFLAGS=\n")
         (worktree / "build" / ".last_compile_mode").write_text(compile_mode.format("-O3"))
         found = assert_build_flags(worktree, {"EXTRA_CFLAGS": "-O3"})
         assert sorted(found) == ["build/.last_compile_mode", "build/.last_exec_mode"], found
         (worktree / "build" / ".last_compile_mode").write_text(compile_mode.format("-O2"))
-        refusal = _refusal(partial(assert_build_flags, worktree, {"EXTRA_CFLAGS": "-O3"}))
-        assert "EXTRA_CFLAGS=-O2" in refusal, refusal or "accepted"
+        refusal = refusal_message(partial(assert_build_flags, worktree, {"EXTRA_CFLAGS": "-O3"}))
+        assert "EXTRA_CFLAGS=-O2" in refusal, refusal
 
 
 def test_worktree_root_lock_refuses_a_second_holder():
@@ -1170,8 +1141,8 @@ def test_worktree_root_lock_refuses_a_second_holder():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "worktrees"
         with worktree_root_lock(root):
-            refusal = _refusal(lambda: worktree_root_lock(root).__enter__())
-            assert "another identity gate or battery" in refusal, refusal or "accepted"
+            refusal = refusal_message(lambda: worktree_root_lock(root).__enter__())
+            assert "another identity gate or battery" in refusal, refusal
         with worktree_root_lock(root):
             pass
 
@@ -1187,8 +1158,216 @@ def test_point_output_at_replaces_only_its_own_symlink():
         assert (worktree / "output").resolve() == second.resolve()
         (worktree / "output").unlink()
         (worktree / "output").mkdir()
-        refusal = _refusal(partial(point_output_at, worktree, first))
+        refusal = refusal_message(partial(point_output_at, worktree, first))
         assert "real directory" in refusal and (worktree / "output").is_dir(), refusal
+
+
+# --------------------------------------------------------------------------
+# The cross-format gate's wrappers around the comparator and the runs' records
+# --------------------------------------------------------------------------
+
+FIELDS = 3  # the field count the stubbed structural preflight reports
+
+
+def _leg_run(root: Path, key: str, counts: dict, scheme="fixed", requested=(1, 2)) -> RunOutput:
+    """A run whose master records, per output snapshot, one ``File`` group per entry of
+    ``counts[snapshot]`` with that ``TotHalosPerSnap``, the timestep ``scheme`` (None: no such
+    attribute), and a run file requesting the snapshots ``requested``; each snapshot has one
+    partition file."""
+    directory = root / key
+    directory.mkdir(parents=True)
+    run_file = _write(
+        directory, "run.yaml", yaml.safe_dump({"output": {"snapshot_list": [*requested]}})
+    )
+    with h5py.File(directory / "model.hdf5", "w") as master:
+        properties = master.create_group("RunProperties")
+        if scheme is not None:
+            properties.attrs["TimestepScheme"] = scheme
+        properties["Redshifts"], properties["FieldMetadata"] = numpy.zeros(1), numpy.zeros(1)
+        for snap, totals in counts.items():
+            for number, total in enumerate(totals):
+                group = f"Snap{snap:03d}/File{number}"
+                master[f"{group}/Galaxies"] = h5py.ExternalLink(f"model_{snap}.hdf5", "Galaxies")
+                master[group].attrs["TotHalosPerSnap"] = numpy.array([total])
+            (directory / f"model_{snap}.hdf5").touch()
+    return RunOutput(key, directory, "model", root, run_file)
+
+
+def _passed(total: int, shared: int, fields: int, matching=None, created=0, cut=None) -> str:
+    """The comparator's own summary line of a passing comparison."""
+    return comparator.passed_line(
+        total, shared, fields, matching or comparator.Matching("id", None), created, cut
+    )
+
+
+def test_comparator_pass_line_is_matched_for_the_default_pairing_only():
+    """``COMPARATOR_PASS_RE`` reads the counts out of the line the comparator prints for a
+    default-pairing pass (with or without created rows compared), and no other pairing's line
+    and not the failure line, which the gate must then treat as no PASSED line."""
+    created = comparator.Matching("id", "id")
+    keyed = [comparator.Matching("catalogue", None), comparator.Matching("id", "lineage")]
+    cases = [
+        ("tree rows by id", _passed(7, 3, 12), (7, 3, 12)),
+        ("tree and created rows by id", _passed(9, 3, 12, created, 2), (9, 3, 12)),
+        *(
+            (f"alternate pairing {m.tree}/{m.created}, {what}", _passed(7, 3, 12, m, 0, cut), None)
+            for m in keyed
+            for what, cut in (
+                ("no cut", None),
+                ("every forest reported", SimpleNamespace(report_all=True)),
+                ("split forests reported", SimpleNamespace(report_all=False)),
+            )
+        ),
+        ("the failure line", "FAILED: 2 difference(s) across 3 shared output snapshot(s)", None),
+    ]
+    for case, line, groups in cases:
+        match = COMPARATOR_PASS_RE.match(line.strip())
+        found = None if match is None else tuple(int(value) for value in match.groups())
+        assert found == groups, f"{case}: {line!r} matched as {found}"
+
+
+def test_snapshot_coverage_requires_exactly_the_requested_nonempty_snapshots():
+    """``assert_snapshot_coverage``: the written snapshots are the requested ones and none is
+    empty; each defect is refused naming it."""
+    run = RunOutput("leg", Path("."), "model", Path("."), Path("run.yaml"))
+    cases = [
+        ("good", {1: 3, 2: 2}, None),
+        ("a snapshot missing", {1: 3}, "missing [2]"),
+        ("a snapshot not requested", {1: 3, 2: 2, 3: 1}, "unexpected [3]"),
+        ("an empty snapshot", {1: 3, 2: 0}, "output snapshot(s) [2] hold no galaxies"),
+    ]
+    for case, counts, problem in cases:
+        if problem is None:
+            assert_snapshot_coverage(run, counts, {1, 2})
+        else:
+            refusal = refusal_message(partial(assert_snapshot_coverage, run, counts, {1, 2}))
+            assert problem in refusal, f"{case}: {refusal}"
+
+
+def test_the_recorded_timestep_scheme_must_be_the_legs():
+    """``assert_timestep_scheme``: a run recording the leg's scheme passes; another scheme or no
+    such attribute is refused, naming the run's master."""
+    gate = ParityGate(GatePackage(**CONVERTED_PAIR))
+    with tempfile.TemporaryDirectory() as tmp:
+        for case, recorded, scheme, problem in [
+            ("fixed leg, fixed run", "fixed", "fixed", None),
+            ("dynamic leg, dynamic run", "dynamic", "dynamic", None),
+            ("dynamic leg, fixed run", "fixed", "dynamic", "is 'fixed', the leg is 'dynamic'"),
+            ("fixed leg, dynamic run", "dynamic", "fixed", "is 'dynamic', the leg is 'fixed'"),
+            ("attribute absent", None, "fixed", "is None, the leg is 'fixed'"),
+        ]:
+            run = _leg_run(Path(tmp), case.replace(" ", "-").replace(",", ""), {1: (1,)}, recorded)
+            if problem is None:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    gate.assert_timestep_scheme(scheme, run)
+            else:
+                refusal = refusal_message(partial(gate.assert_timestep_scheme, scheme, run))
+                assert problem in refusal and str(run.master) in refusal, f"{case}: {refusal}"
+
+
+def test_recorded_records_sums_the_file_groups_and_refuses_an_unreadable_master():
+    """``recorded_records``: galaxies per output snapshot, the ``TotHalosPerSnap`` of every
+    ``File`` group summed; a group without the attribute and a master with no snapshot group are
+    refused."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        assert _leg_run(root, "two", {1: (3,), 2: (2, 1)}).recorded_records() == {1: 3, 2: 3}
+        bare = _leg_run(root, "bare", {1: (3,)})
+        with h5py.File(bare.master, "r+") as master:
+            del master["Snap001/File0"].attrs["TotHalosPerSnap"]
+        refusal = refusal_message(bare.recorded_records)
+        assert "Snap001/File0 has no TotHalosPerSnap" in refusal, refusal
+        refusal = refusal_message(_leg_run(root, "none", {}).recorded_records)
+        assert "no Snap### groups" in refusal, refusal
+
+
+def _comparator_leg(root: Path, status: int, stdout: str, vertical: dict, horizontal: dict):
+    """The verdict and the failure text of one ``leg()`` of a gate whose runs have the recorded
+    ``vertical`` and ``horizontal`` counts and whose comparator exits ``status`` printing
+    ``stdout``; only the runs and the comparator are stubbed."""
+    gate = ParityGate(GatePackage(**CONVERTED_PAIR))
+    gate.done = {"builds"}
+    runs = {
+        gate.package.vertical: _leg_run(root, "vertical", vertical),
+        gate.package.horizontal: _leg_run(root, "horizontal", horizontal),
+    }
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        stack.enter_context(
+            mock.patch.object(
+                gate, "execute_run", lambda model, simulation, scheme: runs[simulation]
+            )
+        )
+        stack.enter_context(mock.patch.object(gate, "assert_recorded_file_ranges"))
+        stack.enter_context(
+            mock.patch.object(ParityGate, "structural_preflight", staticmethod(lambda v, h: FIELDS))
+        )
+        stack.enter_context(
+            mock.patch.object(gate, "run_comparator", lambda leg, v, h: (status, stdout))
+        )
+        try:
+            gate.leg("halos-only", "fixed")
+        except AssertionError as error:
+            return gate, str(error)
+    return gate, ""
+
+
+def test_a_parity_leg_passes_only_when_the_comparator_and_the_records_agree():
+    """``parity_leg`` through ``leg()``: the good case passes; a comparator exit status of 1, 2 or
+    3, an exit of 0 without a PASSED line, a PASSED line whose galaxy, snapshot or field count
+    disagrees with the runs' records, and per-snapshot counts that differ between the two runs
+    each give a FAIL verdict naming the cause; ``stage_leg_verdicts`` fails on an absent leg."""
+    counts = {1: (3,), 2: (2,)}
+    good = "\n" + _passed(5, 2, FIELDS)
+    cases = [
+        ("good", 0, good, counts, counts, None),
+        ("comparator exit 1", 1, "", counts, counts, "(exit 1)"),
+        ("comparator exit 2", 2, "", counts, counts, "(exit 2:"),
+        ("comparator exit 3", 3, "", counts, counts, "(exit 3:"),
+        ("exit 0 without a PASSED line", 0, "no summary\n", counts, counts, "without a PASSED"),
+        (
+            "PASSED galaxy count differs",
+            0,
+            _passed(6, 2, FIELDS),
+            counts,
+            counts,
+            "compared 6 galaxies",
+        ),
+        (
+            "PASSED snapshot count differs",
+            0,
+            _passed(5, 3, FIELDS),
+            counts,
+            counts,
+            "over 3 snapshots",
+        ),
+        ("PASSED field count differs", 0, _passed(5, 2, FIELDS + 1), counts, counts, "in 4 fields"),
+        (
+            "per-snapshot counts differ between the runs",
+            0,
+            good,
+            counts,
+            {1: (3,), 2: (1,)},
+            "different galaxy counts per output snapshot",
+        ),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for number, (case, status, stdout, vertical, horizontal, problem) in enumerate(cases):
+            gate, error = _comparator_leg(
+                Path(tmp) / str(number), status, stdout, vertical, horizontal
+            )
+            verdict = gate.verdicts[("halos-only", "fixed")]
+            if problem is None:
+                assert (verdict, error) == ("PASS", ""), f"{case}: {verdict}, {error}"
+            else:
+                assert verdict.startswith("FAIL: ") and problem in error, f"{case}: {verdict}"
+    gate = ParityGate(GatePackage(**CONVERTED_PAIR))
+    gate.verdicts = {("halos-only", "fixed"): "PASS", ("halos-only", "dynamic"): "PASS"}
+    with contextlib.redirect_stdout(io.StringIO()):
+        gate.stage_leg_verdicts()
+        del gate.verdicts[("halos-only", "dynamic")]
+        refusal = refusal_message(gate.stage_leg_verdicts)
+    assert "1 of 2 parity leg(s) did not pass: halos-only/dynamic" in refusal, refusal
 
 
 if __name__ == "__main__":
@@ -1225,6 +1404,11 @@ if __name__ == "__main__":
                 test_build_flag_check_reads_the_makefile_mode_markers,
                 test_worktree_root_lock_refuses_a_second_holder,
                 test_point_output_at_replaces_only_its_own_symlink,
+                test_comparator_pass_line_is_matched_for_the_default_pairing_only,
+                test_snapshot_coverage_requires_exactly_the_requested_nonempty_snapshots,
+                test_the_recorded_timestep_scheme_must_be_the_legs,
+                test_recorded_records_sums_the_file_groups_and_refuses_an_unreadable_master,
+                test_a_parity_leg_passes_only_when_the_comparator_and_the_records_agree,
             ],
             "Parity-gate run-file helpers (test_parity_gate_helpers.py)",
         )

@@ -44,6 +44,41 @@
 static hid_t hdf5_snapshot_array_tids[HDF5_SNAPSHOT_ARRAY_TID_CAPACITY];
 static int hdf5_snapshot_array_tid_count = 0;
 
+/* HDF5 array type of the three-float vector properties (the generated field definitions name it
+ * for every such field). Created by calc_hdf5_props() and closed by free_hdf5_ids(), for the same
+ * reason as the per-snapshot array types; negative while none is open. */
+static hid_t array3f_tid = -1;
+
+/* Records per Galaxies chunk: at most HDF5_CHUNK_MAX_RECORDS, and no more than fit in
+ * HDF5_CHUNK_TARGET_BYTES, so a chunk of a wide record still fits HDF5's default 1 MiB
+ * raw-data chunk cache, which holds the chunk a sequence of appends is filling. */
+#define HDF5_CHUNK_MAX_RECORDS 1000
+#define HDF5_CHUNK_TARGET_BYTES ((size_t)512 * 1024)
+
+/* Records per snapshot in the cross-tree write buffer (see save_halos_hdf5()): at most
+ * HDF5_WRITE_BUFFER_MAX_RECORDS, and no more than fit in HDF5_WRITE_BUFFER_TARGET_BYTES, which
+ * bounds the buffer memory per output snapshot whatever the width of the record. */
+#define HDF5_WRITE_BUFFER_MAX_RECORDS 8192
+#define HDF5_WRITE_BUFFER_TARGET_BYTES ((size_t)4 * 1024 * 1024)
+
+/** @brief max(1, min(max_records, target_bytes / record_bytes)) for a record_bytes > 0 */
+static size_t records_within(size_t max_records, size_t target_bytes, size_t record_bytes) {
+  const size_t fit = target_bytes / record_bytes;
+  if (fit < 1) {
+    return 1;
+  }
+  return fit < max_records ? fit : max_records;
+}
+
+size_t hdf5_chunk_records(size_t record_bytes) {
+  return records_within(HDF5_CHUNK_MAX_RECORDS, HDF5_CHUNK_TARGET_BYTES, record_bytes);
+}
+
+size_t hdf5_write_buffer_records(size_t record_bytes) {
+  return records_within(HDF5_WRITE_BUFFER_MAX_RECORDS, HDF5_WRITE_BUFFER_TARGET_BYTES,
+                        record_bytes);
+}
+
 /**
  * @brief   Set up the HDF5 table structure (field names, types, offsets) from generated metadata.
  *
@@ -57,8 +92,10 @@ void calc_hdf5_props(void) {
 
   HDF5_dst_size = sizeof(struct HaloOutput);
 
-  /* Shared by generated vector fields; closed during HDF5 output cleanup. */
-  hid_t array3f_tid = H5Tarray_create(H5T_NATIVE_FLOAT, 1, (hsize_t[]){3});
+  array3f_tid = H5Tarray_create(H5T_NATIVE_FLOAT, 1, (hsize_t[]){3});
+  if (array3f_tid < 0) {
+    FATAL_ERROR("Failed to create the HDF5 array type of three-float vector properties");
+  }
 
 /* AUTO-GENERATED: Set property count and allocate arrays */
 #include "../../include/generated/hdf5_field_count.inc"
@@ -83,14 +120,11 @@ void calc_hdf5_props(void) {
  * @param   selection   Requested output snapshots this file carries.
  *
  * Creates the file, one Snap{NNN} group per selection entry, and an empty
- * HDF5 table ("Galaxies") in each group. chunk_size=1000 records (1000 *
- * sizeof(struct HaloOutput) bytes per chunk) is a tuning constant; compression is controlled
- * at runtime via MimicConfig.HDF5CompressionLevel (0 = off).
+ * HDF5 table ("Galaxies") in each group, chunked in hdf5_chunk_records() records;
+ * compression is controlled at runtime via MimicConfig.HDF5CompressionLevel (0 = off).
  */
 void prep_hdf5_file(char *fname, struct OutputSnapshotSelection selection) {
-  /* 1000 records, 1000 * sizeof(struct HaloOutput) bytes per chunk: sweet spot for
-   * sequential write throughput vs. overhead. */
-  hsize_t chunk_size = 1000;
+  const hsize_t chunk_size = (hsize_t)hdf5_chunk_records(sizeof(struct HaloOutput));
   int *fill_data = NULL;
   hid_t file_id, snap_group_id;
   char target_group[100];
@@ -357,15 +391,15 @@ void write_hdf5_attrs(int n, int filenr) {
 /*
  * Cross-tree write buffer.
  *
- * One fixed-size buffer of prepared HaloOutput records per output snapshot.
- * Records accumulate across trees and flush to HDF5 only when a buffer fills
- * or at end of file (flush_hdf5_buffers). This decouples HDF5 write
- * granularity from tree boundaries (the previous one-append-per-tree pattern)
- * and from total file size, so memory stays bounded regardless of simulation
- * scale. Appends drop from O(Ntrees * NOUT) to O(total_records / BUFFER_RECORDS)
- * per snapshot, which is what makes HDF5 output as cheap as binary.
+ * One fixed-size buffer of hdf5_write_buffer_records() prepared HaloOutput
+ * records per output snapshot, allocated when the snapshot's first record
+ * arrives. Records accumulate across trees and flush to HDF5 only when a buffer
+ * fills or at end of file (flush_hdf5_buffers). This decouples HDF5 write
+ * granularity from tree boundaries and from total file size, so memory stays
+ * bounded regardless of simulation scale. Appends number about
+ * total_records / buffer_records per snapshot rather than one per tree and
+ * snapshot, which is what makes HDF5 output as cheap as binary.
  */
-#define HDF5_WRITE_BUFFER_RECORDS 8192
 static struct HaloOutput *hdf5_wbuf[ABSOLUTEMAXSNAPS] = {0};
 static int hdf5_wbuf_count[ABSOLUTEMAXSNAPS] = {0};
 
@@ -391,6 +425,7 @@ void save_halos_hdf5(int filenr, int tree, struct HaloInputView view,
                      struct OutputSnapshotSelection selection) {
   int64_t i;
   int n;
+  const int buffer_records = (int)hdf5_write_buffer_records(sizeof(struct HaloOutput));
 
   for (int idx = 0; idx < selection.count; idx++) {
     n = selection.indices[idx];
@@ -400,7 +435,7 @@ void save_halos_hdf5(int filenr, int tree, struct HaloInputView view,
 
       if (hdf5_wbuf[n] == NULL) {
         hdf5_wbuf[n] = (struct HaloOutput *)mymalloc_cat(
-            HDF5_WRITE_BUFFER_RECORDS * sizeof(struct HaloOutput), MEM_IO);
+            (size_t)buffer_records * sizeof(struct HaloOutput), MEM_IO);
       }
 
       /* The on-disk compound record is the struct's layout, padding included, so a
@@ -414,7 +449,7 @@ void save_halos_hdf5(int filenr, int tree, struct HaloInputView view,
 
       output_increment_halo_counters_checked(filenr, n, MimicConfig.ListOutputSnaps[n], tree);
 
-      if (hdf5_wbuf_count[n] == HDF5_WRITE_BUFFER_RECORDS) {
+      if (hdf5_wbuf_count[n] == buffer_records) {
         flush_hdf5_buffer(n, filenr);
       }
     }
@@ -426,6 +461,10 @@ void free_hdf5_ids(void) {
     H5Tclose(hdf5_snapshot_array_tids[k]);
   }
   hdf5_snapshot_array_tid_count = 0;
+  if (array3f_tid >= 0) {
+    H5Tclose(array3f_tid);
+    array3f_tid = -1;
+  }
 
   myfree(HDF5_field_types);
   myfree(HDF5_field_names);

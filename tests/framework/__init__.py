@@ -24,6 +24,16 @@ from .data_loader import (
     validate_no_nans,
     validate_range,
 )
+from .gate_testing import (
+    GALAXY_DTYPE,
+    GALAXY_ROWS,
+    GIT_ENV,
+    GIT_UNSET,
+    git_output,
+    isolated_git,
+    load_module_from_path,
+    refusal_message,
+)
 from .harness import (
     BASELINE_ATOL_DEFAULT,
     BASELINE_RTOL_DEFAULT,
@@ -88,6 +98,15 @@ __all__ = [
     "format_validity_finding",
     "load_validation_manifest",
     "VALIDATION_MANIFEST_PATH",
+    # Identity-gate test helpers
+    "GALAXY_DTYPE",
+    "GALAXY_ROWS",
+    "GIT_ENV",
+    "GIT_UNSET",
+    "git_output",
+    "isolated_git",
+    "load_module_from_path",
+    "refusal_message",
     # Test harness utilities
     "REPO_ROOT",
     "TEST_DATA_DIR",

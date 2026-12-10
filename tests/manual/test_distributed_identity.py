@@ -37,7 +37,10 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    every master ``Galaxies`` external link must resolve, and the log must hold task 0's
    ``Distributed horizontal partition`` line naming N tasks. Every leg is checked for vacuity: the
    serial master must hold halos, and every count's comparison must report ``PASSED: N galaxies``
-   with N > 0. Every count's output must pass
+   with N > 0. The serial run's ``RunProperties/TimestepScheme`` must be the leg's scheme
+   (``timestep_scheme_<leg>``; ``EXPECTED_SCHEME``: dynamic for ``sage26``, fixed for every other
+   leg), so a leg whose run file lost its scheme line fails instead of testing the other scheme.
+   Every count's output must pass
    ``scripts/compare_cross_format_identity.py --compare-created`` against the serial output, and
    for ``hod`` the comparator must report created rows (``UniqueGalaxyID < 0``) on both sides, so
    the created-record path is never compared vacuously. Both binaries of a model leg are
@@ -74,11 +77,12 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    leg name ``array-fixture`` where a model leg's markers carry the model and run directories under
    ``array-fixture/``, and the comparator must report created rows on both sides at every
    comparison, so the array is compared byte for byte on tree and created rows across every task
-   and chunk count. Its serial reference is also checked by ``check_array_history`` at the
-   compiled width (``scripts/snapshot_arrays.py`` on the simulation package's snapshot list, 64
-   here; the run file's own list holds 7): at every output snapshot s a created row
-   (``UniqueGalaxyID < 0``) holds exactly one non-zero element, ``-(c + 1)`` at c <= s, and a tree
-   row's non-zero elements are ``k + 1`` at k <= s (``array_fixture_rows``, naming any offending
+   and chunk count. Its serial reference is also checked by ``check_array_history``
+   (``tests/framework/array_history.py``) at width 64 (``ARRAY_WIDTH``: the length of the
+   simulation package's snapshot list; the run file's own list holds 7): at every output snapshot
+   s a created row (``UniqueGalaxyID < 0``) holds exactly one non-zero element, ``-(c + 1)`` at
+   c <= s, and a tree row holds ``k + 1`` in its non-zero elements k <= s, nothing past s, ``s + 1``
+   at s when its Type is 0 and 0 there otherwise (``array_fixture_rows``, naming any offending
    snapshot, row and element); and four totals over the output snapshots must each be above zero,
    created rows with c = s, tree rows holding s + 1 at s, tree rows holding an element written
    before s, and created rows with c < s (``array_fixture_counts``).
@@ -115,11 +119,10 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-import h5py
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
+from framework.array_history import ARRAY_COUNTS, check_array_history  # noqa: E402
 from framework.battery import (  # noqa: E402
     BUILD_TIMEOUT,
     CHUNK_COUNTS,
@@ -137,6 +140,7 @@ from framework.battery import (  # noqa: E402
     load_run_file,
     partition_files,
     read_master,
+    read_timestep_scheme,
     with_forest_chunks,
     write_run_file,
 )
@@ -157,6 +161,19 @@ ARRAY_LEG = "array-fixture"
 ARRAY_LEG_MODEL = "halos-only"
 ARRAY_LEG_RUN_FILE = "forest_blocks_array_fixture.yaml"
 ARRAY_FIELD = "TestFixtureHistory"
+# The width of ARRAY_FIELD in the array-fixture leg's build: the length scripts/snapshot_arrays.py
+# gives SIMULATION's snapshot list (64 entries), not the 7 of the fixture run file's own list.
+ARRAY_WIDTH = 64
+# The TimestepScheme each leg's serial run must record in RunProperties: sage26's fixture run file
+# declares the dynamic scheme, every other leg's declares none and so runs the fixed one.
+EXPECTED_SCHEME = {
+    "halos-only": "fixed",
+    "sage16": "fixed",
+    "sage26": "dynamic",
+    "sham": "fixed",
+    "hod": "fixed",
+    "array-fixture": "fixed",
+}
 LEGS = (*MODELS, ARRAY_LEG)
 # How many of the array-fixture reference's rule violations a failing marker quotes.
 VIOLATIONS_SHOWN = 10
@@ -220,124 +237,6 @@ def leg_spec(name: str) -> LegSpec:
         name in CHUNK_REFUSED_MODELS,
         name == "hod",
     )
-
-
-def compiled_array_width() -> int:
-    """The compiled length of SIMULATION's per-snapshot properties, as the generator resolves it
-    from the package's snapshot list (scripts/snapshot_arrays.py), not from a run file's list."""
-    scripts_dir = str(REPO_ROOT / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.append(scripts_dir)
-    import snapshot_arrays
-
-    return snapshot_arrays.resolve_snapshot_array_length(
-        REPO_ROOT / "simulations" / SIMULATION
-    ).length
-
-
-class ArrayHistoryReport(NamedTuple):
-    """What check_array_history found in one run's ARRAY_FIELD."""
-
-    rows_checked: dict[int, int]  # output snapshot -> rows read
-    counts: dict[str, dict[int, int]]  # count name -> output snapshot -> rows counted
-    violations: list[str]  # each names the snapshot, the row and the element (or the width)
-
-
-# The four counts check_array_history keeps, each of which must total above zero over the output
-# snapshots: a record created at s, a tree row written at s, a tree row holding an element written
-# at an earlier snapshot (inheritance), and a record created at an earlier snapshot (inherited).
-ARRAY_COUNTS = ("created_at_s", "tree_at_s", "tree_inherited", "created_inherited")
-
-
-def check_array_history(master: Path, snapshots, width: int) -> ArrayHistoryReport:
-    """Check ARRAY_FIELD at every output snapshot of one run against the fixture's rules.
-
-    ``master`` is the run's master file (``<run dir>/<base>.hdf5``, the form ``read_master`` is
-    given); every ``Snap<NNN>/File*/Galaxies`` table it links is read, in group order. At output
-    snapshot s the field's width (the second dimension of its ``Galaxies`` column) must be
-    ``width``; a created row (``UniqueGalaxyID < 0``) must hold exactly one non-zero element, at an
-    index c <= s, equal to -(c + 1); and a tree row's non-zero elements must be k + 1 at indices
-    k <= s. Every departure is a violation naming the snapshot, the row (its index in the
-    snapshot's concatenated tables and its UniqueGalaxyID) and the element. Returns the rows read,
-    the ARRAY_COUNTS per snapshot and the violations, and emits nothing, so it can be called on
-    its own.
-    """
-    rows_checked: dict[int, int] = {}
-    counts: dict[str, dict[int, int]] = {key: {} for key in ARRAY_COUNTS}
-    violations: list[str] = []
-    if not master.exists():
-        violations.append(f"master {master} does not exist")
-        return ArrayHistoryReport(rows_checked, counts, violations)
-    with h5py.File(master, "r") as handle:
-        for snap in snapshots:
-            for key in ARRAY_COUNTS:
-                counts[key][snap] = 0
-            rows_checked[snap] = 0
-            group = handle.get(f"Snap{snap:03d}", {})
-            names = sorted(key for key in group if key.startswith("File"))
-            if not names:
-                violations.append(f"snapshot {snap}: the master holds no File* group")
-            row = 0
-            for name in names:
-                galaxies = group[name].get("Galaxies")
-                if galaxies is None:
-                    violations.append(f"snapshot {snap}: {name}/Galaxies does not resolve")
-                    continue
-                uids = galaxies["UniqueGalaxyID"][()]
-                history = galaxies[ARRAY_FIELD][()]
-                if history.ndim != 2 or history.shape[1] != width:
-                    violations.append(
-                        f"snapshot {snap}: {name}/Galaxies {ARRAY_FIELD} has shape "
-                        f"{history.shape}, expected (rows, {width})"
-                    )
-                    row += len(uids)
-                    continue
-                for uid, values in zip(uids, history, strict=True):
-                    where = f"snapshot {snap}, row {row} (UniqueGalaxyID {int(uid)})"
-                    nonzero = [int(index) for index in values.nonzero()[0]]
-                    if uid < 0:
-                        violations += created_row_violations(where, snap, values, nonzero)
-                        if len(nonzero) == 1:
-                            created = nonzero[0]
-                            counts["created_at_s"][snap] += int(created == snap)
-                            counts["created_inherited"][snap] += int(created < snap)
-                    else:
-                        violations += tree_row_violations(where, snap, values, nonzero)
-                        counts["tree_at_s"][snap] += int(snap < width and values[snap] == snap + 1)
-                        counts["tree_inherited"][snap] += int(
-                            any(k < snap and values[k] == k + 1 for k in nonzero)
-                        )
-                    row += 1
-            rows_checked[snap] = row
-    return ArrayHistoryReport(rows_checked, counts, violations)
-
-
-def created_row_violations(where: str, snap: int, values, nonzero: list[int]) -> list[str]:
-    """A created row holds exactly one non-zero element: -(c + 1) at its creation snapshot c <= s,
-    the snapshot s it is read at."""
-    if len(nonzero) != 1:
-        found = {k: float(values[k]) for k in nonzero}
-        return [f"{where}: a created row holds {len(nonzero)} non-zero elements {found}, not 1"]
-    created = nonzero[0]
-    found = []
-    if created > snap:
-        found.append(f"{where}: element {created} is non-zero, past the snapshot")
-    if values[created] != -(created + 1):
-        found.append(
-            f"{where}: element {created} is {float(values[created])}, not {-(created + 1)}"
-        )
-    return found
-
-
-def tree_row_violations(where: str, snap: int, values, nonzero: list[int]) -> list[str]:
-    """A tree row's non-zero elements are k + 1 at indices k <= s."""
-    found = []
-    for k in nonzero:
-        if k > snap:
-            found.append(f"{where}: element {k} is {float(values[k])}, past the snapshot")
-        elif values[k] != k + 1:
-            found.append(f"{where}: element {k} is {float(values[k])}, not {k + 1}")
-    return found
 
 
 class Gate(Battery):
@@ -418,6 +317,7 @@ class Gate(Battery):
             f"the serial master's TotHalosPerSnap sums to {serial_halos}; "
             "every later comparison would be vacuous",
         )
+        self.check_timestep_scheme(model, serial_dir / f"{base}.hdf5")
         if model == ARRAY_LEG:
             self.check_array_fixture(serial_dir / f"{base}.hdf5", snapshots)
         if spec.chunk_refused:
@@ -543,23 +443,31 @@ class Gate(Battery):
         label = name.removeprefix(f"{spec.name}_")
         self.compare(name, reference, output, "serial", label, True, spec.need_created)
 
+    def check_timestep_scheme(self, name: str, master: Path) -> None:
+        """The leg's serial run recorded the timestep scheme EXPECTED_SCHEME names for it, so a leg
+        that lost its scheme line cannot pass having run the other scheme."""
+        expected = EXPECTED_SCHEME[name]
+        try:
+            recorded = read_timestep_scheme(master)
+        except (OSError, KeyError) as error:
+            recorded = f"unreadable ({error!r})"
+        self.marker(
+            recorded == expected,
+            f"timestep_scheme_{name}",
+            f"RunProperties/TimestepScheme is {recorded!r}, the leg runs {expected!r}",
+        )
+
     def check_array_fixture(self, master: Path, snapshots) -> None:
         """The array-fixture leg's serial reference against the fixture's rules
-        (check_array_history), at the compiled width: no violation, and every ARRAY_COUNTS total
+        (check_array_history), at width ARRAY_WIDTH: no violation, and every ARRAY_COUNTS total
         above zero."""
-        try:
-            width = compiled_array_width()
-        except (ValueError, ImportError) as error:
-            self.marker(False, "array_fixture_rows", f"cannot resolve the compiled width: {error}")
-            self.marker(False, "array_fixture_counts", "not counted: no compiled width")
-            return
-        report = check_array_history(master, snapshots, width)
+        report = check_array_history(master, snapshots, ARRAY_WIDTH, ARRAY_FIELD)
         shown = "; ".join(report.violations[:VIOLATIONS_SHOWN])
         more = len(report.violations) - VIOLATIONS_SHOWN
         self.marker(
             not report.violations,
             "array_fixture_rows",
-            f"{len(report.violations)} violation(s) of the {ARRAY_FIELD} rules at width {width} "
+            f"{len(report.violations)} violation(s) of the {ARRAY_FIELD} rules at width {ARRAY_WIDTH} "
             f"(rows checked per snapshot {report.rows_checked}): {shown}"
             + (f"; and {more} more" if more > 0 else ""),
         )
@@ -669,7 +577,7 @@ def main(argv=None) -> int:
         return 1
     if args.only:
         gate.say(
-            f"PARTIAL: tests-distributed (models {', '.join(legs)} only; {gate.passes} checks "
+            f"PARTIAL: tests-distributed (legs {', '.join(legs)} only; {gate.passes} checks "
             f"passed, but a filtered run is not the gate; log: {LOG_PATH})"
         )
         return 3

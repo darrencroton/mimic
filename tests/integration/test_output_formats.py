@@ -435,15 +435,16 @@ def test_hdf5_timestep_run_properties():
     except ImportError:
         raise TestSkipped("h5py not available")
 
-    for scheme, substeps, max_dynamic_substeps in (
-        ("fixed", 7, 123),
-        ("dynamic", 11, 321),
+    for scheme, substeps, min_dynamic_substeps, max_dynamic_substeps in (
+        ("fixed", 7, 5, 123),
+        ("dynamic", 11, 9, 321),
     ):
         param_file, output_dir, temp_dir = create_test_param_file(
             f"hdf5_timestep_{scheme}",
             output_format="hdf5",
             substeps=substeps,
             timestep_scheme=scheme,
+            min_dynamic_substeps=min_dynamic_substeps,
             max_dynamic_substeps=max_dynamic_substeps,
         )
         try:
@@ -460,6 +461,10 @@ def test_hdf5_timestep_run_properties():
             assert run_properties["TimestepScheme"] == scheme, (
                 f"RunProperties/TimestepScheme mismatch: expected {scheme}, "
                 f"got {run_properties['TimestepScheme']}"
+            )
+            assert run_properties["MinDynamicSubsteps"] == min_dynamic_substeps, (
+                f"RunProperties/MinDynamicSubsteps mismatch for {scheme}: "
+                f"expected {min_dynamic_substeps}, got {run_properties['MinDynamicSubsteps']}"
             )
             assert run_properties["MaxDynamicSubsteps"] == max_dynamic_substeps, (
                 f"RunProperties/MaxDynamicSubsteps mismatch for {scheme}: "

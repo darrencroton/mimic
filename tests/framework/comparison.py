@@ -5,6 +5,7 @@ for any two structured halo arrays (binary vs HDF5, run vs baseline).
 """
 
 from io import StringIO
+from typing import NamedTuple
 
 import numpy as np
 
@@ -12,30 +13,31 @@ from .runner import GREEN, NC, YELLOW
 
 
 def _write_ranked_mismatches(
-    report, prop_name, ranked, summary, marker="❌", kind="mismatches", color=""
+    report, prop_name, keys, line_at, summary, marker="❌", kind="mismatches", color=""
 ):
     """Write a property's diff block, worst (largest diff) first.
 
     Args:
-        ranked: list of (sort_key, line) tuples covering EVERY diff in this band
-            for this property. Sorted here by descending sort_key so the largest
-            deviations are shown first, independent of halo ordering -- a small
-            count of large diffs is never hidden behind low-id small diffs.
+        keys: list of sort keys, one per diff in this band for this property. The diffs are
+            ordered by descending key (ties in their given order), independent of halo ordering,
+            so a small count of large diffs is never hidden behind low-id small diffs.
+        line_at: ``line_at(k)`` renders the diff ``keys[k]`` as one report line; it is called
+            only for the lines shown.
         summary: trailing summary line (already indented) describing the full set.
         marker/kind/color: presentation only. Defaults render a hard ❌ failure;
             callers pass a yellow ⚠️ variant for relaxed-tolerance warnings.
     """
     reset = NC if color else ""
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    shown = min(10, len(ranked))
+    order = sorted(range(len(keys)), key=keys.__getitem__, reverse=True)
+    shown = min(10, len(order))
     report.write(
         f"\n{color}{marker} Property '{prop_name}' {kind} "
-        f"(showing worst {shown} of {len(ranked)} by descending diff):{reset}\n"
+        f"(showing worst {shown} of {len(order)} by descending diff):{reset}\n"
     )
-    for _key, line in ranked[:10]:
-        report.write(f"  {color}{line}{reset}\n")
-    if len(ranked) > 10:
-        report.write(f"  ... and {len(ranked) - 10} more\n")
+    for k in order[:10]:
+        report.write(f"  {color}{line_at(k)}{reset}\n")
+    if len(order) > 10:
+        report.write(f"  ... and {len(order) - 10} more\n")
     report.write(summary + "\n")
 
 
@@ -62,51 +64,91 @@ def _classify_float_diffs(a, b, rtol, warn_rtol, atol):
     return fail_idx, warn_idx
 
 
-def _ranked_float_lines(a, b, indices, format_line):
-    """Build a list of (rel_diff, line) for the given float diff indices."""
-    ranked = []
-    for i in indices:
-        v1 = a[i]
-        v2 = b[i]
-        rel_diff = abs(v1) if v2 == 0.0 else abs(v1 - v2) / abs(v2)
-        ranked.append((rel_diff, format_line(i, v1, v2, rel_diff)))
-    return ranked
+def _rel_diffs(v1, v2):
+    """Relative difference of each element of ``v1`` from ``v2``; |v1| where ``v2`` is zero."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(v2 == 0.0, np.abs(v1), np.abs(v1 - v2) / np.abs(v2))
 
 
-def _ranked_array_float_diffs(a, b, rtol, warn_rtol, atol, format_line):
-    """Classify every column of two 2-D float arrays and pool the ranked lines.
+class _Band(NamedTuple):
+    """The differing float elements of one property in one band, as parallel arrays.
 
-    Each column is classified exactly as a scalar float field is (``_classify_float_diffs``), so
-    an element fails, warns or passes at the same ``rtol``, ``warn_rtol`` and ``atol``.
-    ``format_line(row, column, v1, v2, rel_diff)`` renders one element.
-
-    Returns (fail_ranked, warn_ranked): (rel_diff, line) tuples pooled across the columns.
+    The elements are pooled across the property's columns in column order, rows ascending within
+    a column; ``rel`` is each element's relative difference, the key it is ranked by.
     """
-    fail_ranked = []
-    warn_ranked = []
-    for column in range(a.shape[1]):
-        c1 = a[:, column]
-        c2 = b[:, column]
+
+    columns: np.ndarray
+    rows: np.ndarray
+    v1: np.ndarray
+    v2: np.ndarray
+    rel: np.ndarray
+
+    @property
+    def size(self):
+        """Number of elements in the band."""
+        return len(self.rel)
+
+
+def _pooled(parts):
+    """Pool per-column (columns, rows, v1, v2, rel) tuples into one ``_Band``, in column order."""
+    if not parts:
+        return _Band(*(np.empty(0) for _ in _Band._fields))
+    columns, rows, v1, v2, rel = (np.concatenate(arrays) for arrays in zip(*parts, strict=True))
+    return _Band(columns, rows, v1, v2, rel)
+
+
+def _float_bands(a, b, rtol, warn_rtol, atol):
+    """Classify every element of two float arrays into a failing and a warning ``_Band``.
+
+    A 1-D array is one column and a 2-D array is judged column by column, each column exactly as
+    a scalar float field is (``_classify_float_diffs``), so an element fails, warns or passes at
+    the same ``rtol``, ``warn_rtol`` and ``atol`` whatever the width.
+
+    Returns (fail, warn).
+    """
+    fail_parts = []
+    warn_parts = []
+    for column in range(1 if a.ndim == 1 else a.shape[1]):
+        c1 = a if a.ndim == 1 else a[:, column]
+        c2 = b if b.ndim == 1 else b[:, column]
         fail_idx, warn_idx = _classify_float_diffs(c1, c2, rtol, warn_rtol, atol)
-        fmt = lambda i, v1, v2, rel, _c=column: format_line(i, _c, v1, v2, rel)
-        fail_ranked += _ranked_float_lines(c1, c2, fail_idx, fmt)
-        warn_ranked += _ranked_float_lines(c1, c2, warn_idx, fmt)
-    return fail_ranked, warn_ranked
+        for parts, rows in ((fail_parts, fail_idx), (warn_parts, warn_idx)):
+            v1, v2 = c1[rows], c2[rows]
+            parts.append((np.full(len(rows), column), rows, v1, v2, _rel_diffs(v1, v2)))
+    return _pooled(fail_parts), _pooled(warn_parts)
 
 
-def _ranked_array_int_diffs(a, b, format_line):
-    """Return (abs_gap, line) for every differing element of two 2-D integer arrays.
+def _write_float_band(report, prop_name, band, describe, summary, **presentation):
+    """Write one float band as ``_write_ranked_mismatches`` does, ranked by relative difference.
 
-    Elements are compared exactly and listed in row-major order; ``abs_gap`` is the magnitude of
-    the integer gap, the key the scalar integer branch ranks by. ``format_line(row, column, v1,
-    v2)`` renders one element.
+    ``describe(column, row, v1, v2, rel_diff)`` renders one element.
     """
-    ranked = []
-    for row, column in np.argwhere(a != b):
-        v1 = a[row, column]
-        v2 = b[row, column]
-        ranked.append((abs(int(v1) - int(v2)), format_line(int(row), int(column), v1, v2)))
-    return ranked
+    columns, rows, v1, v2, rel = band
+    _write_ranked_mismatches(
+        report,
+        prop_name,
+        rel.tolist(),
+        lambda k: describe(columns[k], rows[k], v1[k], v2[k], rel[k]),
+        summary,
+        **presentation,
+    )
+
+
+def _write_int_diffs(report, prop_name, a, b, differing, describe, summary):
+    """Write the differing elements of two integer arrays, ranked by the size of the gap.
+
+    ``differing`` is the ``np.nonzero`` index tuple of the elements that differ; ``describe(
+    position, v1, v2)`` renders one of them, ``position`` being its row, or (row, column) in a
+    2-D array.
+    """
+    v1, v2 = a[differing], b[differing]
+    _write_ranked_mismatches(
+        report,
+        prop_name,
+        [abs(int(x) - int(y)) for x, y in zip(v1, v2, strict=True)],
+        lambda k: describe(tuple(int(axis[k]) for axis in differing), v1[k], v2[k]),
+        summary,
+    )
 
 
 def compare_halos_comprehensive(
@@ -125,10 +167,8 @@ def compare_halos_comprehensive(
     Compares every property of every halo, using appropriate comparison methods:
     - Integers: Exact match required
     - Floats: Relative tolerance (default 1e-6)
-    - Vectors (a second dimension of width 3): Component-wise relative tolerance, whatever
-      the dtype
-    - Arrays (a second dimension of any other width, such as a per-snapshot property): every
-      element compared, float elements as scalar floats are and integer elements exactly;
+    - Arrays (a second dimension of any width, such as a vector or a per-snapshot property):
+      every element compared, float elements as scalar floats are and integer elements exactly;
       failures and warnings are pooled across the columns and listed worst-first as
       "Halo {row} [{column}]: ..."
     - Sentinels: Must match exactly (e.g., -1 for unset values)
@@ -237,144 +277,90 @@ def compare_halos_comprehensive(
             )
             continue
 
-        # Handle vector properties (3-component arrays)
-        if len(arr1.shape) > 1 and arr1.shape[1] == 3:
-            # Vector property (Pos, Vel, Spin) -- classify each component, then
-            # pool failures and warnings across components for this property.
-            fail_ranked = []
-            warn_ranked = []
-            for component in range(3):
-                comp_name = ["x", "y", "z"][component]
-                c1 = arr1[:, component]
-                c2 = arr2[:, component]
-                fail_idx, warn_idx = _classify_float_diffs(c1, c2, rtol, warn_rtol, atol)
-                fmt = lambda i, v1, v2, rel, _c=comp_name: (
-                    f"Halo {i} [{_c}]: {label1}={v1:.6e}, "
-                    f"{label2}={v2:.6e} (rel_diff={rel:.2e})"
-                )
-                fail_ranked += _ranked_float_lines(c1, c2, fail_idx, fmt)
-                warn_ranked += _ranked_float_lines(c1, c2, warn_idx, fmt)
-
-            if fail_ranked:
-                all_passed = False
-                summary = (
-                    f"  Summary: {len(fail_ranked)} component mismatches across "
-                    f"{n_halos * 3} total components "
-                    f"({100.0 * len(fail_ranked) / (n_halos * 3):.2f}%)"
-                )
-                _write_ranked_mismatches(report, prop_name, fail_ranked, summary)
-            if warn_ranked:
-                had_warnings = True
-                summary = (
-                    f"  {YELLOW}Summary: {len(warn_ranked)} components within relaxed "
-                    f"rtol={rtol:.1e} but exceed strict rtol={warn_rtol:.1e}{NC}"
-                )
-                _write_ranked_mismatches(
-                    report,
-                    prop_name,
-                    warn_ranked,
-                    summary,
-                    marker="⚠️",
-                    kind="relaxed-tolerance warnings",
-                    color=YELLOW,
-                )
-
-        # Handle array properties (a second dimension of any width but 3), element by element
-        elif len(arr1.shape) > 1 and np.issubdtype(dtype, np.floating):
-            fmt = lambda i, c, v1, v2, rel: (
+        # Handle array properties (a second dimension of any width), element by element
+        if arr1.ndim > 1 and np.issubdtype(dtype, np.floating):
+            fail, warn = _float_bands(arr1, arr2, rtol, warn_rtol, atol)
+            n_elements = arr1.size
+            describe = lambda c, i, v1, v2, rel: (
                 f"Halo {i} [{c}]: {label1}={v1:.6e}, {label2}={v2:.6e} (rel_diff={rel:.2e})"
             )
-            fail_ranked, warn_ranked = _ranked_array_float_diffs(
-                arr1, arr2, rtol, warn_rtol, atol, fmt
-            )
-            n_elements = arr1.size
-            if fail_ranked:
+            if fail.size:
                 all_passed = False
                 summary = (
-                    f"  Summary: {len(fail_ranked)} element mismatches across "
+                    f"  Summary: {fail.size} element mismatches across "
                     f"{n_elements} total elements "
-                    f"({100.0 * len(fail_ranked) / n_elements:.2f}%)"
+                    f"({100.0 * fail.size / n_elements:.2f}%)"
                 )
-                _write_ranked_mismatches(report, prop_name, fail_ranked, summary)
-            if warn_ranked:
+                _write_float_band(report, prop_name, fail, describe, summary)
+            if warn.size:
                 had_warnings = True
                 summary = (
-                    f"  {YELLOW}Summary: {len(warn_ranked)} elements within relaxed "
+                    f"  {YELLOW}Summary: {warn.size} elements within relaxed "
                     f"rtol={rtol:.1e} but exceed strict rtol={warn_rtol:.1e}{NC}"
                 )
-                _write_ranked_mismatches(
+                _write_float_band(
                     report,
                     prop_name,
-                    warn_ranked,
+                    warn,
+                    describe,
                     summary,
                     marker="⚠️",
                     kind="relaxed-tolerance warnings",
                     color=YELLOW,
                 )
 
-        elif len(arr1.shape) > 1 and np.issubdtype(dtype, np.integer):
-            fmt = lambda i, c, v1, v2: f"Halo {i} [{c}]: {label1}={v1}, {label2}={v2}"
-            ranked = _ranked_array_int_diffs(arr1, arr2, fmt)
-            if ranked:
+        elif arr1.ndim > 1 and np.issubdtype(dtype, np.integer):
+            differing = np.nonzero(arr1 != arr2)
+            if len(differing[0]):
                 all_passed = False
                 n_elements = arr1.size
                 summary = (
-                    f"  Summary: {len(ranked)} element mismatches across "
+                    f"  Summary: {len(differing[0])} element mismatches across "
                     f"{n_elements} total elements "
-                    f"({100.0 * len(ranked) / n_elements:.2f}%)"
+                    f"({100.0 * len(differing[0]) / n_elements:.2f}%)"
                 )
-                _write_ranked_mismatches(report, prop_name, ranked, summary)
+                describe = lambda pos, v1, v2: (
+                    f"Halo {pos[0]} [{pos[1]}]: {label1}={v1}, {label2}={v2}"
+                )
+                _write_int_diffs(report, prop_name, arr1, arr2, differing, describe, summary)
 
         # Handle scalar integer properties
         elif np.issubdtype(dtype, np.integer):
             # Exact comparison for integers
-            if not np.array_equal(arr1, arr2):
-                diffs = arr1 != arr2
-                diff_indices = np.where(diffs)[0]
-
+            differing = np.nonzero(arr1 != arr2)
+            if len(differing[0]):
                 all_passed = False
-                ranked = []
-                for halo_idx in diff_indices:
-                    val1 = arr1[halo_idx]
-                    val2 = arr2[halo_idx]
-                    abs_diff = abs(int(val1) - int(val2))  # rank by magnitude of the integer gap
-                    ranked.append(
-                        (
-                            abs_diff,
-                            f"Halo {halo_idx}: {label1}={val1}, {label2}={val2}",
-                        )
-                    )
                 summary = (
-                    f"  Summary: {len(diff_indices)} of {n_halos} halos differ "
-                    f"({100.0 * len(diff_indices) / n_halos:.2f}%)"
+                    f"  Summary: {len(differing[0])} of {n_halos} halos differ "
+                    f"({100.0 * len(differing[0]) / n_halos:.2f}%)"
                 )
-                _write_ranked_mismatches(report, prop_name, ranked, summary)
+                describe = lambda pos, v1, v2: f"Halo {pos[0]}: {label1}={v1}, {label2}={v2}"
+                _write_int_diffs(report, prop_name, arr1, arr2, differing, describe, summary)
 
         # Handle scalar floating-point properties
         elif np.issubdtype(dtype, np.floating):
-            fail_idx, warn_idx = _classify_float_diffs(arr1, arr2, rtol, warn_rtol, atol)
-            fmt = lambda i, v1, v2, rel: (
-                f"Halo {i}: {label1}={v1:.6e}, " f"{label2}={v2:.6e} (rel_diff={rel:.2e})"
+            fail, warn = _float_bands(arr1, arr2, rtol, warn_rtol, atol)
+            describe = lambda c, i, v1, v2, rel: (
+                f"Halo {i}: {label1}={v1:.6e}, {label2}={v2:.6e} (rel_diff={rel:.2e})"
             )
-            if len(fail_idx):
+            if fail.size:
                 all_passed = False
-                ranked = _ranked_float_lines(arr1, arr2, fail_idx, fmt)
                 summary = (
-                    f"  Summary: {len(fail_idx)} of {n_halos} halos differ "
-                    f"({100.0 * len(fail_idx) / n_halos:.2f}%)"
+                    f"  Summary: {fail.size} of {n_halos} halos differ "
+                    f"({100.0 * fail.size / n_halos:.2f}%)"
                 )
-                _write_ranked_mismatches(report, prop_name, ranked, summary)
-            if len(warn_idx):
+                _write_float_band(report, prop_name, fail, describe, summary)
+            if warn.size:
                 had_warnings = True
-                ranked = _ranked_float_lines(arr1, arr2, warn_idx, fmt)
                 summary = (
-                    f"  {YELLOW}Summary: {len(warn_idx)} of {n_halos} halos within "
+                    f"  {YELLOW}Summary: {warn.size} of {n_halos} halos within "
                     f"relaxed rtol={rtol:.1e} but exceed strict rtol={warn_rtol:.1e}{NC}"
                 )
-                _write_ranked_mismatches(
+                _write_float_band(
                     report,
                     prop_name,
-                    ranked,
+                    warn,
+                    describe,
                     summary,
                     marker="⚠️",
                     kind="relaxed-tolerance warnings",

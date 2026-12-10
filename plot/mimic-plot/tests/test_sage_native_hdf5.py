@@ -17,14 +17,21 @@ Covers:
     read_data_sage_native naming the field and both widths, a length-3 array included,
     from a per-rank file and from a master file;
     a vec3 field with a mis-shaped dataset of its name still yields no data
+  - The plotting engine's snapshot and evolution stages report that refusal (the message, then
+    exit status 1) instead of skipping the plots as having no data
 
 Skipped when h5py is unavailable.
 """
 
+import contextlib
+import importlib.util
+import io
 import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 # Make the mimic-plot package importable from this tests/ subdirectory
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -452,6 +459,123 @@ class TestSageArrayWidth(unittest.TestCase):
                 self._read(tmp, vec3_data=np.ones((self.ngal, 2), dtype=np.float32))
 
 
+class _EngineParams:
+    """The slice of the engine's parameter object the snapshot and evolution stages use."""
+
+    def __init__(self, values):
+        self.params = dict(values)
+
+    def __getitem__(self, key):
+        return self.params[key]
+
+    def get(self, key, default=None):
+        return self.params.get(key, default)
+
+
+def _load_engine():
+    """Import mimic-plot.py afresh, whose filename is not importable by name."""
+    spec = importlib.util.spec_from_file_location(
+        "mimic_plot_sage_native", Path(MIMIC_PLOT_DIR) / "mimic-plot.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _engine_args(**overrides):
+    values = dict(
+        quiet=False,
+        verbose=False,
+        all_snapshots=False,
+        snapshot=63,
+        first_file=None,
+        last_file=None,
+        param_file="stub.yaml",
+        evolution_plots=True,
+        format=".png",
+    )
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+@unittest.skipUnless(HAVE_H5PY, "h5py not installed")
+class TestSageWidthRefusalIsReported(unittest.TestCase):
+    """The engine reports a width refusal and exits 1 rather than skipping the plots."""
+
+    snapshot = 63
+    ngal = 4
+
+    def _write_run(self, tmp, width):
+        """Write a schema with a History field of ARRAY_LENGTH and one file holding `width`."""
+        _write_output_schema(tmp, extra_fields=ARRAY_SCHEMA_FIELDS)
+        with h5py.File(os.path.join(tmp, "model_0.hdf5"), "w") as f:
+            group = f.create_group(f"Snap_{self.snapshot}")
+            _populate_snap_group(group, n=self.ngal, snap=self.snapshot, fnr=0)
+            group.create_dataset(ARRAY_FIELD, data=np.ones((self.ngal, width), dtype=np.float32))
+        params = _build_params(tmp)
+        params.update({"OutputDir": tmp, "LastFile": 0})
+        return _EngineParams(params)
+
+    def _stub_engine(self):
+        engine = _load_engine()
+        engine.SNAPSHOT_PLOTS = ["stub"]
+        engine.EVOLUTION_PLOTS = ["stub"]
+        engine.PLOT_REQUIREMENTS = {}
+        engine.EVOLUTION_PLOT_FIELDS = {}
+        engine.get_available_plot_modules = lambda *_args: {
+            "stub": lambda **_kwargs: ("stub.png", None)
+        }
+        return engine
+
+    def _run_stage(self, stage, params, tmp):
+        """Run `stage`, returning (exit code or None, its output)."""
+        out = io.StringIO()
+        code = None
+        with contextlib.redirect_stdout(out):
+            try:
+                stage(params, _engine_args(), tmp, None)
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue()
+
+    def _assert_refusal_reported(self, code, text, width):
+        self.assertEqual(code, 1, text)
+        self.assertIn("ERROR:", text)
+        self.assertIn(f"'{ARRAY_FIELD}'", text)
+        self.assertIn(f"width {width}", text)
+        self.assertIn(f"width {ARRAY_LENGTH}", text)
+        self.assertNotIn("no data available", text)
+
+    def test_snapshot_stage_reports_the_refusal_and_exits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            width = ARRAY_LENGTH - 1
+            engine = self._stub_engine()
+            code, text = self._run_stage(
+                engine.generate_snapshot_plots, self._write_run(tmp, width), tmp
+            )
+            self._assert_refusal_reported(code, text, width)
+
+    def test_evolution_stage_reports_the_refusal_and_exits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            width = ARRAY_LENGTH + 1
+            engine = self._stub_engine()
+            code, text = self._run_stage(
+                engine.generate_evolution_plots, self._write_run(tmp, width), tmp
+            )
+            self._assert_refusal_reported(code, text, width)
+
+    def test_matching_width_is_not_refused(self):
+        """Positive control: the same run with the schema's width plots without exiting."""
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = self._stub_engine()
+            code, text = self._run_stage(
+                engine.generate_snapshot_plots, self._write_run(tmp, ARRAY_LENGTH), tmp
+            )
+            self.assertIsNone(code, text)
+            self.assertNotIn("ERROR:", text)
+            self.assertIn("Created stub plot", text)
+
+
 def test_rename_vector_sfr_snapnum_and_defaults():
     """Run the per-rank field mapping and default-value test."""
     _require_h5py()
@@ -524,6 +648,30 @@ def test_misshaped_vec3_dataset_still_yields_no_data():
     ).test_misshaped_vec3_dataset_still_yields_no_data()
 
 
+def test_snapshot_stage_reports_width_refusal():
+    """Run the snapshot stage's width-refusal reporting test."""
+    _require_h5py()
+    TestSageWidthRefusalIsReported(
+        "test_snapshot_stage_reports_the_refusal_and_exits"
+    ).test_snapshot_stage_reports_the_refusal_and_exits()
+
+
+def test_evolution_stage_reports_width_refusal():
+    """Run the evolution stage's width-refusal reporting test."""
+    _require_h5py()
+    TestSageWidthRefusalIsReported(
+        "test_evolution_stage_reports_the_refusal_and_exits"
+    ).test_evolution_stage_reports_the_refusal_and_exits()
+
+
+def test_matching_width_stage_is_not_refused():
+    """Run the matching-width positive control for the stage reporting tests."""
+    _require_h5py()
+    TestSageWidthRefusalIsReported(
+        "test_matching_width_is_not_refused"
+    ).test_matching_width_is_not_refused()
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     return run_test_suite(
@@ -538,6 +686,9 @@ def main():
             test_array_master_file_refusal_reaches_caller,
             test_array_refusal_is_not_a_reader_error,
             test_misshaped_vec3_dataset_still_yields_no_data,
+            test_snapshot_stage_reports_width_refusal,
+            test_evolution_stage_reports_width_refusal,
+            test_matching_width_stage_is_not_refused,
         ],
         "SAGE Native HDF5 Reader (test_sage_native_hdf5.py)",
     )

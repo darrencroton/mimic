@@ -178,20 +178,22 @@ int module_system_init(void);
  * @brief   Refuse run-file model parameters that no configured module read
  *
  * Principle 7 of VISION.md: a key under modules.parameters that no configured
- * module reads is a mistake (a misspelling, a stale entry, a duplicate, or the
- * module that reads it left out of the phases), and must fail before any
- * processing rather than be ignored.
+ * module reads is a mistake (a misspelling, a stale entry, or the module that
+ * reads it left out of the phases), and must fail before any processing rather
+ * than be ignored.
  *
  * Call once, after module_system_init() has succeeded, so every configured
  * module's init() has already looked up what it reads. A key counts as read
  * once model_get_double(), model_get_double_internal(), model_get_int(),
  * model_get_string() or model_has_param() has named it since module_system_init()
- * began (a module's optional parameter is read through model_has_param()). When
- * the run file repeats a key, lookups reach the first entry, so each repeat is
- * refused. A physics-free run (no configured module) refuses every key.
+ * began (a module's optional parameter is read through model_has_param()). The
+ * run-file reader refuses a repeated key before any module starts; given one
+ * anyway, lookups reach the first entry and each repeat is refused here. A
+ * physics-free run (no configured module) refuses every key.
  *
- * Logs one ERROR_LOG naming each unread key, then a count. The result depends on
- * the run file and the configured modules only, so every MPI task reaches it.
+ * Logs one ERROR_LOG naming each unread key and the value the run file gave it,
+ * then a count. The result depends on the run file and the configured modules
+ * only, so every MPI task reaches it.
  *
  * @return  0 if every key was read (or the run file sets none), -1 otherwise
  */

@@ -273,7 +273,8 @@ def test_unread_or_malformed_model_parameters_are_refused():
     """
     Test that a modules.parameters entry Mimic would otherwise ignore stops the run at startup.
 
-    Expected: per row, non-zero exit, the message names the key, and nothing is written.
+    Expected: per row, non-zero exit, the message names the key (and, for an unread key, the value
+    the run file gave it), and nothing is written.
     Validates: VISION.md Principle 7 -- a misspelt parameter name, a value that is not a scalar
     and a repeated modules.parameters block (whose second copy would never be read) are errors
     before any processing, never silently ignored entries.
@@ -283,9 +284,9 @@ def test_unread_or_malformed_model_parameters_are_refused():
         # (label, parameters, edit of the written run file, message that must appear)
         (
             "misspelt key",
-            {**valid, "TestFixtureEnableLoging": 0},  # a letter dropped from the real key
+            {**valid, "TestFixtureEnableLoging": 3},  # a letter dropped from the real key
             None,
-            "'TestFixtureEnableLoging' is not read by any configured module",
+            "'TestFixtureEnableLoging' is not read by any configured module (value '3';",
         ),
         (
             "non-scalar value",
@@ -297,7 +298,7 @@ def test_unread_or_malformed_model_parameters_are_refused():
             "repeated parameters block",
             valid,
             _repeat_parameters_block,
-            "'modules.parameters' appears more than once",
+            "key 'parameters' appears more than once in mapping 'modules'",
         ),
     ]
     for label, parameters, edit_run_file, expected in rows:

@@ -13,7 +13,8 @@
 
 /** @brief Initialise the HDF5 field table (names, types, offsets) from generated metadata. */
 void calc_hdf5_props(void);
-/** @brief Free the HDF5 field table metadata arrays allocated by calc_hdf5_props(). */
+/** @brief Free the HDF5 field table metadata arrays and close the HDF5 array types
+ *         calc_hdf5_props() created. */
 void free_hdf5_ids(void);
 
 /** @brief Create one HDF5 file with empty tables for the given snapshot selection. */

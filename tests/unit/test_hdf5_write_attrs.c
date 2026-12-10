@@ -1,7 +1,9 @@
 /**
  * @file    test_hdf5_write_attrs.c
- * @brief   Unit tests for write_hdf5_attrs()'s driver-neutral snapshot count attributes, and
- *          for a partition written in two visits through reopen_hdf5_output_file().
+ * @brief   Unit tests for write_hdf5_attrs()'s driver-neutral snapshot count attributes, for
+ *          a partition written in two visits through reopen_hdf5_output_file(), for the
+ *          byte-bounded chunk and write-buffer lengths, and for free_hdf5_ids() closing the
+ *          HDF5 types calc_hdf5_props() creates.
  */
 
 #include "../framework/test_framework.h"
@@ -467,6 +469,105 @@ static int test_partition_written_in_two_visits_matches_one_visit(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_chunk_and_buffer_lengths_are_bounded_by_bytes
+ * @brief   The Galaxies chunk holds min(1000, 512 KiB / record) records and the write buffer
+ *          min(8192, 4 MiB / record), each at least 1, and a written table uses that chunk
+ *
+ * Rows are record widths of shipped builds (160 to 264 bytes, which keep 1000 and 8192),
+ * per-snapshot-array builds (1,200 to 1,520 bytes) and two wider than either target.
+ */
+static int test_chunk_and_buffer_lengths_are_bounded_by_bytes(void) {
+  static const struct {
+    size_t record_bytes;
+    size_t chunk_records;
+    size_t buffer_records;
+  } rows[] = {
+      {160, 1000, 8192}, {264, 1000, 8192},       {400, 1000, 8192},       {512, 1000, 8192},
+      {513, 1000, 8176}, {525, 998, 7989},        {1200, 436, 3495},       {1424, 368, 2945},
+      {1520, 344, 2759}, {2 * 1024 * 1024, 1, 2}, {8 * 1024 * 1024, 1, 1},
+  };
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    char what[96];
+    snprintf(what, sizeof(what), "%zu-byte record", rows[r].record_bytes);
+    TEST_ASSERT_EQUAL((int64_t)hdf5_chunk_records(rows[r].record_bytes),
+                      (int64_t)rows[r].chunk_records, what);
+    TEST_ASSERT_EQUAL((int64_t)hdf5_write_buffer_records(rows[r].record_bytes),
+                      (int64_t)rows[r].buffer_records, what);
+  }
+
+  /* A table made by prep_hdf5_file() is chunked at this build's length */
+  char dir[256];
+  test_temp_template(dir, sizeof dir, "mimic_hdf5_chunk_XXXXXX");
+  TEST_ASSERT(create_temp_output_dir(dir) == TEST_PASS, "temp dir should be created");
+  char path[512];
+  snprintf(path, sizeof(path), "%s/model_000.hdf5", dir);
+
+  memset(&MimicConfig, 0, sizeof(MimicConfig));
+  MimicConfig.NOUT = 1;
+  MimicConfig.ListOutputSnaps[0] = TWO_VISIT_SNAPNUM;
+  const int indices[1] = {0};
+  calc_hdf5_props();
+  prep_hdf5_file(path, (struct OutputSnapshotSelection){1, indices});
+
+  hid_t file_id = H5Fopen(path, H5F_ACC_RDONLY, H5P_DEFAULT);
+  TEST_ASSERT(file_id >= 0, "the new file should open");
+  hid_t dataset_id = H5Dopen(file_id, "Snap005/Galaxies", H5P_DEFAULT);
+  TEST_ASSERT(dataset_id >= 0, "Snap005/Galaxies should open");
+  hid_t plist_id = H5Dget_create_plist(dataset_id);
+  hsize_t chunk = 0;
+  TEST_ASSERT(H5Pget_chunk(plist_id, 1, &chunk) == 1, "the table should be chunked in 1-D");
+  TEST_ASSERT_EQUAL((int64_t)chunk, (int64_t)hdf5_chunk_records(sizeof(struct HaloOutput)),
+                    "the table's chunk should be this build's record bound");
+  printf("  sizeof(struct HaloOutput) = %zu B: chunk %llu records, write buffer %zu records\n",
+         sizeof(struct HaloOutput), (unsigned long long)chunk,
+         hdf5_write_buffer_records(sizeof(struct HaloOutput)));
+  H5Pclose(plist_id);
+  H5Dclose(dataset_id);
+  H5Fclose(file_id);
+  free_hdf5_ids();
+
+  unlink(path);
+  rmdir(dir);
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_free_hdf5_ids_closes_every_type_calc_hdf5_props_creates
+ * @brief   calc_hdf5_props() then free_hdf5_ids(), twice in one process, leaves none of the
+ *          array types the field table names open: the three-float vector type (Pos, Vel) and
+ *          any per-snapshot array types are closed each time
+ */
+static int test_free_hdf5_ids_closes_every_type_calc_hdf5_props_creates(void) {
+  enum { MAX_ARRAY_TYPES = 8 };
+  for (int cycle = 0; cycle < 2; cycle++) {
+    calc_hdf5_props();
+    hid_t array_types[MAX_ARRAY_TYPES];
+    int count = 0;
+    for (int k = 0; k < HDF5_n_props; k++) {
+      if (H5Tget_class(HDF5_field_types[k]) != H5T_ARRAY) {
+        continue;
+      }
+      int known = 0;
+      for (int j = 0; j < count; j++) {
+        known |= array_types[j] == HDF5_field_types[k];
+      }
+      if (!known) {
+        TEST_ASSERT(count < MAX_ARRAY_TYPES, "the field table should name few array types");
+        array_types[count++] = HDF5_field_types[k];
+      }
+    }
+    TEST_ASSERT(count >= 1, "the field table should name the three-float vector type");
+
+    free_hdf5_ids();
+    for (int j = 0; j < count; j++) {
+      TEST_ASSERT(H5Iis_valid(array_types[j]) == 0,
+                  "free_hdf5_ids() should close every array type calc_hdf5_props() created");
+    }
+  }
+  return TEST_PASS;
+}
+
 /** @brief Main test runner */
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
@@ -480,6 +581,8 @@ int main(void) {
   TEST_RUN(test_tree_run_attrs_include_ntrees_and_tree_halos_per_snap);
   TEST_RUN(test_horizontal_run_attrs_omit_ntrees_and_tree_halos_per_snap);
   TEST_RUN(test_partition_written_in_two_visits_matches_one_visit);
+  TEST_RUN(test_chunk_and_buffer_lengths_are_bounded_by_bytes);
+  TEST_RUN(test_free_hdf5_ids_closes_every_type_calc_hdf5_props_creates);
 
   TEST_SUMMARY();
   return TEST_RESULT();

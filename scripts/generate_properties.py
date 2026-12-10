@@ -136,12 +136,11 @@ TYPE_MAP = {
 
 def is_per_snapshot(prop: Dict[str, Any]) -> bool:
     """Return whether a property is declared with a per-snapshot array type."""
-    return bool(TYPE_MAP.get(prop.get("type"), {}).get("per_snapshot", False))
+    return prop.get("type") in PER_SNAPSHOT_TYPES
 
 
-# scripts/snapshot_arrays.py decides whether a build declares a per-snapshot property
-# from the type strings alone, without importing this module, so both must name the
-# same types.
+# The converter tests select the scalar and vector types by TYPE_MAP's per_snapshot flag,
+# so the flag must name exactly the types is_per_snapshot() recognises.
 if {name for name, info in TYPE_MAP.items() if info.get("per_snapshot")} != set(PER_SNAPSHOT_TYPES):
     raise RuntimeError(
         "TYPE_MAP's per-snapshot types differ from snapshot_arrays.PER_SNAPSHOT_TYPES"
@@ -1063,12 +1062,14 @@ def generate_property_defs_h(
     halo_props: List[Dict],
     galaxy_props: List[Dict],
     yaml_hash: str,
-    snapshot_array: Optional[SnapshotArrayLength] = None,
+    snapshot_array: Optional[SnapshotArrayLength],
 ) -> str:
     """Generate property_defs.h with struct definitions.
 
     When a galaxy property is per-snapshot, the header also defines
-    MIMIC_SNAPSHOT_ARRAY_LENGTH from ``snapshot_array``; otherwise it does not.
+    MIMIC_SNAPSHOT_ARRAY_LENGTH from ``snapshot_array``, which must then be resolved;
+    otherwise it does not. This is the first generator to need the length, so it is
+    where a declared per-snapshot property with no resolved length is refused.
     """
 
     code = generate_header(yaml_hash)
@@ -1777,10 +1778,6 @@ def generate_property_test_helpers(galaxy_props: List[Dict], yaml_hash: str) -> 
     return code
 
 
-# Types whose sentinel literals take C's `f` suffix in the generated output copy.
-FLOAT_SUFFIX_TYPES = ("float", "float_per_snapshot")
-
-
 def generate_copy_to_output(
     halo_props: List[Dict], galaxy_props: List[Dict], yaml_hash: str
 ) -> str:
@@ -1840,7 +1837,7 @@ def generate_copy_to_output(
             c_type = type_info["c_type"]
 
             # Determine type suffix for sentinel comparisons (f for float, nothing for double/int)
-            if prop["type"] in FLOAT_SUFFIX_TYPES:
+            if prop["type"] == "float":
                 type_suffix = "f"
             else:
                 type_suffix = ""
@@ -1864,7 +1861,7 @@ def generate_copy_to_output(
             sentinels = prop.get("sentinels", [])
 
             # Determine type suffix for sentinel comparisons
-            if prop["type"] in FLOAT_SUFFIX_TYPES:
+            if prop["type"] == "float":
                 type_suffix = "f"
             else:
                 type_suffix = ""
@@ -1906,7 +1903,7 @@ def generate_copy_to_output(
                 c_type = type_info["c_type"]
 
                 # Determine type suffix for sentinel comparisons
-                if prop["type"] in FLOAT_SUFFIX_TYPES:
+                if prop["type"] == "float":
                     type_suffix = "f"
                 else:
                     type_suffix = ""
@@ -1929,7 +1926,7 @@ def generate_copy_to_output(
                 sentinels = prop.get("sentinels", [])
 
                 # Determine type suffix for sentinel comparisons
-                if prop["type"] in FLOAT_SUFFIX_TYPES:
+                if prop["type"] == "float":
                     type_suffix = "f"
                 else:
                     type_suffix = ""
@@ -2166,21 +2163,14 @@ def _json_string(value: Any) -> str:
     return json.dumps(json_literal)[1:-1]
 
 
-def _schema_shape(
-    prop: Dict[str, Any], snapshot_array: Optional[SnapshotArrayLength] = None
-) -> str:
+def _schema_shape(prop: Dict[str, Any], snapshot_array: Optional[SnapshotArrayLength]) -> str:
     """Return a field's schema shape as JSON text: [] for a scalar, [n] for an array.
 
     A per-snapshot property's n is the resolved length that property_defs.h
     defines as MIMIC_SNAPSHOT_ARRAY_LENGTH in the same generation.
     """
     type_info = TYPE_MAP[prop["type"]]
-    if type_info.get("per_snapshot"):
-        if snapshot_array is None:
-            raise ValueError(
-                f"Property '{prop['name']}' is per-snapshot but no snapshot-array length "
-                "was resolved"
-            )
+    if is_per_snapshot(prop):
         return f"[{snapshot_array.length}]"
     if type_info.get("is_array"):
         return f"[{type_info['array_size']}]"
@@ -2192,12 +2182,12 @@ def generate_output_schema_writer(
     galaxy_props: List[Dict],
     reference_units: Dict[str, Dict[str, Any]],
     yaml_hash: str,
-    snapshot_array: Optional[SnapshotArrayLength] = None,
+    snapshot_array: Optional[SnapshotArrayLength],
 ) -> str:
     """Generate C statements that write the run-local output schema JSON.
 
-    ``snapshot_array`` gives the shape of per-snapshot fields; it is required
-    when an output galaxy property is per-snapshot.
+    ``snapshot_array`` gives the shape of per-snapshot fields; it is None when no
+    galaxy property is per-snapshot.
     """
 
     code = generate_header(yaml_hash)
@@ -2306,7 +2296,7 @@ def write_file(path: Path, content: str) -> None:
 def _prop_to_validation_entry(
     prop: Dict[str, Any],
     category: str,
-    snapshot_array: Optional[SnapshotArrayLength] = None,
+    snapshot_array: Optional[SnapshotArrayLength],
 ) -> Dict[str, Any]:
     """Convert a YAML property dict to a validation manifest entry.
 
@@ -2328,10 +2318,6 @@ def _prop_to_validation_entry(
         "is_vector": TYPE_MAP[prop_type].get("is_array", False) and not is_per_snapshot(prop),
     }
     if is_per_snapshot(prop):
-        if snapshot_array is None:
-            raise ValueError(
-                f"Property '{prop_name}' is per-snapshot but no snapshot-array length was resolved"
-            )
         entry["length"] = snapshot_array.length
 
     # Optional inclusive range
@@ -2359,14 +2345,7 @@ def _prop_to_validation_entry(
             raise ValueError(f"Property '{prop_name}' sentinels must be a list")
 
         # Validate sentinel types match property type
-        is_numeric_type = prop_type in [
-            "float",
-            "double",
-            "int",
-            "long long",
-            "float_per_snapshot",
-            "double_per_snapshot",
-        ]
+        is_numeric_type = prop_type in ["float", "double", "int", "long long"]
         if is_numeric_type:
             for s in sentinels:
                 if not isinstance(s, (int, float)):
@@ -2392,7 +2371,7 @@ def generate_validation_manifest(
     halo_props: List[Dict],
     galaxy_props: List[Dict],
     yaml_hash: str,
-    snapshot_array: Optional[SnapshotArrayLength] = None,
+    snapshot_array: Optional[SnapshotArrayLength],
 ) -> str:
     """Generate a JSON manifest consumed by scientific tests for range checks.
 
@@ -2403,7 +2382,7 @@ def generate_validation_manifest(
     # Halo output properties
     for prop in halo_props:
         if prop.get("output", False):
-            props[prop["name"]] = _prop_to_validation_entry(prop, "halo")
+            props[prop["name"]] = _prop_to_validation_entry(prop, "halo", None)
 
     # Galaxy output properties
     for prop in galaxy_props:

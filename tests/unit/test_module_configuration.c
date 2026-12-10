@@ -252,21 +252,24 @@ int test_single_phase_configuration(void) {
  *
  * Expected: with test_fixture configured (it reads TestFixtureDummyParameter and
  * TestFixtureEnableLogging), a run file whose keys are all read passes; a misspelt key and a
- * repeated key are each refused with the key named once; and a physics-free run refuses any key.
+ * repeated key are each refused with the key and its value named once; and a physics-free run
+ * refuses any key.
  * Validates: VISION.md Principle 7 for modules.parameters, including that a lookup of the first
- * entry does not cover a later duplicate
+ * entry does not cover a later duplicate (the run-file reader refuses a repeated key before this
+ * check; the check does not rely on it)
  */
 int test_unread_model_parameters_are_refused(void) {
   static const struct {
     const char *label;
-    const char *extra_name; /* a third entry appended after the two test_fixture reads */
-    int configure_module;   /* 0: physics-free run */
-    int expect_refused;     /* 1: the extra entry (or, physics-free, every entry) is refused */
+    const char *extra_name;  /* a third entry appended after the two test_fixture reads */
+    const char *extra_value; /* its value, which the refusal must name */
+    int configure_module;    /* 0: physics-free run */
+    int expect_refused;      /* 1: the extra entry (or, physics-free, every entry) is refused */
   } rows[] = {
-      {"all keys read", NULL, 1, 0},
-      {"misspelt key", "TestFixtureEnableLoging", 1, 1},
-      {"repeated key", "TestFixtureDummyParameter", 1, 1},
-      {"physics-free run", "TestFixtureEnableLogging", 0, 1},
+      {"all keys read", NULL, NULL, 1, 0},
+      {"misspelt key", "TestFixtureEnableLoging", "1", 1, 1},
+      {"repeated key", "TestFixtureDummyParameter", "2.5e-3", 1, 1},
+      {"physics-free run", "TestFixtureEnableLogging", "7", 0, 1},
   };
   const char *refusal_text = "is not read by any configured module";
 
@@ -279,7 +282,7 @@ int test_unread_model_parameters_are_refused(void) {
     if (rows[r].extra_name != NULL) {
       const int idx = MimicConfig.NumModelParams++;
       strcpy(MimicConfig.ModelParams[idx].param_name, rows[r].extra_name);
-      strcpy(MimicConfig.ModelParams[idx].value, "0");
+      strcpy(MimicConfig.ModelParams[idx].value, rows[r].extra_value);
     }
     if (rows[r].configure_module) {
       test_phase_add("galaxy_physics", "test_fixture", PROCESSING_MODE_BY_GALAXY);
@@ -315,9 +318,11 @@ int test_unread_model_parameters_are_refused(void) {
            at += strlen(refusal_text))
         lines++;
       TEST_ASSERT_EQUAL(lines, expected_lines, rows[r].label);
-      char quoted[MAX_STRING_LEN];
-      snprintf(quoted, sizeof(quoted), "'%s'", rows[r].extra_name);
-      TEST_ASSERT(strstr(text, quoted) != NULL, rows[r].label);
+      /* The value follows its own key's refusal, so it names the entry the run file gave */
+      char named[2 * MAX_STRING_LEN];
+      snprintf(named, sizeof(named), "'%s' is not read by any configured module (value '%s';",
+               rows[r].extra_name, rows[r].extra_value);
+      TEST_ASSERT(strstr(text, named) != NULL, rows[r].label);
     }
 
     /* ===== CLEANUP ===== */

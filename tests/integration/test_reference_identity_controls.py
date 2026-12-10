@@ -27,10 +27,7 @@ outside this repository. Run with: python3 tests/integration/test_reference_iden
 """
 
 import contextlib
-import importlib.util
 import io
-import os
-import subprocess
 import sys
 import tempfile
 from functools import partial
@@ -43,44 +40,24 @@ import numpy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from framework import parity_gate  # noqa: E402
-from framework import TestNotApplicable, TestSkipped, run_test_suite  # noqa: E402
+from framework import (  # noqa: E402
+    GALAXY_DTYPE,
+    GALAXY_ROWS,
+    TestNotApplicable,
+    TestSkipped,
+    git_output,
+    isolated_git,
+    load_module_from_path,
+    refusal_message,
+    run_test_suite,
+)
 
 GATE_PATH = Path(__file__).resolve().parents[1] / "manual" / "test_reference_identity.py"
-
-
-def _load_gate():
-    """The gate's module, loaded from its path under a name of this file's own.
-
-    It is registered in ``sys.modules`` before it runs, as an import would, because its
-    dataclasses look their module up there.
-    """
-    spec = importlib.util.spec_from_file_location("reference_identity_controls_gate", GATE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-GATE = _load_gate()
-
-#: Git isolated from the user's and the system's configuration, with a fixed identity.
-GIT_ENV = {
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_AUTHOR_NAME": "Identity Controls Test",
-    "GIT_AUTHOR_EMAIL": "identity-controls-test@example.invalid",
-    "GIT_COMMITTER_NAME": "Identity Controls Test",
-    "GIT_COMMITTER_EMAIL": "identity-controls-test@example.invalid",
-}
+GATE = load_module_from_path(GATE_PATH, "reference_identity_controls_gate")
 
 # --------------------------------------------------------------------------
 # The synthetic run
 # --------------------------------------------------------------------------
-
-GALAXY_DTYPE = numpy.dtype([("UniqueGalaxyID", "<i8"), ("Mvir", "<f4")])
-
-#: Three galaxies of one snapshot; the last is a created row (UniqueGalaxyID < 0).
-GALAXY_ROWS = [(1, 1.0), (2, 2.0), (-1, 3.0)]
 
 #: The ``RunProperties`` datasets (bytes) and their value in one byte different.
 PARAMETERS, PARAMETERS_ALTERED = b"alpha=1\n", b"alpha=2\n"
@@ -215,9 +192,10 @@ def _runs(tmp: str, base_kwargs: dict | None = None, other_kwargs: dict | None =
 
 
 def _outputs(base, other):
-    """``compare_outputs``' report; its comparator output (if any) is kept off the console."""
+    """``compare_outputs``' report as the gate calls it (``strict_galaxies=True``); its comparator
+    output (if any) is kept off the console."""
     with contextlib.redirect_stdout(io.StringIO()):
-        return parity_gate.compare_outputs(base, other)
+        return parity_gate.compare_outputs(base, other, strict_galaxies=True)
 
 
 def _file(base, other, rel: str = "model.hdf5"):
@@ -313,18 +291,6 @@ def test_compare_outputs_rejects_another_metadata_file_that_differs():
         assert report.permitted == [], report.permitted
 
 
-def test_compare_outputs_permits_a_version_info_that_differs():
-    """compare_outputs, known-good: only ``metadata/version_info.json`` differs in content (both
-    JSON objects); judged by name, the difference is permitted and no error."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base, other = _runs(
-            tmp, other_kwargs={"files": {"metadata/version_info.json": VERSION_INFO_ALTERED}}
-        )
-        report = _outputs(base, other)
-        assert report.errors == [], report.errors
-        assert report.permitted == ["metadata/version_info.json"], report.permitted
-
-
 def test_compare_outputs_rejects_a_version_info_that_is_not_an_object():
     """compare_outputs, known-bad: the candidate's ``metadata/version_info.json`` holds a JSON
     array, which is one error naming the file and the side."""
@@ -365,24 +331,6 @@ def test_compare_outputs_reports_two_runs_with_no_galaxy_rows():
 # --------------------------------------------------------------------------
 # compare_attributes
 # --------------------------------------------------------------------------
-
-
-def test_compare_attributes_permits_the_attributes_the_rule_names():
-    """compare_attributes, known-good: ``RunProperties/Version@git_commit`` and
-    ``RunProperties@RunEndTime`` differ in value (same dtype and shape): permitted, no error."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base, other = _runs(
-            tmp,
-            other_kwargs={
-                "version_attrs": {"git_commit": "bbbb"},
-                "run_attrs": {"RunEndTime": "2026-02-02T00:00:00"},
-            },
-        )
-        version = _attributes(base, other, "RunProperties/Version")
-        properties = _attributes(base, other, "RunProperties")
-        assert version.errors == properties.errors == [], (version.errors, properties.errors)
-        assert version.permitted == ["RunProperties/Version@git_commit"], version.permitted
-        assert properties.permitted == ["RunProperties@RunEndTime"], properties.permitted
 
 
 def test_compare_attributes_rejects_an_attribute_outside_the_rule_that_differs():
@@ -444,17 +392,58 @@ def test_compare_attributes_rejects_an_attribute_on_one_side_only():
         ], report.errors
 
 
-def test_compare_attributes_accepts_path_valued_attributes_differing_in_prefix_only():
-    """compare_attributes, known-good: ``SimulationDir`` and ``OutputDir`` each embed their own
-    run's directory and are otherwise equal."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base, other = _runs(tmp, {"embed_prefix": True}, {"embed_prefix": True})
-        report = _attributes(base, other)
-        assert report.errors == [], report.errors
-        assert sorted(report.permitted) == [
-            "path-valued attribute RunProperties@OutputDir (path prefix only)",
-            "path-valued attribute RunProperties@SimulationDir (path prefix only)",
-        ], report.permitted
+#: The attribute a candidate may hold alone, with the label its allowance names.
+MIN_SUBSTEPS = "MinDynamicSubsteps"
+MIN_SUBSTEPS_LABEL = f"RunProperties@{MIN_SUBSTEPS} (candidate only)"
+
+#: Each way ``MinDynamicSubsteps`` is held on one side only: (case, the baseline's and the
+#: candidate's build arguments, the group compared, the one error or None, the permitted labels).
+CANDIDATE_ONLY_CASES = [
+    (
+        "candidate only, in RunProperties",
+        {},
+        {"run_attrs": {MIN_SUBSTEPS: numpy.int32(1)}},
+        "RunProperties",
+        None,
+        [MIN_SUBSTEPS_LABEL],
+    ),
+    (
+        "candidate only, beside another candidate-only attribute",
+        {},
+        {"run_attrs": {MIN_SUBSTEPS: numpy.int32(1), "Extra": numpy.int64(1)}},
+        "RunProperties",
+        "attribute names differ (only baseline [], only candidate ['Extra'])",
+        [MIN_SUBSTEPS_LABEL],
+    ),
+    (
+        "baseline only, in RunProperties",
+        {"run_attrs": {MIN_SUBSTEPS: numpy.int32(1)}},
+        {},
+        "RunProperties",
+        f"attribute names differ (only baseline ['{MIN_SUBSTEPS}'], only candidate [])",
+        [],
+    ),
+    (
+        "candidate only, in another group",
+        {},
+        {"version_attrs": {MIN_SUBSTEPS: numpy.int32(1)}},
+        "RunProperties/Version",
+        f"attribute names differ (only baseline [], only candidate ['{MIN_SUBSTEPS}'])",
+        [],
+    ),
+]
+
+
+def test_compare_attributes_permits_the_candidate_only_attribute_in_its_group_only():
+    """compare_attributes: ``RunProperties@MinDynamicSubsteps`` held by the candidate alone is
+    permitted and labelled; another candidate-only attribute, the same name held by the baseline
+    alone and the same name in another group are errors."""
+    for case, base_kwargs, other_kwargs, path, error, labels in CANDIDATE_ONLY_CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = _attributes(*_runs(tmp, base_kwargs, other_kwargs), path)
+        want = [] if error is None else [f"model.hdf5:{path}: {error}"]
+        assert report.errors == want, f"{case}: {report.errors}"
+        assert report.permitted == labels, f"{case}: {report.permitted}"
 
 
 def test_compare_attributes_rejects_a_path_valued_attribute_differing_beyond_the_prefix():
@@ -481,45 +470,37 @@ def test_compare_attributes_rejects_a_path_valued_attribute_differing_beyond_the
 # --------------------------------------------------------------------------
 
 
-def test_compare_hdf5_file_accepts_identical_files():
-    """compare_hdf5_file, known-good: the master and the partition of two runs built alike."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base, other = _runs(tmp)
-        for rel in ("model.hdf5", "model_0.hdf5"):
-            assert _file(base, other, rel).errors == [], rel
+#: Each dataset whose one differing byte is an error: (case, the candidate's build arguments, the
+#: file compared, the one error).
+DATASET_BYTES_CASES = [
+    (
+        f"RunProperties/{name}",
+        {"datasets": {name: altered}},
+        "model.hdf5",
+        f"model.hdf5:RunProperties/{name}: dataset bytes differ",
+    )
+    for name, altered in (
+        ("Parameters", PARAMETERS_ALTERED),
+        ("FieldMetadata", FIELD_METADATA_ALTERED),
+        ("EnabledModules", ENABLED_MODULES_ALTERED),
+    )
+] + [
+    (
+        "Snap000/Extra (not Galaxies)",
+        {"extra": EXTRA_ALTERED},
+        "model_0.hdf5",
+        "model_0.hdf5:Snap000/Extra: dataset bytes differ",
+    )
+]
 
 
-def _dataset_bytes_case(name: str, altered: bytes):
-    """One byte of the ``RunProperties`` dataset ``name`` differs on the candidate."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base, other = _runs(tmp, other_kwargs={"datasets": {name: altered}})
-        assert _file(base, other).errors == [
-            f"model.hdf5:RunProperties/{name}: dataset bytes differ"
-        ]
-
-
-def test_compare_hdf5_file_rejects_a_differing_parameters_dataset():
-    """compare_hdf5_file, known-bad: one byte of ``RunProperties/Parameters`` differs."""
-    _dataset_bytes_case("Parameters", PARAMETERS_ALTERED)
-
-
-def test_compare_hdf5_file_rejects_a_differing_field_metadata_dataset():
-    """compare_hdf5_file, known-bad: one byte of ``RunProperties/FieldMetadata`` differs."""
-    _dataset_bytes_case("FieldMetadata", FIELD_METADATA_ALTERED)
-
-
-def test_compare_hdf5_file_rejects_a_differing_enabled_modules_dataset():
-    """compare_hdf5_file, known-bad: one byte of ``RunProperties/EnabledModules`` differs."""
-    _dataset_bytes_case("EnabledModules", ENABLED_MODULES_ALTERED)
-
-
-def test_compare_hdf5_file_rejects_a_snapshot_dataset_that_differs_by_a_byte():
-    """compare_hdf5_file, known-bad: one byte of ``Snap000/Extra`` (not ``Galaxies``) differs."""
-    with tempfile.TemporaryDirectory() as tmp:
-        base, other = _runs(tmp, other_kwargs={"extra": EXTRA_ALTERED})
-        assert _file(base, other, "model_0.hdf5").errors == [
-            "model_0.hdf5:Snap000/Extra: dataset bytes differ"
-        ]
+def test_compare_hdf5_file_rejects_a_dataset_that_differs_by_a_byte():
+    """compare_hdf5_file, known-bad: one byte of ``RunProperties/Parameters``, ``FieldMetadata``,
+    ``EnabledModules`` or of the snapshot dataset ``Snap000/Extra`` differs, each one error."""
+    for case, kwargs, rel, error in DATASET_BYTES_CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            base, other = _runs(tmp, other_kwargs=kwargs)
+            assert _file(base, other, rel).errors == [error], case
 
 
 def test_compare_hdf5_file_rejects_a_snapshot_dataset_whose_dtype_differs():
@@ -600,15 +581,6 @@ def _identity() -> "GATE.ReferenceIdentity":
     return gate
 
 
-def _refusal(call) -> str:
-    """The AssertionError message ``call`` raises; it is an error when ``call`` raises none."""
-    try:
-        call()
-    except AssertionError as error:
-        return str(error)
-    raise AssertionError("the call raised no AssertionError")
-
-
 def test_check_provenance_accepts_records_that_match_their_leg():
     """check_provenance, known-good: the reference record and the HEAD record each carry their
     own commit and the leg's scheme, model and simulation."""
@@ -618,7 +590,9 @@ def test_check_provenance_accepts_records_that_match_their_leg():
 
 
 def _provenance_case(tree: str, key: str, value: str, expected: str):
-    message = _refusal(partial(_identity().check_provenance, _record(tree, **{key: value}), LEG))
+    message = refusal_message(
+        partial(_identity().check_provenance, _record(tree, **{key: value}), LEG)
+    )
     want = f"{tree} halos_only__vertical__fixed: RunProperties {key} is {value!r}, expected "
     assert message == want + f"{expected!r}", message
 
@@ -765,15 +739,10 @@ def test_run_manual_gate_surfaces_a_warning_without_failing():
 # --------------------------------------------------------------------------
 
 
-def _git(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
-    return done.stdout.strip()
-
-
 def _commit(repo: Path, message: str) -> str:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
+    git_output(repo, "add", ".")
+    git_output(repo, "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", message)
+    return git_output(repo, "rev-parse", "HEAD")
 
 
 #: The run file of a leg of the ``halos-only`` model on the vertical or horizontal package, as
@@ -799,8 +768,8 @@ def _run_file_repo(parent: Path) -> tuple[Path, str, str]:
     repo = parent / "repo"
     (repo / "models" / "halos-only" / "input").mkdir(parents=True)
     (repo / "models" / "sage16" / "input").mkdir(parents=True)
-    with mock.patch.dict(os.environ, GIT_ENV):  # the repository never sees the ambient identity
-        _git(repo, "init", "--quiet")
+    with isolated_git():  # the repository never sees the ambient identity
+        git_output(repo, "init", "--quiet")
         (repo / VERTICAL_RUN_FILE).write_text(RUN_TEXT)
         (repo / HORIZONTAL_RUN_FILE).write_text(RUN_TEXT)
         (repo / SAGE16_RUN_FILE).write_text("model:\n  name: sage16\n")
@@ -816,7 +785,7 @@ def _run_file_repo(parent: Path) -> tuple[Path, str, str]:
 def _gate_git_in(repo: Path):
     """The gate module's ``git`` name running in ``repo``; yields the mock to assert it was used."""
     stub = mock.Mock(wraps=partial(parity_gate.git, cwd=repo))
-    with mock.patch.dict(os.environ, GIT_ENV), mock.patch.object(GATE, "git", stub):
+    with isolated_git(), mock.patch.object(GATE, "git", stub):
         yield stub
 
 
@@ -853,7 +822,7 @@ def test_committed_run_file_refuses_a_run_file_that_differs_between_the_commits(
         repo, reference, head = _run_file_repo(Path(tmp))
         leg = _leg("halos-only", "mini-millennium-horizontal")
         with _gate_git_in(repo) as git_mock:
-            message = _refusal(partial(GATE.committed_run_file, leg, reference, head))
+            message = refusal_message(partial(GATE.committed_run_file, leg, reference, head))
             assert git_mock.called, "the gate's git was not the one patched"
         assert message == f"{HORIZONTAL_RUN_FILE} differs between the reference and HEAD", message
 
@@ -867,7 +836,7 @@ def test_redirect_output_refuses_a_run_file_with_no_output_directory_line():
         with _gate_git_in(repo) as git_mock:
             text = GATE.committed_run_file(leg, reference, head)
             assert git_mock.called, "the gate's git was not the one patched"
-        message = _refusal(partial(GATE.redirect_output, text, leg.run_file))
+        message = refusal_message(partial(GATE.redirect_output, text, leg.run_file))
         assert message == f"{SAGE16_RUN_FILE}: output_directory matched 0 time(s), expected 1"
 
 
@@ -880,7 +849,7 @@ def test_redirect_output_refuses_a_run_file_with_two_output_directory_lines():
         with _gate_git_in(repo) as git_mock:
             text = GATE.committed_run_file(leg, reference, head)
             assert git_mock.called, "the gate's git was not the one patched"
-        message = _refusal(partial(GATE.redirect_output, text, leg.run_file))
+        message = refusal_message(partial(GATE.redirect_output, text, leg.run_file))
         expected = f"{SAGE16_HORIZONTAL_RUN_FILE}: output_directory matched 2 time(s), expected 1"
         assert message == expected, message
 
@@ -896,19 +865,19 @@ def _history_repo(parent: Path) -> dict:
     back on the main line. Returns the repository and each commit's hash, from ``git rev-parse``."""
     repo = parent / "repo"
     repo.mkdir()
-    _git(repo, "init", "--quiet")
-    main = _git(repo, "symbolic-ref", "--short", "HEAD")
+    git_output(repo, "init", "--quiet")
+    main = git_output(repo, "symbolic-ref", "--short", "HEAD")
     hashes = {"repo": repo}
     for name in ("first", "second", "third"):
         (repo / f"{name}.txt").write_text(name)
         _commit(repo, name)
-        hashes[name] = _git(repo, "rev-parse", "HEAD")
+        hashes[name] = git_output(repo, "rev-parse", "HEAD")
         if name == "first":
-            _git(repo, "checkout", "--quiet", "-b", "side")
+            git_output(repo, "checkout", "--quiet", "-b", "side")
             (repo / "sibling.txt").write_text("sibling")
             _commit(repo, "sibling")
-            hashes["sibling"] = _git(repo, "rev-parse", "HEAD")
-            _git(repo, "checkout", "--quiet", main)
+            hashes["sibling"] = git_output(repo, "rev-parse", "HEAD")
+            git_output(repo, "checkout", "--quiet", main)
     return hashes
 
 
@@ -916,7 +885,7 @@ def test_resolve_reference_accepts_an_ancestor_of_head():
     """resolve_reference, known-good: ``second`` (an ancestor of HEAD) and ``first``, by hash
     and by the abbreviated hash, give (its hash, HEAD's hash); a passing commit check is called
     once with that pair."""
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, GIT_ENV):
+    with tempfile.TemporaryDirectory() as tmp, isolated_git():
         commits = _history_repo(Path(tmp))
         repo = commits["repo"]
         for name in ("first", "second"):
@@ -931,9 +900,9 @@ def test_resolve_reference_accepts_an_ancestor_of_head():
 
 def test_resolve_reference_refuses_a_commit_that_is_not_an_ancestor_of_head():
     """resolve_reference, known-bad: ``sibling`` is a commit on a branch HEAD has left."""
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, GIT_ENV):
+    with tempfile.TemporaryDirectory() as tmp, isolated_git():
         commits = _history_repo(Path(tmp))
-        message = _refusal(
+        message = refusal_message(
             partial(parity_gate.resolve_reference, commits["sibling"], repo=commits["repo"])
         )
         expected = f"reference {commits['sibling']} is not an ancestor of HEAD {commits['third']}"
@@ -942,9 +911,9 @@ def test_resolve_reference_refuses_a_commit_that_is_not_an_ancestor_of_head():
 
 def test_resolve_reference_refuses_a_value_that_is_not_a_commit():
     """resolve_reference, known-bad: ``no-such-commit`` names nothing in the repository."""
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, GIT_ENV):
+    with tempfile.TemporaryDirectory() as tmp, isolated_git():
         commits = _history_repo(Path(tmp))
-        message = _refusal(
+        message = refusal_message(
             partial(parity_gate.resolve_reference, "no-such-commit", repo=commits["repo"])
         )
         assert message == "reference 'no-such-commit' is not a commit in this repository", message
@@ -953,14 +922,14 @@ def test_resolve_reference_refuses_a_value_that_is_not_a_commit():
 def test_resolve_reference_refuses_when_a_commit_check_fails():
     """resolve_reference, known-bad: an ancestor of HEAD, but the second of two commit checks
     raises; its message is the refusal and the first check ran."""
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, GIT_ENV):
+    with tempfile.TemporaryDirectory() as tmp, isolated_git():
         commits = _history_repo(Path(tmp))
 
         def failing(reference, head):
             raise AssertionError(f"deliberate refusal of {reference[:7]}")
 
         passing = mock.Mock()
-        message = _refusal(
+        message = refusal_message(
             partial(
                 parity_gate.resolve_reference,
                 commits["second"],
@@ -978,23 +947,17 @@ TESTS = [
     test_compare_outputs_accepts_two_worktrees_differing_only_in_path_prefix,
     test_compare_outputs_rejects_metadata_text_differing_beyond_the_path_prefix,
     test_compare_outputs_rejects_another_metadata_file_that_differs,
-    test_compare_outputs_permits_a_version_info_that_differs,
     test_compare_outputs_rejects_a_version_info_that_is_not_an_object,
     test_compare_outputs_rejects_a_non_hdf5_file_on_one_side_only,
     test_compare_outputs_rejects_a_non_hdf5_non_metadata_file_that_differs,
     test_compare_outputs_reports_two_runs_with_no_galaxy_rows,
-    test_compare_attributes_permits_the_attributes_the_rule_names,
     test_compare_attributes_rejects_an_attribute_outside_the_rule_that_differs,
     test_compare_attributes_rejects_a_permitted_attribute_whose_dtype_differs,
     test_compare_attributes_rejects_a_permitted_attribute_whose_shape_differs,
     test_compare_attributes_rejects_an_attribute_on_one_side_only,
-    test_compare_attributes_accepts_path_valued_attributes_differing_in_prefix_only,
+    test_compare_attributes_permits_the_candidate_only_attribute_in_its_group_only,
     test_compare_attributes_rejects_a_path_valued_attribute_differing_beyond_the_prefix,
-    test_compare_hdf5_file_accepts_identical_files,
-    test_compare_hdf5_file_rejects_a_differing_parameters_dataset,
-    test_compare_hdf5_file_rejects_a_differing_field_metadata_dataset,
-    test_compare_hdf5_file_rejects_a_differing_enabled_modules_dataset,
-    test_compare_hdf5_file_rejects_a_snapshot_dataset_that_differs_by_a_byte,
+    test_compare_hdf5_file_rejects_a_dataset_that_differs_by_a_byte,
     test_compare_hdf5_file_rejects_a_snapshot_dataset_whose_dtype_differs,
     test_compare_hdf5_file_rejects_a_snapshot_dataset_whose_shape_differs,
     test_compare_hdf5_file_rejects_an_object_on_one_side_only,

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import h5py
+import numpy as np
 import yaml
 
 from .fs import remove_tree
@@ -431,3 +432,15 @@ def read_master(master: Path, snapshots: list[int]) -> MasterSummary:
                 if not resolved:
                     dangling.append(link)
     return MasterSummary(groups, totals, dangling)
+
+
+def attribute_text(value) -> str:
+    """A string attribute's text; RunProperties strings are one-element fixed-width arrays."""
+    value = np.asarray(value).ravel()[0]
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def read_timestep_scheme(master: Path) -> str:
+    """The ``RunProperties/TimestepScheme`` attribute a run recorded in its master file."""
+    with h5py.File(master, "r") as handle:
+        return attribute_text(handle["RunProperties"].attrs["TimestepScheme"])

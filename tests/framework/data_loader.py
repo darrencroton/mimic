@@ -157,19 +157,18 @@ def validate_no_infs(halos):
 
 def find_nonfinite(halos, max_examples=5):
     """
-    Locate NaN and Inf values in all float fields, with examples for scalar and array fields.
+    Locate NaN and Inf values in all float fields, with examples.
 
     Richer sibling of validate_no_nans/validate_no_infs for diagnostic
     reporting (used by the metadata-driven scientific tier).
 
     A count covers every element of the field. A scalar field's example index is its ``int``
-    row; an array field's (a second dimension of any width but 3, such as a per-snapshot
-    property) is a ``(row, column)`` tuple of ``int``, the examples taken in row-major order.
-    A vector field (width 3) gives its count and no examples.
+    row; an array field's (any second dimension, such as a vector or a per-snapshot property) is
+    a ``(row, column)`` tuple of ``int``, the examples taken in row-major order.
 
     Args:
         halos: NumPy recarray of halo data
-        max_examples: Example (index, value) pairs to collect per scalar or array field
+        max_examples: Example (index, value) pairs to collect per field
 
     Returns:
         dict: {"nan": {field: {"count": int, "examples": [(idx, val), ...]}},
@@ -191,7 +190,7 @@ def find_nonfinite(halos, max_examples=5):
             if data.ndim == 1 and max_examples:
                 indices = np.where(mask)[0][:max_examples]
                 examples = [(int(i), float(data[i])) for i in indices]
-            elif data.ndim > 1 and data.shape[1] != 3 and max_examples:
+            elif data.ndim > 1 and max_examples:
                 examples = _element_examples(data, mask, max_examples)
             fields[field] = {"count": count, "examples": examples}
         return fields
@@ -225,10 +224,9 @@ def validate_range(halos, field, min_val, max_val):
     """
     Validate that a field's values are within expected range.
 
-    A scalar field is checked value by value and a vector field (a second dimension of width 3)
-    by its magnitude. An array field (a second dimension of any other width, such as a
-    per-snapshot property) is checked element by element: the counts count elements, the
-    extremes are element extremes and each example index is a ``(row, column)`` tuple of
+    A scalar field is checked value by value. An array field (any second dimension, such as a
+    vector or a per-snapshot property) is checked element by element: the counts count elements,
+    the extremes are element extremes and each example index is a ``(row, column)`` tuple of
     ``int``, the examples taken in row-major order.
 
     Args:
@@ -249,10 +247,6 @@ def validate_range(halos, field, min_val, max_val):
               (row, column) for an array field
     """
     data = halos[field]
-
-    # Handle vector fields by checking magnitude
-    if data.ndim > 1 and data.shape[1] == 3:
-        data = np.linalg.norm(data, axis=1)
 
     # Count violations
     below_mask = data < min_val

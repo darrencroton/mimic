@@ -93,7 +93,8 @@
 /**
  * @brief Validate parameter is in exclusive range (min, max]
  *
- * Range: min < value <= max
+ * Range: min < value <= max. The test is written as "not inside the range", so a
+ * NaN, which compares false with everything, is refused.
  *
  * Example:
  *   VALIDATE_RANGE_EXCLUSIVE("BaryonFrac", baryon_frac, 0.0, 1.0, NULL);
@@ -102,10 +103,11 @@
  */
 #define VALIDATE_RANGE_EXCLUSIVE(param, value, min, max, context)                                  \
   do {                                                                                             \
-    if ((value) <= (min) || (value) > (max)) {                                                     \
-      if (context != NULL && *context != '\0') {                                                   \
+    if (!((value) > (min) && (value) <= (max))) {                                                  \
+      const char *range_context_ = (context);                                                      \
+      if (range_context_ != NULL && *range_context_ != '\0') {                                     \
         ERROR_LOG("%s = %.4g out of valid range (%.4g, %.4g] - %s", param, (double)(value),        \
-                  (double)(min), (double)(max), context);                                          \
+                  (double)(min), (double)(max), range_context_);                                   \
       } else {                                                                                     \
         ERROR_LOG("%s = %.4g out of valid range (%.4g, %.4g]", param, (double)(value),             \
                   (double)(min), (double)(max));                                                   \
@@ -117,17 +119,19 @@
 /**
  * @brief Validate parameter is in inclusive range [min, max]
  *
- * Range: min <= value <= max
+ * Range: min <= value <= max. The test is written as "not inside the range", so a
+ * NaN, which compares false with everything, is refused.
  *
  * Example:
  *   VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", efficiency, 0.0, 1.0, NULL);
  */
 #define VALIDATE_RANGE_INCLUSIVE(param, value, min, max, context)                                  \
   do {                                                                                             \
-    if ((value) < (min) || (value) > (max)) {                                                      \
-      if (context != NULL && *context != '\0') {                                                   \
+    if (!((value) >= (min) && (value) <= (max))) {                                                 \
+      const char *range_context_ = (context);                                                      \
+      if (range_context_ != NULL && *range_context_ != '\0') {                                     \
         ERROR_LOG("%s = %.4g out of valid range [%.4g, %.4g] - %s", param, (double)(value),        \
-                  (double)(min), (double)(max), context);                                          \
+                  (double)(min), (double)(max), range_context_);                                   \
       } else {                                                                                     \
         ERROR_LOG("%s = %.4g out of valid range [%.4g, %.4g]", param, (double)(value),             \
                   (double)(min), (double)(max));                                                   \
@@ -147,8 +151,10 @@
 #define VALIDATE_OPTION(param, value, max_value, context)                                          \
   do {                                                                                             \
     if ((value) < 0 || (value) > (max_value)) {                                                    \
-      if (context != NULL && *context != '\0') {                                                   \
-        ERROR_LOG("%s = %d out of valid range [0, %d] - %s", param, value, max_value, context);    \
+      const char *option_context_ = (context);                                                     \
+      if (option_context_ != NULL && *option_context_ != '\0') {                                   \
+        ERROR_LOG("%s = %d out of valid range [0, %d] - %s", param, value, max_value,              \
+                  option_context_);                                                                \
       } else {                                                                                     \
         ERROR_LOG("%s = %d out of valid range [0, %d]", param, value, max_value);                  \
       }                                                                                            \
@@ -193,10 +199,10 @@
   } while (0)
 
 /**
- * @brief Load and validate an internal double parameter (inclusive range)
+ * @brief Load a double parameter converted to internal units and validate it (inclusive range)
  *
- * Combines LOAD_PARAM_DOUBLE_INTERNAL and VALIDATE_RANGE_INCLUSIVE for internal
- * parameters (set by init, not declared in the user-facing YAML).
+ * Combines LOAD_PARAM_DOUBLE_INTERNAL and VALIDATE_RANGE_INCLUSIVE: the range is
+ * checked on the converted value, so min and max are in Mimic internal units.
  *
  * Range: min <= value <= max (inclusive bounds)
  */

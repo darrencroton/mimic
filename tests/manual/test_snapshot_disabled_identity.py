@@ -29,7 +29,10 @@ differences are named provenance (``RunProperties/Version`` build attributes, ``
 ``metadata/version_info.json``, worktree or scratch path prefixes), in the feature-empty leg the
 one added run-YAML line, and one pinned content delta against the current reference: the
 ``UniqueGalaxyID`` description text (``PINNED_DESCRIPTION_FIELD`` below), which is bound to its
-exact before and after wording. A mutation self-check proves the comparator rejects each defect.
+exact before and after wording. The shared comparison also permits the
+``RunProperties/MinDynamicSubsteps`` attribute where only HEAD's master file holds it
+(``CANDIDATE_ONLY_ATTRIBUTES`` in ``tests/framework/parity_gate.py``). A mutation self-check proves
+the comparator rejects each defect.
 
 Build worktrees are cached by commit under ``output/snapshot-global-identity/worktrees/`` (the
 gates' scratch parent); runs, logs, mutations and ``evidence.json`` are archived under
@@ -127,7 +130,9 @@ EMPTY_LIST_LABEL = f"metadata/{RUN_FILE_NAME}: added 'post_snapshot: []' line"
 #: IDs), so every HDF5 file's FieldMetadata row and the run-local output_schema.json field carry
 #: the AFTER text where the reference carries the BEFORE text, and output_schema.json's
 #: ``source_md5`` (the digest of the property metadata) follows it. Nothing else about the
-#: property, the table or the schema may differ; both texts are bound exactly.
+#: property, the table or the schema may differ; both texts are bound exactly. Separately, since
+#: 2026-12-10 this reference predates the ``RunProperties/MinDynamicSubsteps`` attribute, which
+#: only HEAD's master file holds; the shared comparison names it (``CANDIDATE_ONLY_ATTRIBUTES``).
 PINNED_DESCRIPTION_FIELD = "UniqueGalaxyID"
 UNIQUE_ID_DESCRIPTION_BEFORE = (
     "Persistent run-scoped unique galaxy identifier across all snapshots "

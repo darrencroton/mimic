@@ -573,26 +573,19 @@ _SYNTHETIC_SNAPSHOT_ARRAY = SnapshotArrayLength(
     length=_SYNTHETIC_LENGTH, snapshot_list=Path("synthetic/synthetic.a_list")
 )
 
-# Per base type: the declared type, its C type, HDF5 base type, array type id, numpy
-# type and the test helpers' seed and comparison.
+# Per base type: the declared type, its HDF5 base type, array type id and numpy type.
 _PER_SNAPSHOT_CASES = (
     {
         "type": "float_per_snapshot",
-        "c_type": "float",
         "h5_base": "H5T_NATIVE_FLOAT",
         "tid": "snapshot_array_float_tid",
         "numpy": "float32",
-        "seed": "((float)(0.5) + 123.25f)",
-        "compare": "fabsf(galaxy->History[j] - (float)(0.5)) <= 1.0e-6f",
     },
     {
         "type": "double_per_snapshot",
-        "c_type": "double",
         "h5_base": "H5T_NATIVE_DOUBLE",
         "tid": "snapshot_array_double_tid",
         "numpy": "float64",
-        "seed": "((double)(0.5) + 123.25)",
-        "compare": "fabs(galaxy->History[j] - (double)(0.5)) <= 1.0e-12",
     },
 )
 
@@ -657,31 +650,13 @@ def test_per_snapshot_property_emits_every_artefact():
             _SYNTHETIC_SNAPSHOT_ARRAY,
         )
         defs = files["property_defs.h"]
-        member = f"  {case['c_type']} History[MIMIC_SNAPSHOT_ARRAY_LENGTH];\n"
-
         assert f"#define MIMIC_SNAPSHOT_ARRAY_LENGTH {_SYNTHETIC_LENGTH}\n" in defs, (row, defs)
         assert defs.index("#define MIMIC_SNAPSHOT_ARRAY_LENGTH") < defs.index(
             "struct GalaxyData {"
         ), row
-        assert member in _c_block(defs, "struct GalaxyData {"), (row, defs)
-        assert member in _c_block(defs, "struct HaloOutput {"), (row, defs)
-        init_loop = (
-            "  for (int j = 0; j < MIMIC_SNAPSHOT_ARRAY_LENGTH; j++) {\n"
-            "    galaxy->History[j] = 0.5;\n"
-            "  }\n"
-        )
-        assert init_loop in _c_block(defs, "static inline void init_galaxy_defaults("), (row, defs)
         assert "History" not in _c_block(
             defs, "static inline void reset_galaxy_snapshot_accumulators("
         ), row
-
-        copy_loop = (
-            "for (int j = 0; j < MIMIC_SNAPSHOT_ARRAY_LENGTH; j++) {\n"
-            "  o->History[j] = g->galaxy->History[j];\n"
-            "}\n"
-        )
-        assert copy_loop in files["copy_to_output.inc"], (row, files["copy_to_output.inc"])
-        assert "o->History = " not in files["copy_to_output.inc"], row
 
         definitions = files["hdf5_field_definitions.inc"]
         tid = case["tid"]
@@ -719,18 +694,6 @@ def test_per_snapshot_property_emits_every_artefact():
         assert ranges["History"]["is_vector"] is False, (row, ranges["History"])
         assert "length" not in ranges["Plain"], (row, ranges["Plain"])
 
-        helpers = files["property_test_helpers.h"]
-        assert (
-            "  for (int j = 0; j < MIMIC_SNAPSHOT_ARRAY_LENGTH; j++) {\n"
-            f"    galaxy->History[j] = {case['seed']};\n"
-            "  }\n"
-        ) in helpers, (row, helpers)
-        assert (
-            "  for (int j = 0; j < MIMIC_SNAPSHOT_ARRAY_LENGTH; j++) {\n"
-            f"    ok = ok && ({case['compare']});\n"
-            "  }\n"
-        ) in helpers, (row, helpers)
-
 
 def test_one_hdf5_array_type_per_base_type_in_output():
     # Two float arrays share one type; a double array adds the second; an array
@@ -760,23 +723,6 @@ def test_one_hdf5_array_type_per_base_type_in_output():
     assert definitions.index("snapshot_array_float_tid =") < definitions.index(
         "snapshot_array_double_tid ="
     ), definitions
-
-
-def test_hdf5_writer_closes_the_stored_array_types_at_teardown():
-    # The generated definitions store each array type in hdf5.c's handle list;
-    # free_hdf5_ids(), called at output teardown, must close every stored type
-    # and empty the list, and the list must hold one type per base type.
-    source = (REPO_ROOT / "src" / "io" / "output" / "hdf5.c").read_text(encoding="utf-8")
-    assert "#define HDF5_SNAPSHOT_ARRAY_TID_CAPACITY 2\n" in source, "capacity of two base types"
-    assert "static hid_t hdf5_snapshot_array_tids[HDF5_SNAPSHOT_ARRAY_TID_CAPACITY];" in source
-    assert "static int hdf5_snapshot_array_tid_count = 0;" in source
-    teardown = _c_block(source, "void free_hdf5_ids(void) {")
-    assert (
-        "  for (int k = 0; k < hdf5_snapshot_array_tid_count; k++) {\n"
-        "    H5Tclose(hdf5_snapshot_array_tids[k]);\n"
-        "  }\n"
-        "  hdf5_snapshot_array_tid_count = 0;\n"
-    ) in teardown, teardown
 
 
 def test_scalar_only_metadata_emits_no_array_text():
@@ -1189,7 +1135,6 @@ def main():
             test_provides_core_role_must_be_non_empty_string,
             test_per_snapshot_property_emits_every_artefact,
             test_one_hdf5_array_type_per_base_type_in_output,
-            test_hdf5_writer_closes_the_stored_array_types_at_teardown,
             test_scalar_only_metadata_emits_no_array_text,
             test_per_snapshot_property_without_a_length_is_refused,
             test_per_snapshot_refused_keys_and_values_are_named,

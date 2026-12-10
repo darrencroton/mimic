@@ -87,19 +87,20 @@ FORCE:
 # Production builds (the default) carry no framework test scaffolding. Test
 # builds (TEST_BUILD=yes) additionally compile the framework test fixture/event
 # modules under src/module_system/test_* and merge their test-only property
-# metadata (TestDummyProperty and the seven RateFixture* properties, from
-# src/module_system/test_fixture/test_properties.yaml) into the generated schema. The
-# generation scripts read MIMIC_TEST_BUILD via scripts/discovery.py. The test targets below
-# build with TEST_BUILD=yes; tests/unit/run_tests.sh sets MIMIC_TEST_BUILD directly.
+# metadata (TestDummyProperty, the seven RateFixture* properties and the per-snapshot
+# array TestFixtureHistory, from src/module_system/test_fixture/test_properties.yaml)
+# into the generated schema. The generation scripts read MIMIC_TEST_BUILD via
+# scripts/discovery.py. The test targets below build with TEST_BUILD=yes;
+# tests/unit/run_tests.sh sets MIMIC_TEST_BUILD directly.
 TEST_BUILD ?= no
 
 # Test builds use a separate object tree (build/test) so they never share
 # compiled objects with a production build. This matters because the two modes
 # generate different code (the test build adds the fixture modules and their
-# properties, TestDummyProperty and RateFixture*): a shared object tree could otherwise
-# link a stale production module registry into a freshly generated test binary. The
-# executable name is intentionally left as $(EXEC) (mimic) so every test
-# harness, including model-local module tests, finds it without special casing.
+# properties, TestDummyProperty, RateFixture* and TestFixtureHistory): a shared object
+# tree could otherwise link a stale production module registry into a freshly generated
+# test binary. The executable name is intentionally left as $(EXEC) (mimic) so every
+# test harness, including model-local module tests, finds it without special casing.
 ifeq ($(TEST_BUILD),yes)
   export MIMIC_TEST_BUILD := 1
   BUILD_DIR := build/test
@@ -401,9 +402,9 @@ PROP_YAML := src/core/core_properties.yaml \
              $(wildcard $(MODEL_ROOT)/model_properties.yaml) \
              $(wildcard $(SIMULATION_ROOT)/halo_properties.yaml)
 
-# Test builds merge fixture-owned test-only properties (TestDummyProperty and the
-# RateFixture* properties) so the stamp re-fires if that file changes; production builds
-# omit it entirely.
+# Test builds merge fixture-owned test-only properties (TestDummyProperty, the
+# RateFixture* properties and TestFixtureHistory) so the stamp re-fires if that file
+# changes; production builds omit it entirely.
 ifeq ($(TEST_BUILD),yes)
 PROP_YAML += $(SRC_DIR)/module_system/test_fixture/test_properties.yaml
 endif
@@ -953,7 +954,9 @@ tests-snapshot-global-hod:
 # control test of the snapshot collectives, then halos-only, sage16, sage26, sham and hod on the
 # committed forest_blocks fixture, serial against USE-MPI=yes at -np 1, 2, 3, 4 and 8, the
 # chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only,
-# sage16, sage26 and the hod variant without its audit; sham and the shipped hod run file refused).
+# sage16, sage26 and the hod variant without its audit; sham and the shipped hod run file refused),
+# and the array-fixture leg (a halos-only test build whose per-snapshot array TestFixtureHistory and
+# created records get the same rank-count and chunked legs and a rule check of the array).
 # Needs mpicc/mpirun; MPIRUN (environment, default mpirun) is the launcher,
 # e.g. MPIRUN="mpirun --oversubscribe" on a machine with fewer than 8 cores. Writes
 # build/distributed_tests.log, restores the caller's generated code; rebuild with `make` after.
