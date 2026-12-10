@@ -419,13 +419,14 @@ static inline int mimic_apply_collisional_starburst(
   (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_BULGE, ctx->snapshot_number, stars,
                                         metallicity_sf, p->recycle_fraction);
 
-  /* The locked stars go to the bulge and the selected channel; the instability channel's
-   * radius follows at once, the merger channel writes no radius here. The bulge-metal update
-   * is one fma narrowed to float; SAGE26 rounds the product before adding it to the reservoir. */
+  /* The locked stars go to the bulge and the selected channel; the instability channel's radius
+   * follows at once, the merger channel writes no radius here. */
   const double recycled_stars = (1.0 - p->recycle_fraction) * stars;
   /* SAGE parity: no clamp of the bulge, so BulgeMass can end above StellarMass by float rounding,
    * the excess growing over consecutive bursts */
   gal->BulgeMass += recycled_stars;
+  /* SAGE parity: the bulge-metal update is one fma narrowed to float, as SAGE26's build computes
+   * it */
   gal->MetalsBulgeMass = (float)fma(metallicity_sf, recycled_stars, (double)gal->MetalsBulgeMass);
   if (burst_to_merger_bulge) {
     gal->MergerBulgeMass += recycled_stars;
@@ -439,7 +440,7 @@ static inline int mimic_apply_collisional_starburst(
     gal->StarFormationRate += stars / rate_dt;
   }
 
-  // Recompute the cold metallicity and commit the feedback
+  /* Recompute the cold metallicity and commit the feedback */
   const double metallicity_fb = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity_fb,
                                   p->sf_prescription, p->cgm_recipe_on,
