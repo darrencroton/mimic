@@ -88,7 +88,7 @@ The brief is written after `calibration` reports, as a campaign brief in the for
 6. **What "converged" and "order-independent" are shown by:** the tolerance and segment-count scans, and the permutations of the rate modules, on which data. Module-order dependence of the published, split pipeline is not part of the time-step study; if it is measured it is an independent measurement (owner, 2026-11-23).
 7. **Cost gates:** what a calibration of the fork may spend, on which part of which box, before the owner is asked.
 8. **What the instrument lacks for a fork,** as `calibration`'s findings report it.
-9. **The hold-out discipline:** what the campaign may not read (this directory among it), so that its build and its judgement are its own.
+9. **The hold-out discipline:** what the campaign may not read (this directory among it), so that its build and its judgement are its own. **What it may read:** unlike the four lab campaigns, it has literature access through ai-agent-science's `literature`, `frame` and `readers` skills, for example to re-derive the fork's laws (the owner, 2026-12-10). The brief says so and the sandbox allows ADS/SciX and its token. The targets phase G froze stay out of its reach ([`MIMIC-PAPER-RESULTS-PLAN.md`](MIMIC-PAPER-RESULTS-PLAN.md), step 6).
 
 `sage26`'s fork gets its own brief after `sage16`'s has reported and SAGE26 v1.0 is in Mimic, from the same list and from what the first fork taught.
 
