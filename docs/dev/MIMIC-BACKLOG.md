@@ -78,6 +78,12 @@ The architectural direction is [`docs/VISION.md`](../VISION.md); the conventions
 - **An "unjudged" state for the score agreement** when the searches' start batches already score the same (today equal final scores read `agree` and the tightening is undefined; the manual says so).
 - **Open questions the review could not settle:** whether a noise-free plant is the control that is wanted (it tests displacement of the truth, not coverage), and whether the swarm's generations 2 to 12 earn their runs on the real model.
 
+**From the bench numerics work (post-run review, 2026-12-11).** Weighed and left, each small.
+
+- **A region that records its template digest and its executable.** `trend` compares the run-file templates as the files are now, and reports each entry's store executable from `lineage.json` because a region records neither. Recording both in `region.json` would let `trend` (and `report`) compare what each region was made under, and is the same change as a wider `files` manifest: `compare.json`, `trend.json` and `report` list only the loader's registered inputs, not the simulation metadata, the scale-factor list or the observation tables the loaders also read. A cross-command format change; accept it with a region written before and after a template edit refused by `trend`.
+- **YAML that fails in construction exits 2 in every loader but `compare`'s.** `calibration_spec`, `fit_definition` and `metadata` catch `UnicodeDecodeError`, `yaml.YAMLError` and `SpecError` only, so a tagged scalar PyYAML cannot build (`!!int abc`, a `!!set` key) is a traceback and not a refused input. Fix once in `yaml_loading.py` by raising `SpecError` from a constructor failure; `compare.load_correspondence`'s broad catch can then narrow. Accept with one refusal row per loader.
+- **An empty `SubSteps` bin known from the design could be refused before training.** `emulate --validate` refuses a held-out set that leaves a bin with no run, but in the combined `emulate --train ... --validate` form, and in `plant run --validate`, the emulator is fitted and saved first. The design's rows are known beforehand, so `check_validation_request` could refuse earlier.
+
 ## Simulations
 
 **Follow-ups from `uchuu-trees` (closed 2026-11-22; [`UCHUU-TREES-CONVERSION.md`](UCHUU-TREES-CONVERSION.md)).** The defect this section carried is corrected and the data reissued. Left open:

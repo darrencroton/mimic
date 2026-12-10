@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** The standing plan for producing the Mimic paper's three results: how ready Mimic and its tools are for each, and the ordered steps before the Result 3 campaign. It is the readiness review of 2026-12-10, kept current as the steps are done.
-**Status:** Active, 2026-12-10, at `main` `61095624`. Results 1 and 2 need no Mimic work. Result 3 needs phase G (the owner's), the bench work of [`BENCH-NUMERICS-PLAN.md`](BENCH-NUMERICS-PLAN.md) (ready to run), phase G's re-analysis, and then its campaign. The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
+**Status:** Active, revised 2026-12-11. Results 1 and 2 need no Mimic work. Result 3 needs phase G (the owner's), phase G's re-analysis, and then its campaign; the bench work it needed (step 4) is done and on `main` (2026-12-11). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
 
 ---
 
@@ -22,7 +22,7 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 |---|---|---|---|
 | 1, benchmark | Ready | Ready (`scripts/benchmark_matrix.py`); a script from its CSV files to the paper's table is the only gap | Runs only; the paper's numbers come from the release |
 | 2, module ladder | Ready | The `lab-ladder` dossier exists and needs re-pinning; it builds its own run driver, reducer and plotter | A campaign |
-| 3(b), time step | Ready: `SubSteps` from 1 to 100,000 is accepted | The bench runs it, but its observations and discrepancy floors are not ready (phase G), and four capabilities are missing ([`BENCH-NUMERICS-PLAN.md`](BENCH-NUMERICS-PLAN.md)) | Phase G, the bench plan, then a campaign |
+| 3(b), time step | Ready: `SubSteps` from 1 to 100,000 is accepted | The bench runs it, but its observations and discrepancy floors are not ready (phase G), (phase G); the four capabilities it lacked are built (step 4, done 2026-12-11) | Phase G, then a campaign |
 | 3(a, c), forks | Ready to start, with one contract gap and owner decisions | `compare` cannot compare different parameter sets (the bench plan adds it) | A large campaign |
 
 ### Result 1
@@ -58,7 +58,7 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 - The z = 0 stellar mass function, R3's primary target, is a third party's rework of Baldry et al. (2008) (Salpeter, h = 1). Its `sigma_phi` is about seven times the table's own scatter, and it sits 0.064 dex above the paper's fit, unexplained (the review, section 3). Its conversion was copied from SAGE's figure.
 - **The floor method would hide R3's signal.** Decision 5 of the review builds each statistic's floor partly from "the 10-to-50 substep residual". For a numerics study that residual is the measurement: a floor built from it widens the regions and absorbs the effect. For R3 the floor uses the partial-box offset and the scatter between surveys only.
 
-**The bench.** Four capabilities are missing, each now a slice of [`BENCH-NUMERICS-PLAN.md`](BENCH-NUMERICS-PLAN.md):
+**The bench.** Four capabilities were missing, and all four are built (step 4, done 2026-12-11):
 - validation judged in bins of `SubSteps`, so the ends of the range are checked;
 - the template's numerics settings (`TimestepScheme` and the dynamic clamp, which keeps every `sage26` run between 10 and 30 substeps) declared rather than held silently;
 - `compare` with a declared parent-to-fork correspondence, since today it pairs parameters by name;
@@ -88,7 +88,7 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 | 1 | Phase G's WG1: the observations checked against their papers | **Owner**, with a session | 1 to 3 days | Nothing |
 | 2 | The owner's decisions | **Owner** decides; a session drafts | About half a day | 1 (at least the Baldry decision) |
 | 3 | Phase G's WG2 and WF7, and `sage26`'s ranges | A session; **owner signs off** | About 2 days and a few hundred runs | 1 and 2 |
-| 4 | The bench work: [`BENCH-NUMERICS-PLAN.md`](BENCH-NUMERICS-PLAN.md) | A Project Manager | Five slices | Nothing; runs beside 1 to 3 |
+| 4 | The bench work (**done 2026-12-11**) | A Project Manager, then a post-run review | Five slices | Nothing |
 | 5 | Phase G's WG3, the exit test | A session | Mostly reuses the stored runs | 1 to 4 |
 | 6 | The Result 3 campaign: brief, then launch | Owner, with a session | Weeks (`calibration` alone ran 8 to 9 days) | 5 |
 
@@ -151,7 +151,7 @@ Done when:
 ### Step 3: Floors, IMF parameters and ranges (a session, signed off by the owner)
 
 - A pilot measuring the partial-box offset; then each statistic's floor, set with its source recorded.
-- New fit definitions with `validation` blocks (and `validation.substeps_bins` once the bench plan has landed).
+- New fit definitions with `validation` blocks, declaring `validation.substeps_bins` where the spec has a `SubSteps` range, with the hold-out sized by the manual's *Sizing a design and a held-out set*.
 - A spec with the stellar mass function primary and the other statistics held back.
 - WF7 in `models/sage16/parameter_ranges.yaml`.
 - `sage26`'s real ranges with reasons, replacing the "second-package check".
@@ -164,26 +164,24 @@ Done when:
 - the spec labels are removed;
 - `make tests-bench` passes and the owner has signed off.
 
-If step 4 has not yet landed, `validation.substeps_bins` is added to the fit definition when it does, before step 5.
+### Step 4: The bench work (done 2026-12-11)
 
-### Step 4: The bench work
-
-[`BENCH-NUMERICS-PLAN.md`](BENCH-NUMERICS-PLAN.md), five slices, reviewed by an external panel over four rounds and run by a Project Manager in a fresh session (its Mode B launcher is at its end):
+Five slices, run by a Project Manager on 2026-12-10 from a plan reviewed by an external panel over four rounds (archived, as is its post-run review, in `archive/dev-plans/`); the review's findings were implemented and panel-reviewed on 2026-12-11. The manual, `bench/mimic-bench/README.md`, describes each as built:
 1. Validation coverage judged in `SubSteps` bins, opt-in through `validation.substeps_bins`.
 2. The template's numerics settings listed among the held keys, with the manual's guidance for a time-step study: one fixed-scheme template per setting.
 3. `compare --correspondence FILE`, with names trusted only within one model.
-4. `trend`: posteriors along the `SubSteps` axis against a declared reference, guarded so that its entries differ only in `SubSteps`.
+4. `trend`: posteriors along the `SubSteps` axis against a declared reference, guarded so that its entries differ only in `SubSteps`, and recording each entry's store executable and the template's numerics settings.
 5. The skills and `AGENTS.md`.
+
+
+The review added one rule to the first: a held-out set that leaves a `SubSteps` bin with no run (a `predict --confirm` set, whose runs share one `SubSteps`, say) is refused before a record is written, because a failed record blocks the emulator under that fit.
 
 Left out on purpose:
 - a general numerics key, because one template per setting already works;
 - `SubSteps` in every per-file output, because the bench records it in every run key and region, and the change would touch the identity gates;
 - a figure, because the paper draws its own.
 
-Done when:
-- all five slices are accepted by the Project Manager;
-- the branch is pushed, CI is green on Linux, and the branch is merged to `main`;
-- the plan is archived and the pathway records the landing.
+Done: all five slices were accepted, the branch `bench/numerics` was merged to `main` after CI on Linux, the plan and its review are archived, and the pathway records the landing.
 
 ### Step 5: Phase G's exit test (a session)
 
