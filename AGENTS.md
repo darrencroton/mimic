@@ -84,7 +84,7 @@ plot/mimic-plot/     Plotting system (registry is model-local)
 convert/mimic-convert/  Merger-tree converters and the horizontal HDF5 format specification
 bench/mimic-bench/   Offline calibration bench (run store, emulator, specs). Commands: run,
                      adopt, emulate, sensitivity, region, benchmark, check, confirm, rescore,
-                     report, compare, predict, plant
+                     report, compare, trend, predict, plant
 bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
 ```
 
