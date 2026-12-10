@@ -19,11 +19,11 @@
  *     is still caught.
  *
  * The rows cover, for every parameter, a missing key where the key is required, every value that is
- * out of range or unsupported, and each distinct bound a parameter has (for example the three
- * different upper bounds of FeedbackEjectionEfficiency). A second table holds the accepted values:
- * every supported switch value, one or both inclusive edges of the ranges it lists, and the
- * optional key left out each initialise the whole pipeline, so a refusal cannot pass because the
- * pipeline itself is broken.
+ * out of range or unsupported, and each distinct bound a parameter has (for example the two
+ * different upper bounds of FeedbackEjectionEfficiency, 100 and 10). A second table holds the
+ * accepted values: every supported switch value, one or both inclusive edges of the ranges it
+ * lists, and the optional key left out each initialise the whole pipeline, so a refusal cannot
+ * pass because the pipeline itself is broken.
  *
  * Test cases:
  *   - test_parameter_refusals: the refusal rows
