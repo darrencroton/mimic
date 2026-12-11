@@ -1519,6 +1519,66 @@ def write_region_directory(
     return directory
 
 
+def replant_region(
+    source: Path,
+    directory: Path,
+    spec,
+    fit,
+    *,
+    chain: np.ndarray | None = None,
+    levels: list | None = None,
+    region: dict | None = None,
+    posterior: dict | None = None,
+) -> Path:
+    """A copy at ``directory`` of the region directory ``source`` (written by ``region
+    --posterior``), rewritten as a region of ``spec`` under ``fit`` (loaded against ``spec``).
+
+    ``region.json`` records ``spec``'s file, its SHA-256 and current reducer-set identity and
+    ``fit``'s identity, with ``region``'s top-level fields replaced; ``region.npz`` is copied;
+    ``posterior-draws.npz`` holds ``chain`` (the source's whole stored chain when None, else shape
+    (steps, walkers, searched parameters and the inert coordinate)); ``posterior.json`` records the
+    new files' SHA-256 and the same identities, ``levels`` (the source's when None) and the summary
+    of ``chain`` at them (with no non-implausible ranges), with ``posterior``'s top-level fields
+    replaced. The convergence block is the source's.
+    """
+    source, directory = Path(source), Path(directory)
+    directory.mkdir(parents=True)
+    old_region = json.loads((source / REGION_JSON).read_text())
+    old_posterior = json.loads((source / "posterior.json").read_text())
+    if chain is None:
+        chain = np.load(source / "posterior-draws.npz")["chain"]
+    identities = {
+        "spec": {"source": str(spec.source), "sha256": sha256_bytes(spec.source.read_bytes())},
+        "reducer_set_identity": reducer_set_identity(spec),
+    }
+    document = {
+        **old_region,
+        **identities,
+        "fit_definition": {**old_region["fit_definition"], "identity": fit.identity},
+        **(region or {}),
+    }
+    region_bytes = (json.dumps(document, indent=2) + "\n").encode()
+    (directory / REGION_JSON).write_bytes(region_bytes)
+    shutil.copyfile(source / "region.npz", directory / "region.npz")
+    buffer = io.BytesIO()
+    np.savez(buffer, chain=chain)
+    (directory / "posterior-draws.npz").write_bytes(buffer.getvalue())
+    levels = list(levels or old_posterior["levels"])
+    summary = summarise(Draws(chain, sampled_parameters(spec), None, inert=True), levels)
+    record = {
+        **old_posterior,
+        **identities,
+        "fit_definition": {**old_posterior["fit_definition"], "identity": fit.identity},
+        "region": {"file": str(directory / REGION_JSON), "sha256": sha256_bytes(region_bytes)},
+        "npz": {**old_posterior["npz"], "sha256": sha256_bytes(buffer.getvalue())},
+        "levels": levels,
+        "summary": summary.as_json(),
+        **(posterior or {}),
+    }
+    (directory / "posterior.json").write_text(json.dumps(record, indent=2) + "\n")
+    return directory
+
+
 def hold_all_but_first(ranges_path: Path, count: int) -> None:
     """Rewrite a ``parameter_ranges.yaml`` so only its first ``count`` searched parameters stay
     searched; the others are held at the run file's value."""

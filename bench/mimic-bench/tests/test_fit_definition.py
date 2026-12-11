@@ -6,9 +6,10 @@ The fixture spec is ``test_reduction``'s, with its binned median compared with t
 its second mass function held back and its mass density without a target. The identity is shown to
 be stable, and to change with a table's bytes, its sidecar's, the spec's target block and the
 definition itself. The optional ``validation`` block and ``wave_stop_change`` parse, enter the
-identity only when declared, and are refused naming their key when malformed. The shipped
-``specs/sage16-fit-core.yaml`` loads against the shipped spec, and the shipped spec's three
-held-back statistics cannot enter a fit.
+identity only when declared, and are refused naming their key when malformed; so does
+``validation.substeps_bins``, also refused against a ``SubSteps`` range that leaves a bin empty.
+The shipped ``specs/sage16-fit-core.yaml`` loads against the shipped spec, and the shipped spec's
+three held-back statistics cannot enter a fit.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
 every matched row as its own point, refusing a fitted statistic, a weight, a cut, a validation block
@@ -40,6 +41,7 @@ from fixtures import (  # noqa: E402
     K4,
     OTHER_IDENTITY,
     TABLE_SUM,
+    TEMPLATE,
     FitCase,
     HandStoreCase,
     TargetCase,
@@ -391,6 +393,84 @@ class TestValidationBlock(FitCase):
             self.fit(fit_spec_raw(), {**good_fit(), "validation": edges}).validation,
             ValidationBlock(1.0, 0.0, 1.3, 1),
         )
+
+
+def substeps_spec_raw(substeps: dict | None) -> dict:
+    """:func:`fit_spec_raw` with ``substeps`` set to ``substeps``, or removed when None."""
+    raw = fit_spec_raw()
+    if substeps is None:
+        del raw["substeps"]
+    else:
+        raw["substeps"] = substeps
+    return raw
+
+
+class TestSubstepsBins(FitCase):
+    """``validation.substeps_bins``: an integer of at least 2, in the identity only when declared,
+    refused against a ``SubSteps`` range that leaves one of its bins no integer to run."""
+
+    WIDE = {"range": [1, 200], "scale": "log"}
+    """A range whose lowest integers own wide stretches of ``u_SubSteps``: 2 lies at 0.1308."""
+
+    def test_known_bad_a_value_that_is_not_an_integer_of_at_least_2(self):
+        for value in (1, 0, -2, 2.5, "4", True):
+            with self.subTest(value=value):
+                block = {**CRITERION, "substeps_bins": value}
+                self.refused({**good_fit(), "validation": block}, "validation.substeps_bins")
+
+    def test_known_bad_a_bin_no_integer_of_the_range_can_occupy(self):
+        """Over [1, 200], 16 bins leave bin 1, [0.0625, 0.125), empty (1 is at 0, 2 at 0.1308)
+        and 15 leave bin 2, [0.1333, 0.2) (3 is at 0.2073); 4 bins each hold one, and the key
+        enters the identity."""
+        spec_raw = substeps_spec_raw(self.WIDE)
+        for bins, empty in ((16, "bin 1 "), (15, "bin 2 ")):
+            block = {**CRITERION, "substeps_bins": bins}
+            message = self.refused(
+                {**good_fit(), "validation": block}, "validation.substeps_bins", spec_raw
+            )
+            self.assertIn(empty, message)
+        block = {**CRITERION, "substeps_bins": 4}
+        fit = self.fit(spec_raw, {**good_fit(), "validation": block})
+        self.assertEqual(fit.validation.substeps_bins, 4)
+        self.assertEqual(fit.identity_document["definition"]["validation"], block)
+        without = self.fit(spec_raw, {**good_fit(), "validation": CRITERION})
+        self.assertIsNone(without.validation.substeps_bins)
+        self.assertEqual(without.identity_document["definition"]["validation"], CRITERION)
+        self.assertNotEqual(fit.identity, without.identity)
+
+    def test_known_bad_an_integer_exactly_on_a_bin_edge(self):
+        """Over [1, 4], 2 lies at exactly ``u = 0.5`` (log 2 / log 4), the lower edge of bin 2 of
+        4, so bin 1, [0.25, 0.5), holds no integer and 4 bins are refused; 2 bins load."""
+        spec_raw = substeps_spec_raw({"range": [1, 4], "scale": "log"})
+        block = {**CRITERION, "substeps_bins": 4}
+        message = self.refused(
+            {**good_fit(), "validation": block}, "validation.substeps_bins", spec_raw
+        )
+        self.assertIn("bin 1 ", message)
+        block = {**CRITERION, "substeps_bins": 2}
+        self.assertEqual(
+            self.fit(spec_raw, {**good_fit(), "validation": block}).validation.substeps_bins, 2
+        )
+
+    def test_known_good_a_last_bin_holding_only_the_top_integer(self):
+        """Over [1, 2], 2 bins load: bin 1 holds only 2, at ``u = 1``."""
+        spec_raw = substeps_spec_raw({"range": [1, 2], "scale": "log"})
+        block = {**CRITERION, "substeps_bins": 2}
+        self.assertEqual(
+            self.fit(spec_raw, {**good_fit(), "validation": block}).validation.substeps_bins, 2
+        )
+
+    def test_known_good_a_spec_without_a_range_accepts_the_key(self):
+        """A fixed ``SubSteps`` and none at all (the template's held): 16 bins load too, to be not
+        applied."""
+        template = self.root / "models" / "fixmodel" / "input" / "run.yaml"
+        template.write_text(TEMPLATE + "SubSteps: 20\n")
+        for substeps in ({"fixed": 20}, None):
+            for count in (4, 16):
+                with self.subTest(substeps=substeps, bins=count):
+                    block = {**CRITERION, "substeps_bins": count}
+                    fit = self.fit(substeps_spec_raw(substeps), {**good_fit(), "validation": block})
+                    self.assertEqual(fit.validation.substeps_bins, count)
 
 
 class TestSense(FitCase):

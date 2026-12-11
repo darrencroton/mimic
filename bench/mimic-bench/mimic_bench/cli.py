@@ -68,6 +68,7 @@ from mimic_bench.statistics import StatisticError
 from mimic_bench.store import RUN_TIMEOUT_S, run_command
 from mimic_bench.store_files import StoreError, StoreLockedError
 from mimic_bench.training import MIN_FINITE_FRACTION, TrainingError
+from mimic_bench.trend import TrendError, trend_command
 from mimic_bench.validation import ValidationError, check_validation_request, validate_command
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -112,6 +113,7 @@ REFUSED_INPUT_ERRORS = (
     RescoreError,
     ReportError,
     CompareError,
+    TrendError,
     PredictError,
     PlantError,
     TreeLayoutError,
@@ -379,6 +381,20 @@ def _run_compare(args: argparse.Namespace) -> int:
         b_check=args.b_check,
         a_confirm=args.a_confirm,
         b_confirm=args.b_confirm,
+        correspondence=args.correspondence,
+    )
+
+
+def _run_trend(args: argparse.Namespace) -> int:
+    """Run the ``trend`` stage."""
+    return trend_command(
+        args.spec,
+        REPO_ROOT,
+        args.fit,
+        regions=args.region,
+        entries=[tuple(entry) for entry in args.entry],
+        reference=args.reference,
+        out=args.out,
     )
 
 
@@ -1003,7 +1019,49 @@ def build_parser() -> argparse.ArgumentParser:
             help=f"side {side.upper()}'s confirm-<h>.json (given for both sides or neither)",
         )
     compared.add_argument(
+        "--correspondence",
+        type=Path,
+        metavar="FILE",
+        help="a YAML file pairing side A's searched parameters with side B's, each pair with its "
+        "reason; two models compare only the pairs it declares",
+    )
+    compared.add_argument(
         "--out", type=Path, required=True, help="the comparison directory (must not exist)"
+    )
+
+    trended = _stage(
+        stages,
+        "trend",
+        _run_trend,
+        "calibrations of one model along the SubSteps axis set side by side, each posterior's "
+        "shift from a reference SubSteps reported with its noise reference and never judged",
+        spec="calibration spec (YAML) of the --region entries",
+        fit="fit definition (YAML), read against every entry's spec",
+    )
+    trended.add_argument(
+        "--region",
+        type=Path,
+        action="append",
+        required=True,
+        help="a region directory of --spec written by region --posterior, an entry (repeatable)",
+    )
+    trended.add_argument(
+        "--entry",
+        type=Path,
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("SPEC", "DIR"),
+        help="another calibration spec and a region directory of it, an entry (repeatable)",
+    )
+    trended.add_argument(
+        "--reference",
+        type=int,
+        required=True,
+        help="the SubSteps of the entry every shift is measured from",
+    )
+    trended.add_argument(
+        "--out", type=Path, required=True, help="the trend directory (must not exist)"
     )
 
     predicted = _stage(

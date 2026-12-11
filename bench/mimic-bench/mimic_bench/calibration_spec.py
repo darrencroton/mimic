@@ -15,9 +15,10 @@ non-scalar key is refused (:class:`mimic_bench.yaml_loading.CoreSchemaLoader`).
 
 Nothing is held silently: :attr:`CalibrationSpec.held_fixed` lists every run-file key held at the
 template's value (``SubSteps`` when the spec has no ``substeps``, then each
-``modules.parameters`` key that is not searched, in template order), with the value and why it is
-held. A held ``SubSteps`` must pass :func:`is_held_substeps_text`, the rule
-:mod:`mimic_bench.runfile` applies too.
+``modules.parameters`` key that is not searched, in template order, then each numerics key the
+template states: ``TimestepScheme``, ``MinDynamicSubsteps`` and ``MaxDynamicSubsteps``, then each
+``modules.rate_integration`` key), with the value and why it is held. A held ``SubSteps`` must
+pass :func:`is_held_substeps_text`, the rule :mod:`mimic_bench.runfile` applies too.
 
 Statistics and targets are components. Each load builds its own registry
 (:class:`mimic_bench.extensions.Registry`): the built-in components
@@ -103,7 +104,11 @@ HELD_SWITCH = "a switch"
 HELD_BY_RANGES = "held by the parameter ranges"
 HELD_BY_SPEC = "held by the spec's parameters.overrides"
 HELD_NOT_RANGED = "not in the parameter ranges (the spec has no switches)"
+HELD_NUMERICS = "a numerics setting of the template"
 """Why a :class:`HeldValue` is held."""
+
+NUMERICS_KEYS = ("TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
+"""The top-level run-file keys that set the time step's rule, besides ``SubSteps``."""
 
 COMMON_STATISTIC_KEYS = ("name", "kind", "target", "held_back", "select")
 """The keys of a ``statistics`` entry the loader reads itself; a kind's ``parse`` sees the rest.
@@ -812,6 +817,29 @@ def _held_parameters(
     return tuple(found)
 
 
+def _held_numerics(template_content: dict) -> tuple[HeldValue, ...]:
+    """Each numerics setting the template states: :data:`NUMERICS_KEYS`, then each
+    ``modules.rate_integration`` key in template order (a value that is not a mapping is one
+    entry).
+    """
+    found = [
+        HeldValue(key, template_content[key], HELD_NUMERICS)
+        for key in NUMERICS_KEYS
+        if key in template_content
+    ]
+    modules = template_content.get("modules")
+    if isinstance(modules, dict) and "rate_integration" in modules:
+        integration = modules["rate_integration"]
+        key = "modules.rate_integration"
+        if isinstance(integration, dict):
+            found += [
+                HeldValue(f"{key}.{name}", v, HELD_NUMERICS) for name, v in integration.items()
+            ]
+        else:
+            found.append(HeldValue(key, integration, HELD_NUMERICS))
+    return tuple(found)
+
+
 def _parse_switches(
     raw: Any, template_parameters: dict, parameters: Parameters, template: Path
 ) -> tuple[Switch, ...]:
@@ -1335,6 +1363,7 @@ def _parse(
     if "switches" in raw:
         switches = _parse_switches(raw["switches"], template_parameters, parameters, template)
     held_fixed += _held_parameters(template_parameters, parameters, switches)
+    held_fixed += _held_numerics(template_content)
 
     statistics: list[Statistic] = []
     for index, entry in enumerate(_list(raw["statistics"], "statistics")):

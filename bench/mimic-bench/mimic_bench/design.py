@@ -12,7 +12,7 @@ How a unit coordinate becomes a value is versioned (:data:`MAPPINGS`), and each 
 mapping (:attr:`SobolDesign.mapping`): a stored design is rebuilt under its own, so its run keys
 never move. The README's *Design mappings* paragraph says what each version changes;
 :func:`_value_of` and :func:`_substeps_cells` hold the formulas. ``u_SubSteps`` is the unit
-coordinate of the integer run over ``[low, high]`` under both.
+coordinate of the integer run over ``[low, high]`` under both (:func:`substeps_unit`).
 """
 
 from __future__ import annotations
@@ -186,6 +186,17 @@ def _value_of(unit: float, bounds: tuple[float, float], scale: str, mapping: int
         return float(decimal.Decimal(10) ** (low + decimal.Decimal(unit) * (high - low)))
 
 
+def substeps_unit(low: int, high: int, value: int, mapping: int) -> float:
+    """The ``u_SubSteps`` of the integer ``value``: ``(log10 value - log10 low) / (log10 high -
+    log10 low)``, in float arithmetic under mapping 1 and in ``decimal`` arithmetic under any other
+    mapping (2), rounded to a float."""
+    if mapping == 1:
+        return (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
+    with decimal.localcontext(DECIMAL_CONTEXT):
+        run_unit = (_log10(value) - _log10(low)) / (_log10(high) - _log10(low))
+    return float(run_unit)
+
+
 def _substeps_cells(
     drawn: float, low: int, high: int, mapping: int
 ) -> list[tuple[str, float | int]]:
@@ -196,12 +207,11 @@ def _substeps_cells(
     ``[low, high]``, in float arithmetic, so the two end integers own half a cell. Mapping 2 maps
     ``u`` over ``[low - 0.5, high + 0.5]`` the same way in ``decimal`` arithmetic, takes ``floor(v +
     0.5)`` there and clips it to ``[low, high]``, so each integer owns a full cell; its
-    ``u_SubSteps`` is computed in ``decimal`` too.
+    ``u_SubSteps`` (:func:`substeps_unit`) is computed in ``decimal`` too.
     """
     if mapping == 1:
         value = math.floor(_from_unit(drawn, (float(low), float(high)), "log") + 0.5)
         value = min(max(value, low), high)
-        run_unit = (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
     else:
         half = decimal.Decimal("0.5")
         with decimal.localcontext(DECIMAL_CONTEXT):
@@ -209,10 +219,9 @@ def _substeps_cells(
             mapped = decimal.Decimal(10) ** (start + decimal.Decimal(drawn) * (end - start))
             value = int((mapped + half).to_integral_value(rounding=decimal.ROUND_FLOOR))
             value = min(max(value, low), high)
-            run_unit = (_log10(value) - _log10(low)) / (_log10(high) - _log10(low))
     return [
         (SUBSTEPS_DRAWN_COLUMN, drawn),
-        (SUBSTEPS_UNIT_COLUMN, float(run_unit)),
+        (SUBSTEPS_UNIT_COLUMN, substeps_unit(low, high, value, mapping)),
         (SUBSTEPS_COLUMN, int(value)),
     ]
 
@@ -226,7 +235,7 @@ def substeps_drawn_unit(low: int, high: int, value: int, mapping: int) -> float:
         SobolDesignError: If ``mapping`` is not one of :data:`MAPPINGS`.
     """
     if resolve_mapping(mapping) == 1:
-        return (math.log10(value) - math.log10(low)) / (math.log10(high) - math.log10(low))
+        return substeps_unit(low, high, value, 1)
     half = decimal.Decimal("0.5")
     with decimal.localcontext(DECIMAL_CONTEXT):
         start, end = _log10(low - half), _log10(high + half)

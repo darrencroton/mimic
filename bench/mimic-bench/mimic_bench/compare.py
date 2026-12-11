@@ -5,16 +5,22 @@ Each side is a spec, a fit definition and a store (B's default to A's) and the s
 calibration, read and checked by :func:`mimic_bench.report_inputs.load_inputs`; nothing is written
 to either store and nothing is recomputed.
 
-The *compared* parameters are those searched on both sides with the same scale and declared range;
-a parameter searched on one side only, or on both with another scale or range, is listed as not
-compared. Posterior coordinates and best-point shifts are compared over those. What needs the same
-coordinates on both sides, the projected shapes, the paired volume and the best-point distances, is
-withheld unless both sides search the same parameters in the same order; the score difference, and
-the check and confirmation differences, are withheld unless the two fit definitions are of one
-identity, since scores under two fits are not on one scale. A withheld section is a string giving
-the reason in its place; a withheld number is null, its reason under its section's ``withheld``.
-Two sides are refused (:class:`CompareError`) only when their posterior levels differ, or, when
-they search the same parameters, their pair grids (:func:`check_comparable`).
+The parameters are paired once (:func:`pair_parameters`), and every section uses that pairing. A
+correspondence file (:func:`load_correspondence`) pairs each of its entries' ``a``, searched on side
+A, with its ``b``, searched on side B. When both specs name the same model, a parameter searched on
+both sides and named by no entry pairs with itself; across two models a name is not trusted, so
+only declared pairs are made. A pair is *compared* only when its two parameters share scale and
+declared range, since intervals and draws are compared in unit coordinates; every searched parameter
+in no compared pair is listed as not compared, with its reason. Each compared pair is looked up on
+each side by that side's own name. What needs the same coordinates on both sides, the projected
+shapes, the paired volume and the best-point distances, is withheld unless every searched parameter
+of each side is in a compared pair and each pair joins A's i-th searched parameter with B's i-th;
+the score difference, and the check and confirmation differences, are withheld unless the two fit
+definitions are of one identity, since scores under two fits are not on one scale. A withheld
+section is a string giving the reason in its place; a withheld number is null, its reason under its
+section's ``withheld``. Two sides are refused (:class:`CompareError`) only for a correspondence file
+that is not as described, when their posterior levels differ, or, when they have the same
+coordinates, when their pair grids differ (:func:`check_comparable`).
 
 Every difference is B minus A and every ratio B over A; a value with no meaning (a ratio of a zero
 volume, the Jaccard index of two empty sets, an aggregate over no pair) is null. The measures whose
@@ -27,16 +33,17 @@ definition the code does not show:
   That null under-covers the support of a sparse table and is then anti-conservative, so a pair is
   judged only when each side's count averages at least :data:`MIN_CELL_MEAN` a cell over the cells
   either side occupies (:func:`dense_enough`); "above the null" is a count of the judged pairs.
-* Paired volume, only for regions of one sample size and seed that search the same parameters (the
-  same Sobol points): with ``b`` and ``c`` the points non-implausible only in A and only in B and
-  ``m = b + c``, the Clopper-Pearson interval of ``c / m`` mapped by ``(2 p - 1) m / n`` is a
-  nominal 95% binomial interval of the volume difference that covers the sampling only.
+* Paired volume, only for regions of one sample size and seed with the same coordinates on both
+  sides (the pairing's ``same``, so the same Sobol points): with ``b`` and ``c`` the points
+  non-implausible only in A and only in B and ``m = b + c``, the Clopper-Pearson interval of
+  ``c / m`` mapped by ``(2 p - 1) m / n`` is a nominal 95% binomial interval of the volume
+  difference that covers the sampling only.
 * Wasserstein-1 distance ``mean |q_A(p) - q_B(p)|`` over ``p = (k + 0.5) / QUANTILE_POINTS`` of the
   pooled unit-coordinate draws, beside each side's split-half distance (first against second half
   of the stored steps), its noise reference. That reference understates the noise of a chain that
   has not converged, so each side's ``converged`` and lowest effective sample size are given.
 
-``compare.json`` (``format_version`` 2) holds plain values; each section names under ``from`` the
+``compare.json`` (``format_version`` 3) holds plain values; each section names under ``from`` the
 files its numbers were read from, with their SHA-256, and ``files`` lists every file read. The
 Markdown is written from the JSON's values to six significant digits, so it holds no number the JSON
 lacks.
@@ -48,16 +55,20 @@ import contextlib
 import json
 import math
 import os
+import re
 from pathlib import Path
-from typing import Any, Callable, Collection, Iterator, Mapping, Sequence
+from typing import Any, Callable, Collection, Iterator, Mapping, NamedTuple, Sequence
 
 import numpy as np
+import yaml
 from mimic_bench.calibration_spec import STORE_ENV
+from mimic_bench.provenance import sha256_bytes
 from mimic_bench.region import CONFIDENCE, VOLUME_INTERVAL_SCOPE
 from mimic_bench.report_inputs import Inputs, load_inputs
+from mimic_bench.yaml_loading import CoreSchemaLoader
 from scipy.stats import binomtest
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 COMPARE_JSON = "compare.json"
 COMPARE_MD = "compare.md"
 
@@ -81,7 +92,28 @@ NOT_GIVEN = "not given"
 """What an output the command was not given is shown as."""
 
 NOT_SAME_PARAMETERS = "the two sides do not search the same parameters (name, scale, range, order)"
-"""Why what needs the same coordinates on both sides is withheld."""
+"""Why what needs the same coordinates on both sides is withheld when their searched parameters
+differ."""
+
+NOT_ALIGNED = (
+    "the two sides search the same parameters, but they are not paired each with its counterpart "
+    "in order (different models, or a correspondence that renames or reorders them)"
+)
+"""Why what needs the same coordinates on both sides is withheld when their searched parameters
+are the same but the pairing does not align them."""
+
+ENTRY_KEYS = ("a", "b", "reason")
+"""The keys of each entry of a correspondence file's ``pairs``."""
+
+OTHER_MODELS = "different models: no declared correspondence"
+"""Why a parameter both sides search is not compared when their specs name different models and no
+correspondence entry names it."""
+
+OTHER_SIDE = "named by the correspondence on the other side"
+"""Why a parameter is not compared when the correspondence names it on the other side only."""
+
+OTHER_SCALE = "scale or range differ"
+"""Why a pair is not compared when its two parameters differ in scale or declared range."""
 
 NOT_SAME_FIT = "the fit definitions differ, so scores under them are not on one scale"
 """Why the score, check and confirmation differences are withheld."""
@@ -94,13 +126,13 @@ class CompareError(ValueError):
     """A comparison that cannot be made as asked: a refused input (exit 1)."""
 
 
-def _plain(value: Any) -> Any:
+def plain(value: Any) -> Any:
     """``value`` as JSON holds it: numpy numbers as Python ones, a non-finite float as null,
     mappings and sequences item by item."""
     if isinstance(value, Mapping):
-        return {str(k): _plain(v) for k, v in value.items()}
+        return {str(k): plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_plain(v) for v in value]
+        return [plain(v) for v in value]
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
     if isinstance(value, (int, np.integer)):
@@ -108,10 +140,6 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (float, np.floating)):
         return float(value) if math.isfinite(value) else None
     return value
-
-
-def _searched(inputs: Inputs) -> list[tuple[str, str, tuple[float, ...]]]:
-    return [(p.name, p.scale, tuple(p.range)) for p in inputs.spec.parameters.searched]
 
 
 def _rows(inputs: Inputs) -> dict[str, tuple[int, Any]]:
@@ -122,32 +150,184 @@ def _rows(inputs: Inputs) -> dict[str, tuple[int, Any]]:
 # Parameters.
 
 
-def compare_parameters(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """Whether the sides search the same parameters, the parameters compared (searched on both with
-    equal scale and range, in A's order) and those not compared, each with its sides' summaries."""
-    searched = {A: _searched(a), B: _searched(b)}
-    names = {side: [entry[0] for entry in searched[side]] for side in (A, B)}
-    compared = [entry[0] for entry in searched[A] if entry in searched[B]]
+def load_correspondence(path: Path) -> dict[str, Any]:
+    """A correspondence file: a mapping with the one key ``pairs``, a non-empty list of mappings,
+    each with exactly the keys ``a``, ``b`` and ``reason``, all non-empty strings. Returns its
+    ``file``, ``sha256`` and ``pairs`` (each entry as a dict). Whether its names are searched is
+    checked against the two sides by :func:`pair_parameters`.
 
-    def summary(inputs: Inputs, side: str, name: str) -> dict[str, Any] | None:
-        if name not in names[side]:
+    Raises:
+        CompareError: For an unreadable file, one that is not YAML (with the loader's message, which
+            names the key and line of a repeated or non-scalar key), or one not of that form, naming
+            the dotted key at fault (``pairs[2].b``).
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise CompareError(f"{path}: unreadable ({exc.strerror})") from exc
+    try:
+        raw = yaml.load(data.decode("utf-8"), Loader=CoreSchemaLoader)  # a SafeLoader subclass
+    except Exception as exc:
+        # Broad on purpose: the file's whole content is input, and PyYAML's constructors raise
+        # many types for a tag they cannot build (ValueError for ``!!int abc``, KeyError for
+        # ``!!bool maybe``, AttributeError for ``!!timestamp yesterday``, TypeError for an
+        # unhashable key); any of them means the file is not YAML the bench accepts.
+        raise CompareError(f"{path}: not readable as YAML ({exc})") from exc
+
+    def refuse(key: str, what: str) -> None:
+        raise CompareError(f"{path}: {key}: {what}")
+
+    def keys(node: dict, prefix: str, expected: Sequence[str]) -> None:
+        for name in node:
+            if name not in expected:
+                refuse(f"{prefix}{name}", "unknown key")
+        for name in expected:
+            if name not in node:
+                refuse(f"{prefix}{name}", "missing")
+
+    if not isinstance(raw, dict):
+        refuse("pairs", "missing (the file must be a mapping with the one key pairs)")
+    keys(raw, "", ("pairs",))
+    if not isinstance(raw["pairs"], list) or not raw["pairs"]:
+        refuse("pairs", "must be a non-empty list of mappings")
+    for i, entry in enumerate(raw["pairs"]):
+        if not isinstance(entry, dict):
+            refuse(f"pairs[{i}]", "must be a mapping with the keys a, b and reason")
+        keys(entry, f"pairs[{i}].", ENTRY_KEYS)
+        for name in ENTRY_KEYS:
+            if not isinstance(entry[name], str) or not entry[name].strip():
+                refuse(f"pairs[{i}].{name}", "must be a non-empty string")
+    return {"file": str(path), "sha256": sha256_bytes(data), "pairs": raw["pairs"]}
+
+
+class Pair(NamedTuple):
+    """A compared pair: A's name, B's name and the declared reason (None for a pair by name)."""
+
+    a: str
+    b: str
+    reason: str | None
+
+
+class Unpaired(NamedTuple):
+    """A searched parameter in no compared pair: A's name and B's name (None on a side that has no
+    counterpart), why it is not compared, and the declared reason of its pair (None when none was
+    declared)."""
+
+    a: str | None
+    b: str | None
+    why: str
+    reason: str | None
+
+
+def _check_declared(
+    correspondence: Mapping[str, Any], searched: Mapping[str, Collection[str]]
+) -> None:
+    """The refusals of :func:`pair_parameters`, side A's entries checked before side B's;
+    ``searched`` holds each side's searched names."""
+    for side in (A, B):
+        seen = set()
+        for i, entry in enumerate(correspondence["pairs"]):
+            name = entry[side]
+            if name not in searched[side]:
+                raise CompareError(
+                    f"{correspondence['file']}: pairs[{i}].{side}: {name!r} is not searched on "
+                    f"side {side.upper()}"
+                )
+            if name in seen:
+                raise CompareError(
+                    f"{correspondence['file']}: {name!r} appears twice among the `{side}` entries"
+                )
+            seen.add(name)
+
+
+def pair_parameters(
+    a: Inputs, b: Inputs, correspondence: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The pairing of the two sides' searched parameters (see the module docstring): whether the
+    sides have the same coordinates (``same``) and, when they do not, why (``unaligned``:
+    :data:`NOT_SAME_PARAMETERS` when their searched parameters differ, else :data:`NOT_ALIGNED`),
+    the compared pairs (:class:`Pair`) in A's order, and the parameters in no compared pair
+    (:class:`Unpaired`).
+
+    Raises:
+        CompareError: For a correspondence entry whose ``a`` is not searched on A or whose ``b`` is
+            not searched on B, or a name repeated among the ``a``s or among the ``b``s.
+    """
+    searched = {
+        side: {p.name: (p.scale, tuple(p.range)) for p in inputs.spec.parameters.searched}
+        for side, inputs in ((A, a), (B, b))
+    }
+    declared = []
+    if correspondence is not None:
+        _check_declared(correspondence, searched)
+        declared = correspondence["pairs"]
+    named = {side: {entry[side] for entry in declared} for side in (A, B)}
+    candidates = {entry[A]: Pair(entry[A], entry[B], entry["reason"]) for entry in declared}
+    if a.spec.model == b.spec.model:
+        for name in searched[A]:
+            if name in searched[B] and name not in named[A] | named[B]:
+                candidates[name] = Pair(name, name, None)
+    pairs, unpaired = [], []
+    for name in searched[A]:
+        if name in candidates:
+            pair = candidates[name]
+            if searched[A][pair.a] == searched[B][pair.b]:
+                pairs.append(pair)
+            else:
+                unpaired.append(Unpaired(pair.a, pair.b, OTHER_SCALE, pair.reason))
+        elif name in named[B]:
+            unpaired.append(Unpaired(name, None, OTHER_SIDE, None))
+        elif name in searched[B]:  # two models: no pair by name
+            unpaired.append(Unpaired(name, name, OTHER_MODELS, None))
+        else:
+            unpaired.append(Unpaired(name, None, "searched in A only", None))
+    paired_b = {pair.b for pair in candidates.values()}
+    for name in searched[B]:
+        if name in paired_b or (name in searched[A] and name not in named[A]):
+            continue
+        why = OTHER_SIDE if name in named[A] else "searched in B only"
+        unpaired.append(Unpaired(None, name, why, None))
+    same = len(searched[A]) == len(searched[B])  # zip(strict=True) raises on unequal lengths
+    same = same and [(p.a, p.b) for p in pairs] == list(zip(searched[A], searched[B], strict=True))
+    alike = list(searched[A].items()) == list(searched[B].items())
+    unaligned = None if same else NOT_ALIGNED if alike else NOT_SAME_PARAMETERS
+    return {"same": same, "unaligned": unaligned, "pairs": pairs, "unpaired": unpaired}
+
+
+def compare_parameters(
+    a: Inputs, b: Inputs, pairing: Mapping[str, Any], correspondence: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The pairing as ``compare.json`` holds it: whether the sides have the same coordinates, the
+    compared parameters (A's names), the compared pairs, the correspondence file, and the
+    parameters not compared, each row with its sides' summaries."""
+
+    def summary(inputs: Inputs, name: str | None) -> dict[str, Any] | None:
+        if name is None:
             return None
         row = _rows(inputs)[name][1]
         intervals = [{"level": i.level, "physical": list(i.physical)} for i in row.intervals]
         return {"scale": row.scale, "range": list(row.bounds), "intervals": intervals}
 
-    why = {(True, False): "searched in A only", (False, True): "searched in B only"}
     not_compared = [
         {
-            "name": name,
-            "why": why.get((name in names[A], name in names[B]), "scale or range differ"),
-            "a": summary(a, A, name),
-            "b": summary(b, B, name),
+            "name": row.a if row.a is not None else row.b,
+            "name_b": row.b,
+            "why": row.why,
+            "reason": row.reason,
+            "a": summary(a, row.a),
+            "b": summary(b, row.b),
         }
-        for name in [*names[A], *(n for n in names[B] if n not in names[A])]
-        if name not in compared
+        for row in pairing["unpaired"]
     ]
-    return {"same": searched[A] == searched[B], "compared": compared, "not_compared": not_compared}
+    return {
+        "same": pairing["same"],
+        "compared": [pair.a for pair in pairing["pairs"]],
+        "pairs": [pair._asdict() for pair in pairing["pairs"]],
+        "correspondence": (
+            None if correspondence is None else {k: correspondence[k] for k in ("file", "sha256")}
+        ),
+        "not_compared": not_compared,
+    }
 
 
 # Region.
@@ -263,16 +443,18 @@ def _shape(a: Inputs, b: Inputs) -> dict[str, Any]:
     }
 
 
-def compare_regions(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """The regions' volumes, projected shapes and paired volume (see the module docstring)."""
+def compare_regions(a: Inputs, b: Inputs, unaligned: str | None) -> dict[str, Any]:
+    """The regions' volumes, projected shapes and paired volume (see the module docstring); the
+    shapes and the paired volume need the same coordinates on both sides (``unaligned`` None, else
+    the pairing's reason why they are not)."""
     va, vb = a.region["volume"], b.region["volume"]
     fa, fb = va.number("fraction"), vb.number("fraction")
-    same_parameters = _searched(a) == _searched(b)
-    same = {
-        "n": a.region["settings"]["n"] == b.region["settings"]["n"],
-        "seed": a.region["settings"]["seed"] == b.region["settings"]["seed"],
-        "searched parameters": same_parameters,
-    }
+    settings_a, settings_b = a.region["settings"], b.region["settings"]
+    differ = [key for key in ("n", "seed") if settings_a[key] != settings_b[key]]
+    if unaligned == NOT_SAME_PARAMETERS:
+        differ.append("searched parameters")
+    elif unaligned is not None:
+        differ.append("coordinates (alike searched parameters, not paired in order)")
     return {
         "scope": VOLUME_INTERVAL_SCOPE,
         "like_for_like": (
@@ -282,11 +464,11 @@ def compare_regions(a: Inputs, b: Inputs) -> dict[str, Any]:
         "difference": fb - fa,
         "ratio": None if fa == 0 else fb / fa,
         "interval_overlap": interval_overlap(va.get("interval"), vb.get("interval")),
-        "shape": _shape(a, b) if same_parameters else "withheld: " + NOT_SAME_PARAMETERS,
+        "shape": _shape(a, b) if unaligned is None else "withheld: " + unaligned,
         "paired": (
             paired_volume(a.region_npz["non_implausible"], b.region_npz["non_implausible"])
-            if all(same.values())
-            else "unpaired: not the same " + ", ".join(k for k, ok in same.items() if not ok)
+            if not differ
+            else "unpaired: not the same " + ", ".join(differ)
         ),
     }
 
@@ -307,7 +489,7 @@ def split_half(chain: np.ndarray) -> float:
     return wasserstein1(chain[:half].ravel(), chain[half:].ravel())
 
 
-def _convergence(inputs: Inputs) -> dict[str, Any]:
+def convergence_summary(inputs: Inputs) -> dict[str, Any]:
     """The posterior's ``stored_thinning`` (``absent`` when it records none), whether it converged
     and the lowest effective sample size of its sampled coordinates."""
     record = inputs.posterior["convergence"]
@@ -319,19 +501,23 @@ def _convergence(inputs: Inputs) -> dict[str, Any]:
     }
 
 
-def compare_posteriors(a: Inputs, b: Inputs, coordinates: Sequence[str]) -> dict[str, Any]:
+def compare_posteriors(
+    a: Inputs, b: Inputs, coordinates: Sequence[tuple[str, str]]
+) -> dict[str, Any]:
     """Each of ``coordinates``' intervals, median shift and Wasserstein-1 distance, with the
-    split-half distances as their noise reference, and each side's convergence."""
+    split-half distances as their noise reference, and each side's convergence. A coordinate is
+    ``(A's name, B's name)``, each looked up on its own side."""
     rows_a, rows_b = _rows(a), _rows(b)
     rows = []
-    for name in coordinates:
-        (da, row_a), (db, row_b) = rows_a[name], rows_b[name]
+    for name, name_b in coordinates:
+        (da, row_a), (db, row_b) = rows_a[name], rows_b[name_b]
         col_a, col_b = a.chain[:, :, da], b.chain[:, :, db]
         width = row_a.interval(0.68).width
         shift = float(np.median(col_b) - np.median(col_a))
         rows.append(
             {
                 "name": name,
+                "name_b": name_b,
                 "inert": row_a.inert,
                 "intervals": [
                     {
@@ -354,8 +540,8 @@ def compare_posteriors(a: Inputs, b: Inputs, coordinates: Sequence[str]) -> dict
         )
     largest = max(rows, key=lambda row: row["wasserstein1"], default={"name": None})
     return {
-        "a": _convergence(a),
-        "b": _convergence(b),
+        "a": convergence_summary(a),
+        "b": convergence_summary(b),
         "coordinates": rows,
         "largest_wasserstein1_coordinate": largest["name"],
     }
@@ -374,15 +560,18 @@ def _inside(unit: float, interval: Sequence[float]) -> bool:
 
 
 def compare_benchmarks(
-    a: Inputs, b: Inputs, compared: Sequence[str], same_parameters: bool
+    a: Inputs, b: Inputs, pairs: Sequence[tuple[str, str]], unaligned: str | None
 ) -> dict[str, Any]:
-    """The best scores and points, over the ``compared`` parameters, and the agreement blocks."""
+    """The best scores and points, over the compared ``pairs`` (``(A's name, B's name)``, each
+    looked up on its own side), and the agreement blocks. A pair is constrained in both when A's
+    name is constrained on A and B's on B. The distances need the same coordinates on both sides
+    (``unaligned`` None, else the pairing's reason why they are not)."""
     best_a, best_b = a.benchmark["best"], b.benchmark["best"]
     rows_a, rows_b = _rows(a), _rows(b)
-    both = set(a.benchmark["constrained"]) & set(b.benchmark["constrained"])
-    unit_a = np.array([best_a["unit"].number(n) for n in compared])
-    unit_b = np.array([best_b["unit"].number(n) for n in compared])
-    keep = np.array([n in both for n in compared], dtype=bool)
+    constrained_a, constrained_b = set(a.benchmark["constrained"]), set(b.benchmark["constrained"])
+    unit_a = np.array([best_a["unit"].number(n) for n, _ in pairs])
+    unit_b = np.array([best_b["unit"].number(n) for _, n in pairs])
+    keep = np.array([na in constrained_a and nb in constrained_b for na, nb in pairs], dtype=bool)
     score_a, score_b = best_a.number("score"), best_b.number("score")
     scored = math.isfinite(score_a) and math.isfinite(score_b)
     withheld = {}
@@ -394,19 +583,20 @@ def compare_benchmarks(
         withheld["score difference"] = NOT_SAME_FIT
     elif a.benchmark["score_rule"] != b.benchmark["score_rule"]:
         withheld["score difference"] = "the benchmarks' score rules differ"
-    if not same_parameters:
-        withheld["distances"] = NOT_SAME_PARAMETERS
-    distances = scored and same_parameters
+    if unaligned is not None:
+        withheld["distances"] = unaligned
+    distances = scored and unaligned is None
 
     parameters = []
-    for i, name in enumerate(compared):
-        row_a, row_b = rows_a[name][1], rows_b[name][1]
+    for i, (name, name_b) in enumerate(pairs):
+        row_a, row_b = rows_a[name][1], rows_b[name_b][1]
         shift = float(unit_b[i] - unit_a[i]) if scored else None
         width_a, width_b = row_a.interval(0.68).width, row_b.interval(0.68).width
-        phys_a, phys_b = best_a["physical"].number(name), best_b["physical"].number(name)
+        phys_a, phys_b = best_a["physical"].number(name), best_b["physical"].number(name_b)
         parameters.append(
             {
                 "name": name,
+                "name_b": name_b,
                 "unit_shift": shift,
                 "shift_in_a_widths": None if width_a == 0 or not scored else shift / width_a,
                 "shift_in_b_widths": None if width_b == 0 or not scored else shift / width_b,
@@ -414,7 +604,7 @@ def compare_benchmarks(
                 "a_inside_b_90": _inside(unit_a[i], row_b.interval(0.90).unit) if scored else None,
                 "b_inside_a_90": _inside(unit_b[i], row_a.interval(0.90).unit) if scored else None,
                 "face_a": _face(best_a, name),
-                "face_b": _face(best_b, name),
+                "face_b": _face(best_b, name_b),
             }
         )
     return {
@@ -538,8 +728,9 @@ def _validation(document: Mapping[str, Any] | None) -> Any:
 # The comparison.
 
 
-def check_comparable(a: Inputs, b: Inputs) -> None:
-    """Refuse two sides that cannot be compared (see the module docstring).
+def check_comparable(a: Inputs, b: Inputs, same_parameters: bool) -> None:
+    """Refuse two sides that cannot be compared (see the module docstring); their pair grids are
+    compared only with ``same_parameters``, the pairing's ``same``.
 
     Raises:
         CompareError: Naming both files and what differs.
@@ -557,7 +748,7 @@ def check_comparable(a: Inputs, b: Inputs) -> None:
             "posterior levels",
             (a.summary.levels, b.summary.levels),
         )
-    if _searched(a) == _searched(b) and (
+    if same_parameters and (
         not np.array_equal(a.region_npz["pairs"], b.region_npz["pairs"])
         or a.region_npz["grid_inside"].shape != b.region_npz["grid_inside"].shape
     ):
@@ -568,27 +759,33 @@ def check_comparable(a: Inputs, b: Inputs) -> None:
         )
 
 
-def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
-    """``compare.json``'s content for two loaded sides (see the module docstring).
+def compare_document(
+    a: Inputs, b: Inputs, correspondence: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """``compare.json``'s content for two loaded sides and an optional correspondence, as
+    :func:`load_correspondence` returns it (see the module docstring).
 
     Raises:
         CompareError: If they cannot be compared.
     """
-    check_comparable(a, b)
+    pairing = pair_parameters(a, b, correspondence)
+    check_comparable(a, b, pairing["same"])
     sides = ((A, a), (B, b))
     files = {
         f"{side}.{tag}": {"file": str(path), "sha256": digest}
         for side, inputs in sides
         for tag, (path, digest) in inputs.files.items()
     }
+    if correspondence is not None:
+        files["correspondence"] = {k: correspondence[k] for k in ("file", "sha256")}
 
     def section(tags: Sequence[str], body: Mapping[str, Any]) -> dict[str, Any]:
         cited = (f"{side}.{tag}" for tag in tags for side, _ in sides)
         return {"from": {tag: files[tag] for tag in cited if tag in files}, **body}
 
-    parameters = compare_parameters(a, b)
+    pairs = [(pair.a, pair.b) for pair in pairing["pairs"]]
     inert = [{row.name for row in i.summary.parameters if row.inert} for i in (a, b)]
-    coordinates = [*parameters["compared"], *sorted(inert[0] & inert[1])]
+    coordinates = [*pairs, *((name, name) for name in sorted(inert[0] & inert[1]))]
     document: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
         "note": "every difference is B minus A and every ratio B over A; nothing here is a verdict",
@@ -610,8 +807,10 @@ def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
                 for side, inputs in sides
             },
         ),
-        "parameters": section(("spec", "posterior"), parameters),
-        "regions": section(("region", "region.npz"), compare_regions(a, b)),
+        "parameters": section(
+            ("spec", "posterior"), compare_parameters(a, b, pairing, correspondence)
+        ),
+        "regions": section(("region", "region.npz"), compare_regions(a, b, pairing["unaligned"])),
         "posteriors": section(("posterior", "draws"), compare_posteriors(a, b, coordinates)),
         "validation": section(
             ("region", "benchmark"),
@@ -626,22 +825,24 @@ def compare_document(a: Inputs, b: Inputs) -> dict[str, Any]:
             },
         ),
     }
+    if correspondence is not None:
+        document["parameters"]["from"]["correspondence"] = files["correspondence"]
     if a.benchmark is not None:
         document["benchmarks"] = section(
             ("benchmark", "posterior"),
-            compare_benchmarks(a, b, parameters["compared"], parameters["same"]),
+            compare_benchmarks(a, b, pairs, pairing["unaligned"]),
         )
     if a.check is not None:
         document["checks"] = section(("check",), compare_checks(a, b))
     if a.confirm is not None:
         document["confirmations"] = section(("confirm",), compare_confirmations(a, b))
-    return _plain(document)
+    return plain(document)
 
 
 # The Markdown.
 
 
-def _cell(value: Any) -> str:
+def cell(value: Any) -> str:
     """A value as written: six significant digits, null as ``n/a``, a list as ``low to high``,
     text in a code span."""
     if value is None:
@@ -653,8 +854,18 @@ def _cell(value: Any) -> str:
     if isinstance(value, float):
         return f"{value:.6g}"
     if isinstance(value, list):
-        return " to ".join(_cell(v) for v in value)
-    return f"`{value}`"
+        return " to ".join(cell(v) for v in value)
+    return _code(str(value))
+
+
+def _code(text: str) -> str:
+    """``text`` as one code span safe in a table cell: each run of line breaks (``\\r``, ``\\n``)
+    with the whitespace around it as one space, ``|`` escaped, and fenced by more backticks than
+    any run of them inside it."""
+    text = re.sub(r"\s*[\r\n]+\s*", " ", text.strip()).replace("|", "\\|")
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _pick(item: Any, path: str) -> Any:
@@ -664,7 +875,7 @@ def _pick(item: Any, path: str) -> Any:
     return item
 
 
-def _table(items: Sequence[Any], columns: str) -> list[str]:
+def table(items: Sequence[Any], columns: str) -> list[str]:
     """A table with a row per item and a column per ``header=path`` of ``columns`` (``;``
     separated; a bare name is both), the path a dotted key into the item (null below a null)."""
     pairs = []
@@ -675,7 +886,7 @@ def _table(items: Sequence[Any], columns: str) -> list[str]:
         "| " + " | ".join(header.strip() for header, _ in pairs) + " |",
         "|" + "---|" * len(pairs),
         *(
-            "| " + " | ".join(_cell(_pick(item, path.strip())) for _, path in pairs) + " |"
+            "| " + " | ".join(cell(_pick(item, path.strip())) for _, path in pairs) + " |"
             for item in items
         ),
         "",
@@ -694,65 +905,91 @@ def _headline_lines(document: Mapping[str, Any]) -> list[str]:
     regions, posteriors = document["regions"], document["posteriors"]
     shape, name = regions["shape"], posteriors["largest_wasserstein1_coordinate"]
     largest = next((r for r in posteriors["coordinates"] if r["name"] == name), {})
+    label = _labelled([largest])[0]["label"] if largest else name
     converged = "; ".join(
-        f"{s.upper()} converged {_cell(posteriors[s]['converged'])}, lowest ESS "
-        f"{_cell(posteriors[s]['lowest_ess'])}"
+        f"{s.upper()} converged {cell(posteriors[s]['converged'])}, lowest ESS "
+        f"{cell(posteriors[s]['lowest_ess'])}"
         for s in (A, B)
     )
     lines = [
-        f"- Volume fraction: A {_cell(regions['a']['fraction'])}, B "
-        f"{_cell(regions['b']['fraction'])}, difference {_cell(regions['difference'])}; "
+        f"- Volume fraction: A {cell(regions['a']['fraction'])}, B "
+        f"{cell(regions['b']['fraction'])}, difference {cell(regions['difference'])}; "
         f"reference: the overlap index of the two `95%` volume intervals, "
-        f"{_cell(regions['interval_overlap'])}.",
+        f"{cell(regions['interval_overlap'])}.",
         (
             f"- Projected-shape total variation: {shape}."
             if isinstance(shape, str)
-            else f"- Projected-shape total variation: median {_cell(shape['tv_median'])} over the "
-            f"judged pairs; reference: {_cell(shape['above_null'])} of {_cell(shape['judged'])} "
+            else f"- Projected-shape total variation: median {cell(shape['tv_median'])} over the "
+            f"judged pairs; reference: {cell(shape['above_null'])} of {cell(shape['judged'])} "
             f"judged pairs above the pooled null's `95th` percentile "
-            f"({_cell(shape['not_judged'])} pairs not judged)."
+            f"({cell(shape['not_judged'])} pairs not judged)."
         ),
-        f"- Posterior Wasserstein-1, largest: {_cell(largest.get('wasserstein1'))} "
-        f"({_cell(name)}); reference: that coordinate's split-half Wasserstein-1, A "
-        f"{_cell(largest.get('split_half_wasserstein1_a'))}, B "
-        f"{_cell(largest.get('split_half_wasserstein1_b'))}, which understates the noise of a "
+        f"- Posterior Wasserstein-1, largest: {cell(largest.get('wasserstein1'))} "
+        f"({cell(label)}); reference: that coordinate's split-half Wasserstein-1, A "
+        f"{cell(largest.get('split_half_wasserstein1_a'))}, B "
+        f"{cell(largest.get('split_half_wasserstein1_b'))}, which understates the noise of a "
         f"chain that has not converged ({converged}).",
     ]
     benchmarks = document.get("benchmarks")
     if benchmarks:
         why = benchmarks["withheld"].get("score difference")
-        difference = f"withheld ({why})" if why else _cell(benchmarks["score_difference"])
+        difference = f"withheld ({why})" if why else cell(benchmarks["score_difference"])
         spread = [benchmarks["agreement_" + s].get("spread", NOT_RECORDED) for s in (A, B)]
         lines.append(
-            f"- Best score: A {_cell(benchmarks['score_a'])}, B {_cell(benchmarks['score_b'])}, "
+            f"- Best score: A {cell(benchmarks['score_a'])}, B {cell(benchmarks['score_b'])}, "
             f"difference {difference}; reference: each side's agreement spread of best scores, "
-            f"A {_cell(spread[0])}, B {_cell(spread[1])}."
+            f"A {cell(spread[0])}, B {cell(spread[1])}."
         )
     return ["## Headline", "", *lines, ""]
 
 
+def _labelled(rows: Sequence[Mapping[str, Any]], a: str = "name", b: str = "name_b") -> list:
+    """``rows``, each with a ``label``: its A name, then its B name where that differs."""
+    return [
+        {**row, "label": row[a] if row[b] in (None, row[a]) else f"{row[a]} / {row[b]}"}
+        for row in rows
+    ]
+
+
 def _parameters_lines(parameters: Mapping[str, Any]) -> list[str]:
-    compared = ", ".join(_cell(name) for name in parameters["compared"]) or "none"
+    compared = ", ".join(cell(p["label"]) for p in _labelled(parameters["pairs"], A, B))
     lines = [
         "## Parameters",
         "",
         (
-            "Both sides search the same parameters."
+            "Every searched parameter is compared, paired one to one in order."
             if parameters["same"]
-            else f"Compared (searched on both sides with equal scale and range): {compared}."
+            else f"Compared (paired, with equal scale and range; A / B where the names differ): "
+            f"{compared or 'none'}."
         ),
         "",
     ]
-    rows = parameters["not_compared"]
+    correspondence = parameters["correspondence"]
+    if correspondence is not None:
+        declared = [
+            *({**p, "compared": True} for p in parameters["pairs"] if p["reason"] is not None),
+            *(
+                {"a": r["name"], "b": r["name_b"], "reason": r["reason"], "compared": False}
+                for r in parameters["not_compared"]
+                if r["reason"] is not None
+            ),
+        ]
+        lines += [
+            f"Declared pairs, from {cell(correspondence['file'])} (sha256 "
+            f"{cell(correspondence['sha256'])}):",
+            "",
+            *table(declared, "A=a; B=b; compared; reason"),
+        ]
+    rows = _labelled(parameters["not_compared"])
     if rows:
         levels = [entry["level"] for entry in (rows[0]["a"] or rows[0]["b"])["intervals"]]
-        columns = "parameter=name; not compared because=why"
+        columns = "parameter (A / B where they differ)=label; not compared because=why"
         for s in (A, B):
             columns += f"; {s.upper()} scale={s}.scale; {s.upper()} range={s}.range" + "".join(
-                f"; {s.upper()} at {_cell(level)}={s}.intervals.{i}.physical"
+                f"; {s.upper()} at {cell(level)}={s}.intervals.{i}.physical"
                 for i, level in enumerate(levels)
             )
-        lines += _table(rows, columns)
+        lines += table(rows, columns)
     return lines
 
 
@@ -761,25 +998,25 @@ def _regions_lines(regions: Mapping[str, Any]) -> list[str]:
     lines = [
         "## Regions",
         "",
-        *_table(
+        *table(
             [{"side": s.upper(), **regions[s]} for s in (A, B)],
             "side=side; volume fraction=fraction; count=count; sample=sample; "
             "`95%` interval=interval",
         ),
-        f"Difference {_cell(regions['difference'])}, ratio {_cell(regions['ratio'])}, interval "
-        f"overlap {_cell(regions['interval_overlap'])}.",
+        f"Difference {cell(regions['difference'])}, ratio {cell(regions['ratio'])}, interval "
+        f"overlap {cell(regions['interval_overlap'])}.",
         "",
     ]
     if isinstance(shape, str):
         lines += [f"Projected shapes: {shape}.", ""]
     else:
         lines += [
-            f"Projected shapes: {_cell(shape['judged'])} pairs judged, "
-            f"{_cell(shape['not_judged'])} not (a pair is judged when each side's count averages "
-            f"at least {_cell(shape['min_cell_mean'])} a cell over the cells either side "
+            f"Projected shapes: {cell(shape['judged'])} pairs judged, "
+            f"{cell(shape['not_judged'])} not (a pair is judged when each side's count averages "
+            f"at least {cell(shape['min_cell_mean'])} a cell over the cells either side "
             "occupies, since the pooled null is anti-conservative on sparser tables); TV median "
-            f"{_cell(shape['tv_median'])}, maximum {_cell(shape['tv_max'])}; "
-            f"{_cell(shape['above_null'])} of {_cell(shape['judged'])} judged pairs above the "
+            f"{cell(shape['tv_median'])}, maximum {cell(shape['tv_max'])}; "
+            f"{cell(shape['above_null'])} of {cell(shape['judged'])} judged pairs above the "
             "null's `95th` percentile.",
             "",
         ]
@@ -787,9 +1024,9 @@ def _regions_lines(regions: Mapping[str, Any]) -> list[str]:
         return [*lines, f"Volumes: {paired}.", ""]
     return [
         *lines,
-        f"Volumes paired: Jaccard index {_cell(paired['jaccard'])}, difference "
-        f"{_cell(paired['difference'])}, nominal `95%` binomial interval (the sampling only) "
-        f"{_cell(paired['interval'])}" + (f" ({paired['reason']})." if paired["reason"] else "."),
+        f"Volumes paired: Jaccard index {cell(paired['jaccard'])}, difference "
+        f"{cell(paired['difference'])}, nominal `95%` binomial interval (the sampling only) "
+        f"{cell(paired['interval'])}" + (f" ({paired['reason']})." if paired["reason"] else "."),
         "",
     ]
 
@@ -798,19 +1035,19 @@ def _posteriors_lines(posteriors: Mapping[str, Any]) -> list[str]:
     rows = posteriors["coordinates"]
     levels = rows[0]["intervals"] if rows else []
     overlaps = "".join(
-        f"; overlap at {_cell(v['level'])}=intervals.{i}.overlap" for i, v in enumerate(levels)
+        f"; overlap at {cell(v['level'])}=intervals.{i}.overlap" for i, v in enumerate(levels)
     )
     return [
         "## Posteriors",
         "",
-        *_table(
+        *table(
             [{"side": s.upper(), **posteriors[s]} for s in (A, B)],
             "side=side; stored thinning=stored_thinning; converged=converged; "
             "lowest ESS=lowest_ess",
         ),
-        *_table(
-            rows,
-            f"coordinate=name; inert=inert{overlaps}; "
+        *table(
+            _labelled(rows),
+            f"coordinate (A / B where they differ)=label; inert=inert{overlaps}; "
             "median shift (A's `68%` widths)=median_shift_in_a_widths; Wasserstein-1=wasserstein1; "
             "split-half Wasserstein-1, A=split_half_wasserstein1_a; "
             "split-half Wasserstein-1, B=split_half_wasserstein1_b",
@@ -827,37 +1064,37 @@ def _agreement_lines(side: str, block: Mapping[str, Any]) -> list[str]:
 
     def scores(source: Mapping[str, Any]) -> str:
         values = got("best_scores", source)
-        return ", ".join(_cell(v) for v in values) if isinstance(values, list) else _cell(values)
+        return ", ".join(cell(v) for v in values) if isinstance(values, list) else cell(values)
 
     # A benchmark written under the absolute score rule records its margin and fraction instead.
     relative = "score_null_fraction" in block
     rule = (
-        f"{_cell(got('score_null_fraction'))} x the start-batch bests' spread"
+        f"{cell(got('score_null_fraction'))} x the start-batch bests' spread"
         if relative
-        else f"margin {_cell(got('score_margin'))} + fraction {_cell(got('score_fraction'))} x "
-        f"the lowest {_cell(got('lowest'))}"
+        else f"margin {cell(got('score_margin'))} + fraction {cell(got('score_fraction'))} x "
+        f"the lowest {cell(got('lowest'))}"
     )
     line = (
         f"Side {side.upper()} agreement: best scores {scores(block)}; spread "
-        f"{_cell(got('spread'))} against {_cell(got('allowed'))} ({rule}); scores agree "
-        f"{_cell(got('scores_agree'))}; agree {_cell(got('agree'))}; vacuous "
-        f"{_cell(got('vacuous'))}."
+        f"{cell(got('spread'))} against {cell(got('allowed'))} ({rule}); scores agree "
+        f"{cell(got('scores_agree'))}; agree {cell(got('agree'))}; vacuous "
+        f"{cell(got('vacuous'))}."
     )
     null = block.get("null")
     if isinstance(null, Mapping):
-        line += f" Null control: best scores {scores(null)}; spread {_cell(got('spread', null))}"
+        line += f" Null control: best scores {scores(null)}; spread {cell(got('spread', null))}"
         line += (
             "."
             if relative
-            else f" against {_cell(got('allowed', null))}; scores agree "
-            f"{_cell(got('scores_agree', null))}."
+            else f" against {cell(got('allowed', null))}; scores agree "
+            f"{cell(got('scores_agree', null))}."
         )
     parameters = block.get("parameters", [])
     return [
         line,
         "",
         *(
-            _table(parameters, "parameter=name; spread; width=interval_68_width; agree")
+            table(parameters, "parameter=name; spread; width=interval_68_width; agree")
             if parameters
             else []
         ),
@@ -868,14 +1105,15 @@ def _benchmarks_lines(benchmarks: Mapping[str, Any]) -> list[str]:
     return [
         "## Benchmarks",
         "",
-        f"Best-point distance {_cell(benchmarks['distance_all'])} over every searched parameter "
-        f"and {_cell(benchmarks['distance_constrained_in_both'])} over the "
-        f"{_cell(benchmarks['constrained_in_both'])} compared parameters constrained in both.",
+        f"Best-point distance {cell(benchmarks['distance_all'])} over every searched parameter "
+        f"and {cell(benchmarks['distance_constrained_in_both'])} over the "
+        f"{cell(benchmarks['constrained_in_both'])} compared parameters constrained in both.",
         "",
         *_withheld(benchmarks["withheld"]),
-        *_table(
-            benchmarks["parameters"],
-            "parameter=name; unit shift=unit_shift; in A's widths=shift_in_a_widths; "
+        *table(
+            _labelled(benchmarks["parameters"]),
+            "parameter (A / B where they differ)=label; unit shift=unit_shift; "
+            "in A's widths=shift_in_a_widths; "
             "in B's widths=shift_in_b_widths; physical ratio=physical_ratio; "
             "A inside B's `90%`=a_inside_b_90; B inside A's `90%`=b_inside_a_90; "
             "face A=face_a; face B=face_b",
@@ -892,17 +1130,17 @@ def _checks_lines(checks: Mapping[str, Any]) -> list[str]:
         (
             "The two check definitions are the same."
             if definitions["same"]
-            else f"The two check definitions differ ({_cell(definitions['a'])} and "
-            f"{_cell(definitions['b'])}), so no statistic is differenced."
+            else f"The two check definitions differ ({cell(definitions['a'])} and "
+            f"{cell(definitions['b'])}), so no statistic is differenced."
         ),
         "",
         "Limits (chi-squared per point, sigma): "
-        f"A {_cell(limits['a']['chi2_per_point_limit'])}, {_cell(limits['a']['sigma_limit'])}; "
-        f"B {_cell(limits['b']['chi2_per_point_limit'])}, {_cell(limits['b']['sigma_limit'])}"
+        f"A {cell(limits['a']['chi2_per_point_limit'])}, {cell(limits['a']['sigma_limit'])}; "
+        f"B {cell(limits['b']['chi2_per_point_limit'])}, {cell(limits['b']['sigma_limit'])}"
         + ("." if limits["same_sigma_limit"] else "; points beyond the limit are not differenced."),
         "",
         *_withheld(checks["withheld"]),
-        *_table(
+        *table(
             checks["statistics"],
             "statistic=statistic; chi2_per_point_a; chi2_per_point_b; "
             "chi2_per_point_difference; beyond_a; beyond_b; beyond_difference",
@@ -915,16 +1153,16 @@ def _confirmations_lines(confirmations: Mapping[str, Any]) -> list[str]:
 
     def files(side: str) -> str:
         return ", ".join(
-            f"{k} {_cell(v.get('first_file'))} to {_cell(v.get('last_file'))} (volume "
-            f"{_cell(v.get('volume_mpc3_h3'))}, {_cell(v.get('n_files'))} of "
-            f"{_cell(v.get('total_files'))} files)"
+            f"{k} {cell(v.get('first_file'))} to {cell(v.get('last_file'))} (volume "
+            f"{cell(v.get('volume_mpc3_h3'))}, {cell(v.get('n_files'))} of "
+            f"{cell(v.get('total_files'))} files)"
             for k, v in boxes[side].items()
         )
 
     return [
         "## Confirmations",
         "",
-        f"Rule A {_cell(rules['a'])}, B {_cell(rules['b'])}; tree files A {files('a')}, "
+        f"Rule A {cell(rules['a'])}, B {cell(rules['b'])}; tree files A {files('a')}, "
         f"B {files('b')}"
         + (
             "."
@@ -933,7 +1171,7 @@ def _confirmations_lines(confirmations: Mapping[str, Any]) -> list[str]:
         ),
         "",
         *_withheld(confirmations["withheld"]),
-        *_table(
+        *table(
             confirmations["statistics"],
             "statistic=statistic; largest_sigma_a; largest_sigma_b; "
             "largest_sigma_difference; column_a; column_b",
@@ -982,11 +1220,11 @@ def compare_markdown(document: Mapping[str, Any]) -> str:
         }
         for s in (A, B)
     ]
-    lines += ["## Validation", "", *_table(text, "side=side; region=region; benchmark=benchmark")]
+    lines += ["## Validation", "", *table(text, "side=side; region=region; benchmark=benchmark")]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def _json_bytes(document: Mapping[str, Any]) -> bytes:
+def json_bytes(document: Mapping[str, Any]) -> bytes:
     return (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
 
@@ -1023,15 +1261,19 @@ def compare_command(
     b_check: Path | None = None,
     a_confirm: Path | None = None,
     b_confirm: Path | None = None,
+    correspondence: Path | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
     """Run ``compare``: write ``compare.json`` and ``compare.md`` to a new ``out``. Returns 0.
 
     Side B is read with ``b_spec`` and ``b_fit`` (A's when None) and, when ``b_store`` is given,
-    with that store in place of its spec's ``store:`` and of any override side A is read with.
+    with that store in place of its spec's ``store:`` and of any override side A is read with. The
+    parameters are paired with the ``correspondence`` file when one is given
+    (:func:`load_correspondence`, :func:`pair_parameters`).
 
     Raises:
-        CompareError: For a refused option combination, comparison or ``out`` (exit 1).
+        CompareError: For a refused option combination, correspondence file, comparison or ``out``
+            (exit 1).
         ReportError, CalibrationSpecError, FitDefinitionError, ExtensionError, MetadataError: As
             :func:`mimic_bench.report_inputs.load_inputs` (exit 1).
     """
@@ -1048,6 +1290,7 @@ def compare_command(
             "--a-check, --a-confirm and their --b- options link their run to a benchmark: "
             "give --a-benchmark and --b-benchmark with them"
         )
+    declared = None if correspondence is None else load_correspondence(correspondence)
     sides = []
     for spec, fit, store, region, benchmark, check, confirm in (
         (spec_path, fit_path, None, a_region, a_benchmark, a_check, a_confirm),
@@ -1075,9 +1318,9 @@ def compare_command(
                     out_what="comparison",
                 )
             )
-    document = compare_document(*sides)
+    document = compare_document(*sides, declared)
     payloads = {
-        COMPARE_JSON: _json_bytes(document),
+        COMPARE_JSON: json_bytes(document),
         COMPARE_MD: compare_markdown(document).encode("utf-8"),
     }
     try:
