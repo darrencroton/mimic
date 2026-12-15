@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** The standing plan for producing the Mimic paper's three results: how ready Mimic and its tools are for each, and the ordered steps before the Result 3 campaign. It is the readiness review of 2026-12-10, kept current as the steps are done.
-**Status:** Active, revised 2026-12-11. Results 1 and 2 need no Mimic work. Result 3 needs phase G (the owner's), phase G's re-analysis, and then its campaign; the bench work it needed (step 4) is done and on `main` (2026-12-11). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
+**Status:** Active, revised 2026-12-15 (step 1's check done and its decisions taken; step 2's decisions taken except the standard of a fit). Results 1 and 2 need no Mimic work. Result 3 needs phase G (the owner's), phase G's re-analysis, and then its campaign; the bench work it needed (step 4) is done and on `main` (2026-12-11). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
 
 ---
 
@@ -129,6 +129,8 @@ Done when:
 - the Baldry table is decided (kept, or replaced by a named table), with the reason written down;
 - Result 3's held-back checks are chosen, and any new table (WG4) is named or ruled out.
 
+**State (2026-12-15).** The five tables were checked against their papers; the findings and the owner's decisions (O1 to O8, every recommendation taken) are in [`WG1-OBSERVATIONS-CHECK.md`](WG1-OBSERVATIONS-CHECK.md). In short: Baldry et al. (2008) stays the primary target, re-taken from the authors' own data file with the conversion corrected (the shipped one placed it 0.05 dex high in mass); the held-back checks are Muzzin et al.'s mass functions at z 1.0 to 1.5 and 2.0 to 2.5 and Driver et al.'s star formation rate density; the stellar mass density is corrected but is not a Result 3 check; the black-hole–bulge table is rebuilt from Davis et al. and Sahu et al. only; no further table except one modern z ≈ 0 stellar mass function, added as a target-sensitivity check for Result 3 and as the source of the floor's between-survey term (owner, 2026-12-15), and being chosen. The corrections land as one reviewed change.
+
 Editing an observation file changes the identity of any fit that uses it. That is expected, since step 3 writes new fit definitions.
 
 ### Step 2: The owner's decisions
@@ -140,6 +142,8 @@ Editing an observation file changes the identity of any fit that uses it. That i
 - **Now or in the Result 3 brief:** the residue policy, the donor-on-central transfer or the physics change, and the compute limit per milestone.
 
 Depends on step 1, at least the Baldry decision, since the floor depends on the target.
+
+**Decided (owner, 2026-12-15).** Decision 5 is amended (in the review): a numerics study's floor excludes the substep residual. WF7 is confirmed as written. The `sage26` numerics axis is one fixed-scheme template per `SubSteps` point. The modern z ≈ 0 stellar mass function of step 1 supplies the floor's between-survey term, and Result 3's comparison is repeated against it as a target-sensitivity check. Still open: the standard of a fit (the owner's, written first and kept outside every repository), and the residue policy, the donor-on-central transfer and the compute limit, which may wait for the Result 3 brief.
 
 Done when:
 - decision 5 is amended in the review;

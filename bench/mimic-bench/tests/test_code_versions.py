@@ -2,10 +2,12 @@
 the golden outputs that catch an unbumped behavioural change, and what a version bump moves.
 
 Every expected identity and digest here is a literal, never computed by the code under test. The
-reducer-set, fit-definition, training and scoring-code values are those the bench's stored runs,
-emulators, regions and benchmarks carry (the reducer-set identity is the key under ``reductions``
-in every stored run record, the fit-definition identity the one ``bench/calibrations`` records).
-The golden outputs, the ``sham`` fit identity and the check-definition identity were computed from
+scoring-code value is the one the bench's stored benchmark carries. The ``sage16`` reducer-set,
+fit-definition and check-definition values pin the shipped spec as it has been since its
+observation tables were corrected against their papers (2026-12-15), when the code did not change;
+records stored before then carry the earlier values their docstrings give. The training value is
+synthetic (an all-zero data digest), so no stored record carries it.
+The golden outputs and the ``sham`` fit identity were computed from
 the code before the table existed, when each identity still hashed its files' bytes. Those
 historical values are asserted with every code version patched to 1 (:data:`VERSION_1`), so they
 hold whatever the live versions become; the bump controls advance from the live version, and the
@@ -83,18 +85,17 @@ SHAM_EXTENSION = "bench/mimic-bench/specs/extensions/double_schechter.py"
 """The shipped specs, fit and check definitions, and the sham spec's extension file."""
 
 VERSION_1 = {REDUCER_SET: 1, TRAINING: 1, FIT: 1}
-"""The code versions every stored identity was made at: the historical literals below are
-asserted under it."""
+"""The code versions the literals below are asserted under."""
 
-REDUCER_SET_IDENTITY = "3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d"
+REDUCER_SET_IDENTITY = "afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71eb7bc8c2"
 """The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its
-runs."""
+runs. Earlier: 3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
 
-FIT_IDENTITY = "75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340"
-"""The ``sage16-fit-core`` fit identity, as ``bench/calibrations/sage16-fit-core-ss10.yaml``
-records it."""
+FIT_IDENTITY = "1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f"
+"""The ``sage16-fit-core`` fit identity. Earlier (the withdrawn benchmark parameter set's):
+75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
 
-SYNTHETIC_TRAINING_IDENTITY = "c328542624df749559c6bc666359c21ae17ab2871ac4082dd3ff8a7a75fb4592"
+SYNTHETIC_TRAINING_IDENTITY = "4a44e968de41676d47e7d9953cc97cf512f10acfaf1f5fd34c7a3a02fd8e1602"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code
 and a data digest of 64 zeros."""
 
@@ -105,8 +106,9 @@ it."""
 SHAM_FIT_IDENTITY = "1661f2159de73dc4bab6bed7535639da70d3f789ba5f752e9fcac0f7ed674bb8"
 """The extension-backed ``sham-fit`` identity against ``sham-calibration.yaml``."""
 
-CHECK_IDENTITY = "6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf"
-"""The ``sage16-check-heldback`` check-definition identity: the prefix of its stored checks."""
+CHECK_IDENTITY = "60d84f0db431393a0bc1a03c7265be94184bcc735b76e1d816a2cf13b96b58c6"
+"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks. Earlier:
+6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf."""
 
 REDUCER_SET_CODE = [
     ("reducers.py", "2546df5816ad400b84df5c3bdc065fb093d3e04c7ecb3365df8bb983152d616f"),
@@ -155,7 +157,7 @@ FINGERPRINTS = {
 label in ``code_versions.CODE_TABLE``: the guard's record, which nothing in the package reads."""
 
 GOLDEN_OUTPUTS = {
-    REDUCER_SET: {1: "38bd8ea775431b9e05473802739e907919d560f542b0e300dd742149480ff09d"},
+    REDUCER_SET: {1: "0eb645267be1a6779cd8b81e4b3c3705ff97d4db5a246f6b0cc02e9c75038390"},
     TRAINING: {1: "c9e1283c1cc9c95e343bf77d7cbd5fef9badace8cb3a637d830ed6c7f79a459d"},
     FIT: {1: "2b37f03b72e2a2fbae8d838fe7463d25c1056cf62d654922c635555c8b574d9f"},
 }
@@ -301,8 +303,7 @@ def fingerprint_failure(row: CodeFile, root: Path) -> str | None:
 
 
 class TestStoredIdentities(unittest.TestCase):
-    """At code version 1 the table reproduces the identities the stored runs, emulators, checks and
-    benchmark carry."""
+    """At code version 1 the table reproduces the pinned identities of the shipped specs."""
 
     @classmethod
     def setUpClass(cls):

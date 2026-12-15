@@ -629,9 +629,10 @@ class TestShippedTargets(unittest.TestCase):
     """The table target's values on the shipped spec, every statistic, with an assumed error."""
 
     def test_every_one_per_column_bin_finds_its_row(self):
-        """smf_z0 (50 bins), smf_z1p25 (24, unevenly spaced centres), smf_z2p25 (13) and sfrd (7
-        snapshots) have a finite value in every column. Expected NaN: bhbm_z0's [9, 9.25) holds 1
-        object, below min_count 5; smd's snapshots 48-27 each match several rows (one value per
+        """smf_z1p25 (24 bins, unevenly spaced centres), smf_z2p25 (13), bhbm_z0 (4 bins, each
+        holding at least min_count 10 objects) and sfrd (7 snapshots) have a finite value in every
+        column. Expected NaN: smf_z0's [11.7, 11.8) and [11.8, 11.9), whose Baldry rows hold no
+        galaxy (phi 0, so no log10); smd's snapshots 48-27 each match several rows (one value per
         column comes only from one row), so only snapshot 63 (row 33) has a value."""
         spec = load_calibration_spec(
             REPO_ROOT / "bench" / "mimic-bench" / "specs" / "sage16-calibration.yaml", REPO_ROOT
@@ -650,8 +651,8 @@ class TestShippedTargets(unittest.TestCase):
         self.assertEqual(
             nan,
             {
-                "smf_z0": [],
-                "bhbm_z0": ["[9, 9.25)"],
+                "smf_z0": ["[11.7, 11.8)", "[11.8, 11.9)"],
+                "bhbm_z0": [],
                 "sfrd": [],
                 "smf_z1p25": [],
                 "smf_z2p25": [],

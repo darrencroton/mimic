@@ -95,7 +95,7 @@ The box and the snapshot union are in the run key, so pilot runs at another box 
 
 ## Adding things
 
-- **An observation table**: a CSV and sidecar under `observations/` ([the sidecar schema](../../../observations/README.md#the-sidecar-schema)), then a `table` target with its conversion and witness ([Statistics and targets](../../../bench/mimic-bench/README.md#statistics-and-targets)). It is a spec edit: make it before the design.
+- **An observation table**: a CSV and sidecar under `observations/` ([the sidecar schema](../../../observations/README.md#the-sidecar-schema)), its values, h powers, IMF and error meanings checked against the paper before it enters a fit (a conversion copied from a figure placed one table 0.05 dex off in mass), then a `table` target with its conversion and witness ([Statistics and targets](../../../bench/mimic-bench/README.md#statistics-and-targets)). It is a spec edit: make it before the design.
 - **A statistic**: a built-in kind with `select` first; a fraction is the shipped `selection_fraction` extension; anything else is an extension file ([Extending the Calibration Instrument](../../../docs/DEVELOPER-GUIDE.md#extending-the-calibration-instrument)).
 - **A structure**: build it with `mimic-modules`; then its `parameter_ranges.yaml` with a reason per entry, its own spec, design, planted control and calibration ([A new model package](../../../docs/DEVELOPER-GUIDE.md#a-new-model-package)).
 

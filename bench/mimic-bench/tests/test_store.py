@@ -3461,11 +3461,11 @@ RUN_SET_FILES = {
         "d916e18c140ccee6b44236fb00d55c8b3d92c5a3313cca35c02452b7ea179add"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/record.json": (
-        "36047b4fd8f389695f543860ffdf453164c6d58d92ec7de1a3b5ef73ebb4657f"
+        "58e0e9e8231f7613e9e3cc7bffecf3613b5e62e1d267c348b2b6be6ddc58fc69"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/reductions/"
-    "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
-        "3f12e3b156595e8575d7f26a7d5b9be13c58b4ca37788c394a55dd82124f2089"
+    "f78b63e6687313138959c1bd2046bcbfbafb191c8cb406a8d423100f082bbb07.json": (
+        "15db785b42de216182c15fa83d2d961a4e76381b46765bbf42def3b75883a1a0"
     ),
     "runs/127f8eb7ceb89288ad238bd6b69f464511c8d7f4eef39f52824920fae5bfd422/run.yaml": (
         "eb26de3081504d0d2f7e56dd2934a6cfead70e2a62c2687cc4254733635595c5"
@@ -3474,11 +3474,11 @@ RUN_SET_FILES = {
         "ab9ef376ff03f6eb5f3228689d90d2fe66402121c52c0fc5bea8e8b4828ea7fc"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/record.json": (
-        "5df22d15395bbbc5d00e337772bf554ee68b1f65b1540a27f7709f489522437a"
+        "e817e66af7d48e8be6b3723cf422ac595abb6abdddbff85914ea600d6a39fb19"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/reductions/"
-    "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
-        "11ba01c42cc05d7f4d74d99bd4234e9365228aad9326acf0a728cdedfd2ad60c"
+    "f78b63e6687313138959c1bd2046bcbfbafb191c8cb406a8d423100f082bbb07.json": (
+        "cc346656d850540806b5d1bf2b4756c6c5bd94a50799cbbcb2a40024e0a5ad0b"
     ),
     "runs/4c0c8e1beabea3828083875897848ad70739fa93fce099dedaf1da21ff45bce2/run.yaml": (
         "2984ac100fb9c088e9b61047a574db983bffe5089c180b3fb8b34586b6f3df4b"
@@ -3487,11 +3487,11 @@ RUN_SET_FILES = {
         "de099cf6edc2b632a78d2ab771b9f33ca2a05216aa0fda50cfc543eb25e50a5c"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/record.json": (
-        "79d50a26534821f660071cf8398cfb69db67370722a6d824c2480ac4dcaedd8a"
+        "fe43be7d8bfb6fbd2894d8a775a1a08e95caca86b64f5972d2c4268b52cd8f9a"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/reductions/"
-    "65d72204d344aefb2a3a748439b32e9e1d1b78479bdf7b590cb21d009ee35e79.json": (
-        "2977386d40b0fdbfd326366a82c479c9e888f481ab6e6f1c17c105e59d34df67"
+    "f78b63e6687313138959c1bd2046bcbfbafb191c8cb406a8d423100f082bbb07.json": (
+        "47c009a2e729cfecdd3b7b17d12c939ed4a5cf7e4c0cd499213be0de5d500b71"
     ),
     "runs/b2614be990e4f22f9faa1073a95a3ee66ebb05cd3a57aee3dea08095e7afe602/run.yaml": (
         "49316894c7ac8d955d9925e203186e42cda5cba081612146cc9b8effc7bdbcf4"
@@ -3501,7 +3501,7 @@ RUN_SET_FILES = {
 directory's path replaced by ``<DIR>`` and the numpy and scipy versions by ``<version>``, recorded
 once under :func:`portable_from_unit`."""
 
-RUN_SET_RESULTS_SHA256 = "cc7943dd05968de93c1fcd7e23825ae31c4cf4b58998558e4f967360cf423586"
+RUN_SET_RESULTS_SHA256 = "7aee63f9f2f5bd6f566c73f0d36fc52f0bb38bf90fa40658387abb6195ce3ec4"
 """The SHA-256 of the canonical JSON (sorted keys, no spaces) of :func:`run_set_fingerprint`'s
 three :class:`~mimic_bench.store.SetRun` summaries, recorded once under :func:`portable_from_unit`."""
 

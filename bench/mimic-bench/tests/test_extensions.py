@@ -1149,7 +1149,7 @@ class TestTargets(FixtureCase):
     def test_the_real_spec_declares_the_driver_error_columns(self):
         spec = load_calibration_spec(BENCH_DIR / "specs" / "sage16-calibration.yaml", REPO_ROOT)
         sfrd = next(s for s in spec.statistics if s.name == "sfrd").target
-        self.assertEqual(sfrd.columns, ("err_sum_1", "err_sum_2", "err_sum_3"))
+        self.assertEqual(sfrd.columns, ("err_poisson", "err_cosmic_variance", "err_agn"))
         self.assertTrue(all(c.scale == "log10" for c in sfrd.conversions))
 
     def test_observed_gives_one_column_per_target_column(self):

@@ -88,19 +88,20 @@ statistics:
       err: sigma_phi
       comparison_window: [0.0, 0.2]
       conversion:
-        # log10(M / (Msun h^-2)), Salpeter: to h-free Msun and the model's IMF (-0.26 dex).
-        x: {function: convert_log_mass, h_power: -2, table_h: 1, imf_shift_dex: -0.26}
-        # Number per (Mpc/h)^3 per dex: times h^3.
-        y: {function: convert_density, h_power: 3, table_h: 1}
-        err: {function: convert_density, h_power: 3, table_h: 1}
-      # The row with log10_mass 10.05 (CSV line 34; 0-based data row 30).
+        # log10(M / Msun) at H0 = 70, the mean of Kroupa and Chabrier estimates: to the
+        # simulation's h; no IMF shift, the model's IMF being Chabrier.
+        x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
+        # Number per Mpc^3 per dex at H0 = 70, and its Poisson error: times (h / 0.7)^3.
+        y: {function: convert_density, h_power: 3, table_h: 0.7}
+        err: {function: convert_density, h_power: 3, table_h: 0.7}
+      # The row with log10_mass 10.05 (0-based data row 30).
       witnesses:
-        # 10.05 - 2 log10(0.73) - 0.26
-        - {row: 30, column: log10_mass, expected: 10.06335427975909}
-        # 1.8865e-02 x 0.73^3
-        - {row: 30, column: phi, expected: 0.007338805704999999}
-        # 2.4624e-03 x 0.73^3
-        - {row: 30, column: sigma_phi, expected: 0.0009579154607999999}
+        # 10.05 - 2 log10(0.73 / 0.7)
+        - {row: 30, column: log10_mass, expected: 10.013550359787603}
+        # 0.0058246 x (0.73 / 0.7)^3
+        - {row: 30, column: phi, expected: 0.006606030373760934}
+        # 0.00012380 x (0.73 / 0.7)^3
+        - {row: 30, column: sigma_phi, expected: 0.0001404090513119534}
 
   - name: bhbm_z0
     kind: binned_median
@@ -109,16 +110,19 @@ statistics:
     snapshots: [63]
     bins:
       # log10 Msun, the table's coordinates.
-      edges: [9.00, 9.25, 9.50, 9.75, 10.00, 10.25, 10.50, 10.75, 11.00, 11.25, 11.50, 11.75, 12.00]
-    min_count: 5
+      edges: [9.5, 10.0, 10.5, 11.0, 11.5]
+    min_count: 10
     target:
-      table: bhbm_scott13_davis19_sahu19
+      table: bhbm_davis19_sahu19
       x: log10_msph
       y: log10_mbh
       comparison_window: [0.0, 0.1]
       conversion:
-        x: {function: none, note: "table h power not stated (D4 item 3)"}
-        y: {function: none, note: "table h power not stated (D4 item 3)", scale: log10}
+        x: {function: none, note: "the published masses: mixed distance methods, no single h conversion"}
+        y:
+          function: none
+          note: "the published masses: mixed distance methods, no single h conversion"
+          scale: log10
 
   - name: sfrd
     kind: density
@@ -139,17 +143,21 @@ statistics:
         - {snapshot: 32, rows: [13]}
         - {snapshot: 27, rows: [15]}
       conversion:
-        y:
-          function: none
-          note: "table h power not stated; Driver's cMpc^-3 at h = 0.7 compared without conversion"
-          scale: log10
-      # The three summable error components of log10_sfrd, for an error model to read. Their h
-      # power is not stated, as for y; the log10 scale rests on the table header's "Summable
-      # errors on logSFRD" (the sidecar gives log: not stated).
+        # Table 4's units log10(Msun yr^-1 h_0.7 Mpc^-3): to the simulation's h; Chabrier, as
+        # the model, so no IMF shift.
+        y: {function: convert_log_density, h_power: 1, table_h: 0.7}
+      witnesses:
+        # -1.29 + log10(0.73 / 0.7)
+        - {row: 9, column: log10_sfrd, expected: -1.2717751798938008}
+      # The three error components of log10_sfrd in dex (Poisson, cosmic variance, AGN
+      # classification), for an error model to read. A log10 difference carries no h.
       columns:
-        err_sum_1: {function: none, note: "h power not stated, as for y", scale: log10}
-        err_sum_2: {function: none, note: "h power not stated, as for y", scale: log10}
-        err_sum_3: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_poisson: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+        err_cosmic_variance:
+          function: none
+          note: "dex: a log10 difference, h cancels"
+          scale: log10
+        err_agn: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
 
   - name: smf_z1p25
     # Held back: kept out of every fit, an independent check of a calibration.
@@ -173,10 +181,19 @@ statistics:
       err_low: err_low_log10_phi
       comparison_window: [1.0, 1.5]
       conversion:
-        x: {function: none, note: "mass units and h power not stated"}
-        y: {function: none, note: "mass units and h power not stated", scale: log10}
-        err_high: {function: none, note: "mass units and h power not stated", scale: log10}
-        err_low: {function: none, note: "mass units and h power not stated", scale: log10}
+        # log10(M / Msun) at H0 = 70, Kroupa: to the simulation's h and Chabrier (-0.04 dex,
+        # the paper's footnote 10).
+        x: {function: convert_log_mass, h_power: -2, table_h: 0.7, imf_shift_dex: -0.04}
+        # log10 of number per Mpc^3 per dex at H0 = 70: plus 3 log10(h / 0.7).
+        y: {function: convert_log_density, h_power: 3, table_h: 0.7}
+        # Errors in dex: a log10 difference carries no h.
+        err_high: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+        err_low: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+      witnesses:
+        # 0-based data row 84: 10.021 - 2 log10(0.73 / 0.7) - 0.04
+        - {row: 84, column: log10_mass, expected: 9.944550359787602}
+        # -2.540 + 3 log10(0.73 / 0.7)
+        - {row: 84, column: log10_phi, expected: -2.4853255396814027}
 
   - name: smf_z2p25
     # Held back: kept out of every fit, an independent check of a calibration.
@@ -199,10 +216,19 @@ statistics:
       err_low: err_low_log10_phi
       comparison_window: [2.0, 2.5]
       conversion:
-        x: {function: none, note: "mass units and h power not stated"}
-        y: {function: none, note: "mass units and h power not stated", scale: log10}
-        err_high: {function: none, note: "mass units and h power not stated", scale: log10}
-        err_low: {function: none, note: "mass units and h power not stated", scale: log10}
+        # log10(M / Msun) at H0 = 70, Kroupa: to the simulation's h and Chabrier (-0.04 dex,
+        # the paper's footnote 10).
+        x: {function: convert_log_mass, h_power: -2, table_h: 0.7, imf_shift_dex: -0.04}
+        # log10 of number per Mpc^3 per dex at H0 = 70: plus 3 log10(h / 0.7).
+        y: {function: convert_log_density, h_power: 3, table_h: 0.7}
+        # Errors in dex: a log10 difference carries no h.
+        err_high: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+        err_low: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+      witnesses:
+        # 0-based data row 118: 10.589 - 2 log10(0.73 / 0.7) - 0.04
+        - {row: 118, column: log10_mass, expected: 10.512550359787602}
+        # -3.275 + 3 log10(0.73 / 0.7)
+        - {row: 118, column: log10_phi, expected: -3.2203255396814026}
 
   - name: smd
     # Held back: kept out of every fit, an independent check of a calibration.
@@ -228,11 +254,15 @@ statistics:
         - {snapshot: 32, rows: [2, 7, 17, 31, 35, 40]}
         - {snapshot: 27, rows: [9, 19, 32, 36, 42]}
       conversion:
-        y: {function: none, note: "h power not stated; the figure applies none", scale: log10}
-        # Their h power is not stated, as for y; the log10 scale is y's (an error on log10_rho is
-        # in dex; the sidecar gives log: not stated).
-        err_low: {function: none, note: "h power not stated, as for y", scale: log10}
-        err_high: {function: none, note: "h power not stated, as for y", scale: log10}
+        # log10(Msun Mpc^-3) at H0 = 70, pseudo-Kroupa: to the simulation's h and Chabrier,
+        # -0.0492 dex = log10(1 / 1.12) to four decimals (the paper's own factor, its section 7).
+        y: {function: convert_log_density, h_power: 1, table_h: 0.7, imf_shift_dex: -0.0492}
+        # Errors in dex: a log10 difference carries no h.
+        err_low: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+        err_high: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+      witnesses:
+        # fontana2006 at 0.4 < z < 0.6 (0-based data row 25): 8.26 + log10(0.73 / 0.7) - 0.0492
+        - {row: 25, column: log10_rho, expected: 8.229024820106199}
 
 # --- The design and the store --------------------------------------------------------------
 design:

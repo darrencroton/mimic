@@ -4,7 +4,7 @@
 Mimic SHAM Stellar Mass Function Plot
 
 The stellar mass function of the SHAM sample (ShamGhost == 0) against the configured double
-Schechter target, with the Baldry et al. (2008) z ~ 0.1 band for context. The target line is
+Schechter target, with the Baldry et al. (2008) z < 0.05 band for context. The target line is
 built from the sham_rank_match parameters in params["EnabledModules"]["parameters"] and
 converted to the simulation's h exactly as the module converts them (ShamTargetLogMstar by
 2 log10(h_obs / h), ShamTargetPhi1 and ShamTargetPhi2 by (h / h_obs)^3), so the ranked
@@ -48,6 +48,7 @@ STELLAR_MASS_MAX = 13.0  # log10(Msun) - maximum stellar mass
 BINWIDTH_DEX = 0.1  # Standard bin width in dex
 PLOT_XLIM = (8.0, 12.5)  # Plot x-axis limits
 PLOT_YLIM = (1.0e-6, 1.0e-1)  # Plot y-axis limits
+BALDRY_TABLE_H = 0.7  # The h of the Baldry et al. (2008) table (H0 = 70)
 
 # The sham_rank_match parameters that define the target.
 TARGET_PARAMETER_NAMES = (
@@ -192,25 +193,25 @@ def plot(
     populated = smf > 0.0
     ax.plot(xaxis, np.where(populated, smf, np.nan), "k-", label="Model (" + SAMPLE_LABEL + ")")
 
-    # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: z~0.1 field stellar
-    # mass function. Columns: log10(M*) (Salpeter IMF; shifted -0.26 dex to
-    # Chabrier below), phi, phi uncertainty — h-dependence removed by the
-    # hubble_h conversions that follow.
+    # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: the field stellar mass function at
+    # 0.0033 < z < 0.05, from the authors' data file. The band runs from phi_min to phi_max, the
+    # range over the stellar mass estimates (phi_max renormalised by 1.13 to z < 0.1). The masses
+    # are the mean of Kroupa and Chabrier estimates, compared with the Chabrier target with no IMF
+    # shift, and every value assumes H0 = 70 (table_h 0.7): the conversions take them to the
+    # run's h.
     baldry_table, _ = read_table("baldry2008_smf")
-    baldry_log_mass, baldry_phi, baldry_sigma = (
-        baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi", "sigma_phi")
+    baldry_log_mass, baldry_phi_min, baldry_phi_max = (
+        baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi_min", "phi_max")
     )
-
-    # Convert Baldry data to appropriate units and IMF (Chabrier, the target's IMF)
-    baldry_xval = convert_log_mass(baldry_log_mass, -2, hubble_h, imf_shift_dex=-0.26)
-    baldry_yvalU = convert_density(baldry_phi + baldry_sigma, 3, hubble_h)
-    baldry_yvalL = convert_density(baldry_phi - baldry_sigma, 3, hubble_h)
+    baldry_xval = convert_log_mass(baldry_log_mass, -2, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_yvalU = convert_density(baldry_phi_max, 3, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_yvalL = convert_density(baldry_phi_min, 3, hubble_h, table_h=BALDRY_TABLE_H)
 
     # Plot observational data with uncertainty band
     ax.fill_between(baldry_xval, baldry_yvalU, baldry_yvalL, facecolor="purple", alpha=0.25)
 
     # Add a legend entry for Baldry data
-    ax.plot([], [], color="purple", alpha=0.3, lw=8, label="Baldry et al. 2008 (z=0.1)")
+    ax.plot([], [], color="purple", alpha=0.3, lw=8, label="Baldry et al. 2008 (z<0.05)")
 
     # Customize the plot
     ax.set_yscale("log")

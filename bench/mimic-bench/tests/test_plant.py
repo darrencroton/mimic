@@ -608,7 +608,7 @@ FIT = {
             "sigma_disc": 0.2,
             "error_model": {
                 "kind": "table_sum",
-                "columns": ["err_sum_1", "err_sum_2", "err_sum_3"],
+                "columns": ["err_poisson", "err_cosmic_variance", "err_agn"],
             },
             "mask": {"snapshots": [63, 58]},
         },

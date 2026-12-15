@@ -1050,7 +1050,7 @@ CHECK = {
             "sigma_disc": 0,
             "error_model": {
                 "kind": "table_sum",
-                "columns": ["err_sum_1", "err_sum_2", "err_sum_3"],
+                "columns": ["err_poisson", "err_cosmic_variance", "err_agn"],
             },
             "mask": {"snapshots": [63, 58]},
         }
@@ -1270,13 +1270,13 @@ BHBM = {
     },
     "min_count": 5,
     "target": {
-        "table": "bhbm_scott13_davis19_sahu19",
+        "table": "bhbm_davis19_sahu19",
         "x": "log10_msph",
         "y": "log10_mbh",
         "comparison_window": [0.0, 0.1],
         "conversion": {
-            "x": {"function": "none", "note": "table h power not stated"},
-            "y": {"function": "none", "note": "table h power not stated", "scale": "log10"},
+            "x": {"function": "none", "note": "h-free"},
+            "y": {"function": "none", "note": "h-free", "scale": "log10"},
         },
     },
 }

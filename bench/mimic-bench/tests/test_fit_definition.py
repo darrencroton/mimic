@@ -1054,51 +1054,52 @@ class TestShippedDefinitions(unittest.TestCase):
                 self.assertIn(repr(name), message)
 
     def test_the_provisional_fit_definition_loads(self):
-        """smf_z0 bin [10, 10.1) is Baldry's row 30: phi 1.8865e-2, sigma 2.4624e-3 per
-        (Mpc/h)^3, so log10(0.018865 x 0.73^3) = -2.134375 and 2.4624e-3 / (1.8865e-2 ln 10) =
-        0.0566876; sfrd at snapshot 48 is the Driver row 6: -1.73 with 0.01 + 0.09 + 0.03 = 0.13."""
+        """smf_z0 bin [10, 10.1) is Baldry's row 30: phi 0.0058246 and its Poisson error 0.00012380
+        per Mpc^3 per dex at H0 = 70, so log10(0.0058246 x (0.73 / 0.7)^3) = -2.180059 and
+        0.00012380 / (0.0058246 ln 10) = 0.0092308 (the h factor cancels); sfrd at snapshot 48 is
+        the Driver row 6: -1.73 + log10(0.73 / 0.7) = -1.711775, with 0.01 + 0.09 + 0.03 = 0.13."""
         fit = load_fit_definition(REAL_FIT, self.spec)
         self.assertEqual(fit.implausibility_cut, 3.0)
         self.assertEqual([s.name for s in fit.statistics], ["smf_z0", "bhbm_z0", "sfrd"])
         smf = {e.column.label: e for e in fit.observed("smf_z0")}
         self.assertEqual(len(smf), 20)
-        assert_approx(smf["[10, 10.1)"].value, math.log10(0.018865 * H3))
-        assert_approx(smf["[10, 10.1)"].sigma, 2.4624e-3 / (1.8865e-2 * LN10))
-        self.assertEqual(len(fit.observed("bhbm_z0")), 7)
+        assert_approx(smf["[10, 10.1)"].value, math.log10(0.0058246 * (0.73 / 0.7) ** 3))
+        assert_approx(smf["[10, 10.1)"].sigma, 0.00012380 / (0.0058246 * LN10))
+        self.assertEqual(len(fit.observed("bhbm_z0")), 4)
         sfrd = {e.column.label: e for e in fit.observed("sfrd")}
-        self.assertEqual(sfrd["snap048"].value, -1.73)
+        assert_approx(sfrd["snap048"].value, -1.73 + math.log10(0.73 / 0.7))
         assert_approx(sfrd["snap048"].sigma, 0.13)
 
     def test_known_good_a_bhbm_bin_by_hand(self):
-        """bhbm_z0's bin [9.5, 9.75): its conversions are ``none``, so the observed value is the
+        """bhbm_z0's bin [9.5, 10): its conversions are ``none``, so the observed value is the
         raw median of log10_mbh over the table's objects whose log10_msph lies in the bin. The
-        bins are half-open, [lo, hi) (the last, [11.75, 12], closed), as
+        bins are half-open, [lo, hi) (the last, [11, 11.5], closed), as
         ``mimic_observations.binned_median`` takes the median and the target kind assigns rows
-        (``reducers._bin_index``); no log10_msph in the table is 9.50 or 9.75, so no value lies on
-        either edge. From observations/bhbm_scott13_davis19_sahu19.csv, rows 9 to 18 (file lines
-        13 to 22; the row before, 9.4600, and the row after, 9.7600, lie outside):
+        (``reducers._bin_index``); no log10_msph in the table is 9.5 or 10.0, so no value lies on
+        either edge. From observations/bhbm_davis19_sahu19.csv, the 20 rows asserted below:
 
-            log10_msph 9.5076 9.5500 9.5546 9.5970 9.6263 9.6300 9.6700 9.7117 9.7400 9.7489
-            log10_mbh  7.1396 6.0700 7.1097 6.7417 8.1097 6.4900 7.6300 7.5546 6.9500 6.9636
+            log10_msph 9.89 9.63 9.90 9.96 9.90 9.76 9.98 9.92 9.81 9.74
+                       9.89 9.55 9.86 9.67 9.94 9.89 9.91 9.77 9.87 9.97
+            log10_mbh  7.26 6.49 6.51 6.60 6.33 7.00 6.97 6.38 6.89 6.95
+                       6.78 6.07 7.02 7.63 8.65 6.84 7.84 7.28 7.15 7.36
 
-        Ten objects (at least min_count 5). Sorted, log10_mbh is 6.0700, 6.4900, 6.7417, 6.9500,
-        6.9636, 7.1097, 7.1396, 7.5546, 7.6300, 8.1097; the median of ten is the mean of the fifth
-        and sixth, (6.9636 + 7.1097) / 2 = 14.0733 / 2 = 7.03665."""
+        Twenty objects (at least min_count 10); the tenth and eleventh of the sorted log10_mbh are
+        6.95 and 6.97, so the median is 6.96."""
         fit = load_fit_definition(REAL_FIT, self.spec)
         bhbm = {e.column.label: e for e in fit.observed("bhbm_z0")}
-        entry = bhbm["[9.5, 9.75)"]
-        assert_approx(entry.value, 7.03665, rel_tol=1e-12)
-        self.assertEqual(entry.provenance["rows"], list(range(9, 19)))
-        self.assertEqual(len(entry.provenance["rows"]), 10)
+        entry = bhbm["[9.5, 10)"]
+        assert_approx(entry.value, 6.96, rel_tol=1e-12)
+        rows = [1, 2, 3, 4, 5, 7, 13, 17, 19, 21, 29, 30, 36, 55, 56, 58, 60, 64, 66, 68]
+        self.assertEqual(entry.provenance["rows"], rows)
         self.assertIsNone(entry.note)
 
     def test_known_bad_the_bhbm_bin_shifted_by_one_width(self):
-        """The shipped spec with bhbm_z0's edges shifted by one bin width (0.25), and a fit of its
-        second bin, the shifted [9.5, 9.75): [9.75, 10). It holds rows 19 to 44 (file lines 23 to
-        48, log10_msph 9.7600 to 9.9800), 26 objects, not 10, and its median is not 7.03665."""
+        """The shipped spec with bhbm_z0's edges shifted by one bin width (0.5), and a fit of its
+        first bin, the shifted [9.5, 10): [10, 10.5). It holds 27 objects, not 20 (rows 0, 6, 8,
+        11, ..., 79), and its median, 7.68, is not 6.96."""
         raw = yaml.safe_load(REAL_SPEC.read_text())
         bhbm = next(entry for entry in raw["statistics"] if entry["name"] == "bhbm_z0")
-        bhbm["bins"]["edges"] = [edge + 0.25 for edge in bhbm["bins"]["edges"]]
+        bhbm["bins"]["edges"] = [edge + 0.5 for edge in bhbm["bins"]["edges"]]
         base = tmp_path(self)
         spec_path = base / "spec.yaml"
         spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
@@ -1111,7 +1112,7 @@ class TestShippedDefinitions(unittest.TestCase):
                     "weight": 1,
                     "sigma_disc": 0,
                     "error_model": {"kind": "bootstrap_median", "n_boot": 1000, "seed": 1},
-                    "mask": {"centres": [9.875]},
+                    "mask": {"centres": [10.25]},
                 }
             ],
             "implausibility_cut": 3,
@@ -1119,20 +1120,23 @@ class TestShippedDefinitions(unittest.TestCase):
         fit_path.write_text(yaml.safe_dump(shifted_fit, sort_keys=False))
         fit = load_fit_definition(fit_path, load_calibration_spec(spec_path, REPO_ROOT))
         [entry] = fit.observed("bhbm_z0")
-        self.assertEqual(entry.column.label, "[9.75, 10)")
-        self.assertEqual(entry.provenance["rows"], list(range(19, 45)))
-        self.assertNotEqual(len(entry.provenance["rows"]), 10)
-        self.assertFalse(math.isclose(entry.value, 7.03665, rel_tol=1e-6))
+        self.assertEqual(entry.column.label, "[10, 10.5)")
+        self.assertEqual(len(entry.provenance["rows"]), 27)
+        self.assertEqual(entry.provenance["rows"][:4], [0, 6, 8, 11])
+        assert_approx(entry.value, 7.68, rel_tol=1e-12)
+        self.assertFalse(math.isclose(entry.value, 6.96, rel_tol=1e-6))
 
     def test_the_provisional_check_definition_loads(self):
         """The held-back statistics, every column with a target masked: smf_z1p25's 24 bins,
         smf_z2p25's 13, smd's six snapshots as 31 points (1 + 5 + 7 + 7 + 6 + 5 matched rows).
-        smf_z1p25 bin [9.972, 10.0705) is Muzzin's z_low 1.0 row at log10 M 10.021: log10_phi
-        -2.540, errors +0.026 / -0.028, so sigma max(0.026, 0.028) = 0.028. smd snapshot 48 is
-        rows 4, 11, 25, 33, 37 of the compilation: log10_rho 8.30 (Drory), 8.37 (Perez-Gonzalez),
-        8.26 (Fontana), 8.17 (Rudnick), 8.37 (Elsner), each with the larger of its table errors
-        (the table's asymmetric error model, err_minus / err_plus): 0.15 / 0.15, 0.04 / 0.04,
-        0.03 / 0.03, 0.27 / 0.05 and 0.03 / 0.03, so 0.15, 0.04, 0.03, 0.27, 0.03."""
+        smf_z1p25 bin [9.972, 10.0705) (declared edges, in the table's coordinates) is Muzzin's
+        z_low 1.0 row at log10 M 10.021: log10_phi -2.540, converted to h = 0.73 by
+        + 3 log10(0.73 / 0.7) = -2.485326, errors +0.026 / -0.028 (dex, unconverted), so sigma
+        max(0.026, 0.028) = 0.028. smd snapshot 48 is rows 4, 11, 25, 33, 37 of the compilation:
+        log10_rho 8.30 (Drory), 8.37 (Perez-Gonzalez), 8.26 (Fontana), 8.17 (Rudnick), 8.37
+        (Elsner), each converted by + log10(0.73 / 0.7) - 0.0492 = -0.030975, with the larger of
+        its table errors (the table's asymmetric error model, err_minus / err_plus): 0.15 / 0.15,
+        0.04 / 0.04, 0.03 / 0.03, 0.27 / 0.05 and 0.03 / 0.03, so 0.15, 0.04, 0.03, 0.27, 0.03."""
         check = load_check_definition(REAL_CHECK, self.spec)
         self.assertEqual([s.name for s in check.statistics], ["smf_z1p25", "smf_z2p25", "smd"])
         counts = {s.name: len(s.points) for s in check.statistics}
@@ -1140,11 +1144,12 @@ class TestShippedDefinitions(unittest.TestCase):
         self.assertTrue(all(s.by_rows and not s.without_value for s in check.statistics))
         self.assertTrue(all(s.sigma_disc == 0 for s in check.statistics))
         smf = {p.column.label: p for p in check.statistic("smf_z1p25").points}
-        self.assertEqual(smf["[9.972, 10.0705)"].value, -2.540)
+        assert_approx(smf["[9.972, 10.0705)"].value, -2.540 + 3 * math.log10(0.73 / 0.7))
         self.assertEqual(smf["[9.972, 10.0705)"].sigma, 0.028)
         smd = [p for p in check.statistic("smd").points if p.column.label == "snap048"]
         self.assertEqual([p.provenance["rows"] for p in smd], [[4], [11], [25], [33], [37]])
-        self.assertEqual([p.value for p in smd], [8.3, 8.37, 8.26, 8.17, 8.37])
+        shift = math.log10(0.73 / 0.7) - 0.0492
+        assert_approx([p.value for p in smd], [v + shift for v in (8.3, 8.37, 8.26, 8.17, 8.37)])
         self.assertEqual([p.sigma for p in smd], [0.15, 0.04, 0.03, 0.27, 0.03])
         model = check.statistic("smd").error_model
         self.assertEqual(model.name, "table_log_asymmetric")

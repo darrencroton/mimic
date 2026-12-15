@@ -53,16 +53,16 @@ statistics:
       err: sigma_phi
       comparison_window: [0.0, 0.2]
       conversion:
-        x: {function: convert_log_mass, h_power: -2, table_h: 1, imf_shift_dex: -0.26}
-        y: {function: convert_density, h_power: 3, table_h: 1}
-        err: {function: convert_density, h_power: 3, table_h: 1}
+        x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
+        y: {function: convert_density, h_power: 3, table_h: 0.7}
+        err: {function: convert_density, h_power: 3, table_h: 0.7}
       witnesses:
-        # 10.05 - 2 log10(0.73) - 0.26
-        - {row: 30, column: log10_mass, expected: 10.06335427975909}
-        # 1.8865e-02 x 0.73^3
-        - {row: 30, column: phi, expected: 0.007338805704999999}
-        # 2.4624e-03 x 0.73^3
-        - {row: 30, column: sigma_phi, expected: 0.0009579154607999999}
+        # 10.05 - 2 log10(0.73 / 0.7)
+        - {row: 30, column: log10_mass, expected: 10.013550359787603}
+        # 0.0058246 x (0.73 / 0.7)^3
+        - {row: 30, column: phi, expected: 0.006606030373760934}
+        # 0.00012380 x (0.73 / 0.7)^3
+        - {row: 30, column: sigma_phi, expected: 0.0001404090513119534}
 
   - name: sfrd
     kind: density
@@ -81,17 +81,19 @@ statistics:
         - {snapshot: 32, rows: [13]}
         - {snapshot: 27, rows: [15]}
       conversion:
-        y:
-          function: none
-          note: "table h power not stated; Driver's cMpc^-3 at h = 0.7 compared without conversion"
-          scale: log10
-      # The three summable error components of log10_sfrd, for an error model to read. Their h
-      # power is not stated, as for y; the log10 scale rests on the table header's "Summable
-      # errors on logSFRD" (the sidecar gives log: not stated).
+        y: {function: convert_log_density, h_power: 1, table_h: 0.7}
+      witnesses:
+        # -1.29 + log10(0.73 / 0.7)
+        - {row: 9, column: log10_sfrd, expected: -1.2717751798938008}
+      # The three error components of log10_sfrd in dex (Poisson, cosmic variance, AGN
+      # classification), for an error model to read. A log10 difference carries no h.
       columns:
-        err_sum_1: {function: none, note: "h power not stated, as for y", scale: log10}
-        err_sum_2: {function: none, note: "h power not stated, as for y", scale: log10}
-        err_sum_3: {function: none, note: "h power not stated, as for y", scale: log10}
+        err_poisson: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+        err_cosmic_variance:
+          function: none
+          note: "dex: a log10 difference, h cancels"
+          scale: log10
+        err_agn: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
 
 design:
   seed: 20261124

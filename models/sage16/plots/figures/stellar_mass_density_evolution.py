@@ -27,6 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "observations"))
 
 from mimic_observations import convert_log_density, read_table  # noqa: E402
 
+SMD_TABLE_H = 0.7  # The h of the Marchesini et al. (2009) compilation (H0 = 70)
+SMD_CHABRIER_SHIFT_DEX = -0.0492  # pseudo-Kroupa to Chabrier: log10(1 / 1.12), four decimals
+SMD_SALPETER_SHIFT_DEX = float(np.log10(1.6))  # pseudo-Kroupa to Salpeter: times 1.6
+
 
 def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
     """
@@ -77,9 +81,10 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
         params, "stellar_mass_density_evolution", (0.0, 8.0), (6.5, 9.0)
     )
 
-    # Observational data from various sources
-    # SMD observations from Marchesini+ 2009, h=0.7
-    # Columns: (z_min, z_max, log10_rho, err_minus, err_plus), one block of rows per survey
+    # The stellar mass density compilation of Marchesini et al. (2009), table 7: log10 rho_star
+    # in Msun Mpc^-3 at H0 = 70 (h power 1, table_h 0.7), in their pseudo-Kroupa IMF (Salpeter
+    # divided by 1.6). Columns: (z_min, z_max, log10_rho, err_minus, err_plus), one block of rows
+    # per survey.
     smd_table, _ = read_table("smd_marchesini2009_compilation")
     surveys = smd_table["survey"]
     obs = []
@@ -149,16 +154,25 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
     # NOW create the figure (only after all validation passed)
     fig, ax = setup_figure()
 
-    # Plot all observations. The figure applies no h conversion to this table, so h_power is 0
-    # and h the literal 1.0: the observations never depend on hubble_h.
-    # Only WhichIMF 0 and 1 have a conversion; any other value draws no observations.
-    imf_shift_dex = {0: np.log10(1.6), 1: np.log10(1.6 / 1.8)}.get(whichimf)
+    # Plot all observations, converted to the run's h (h power 1, table_h 0.7) and the model's
+    # IMF with the paper's own factors: for Chabrier (WhichIMF 1) -0.0492 dex, log10(1 / 1.12) to
+    # four decimals (Chabrier masses times 1.12 give pseudo-Kroupa, the paper's section 7), the
+    # shift the bench spec's smd target declares; for Salpeter (WhichIMF 0) times 1.6, undoing
+    # the paper's division (its table 7 note). Any other WhichIMF draws no observations.
+    obs_hubble_h = first_snap[2]["hubble_h"]
+    imf_shift_dex = {0: SMD_SALPETER_SHIFT_DEX, 1: SMD_CHABRIER_SHIFT_DEX}.get(whichimf)
     if imf_shift_dex is not None:
         for o in obs:
             xval = ((o["z_max"] - o["z_min"]) / 2.0) + o["z_min"]
             ax.errorbar(
                 xval,
-                convert_log_density(o["log10_rho"], 0, 1.0, imf_shift_dex=imf_shift_dex),
+                convert_log_density(
+                    o["log10_rho"],
+                    1,
+                    obs_hubble_h,
+                    table_h=SMD_TABLE_H,
+                    imf_shift_dex=imf_shift_dex,
+                ),
                 xerr=(xval - o["z_min"], o["z_max"] - xval),
                 yerr=(o["err_minus"], o["err_plus"]),
                 alpha=0.3,

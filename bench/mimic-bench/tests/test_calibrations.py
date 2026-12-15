@@ -17,7 +17,8 @@ from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.metadata import RANGES_FILENAME  # noqa: E402
 
-CALIBRATIONS = sorted((REPO_ROOT / "bench" / "calibrations").glob("*.yaml"))
+CALIBRATIONS_DIR = REPO_ROOT / "bench" / "calibrations"
+CALIBRATIONS = sorted(CALIBRATIONS_DIR.glob("*.yaml"))
 FILE_SECTIONS = ("fit_definition", "spec", "template", "parameter_ranges")
 
 
@@ -71,9 +72,39 @@ def load(path):
     return yaml.safe_load(path.read_text())
 
 
+def file_entry(path):
+    return {
+        "path": str(path.relative_to(REPO_ROOT)),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+def repository_document():
+    """A calibrations document that agrees with the repository: the shipped ``sage16`` spec and its
+    ``sage16-fit-core`` fit definition, with each searched parameter at the middle of its range."""
+    spec_path = REPO_ROOT / "bench" / "mimic-bench" / "specs" / "sage16-calibration.yaml"
+    fit_path = spec_path.with_name("sage16-fit-core.yaml")
+    spec = load_calibration_spec(spec_path, REPO_ROOT)
+    fit = load_fit_definition(fit_path, spec)
+    substeps = spec.substeps
+    return {
+        "model": spec.model,
+        "substeps": (substeps.range or (substeps.fixed, substeps.fixed))[0],
+        "simulation": spec.simulation,
+        "tree_files": {"first": spec.box.first_file, "last": spec.box.last_file},
+        "fit_definition": {"identity": fit.identity, **file_entry(fit_path)},
+        "spec": file_entry(spec_path),
+        "template": file_entry(spec.template),
+        "parameter_ranges": file_entry(REPO_ROOT / "models" / spec.model / RANGES_FILENAME),
+        "parameters": {p.name: (p.range[0] + p.range[1]) / 2 for p in spec.parameters.searched},
+    }
+
+
 class TestCalibrations(unittest.TestCase):
     def test_every_calibrations_file_agrees_with_the_repository(self):
-        self.assertTrue(CALIBRATIONS)
+        """The directory may hold no file: a benchmark parameter set is withdrawn when the tables
+        its fit read are corrected, until the model is re-calibrated against them."""
+        self.assertTrue(CALIBRATIONS_DIR.is_dir())
         for path in CALIBRATIONS:
             with self.subTest(file=path.name):
                 self.assertEqual(calibration_failures(load(path), REPO_ROOT), [])
@@ -82,7 +113,11 @@ class TestCalibrations(unittest.TestCase):
 class TestKnownBad(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.good = load(REPO_ROOT / "bench" / "calibrations" / "sage16-fit-core-ss10.yaml")
+        cls.good = repository_document()
+
+    def test_the_document_built_from_the_repository_has_no_failure(self):
+        """Each known-bad case below changes one entry of this document."""
+        self.assertEqual(calibration_failures(self.good, REPO_ROOT), [])
 
     def failures(self, *keys, value):
         document = copy.deepcopy(self.good)

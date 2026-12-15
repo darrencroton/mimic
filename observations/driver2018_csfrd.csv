@@ -1,6 +1,6 @@
 # Source: SAGEswarm 89ff292 (MIT licence) data/Driver_SFRD.dat. Converted from whitespace-delimited text with the values unchanged.
 # The file's header: Cosmic star formation history data from Driver et al. (2018, MNRAS, 475, 2891), table 4; Age[Gyr], zmin, zmax, logSFRD[Msun/yr/cMpc^3], Eddbias, Summable errors on logSFRD; h=0.7.
-age_gyr,z_min,z_max,log10_sfrd,edd_bias,err_sum_1,err_sum_2,err_sum_3
+age_gyr,z_min,z_max,log10_sfrd,edd_bias,err_poisson,err_cosmic_variance,err_agn
 0.85,0.02,0.08,-1.95,0.03,0.00,0.07,0.00
 1.52,0.06,0.14,-1.82,0.03,0.01,0.05,0.01
 2.16,0.14,0.20,-1.90,0.02,0.00,0.04,0.00

@@ -487,7 +487,8 @@ class TestShippedTables(unittest.TestCase):
     """Each shipped table loads through ``read_table`` with no override and has its stated shape.
 
     Loading with the default directory runs the reader's refusals (sidecar key order, column
-    entries, the ``checked`` prefix) on the shipped sidecar.
+    entries, the ``checked`` prefix) on the shipped sidecar. Every shipped table was checked
+    against its paper on 2026-12-15, so every ``checked`` starts ``yes: ``.
     """
 
     def check_table(self, stem, expected_columns, n_rows):
@@ -498,21 +499,31 @@ class TestShippedTables(unittest.TestCase):
         self.assertEqual(list(columns), [c[0] for c in expected_columns])
         for name, array in columns.items():
             self.assertEqual(len(array), n_rows, name)
-        self.assertTrue(meta["checked"].startswith("not checked: "))
+        self.assertTrue(meta["checked"].startswith("yes: "))
         return columns, meta
 
     def test_baldry2008_smf(self):
+        """The authors' file gsmf-BGD08.txt unchanged: its six columns, at H0 = 70."""
+        density = "Mpc^-3 dex^-1"
         columns, meta = self.check_table(
             "baldry2008_smf",
             [
-                ("log10_mass", "number", NS, -2, True),
-                ("phi", "number", NS, 3, False),
-                ("sigma_phi", "number", NS, 3, False),
+                ("log10_mass", "number", "Msun", -2, True),
+                ("n_gal", "number", "none", 0, False),
+                ("phi", "number", density, 3, False),
+                ("sigma_phi", "number", density, 3, False),
+                ("phi_min", "number", density, 3, False),
+                ("phi_max", "number", density, 3, False),
             ],
             50,
         )
-        self.assertEqual(meta["table_h"], 1)
-        self.assertEqual(meta["imf"], "Salpeter")
+        self.assertEqual(meta["table_h"], 0.7)
+        self.assertIn("Kroupa (2001) and Chabrier (2003)", meta["imf"])
+        # Row 30 as the file writes it: 10.05, 2284, 0.0058246, 0.00012380, 0.0056261, 0.0073153.
+        row = [columns[name][30] for name in columns]
+        self.assertEqual(row, [10.05, 2284.0, 0.0058246, 0.00012380, 0.0056261, 0.0073153])
+        self.assertEqual(columns["log10_mass"][0], 7.05)
+        self.assertEqual(columns["log10_mass"][-1], 11.95)
 
     def test_smd_marchesini2009_compilation(self):
         columns, meta = self.check_table(
@@ -521,9 +532,9 @@ class TestShippedTables(unittest.TestCase):
                 ("survey", "label", "none", 0, False),
                 ("z_min", "number", "none", 0, False),
                 ("z_max", "number", "none", 0, False),
-                ("log10_rho", "number", NS, 0, True),
-                ("err_minus", "number", NS, NS, NS),
-                ("err_plus", "number", NS, NS, NS),
+                ("log10_rho", "number", "Msun Mpc^-3", 1, True),
+                ("err_minus", "number", "dex", 0, False),
+                ("err_plus", "number", "dex", 0, False),
             ],
             43,
         )
@@ -548,30 +559,50 @@ class TestShippedTables(unittest.TestCase):
         _, meta = self.check_table(
             "driver2018_csfrd",
             [
-                ("age_gyr", "number", "Gyr", 0, False),
+                ("age_gyr", "number", "Gyr", NS, False),
                 ("z_min", "number", "none", 0, False),
                 ("z_max", "number", "none", 0, False),
-                ("log10_sfrd", "number", "Msun/yr/cMpc^3", NS, True),
-                ("edd_bias", "number", NS, NS, NS),
-                ("err_sum_1", "number", NS, NS, NS),
-                ("err_sum_2", "number", NS, NS, NS),
-                ("err_sum_3", "number", NS, NS, NS),
+                ("log10_sfrd", "number", "Msun yr^-1 h_0.7 Mpc^-3", 1, True),
+                ("edd_bias", "number", "dex", 0, False),
+                ("err_poisson", "number", "dex", 0, False),
+                ("err_cosmic_variance", "number", "dex", 0, False),
+                ("err_agn", "number", "dex", 0, False),
             ],
             19,
         )
         self.assertEqual(meta["table_h"], 0.7)
+        self.assertEqual(meta["imf"], "Chabrier (2003), time-invariant (section 1)")
 
-    def test_bhbm_scott13_davis19_sahu19(self):
-        _, meta = self.check_table(
-            "bhbm_scott13_davis19_sahu19",
+    def test_bhbm_davis19_sahu19(self):
+        """Davis et al. (2019) Table 3's 40 spirals with a bulge mass, Cygnus A excluded, and Sahu
+        et al. (2019) Table 4's 41 early types; the masses as published."""
+        columns, meta = self.check_table(
+            "bhbm_davis19_sahu19",
             [
+                ("galaxy", "label", "none", 0, False),
+                ("source", "label", "none", 0, False),
                 ("log10_msph", "number", "Msun", NS, True),
                 ("log10_mbh", "number", "Msun", NS, True),
-                ("err_msph", "number", NS, NS, NS),
-                ("err_mbh", "number", NS, NS, NS),
+                ("err_msph", "number", "dex", 0, False),
+                ("err_mbh", "number", "dex", 0, False),
             ],
-            157,
+            81,
         )
+        sources = columns["source"].tolist()
+        self.assertEqual((sources.count("davis2019"), sources.count("sahu2019")), (40, 41))
+        galaxies = columns["galaxy"].tolist()
+        self.assertEqual(len(set(galaxies)), 81)
+        self.assertNotIn("Cygnus A", galaxies)
+        for name in ("NGC 2748", "NGC 4395", "NGC 6926"):  # Davis's bulgeless galaxies
+            self.assertNotIn(name, galaxies)
+        # NGC 4151 (Davis Table 3): log10 Msph 10.27 +- 0.15, log10 MBH 7.68 +0.15 -0.58, so
+        # err_mbh is the mean, 0.365.
+        row = galaxies.index("NGC 4151")
+        self.assertEqual(
+            [columns[name][row] for name in ("log10_msph", "log10_mbh", "err_msph", "err_mbh")],
+            [10.27, 7.68, 0.15, 0.365],
+        )
+        self.assertFalse(np.isnan(columns["err_mbh"]).any())
         self.assertEqual(meta["table_h"], NS)
 
     def test_muzzin2013_smf(self):
@@ -580,11 +611,11 @@ class TestShippedTables(unittest.TestCase):
             [
                 ("z_low", "number", "none", 0, False),
                 ("z_up", "number", "none", 0, False),
-                ("log10_mass", "number", NS, NS, NS),
-                ("err_log10_mass", "number", NS, NS, NS),
-                ("log10_phi", "number", "number / Mpc^3 / dex", NS, True),
-                ("err_up_log10_phi", "number", NS, NS, NS),
-                ("err_low_log10_phi", "number", NS, NS, NS),
+                ("log10_mass", "number", "Msun", -2, True),
+                ("err_log10_mass", "number", "dex", 0, False),
+                ("log10_phi", "number", "number / Mpc^3 / dex", 3, True),
+                ("err_up_log10_phi", "number", "dex", 0, False),
+                ("err_low_log10_phi", "number", "dex", 0, False),
             ],
             131,
         )
@@ -592,6 +623,20 @@ class TestShippedTables(unittest.TestCase):
         order = list(dict.fromkeys(bins))
         self.assertEqual([bins.count(b) for b in order], [37, 29, 24, 16, 13, 6, 6])
         self.assertFalse((columns["log10_phi"] == -99).any())
+        self.assertEqual(meta["table_h"], 0.7)
+
+    def test_driver2022_smf(self):
+        columns, meta = self.check_table(
+            "driver2022_smf",
+            [
+                ("log10_mass", "number", "Msun h70^-2", -2, True),
+                ("log10_phi", "number", "number per dex per Mpc^3 h70^-3", 3, True),
+                ("err_log10_phi", "number", "dex", 0, False),
+            ],
+            24,
+        )
+        # Table 6 has no detection in three of its 24 bins (its "-"), read as NaN.
+        self.assertEqual(int(np.isnan(columns["log10_phi"]).sum()), 3)
         self.assertEqual(meta["table_h"], 0.7)
 
 

@@ -1,0 +1,86 @@
+# Rebuilt 2026-12-15 from Davis, Graham & Cameron 2019, ApJ 873, 85, Table 3 (columns 5 and 9; arXiv:1810.04887v3) and Sahu, Graham & Davis 2019, ApJ 876, 155, Table 4 (columns 5 and 8; arXiv:1903.04738v1); the published journal versions were not compared.
+# Davis rows: the 44 galaxies of Table 3 less the three bulgeless galaxies (no bulge mass: NGC 2748, NGC 4395, NGC 6926) and Cygnus A, which Davis et al. remove from their sample as probably an early-type galaxy (their section 2.1): 40 spirals. Sahu rows: all 41 galaxies of Table 4.
+# log10_msph and log10_mbh are the papers' log10 spheroid stellar mass and black hole mass in Msun, as printed. err_msph and err_mbh are in dex: the mean of the upper and lower log errors where a paper prints them asymmetric, else its symmetric error. An unknown error would be an empty cell (NaN); no row has one.
+# galaxy is the name as the paper prints it (footnote marks dropped); source is the paper (davis2019 or sahu2019).
+galaxy,source,log10_msph,log10_mbh,err_msph,err_mbh
+Circinus,davis2019,10.12,6.25,0.20,0.11
+ESO 558-G009,davis2019,9.89,7.26,0.11,0.035
+IC 2560,davis2019,9.63,6.49,0.39,0.20
+J0437+2456,davis2019,9.90,6.51,0.20,0.045
+Milky Way,davis2019,9.96,6.60,0.05,0.02
+Mrk 1029,davis2019,9.90,6.33,0.11,0.115
+NGC 0224,davis2019,10.11,8.15,0.09,0.165
+NGC 0253,davis2019,9.76,7.00,0.09,0.30
+NGC 1068,davis2019,10.27,6.75,0.24,0.08
+NGC 1097,davis2019,10.83,8.38,0.20,0.035
+NGC 1300,davis2019,9.42,7.71,0.25,0.165
+NGC 1320,davis2019,10.25,6.78,0.40,0.29
+NGC 1398,davis2019,10.57,8.03,0.20,0.11
+NGC 2273,davis2019,9.98,6.97,0.20,0.09
+NGC 2960,davis2019,10.44,7.06,0.36,0.165
+NGC 2974,davis2019,10.23,8.23,0.13,0.075
+NGC 3031,davis2019,10.16,7.83,0.11,0.09
+NGC 3079,davis2019,9.92,6.38,0.25,0.12
+NGC 3227,davis2019,10.04,7.88,0.17,0.135
+NGC 3368,davis2019,9.81,6.89,0.10,0.09
+NGC 3393,davis2019,10.23,7.49,0.12,0.105
+NGC 3627,davis2019,9.74,6.95,0.20,0.05
+NGC 4151,davis2019,10.27,7.68,0.15,0.365
+NGC 4258,davis2019,10.05,7.60,0.18,0.01
+NGC 4303,davis2019,9.42,6.58,0.10,0.165
+NGC 4388,davis2019,10.07,6.90,0.22,0.11
+NGC 4501,davis2019,10.11,7.13,0.16,0.08
+NGC 4594,davis2019,10.81,8.81,0.20,0.03
+NGC 4699,davis2019,11.12,8.34,0.26,0.10
+NGC 4736,davis2019,9.89,6.78,0.09,0.10
+NGC 4826,davis2019,9.55,6.07,0.22,0.15
+NGC 4945,davis2019,9.39,6.15,0.19,0.30
+NGC 5055,davis2019,10.49,8.94,0.11,0.10
+NGC 5495,davis2019,10.54,7.04,0.12,0.085
+NGC 5765b,davis2019,10.04,7.72,0.13,0.05
+NGC 6264,davis2019,10.01,7.51,0.15,0.06
+NGC 6323,davis2019,9.86,7.02,0.31,0.135
+NGC 7582,davis2019,10.15,7.67,0.20,0.085
+UGC 3789,davis2019,10.18,7.06,0.14,0.05
+UGC 6093,davis2019,10.35,7.41,0.14,0.035
+A1836 BCG,sahu2019,11.70,9.59,0.12,0.06
+A3565 BCG,sahu2019,11.47,9.04,0.26,0.09
+NGC 0307,sahu2019,10.43,8.34,0.33,0.13
+NGC 0404,sahu2019,7.96,4.85,0.27,0.13
+NGC 0524,sahu2019,10.57,8.92,0.26,0.10
+NGC 1194,sahu2019,10.71,7.81,0.33,0.04
+NGC 1275,sahu2019,11.84,8.90,0.26,0.20
+NGC 1374,sahu2019,10.22,8.76,0.26,0.05
+NGC 1407,sahu2019,11.46,9.65,0.27,0.08
+NGC 1550,sahu2019,11.13,9.57,0.12,0.06
+NGC 1600,sahu2019,11.82,10.23,0.12,0.05
+NGC 2787,sahu2019,9.13,7.60,0.26,0.06
+NGC 3665,sahu2019,11.03,8.76,0.26,0.10
+NGC 3923,sahu2019,11.40,9.45,0.15,0.13
+NGC 4026,sahu2019,10.11,8.26,0.33,0.11
+NGC 4339,sahu2019,9.67,7.63,0.26,0.33
+NGC 4342,sahu2019,9.94,8.65,0.25,0.18
+NGC 4350,sahu2019,10.28,8.86,0.26,0.41
+NGC 4371,sahu2019,9.89,6.84,0.26,0.08
+NGC 4429,sahu2019,10.46,8.18,0.26,0.09
+NGC 4434,sahu2019,9.91,7.84,0.26,0.17
+NGC 4486B,sahu2019,9.46,8.76,0.33,0.24
+NGC 4526,sahu2019,10.70,8.67,0.26,0.04
+NGC 4552,sahu2019,10.88,8.67,0.25,0.05
+NGC 4578,sahu2019,9.77,7.28,0.26,0.35
+NGC 4649,sahu2019,11.44,9.67,0.12,0.10
+NGC 4742,sahu2019,9.87,7.15,0.26,0.18
+NGC 4751,sahu2019,10.49,9.15,0.26,0.05
+NGC 4762,sahu2019,9.97,7.36,0.28,0.15
+NGC 5018,sahu2019,10.98,8.02,0.27,0.09
+NGC 5252,sahu2019,10.85,9.00,0.26,0.40
+NGC 5328,sahu2019,11.49,9.67,0.12,0.15
+NGC 5419,sahu2019,11.44,9.86,0.12,0.14
+NGC 5516,sahu2019,11.44,9.52,0.12,0.06
+NGC 5813,sahu2019,10.86,8.83,0.26,0.06
+NGC 5845,sahu2019,10.12,8.41,0.26,0.22
+NGC 6086,sahu2019,11.52,9.57,0.26,0.16
+NGC 6861,sahu2019,10.94,9.30,0.29,0.08
+NGC 7052,sahu2019,11.46,8.57,0.12,0.23
+NGC 7332,sahu2019,10.22,7.11,0.34,0.20
+NGC 7457,sahu2019,9.40,7.00,0.26,0.30

@@ -1,16 +1,16 @@
-quantity: "galaxy stellar mass function of all galaxies, in redshift bins"
+quantity: "galaxy stellar mass function of all galaxies (1/Vmax method), in redshift bins"
 paper: "Muzzin et al. 2013, ApJ 777, 18"
-source: "SAGEswarm 89ff292 (MIT licence) data/SMF_Muzzin2013.dat; data obtained from authors by Michelle Furlong, as the header states"
-redshift: "0.2 to 4.0, per row (z_low, z_up)"
+source: "SAGEswarm 89ff292 (MIT licence) data/SMF_Muzzin2013.dat; data obtained from authors by Michelle Furlong, as the header states; the header labels them the 1/Vmax points of the paper's Fig. 6"
+redshift: "seven bins, z_low <= z < z_up per row: 0.2-0.5, 0.5-1.0, 1.0-1.5, 1.5-2.0, 2.0-2.5, 2.5-3.0, 3.0-4.0"
 columns:
   - {name: z_low, kind: number, units: none, h_power: 0, log: false}
   - {name: z_up, kind: number, units: none, h_power: 0, log: false}
-  - {name: log10_mass, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: err_log10_mass, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: log10_phi, kind: number, units: number / Mpc^3 / dex, h_power: not stated, log: true}
-  - {name: err_up_log10_phi, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: err_low_log10_phi, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: log10_mass, kind: number, units: Msun, h_power: -2, log: true}
+  - {name: err_log10_mass, kind: number, units: dex, h_power: 0, log: false}
+  - {name: log10_phi, kind: number, units: number / Mpc^3 / dex, h_power: 3, log: true}
+  - {name: err_up_log10_phi, kind: number, units: dex, h_power: 0, log: false}
+  - {name: err_low_log10_phi, kind: number, units: dex, h_power: 0, log: false}
 table_h: 0.7
-imf: "Kroupa (2001); the source states M(Kroupa) = M(Chabrier) + 0.04 dex"
-errors: "upper and lower 1-sigma total random error of logPhi, including Poisson error, cosmic variance and photometric-redshift uncertainties"
-checked: "not checked: the paper was not consulted"
+imf: "Kroupa (2001); the paper's masses are Chabrier (2003) masses increased by 0.04 dex (its footnote 10), so a Chabrier mass is the table's minus 0.04 dex"
+errors: "err_up_log10_phi and err_low_log10_phi are the upper and lower total 1-sigma random errors of log10_phi: the quadrature sum of the Poisson error (Gehrels 1986), the error from photometric uncertainties (100 Monte Carlo realisations of the catalogue) and cosmic variance (Moster et al. 2011), paper section 3.4.4; SPS, template and other systematic errors are not included (paper appendix). err_log10_mass is half the mass bin width, inferred from the row spacing; neither the paper nor the file states it"
+checked: "yes: the 131 rows equal the all-galaxies columns of SAGEswarm 89ff292 data/SMF_Muzzin2013.dat, whose header says they are the paper's Fig. 6 points, obtained from the authors; the paper (arXiv:1303.4409v2) tabulates no binned mass function, so the values were compared with its Table 1 maximum-likelihood fits (per-bin median residual -0.003 to +0.028 dex) and its Table 1 95% completeness limits (the lowest bin starts at the limit in six bins; at 1.5-2.0 it starts one bin above); H0 = 70, Omega_m = 0.3, the Kroupa IMF, the units and the error budget were read from the paper's sections 1, 2.1 (footnote 10), 3.4.1 and 3.4.4; the h powers -2 (mass) and 3 (phi) follow from the stated H0 = 70 and are not written in the paper"

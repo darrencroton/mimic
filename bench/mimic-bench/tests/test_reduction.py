@@ -595,11 +595,13 @@ class TestRealSpec(unittest.TestCase):
         # 500^3 x 8 / 512 = 1,953,125 (Mpc/h)^3; over 0.389017 = 5,020,668.0... Mpc^3.
         assert_approx(definition["volume"]["value"], 1953125 / 0.389017)
         edges = {entry["name"]: entry["edges"] for entry in definition["statistics"]}
-        # The first statistic's edges 7.0 .. 12.0 shift by -2 log10(0.73) - 0.26 dex.
-        assert_approx(edges["smf_z0"][0], 7.0 + SHIFT)
-        assert_approx(edges["smf_z0"][-1], 12.0 + SHIFT)
+        # The first statistic's edges 7.0 .. 12.0 shift by -2 log10(0.73 / 0.7) = -0.0364496 dex
+        # (Baldry's masses at H0 = 70, no IMF shift).
+        shift = -2 * math.log10(0.73 / 0.7)
+        assert_approx(edges["smf_z0"][0], 7.0 + shift)
+        assert_approx(edges["smf_z0"][-1], 12.0 + shift)
         # A none conversion leaves the declared edges.
-        self.assertEqual(edges["bhbm_z0"][0], 9.0)
+        self.assertEqual(edges["bhbm_z0"][0], 9.5)
         self.assertIsNone(edges["sfrd"])
         identity = reducer_set_identity(spec)
         self.assertEqual(len(identity), 64)

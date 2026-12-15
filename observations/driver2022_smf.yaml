@@ -1,0 +1,12 @@
+quantity: "galaxy stellar mass function of all galaxies at z < 0.1 from GAMA DR4 (Table 6, column All), as published: without the re-normalisation to SDSS or the correction to redshift zero (the paper says to add 0.0807 dex to every number density to apply both)"
+paper: "Driver et al. 2022, MNRAS 513, 439 (arXiv:2203.08539)"
+source: "Driver et al. 2022, Table 6, column All, transcribed from arXiv:2203.08539 p. 20"
+redshift: "0.0013 < z < 0.1 (section 5); the paper gives the median redshift of the volume as z ~ 0.079 (section 6.2)"
+columns:
+  - {name: log10_mass, kind: number, units: "Msun h70^-2", h_power: -2, log: true}
+  - {name: log10_phi, kind: number, units: "number per dex per Mpc^3 h70^-3", h_power: 3, log: true}
+  - {name: err_log10_phi, kind: number, units: dex, h_power: 0, log: false}
+table_h: 0.7
+imf: "Chabrier (2003): the GSMF uses gkvProSpectv02 masses (section 5), and Bellstedt et al. 2020b (MNRAS 498, 5581), which describes the ProSpect fits, says 'All stellar masses quoted in this paper are calculated assuming a Chabrier (2003) IMF' (section 1, which also states H0 = 67.8). Driver et al. state it for the ProSpect masses with the earlier estimates (section 6.4: 'all measurements using a Chabrier IMF')"
+errors: "not stated: Table 6 gives ± on log10 number density with no definition. The paper separately gives the cosmic-variance error of the whole measurement as ±12.5 per cent unnormalised, or ±6.5 per cent after re-normalisation to SDSS (section 6, 6.3)"
+checked: "yes: all 24 rows of the All column were compared by script with the text of arXiv:2203.08539 Table 6 and by eye with the rendered page 20, and agree; the journal HTML (doi:10.1093/mnras/stac472) was read through a web summariser and gave the same 24 values and caption. The units are the Table 6 headers verbatim (M h70^-2 for mass, per dex per Mpc^3 h70^-3 for density), with H0 = 70 from section 1 ('(H0, ΩM, ΩΛ) = (70, 0.3, 0.7) ... h70 = H0/70'), so table_h 0.7 and the h powers -2 and 3 are read from the stated units. err_log10_phi h_power 0 is derived, not stated: it is an error in dex, and an h rescaling only shifts log10_phi by a constant"

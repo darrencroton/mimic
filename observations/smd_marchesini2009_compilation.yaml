@@ -1,15 +1,15 @@
-quantity: "stellar mass density compilation: log10 density per redshift bin, by survey"
-paper: "Marchesini+ 2009 compilation"
-source: "models/sage16/plots/figures/stellar_mass_density_evolution.py at d181c887, the seven survey arrays and the comment above them"
+quantity: "galaxy stellar mass density from the literature as compiled by Marchesini et al. 2009: log10 rho_star (labelled 10^8 < M/Msun < 10^13), per survey and redshift bin"
+paper: "Marchesini et al. 2009, ApJ 701, 1765 (arXiv:0811.1773), table 7: Dickinson et al. 2003, Drory et al. 2005, Perez-Gonzalez et al. 2008, Glazebrook et al. 2004, Fontana et al. 2006, Rudnick et al. 2006, Elsner et al. 2008"
+source: "models/sage16/plots/figures/stellar_mass_density_evolution.py at d181c887, the seven survey arrays and the comment above them; every value equals Marchesini et al. 2009 table 7"
 redshift: "0.0 to 4.0, per row (z_min, z_max)"
 columns:
   - {name: survey, kind: label, units: none, h_power: 0, log: false}
   - {name: z_min, kind: number, units: none, h_power: 0, log: false}
   - {name: z_max, kind: number, units: none, h_power: 0, log: false}
-  - {name: log10_rho, kind: number, units: not stated, h_power: 0, log: true}
-  - {name: err_minus, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: err_plus, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: log10_rho, kind: number, units: Msun Mpc^-3, h_power: 1, log: true}
+  - {name: err_minus, kind: number, units: dex, h_power: 0, log: false}
+  - {name: err_plus, kind: number, units: dex, h_power: 0, log: false}
 table_h: 0.7
-imf: not stated
-errors: not stated
-checked: "not checked: the paper was not consulted"
+imf: "pseudo-Kroupa (2001): the literature's Salpeter (1955) densities divided by 1.6 (table 7 note); the paper multiplies Chabrier (2003) masses by 1.12 to reach this IMF (section 7)"
+errors: "lower and upper errors on log10_rho from table 7: Poisson and photometric-redshift errors only, without cosmic variance or systematics, except dickinson2003 (random plus cosmic variance in its first row; in its other three rows the table's parenthesised errors, which include SED-modelling systematics) and rudnick2006 (random plus cosmic variance)"
+checked: "yes: all 43 rows equal Marchesini et al. 2009 table 7 (arXiv:0811.1773v2, p. 19); the IMF from the table 7 note and section 6; H0 = 70 from section 1; h_power 1 follows from the units Msun Mpc^-3 at the stated H0 = 70, a power the paper does not write"

@@ -1036,19 +1036,39 @@ class TestSage16Spec(LoaderCase):
         self.assert_refused(raw, "statistics[5].target", "err_lower", repo_root=REPO_ROOT)
 
     def test_real_spec_witnesses(self):
-        """The Baldry witnesses at row 30 (log10_mass 10.05), recomputed here at h = 0.73."""
+        """The Baldry witnesses at row 30 (log10_mass 10.05, phi 0.0058246, sigma_phi 0.00012380 at
+        H0 = 70), recomputed here at h = 0.73; and one witness of each other converted table."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
         smf = spec.statistics[0].target
         self.assertEqual(
             smf.witnesses,
             (
-                Witness(30, "log10_mass", 10.06335427975909, 10.06335427975909),
-                Witness(30, "phi", 0.007338805704999999, 0.007338805704999999),
-                Witness(30, "sigma_phi", 0.0009579154607999999, 0.0009579154607999999),
+                Witness(30, "log10_mass", 10.013550359787603, 10.013550359787603),
+                Witness(30, "phi", 0.006606030373760934, 0.006606030373760934),
+                Witness(30, "sigma_phi", 0.0001404090513119534, 0.0001404090513119534),
             ),
         )
-        self.assertAlmostEqual(10.05 - 2 * math.log10(0.73) - 0.26, 10.06335427975909, places=12)
-        self.assertAlmostEqual(1.8865e-02 * 0.73**3, 0.007338805704999999, places=15)
+        self.assertAlmostEqual(10.05 - 2 * math.log10(0.73 / 0.7), 10.013550359787603, places=12)
+        self.assertAlmostEqual(0.0058246 * (0.73 / 0.7) ** 3, 0.006606030373760934, places=15)
+        self.assertAlmostEqual(0.00012380 * (0.73 / 0.7) ** 3, 0.0001404090513119534, places=17)
+        by_name = {statistic.name: statistic.target for statistic in spec.statistics}
+        # Driver row 9, -1.29 + log10(0.73 / 0.7); Muzzin row 84, 10.021 - 2 log10(0.73 / 0.7)
+        # - 0.04 and -2.540 + 3 log10(0.73 / 0.7); Marchesini row 25, 8.26 + log10(0.73 / 0.7)
+        # - 0.0492.
+        expected = {
+            "sfrd": [(9, "log10_sfrd", -1.29 + math.log10(0.73 / 0.7))],
+            "smf_z1p25": [
+                (84, "log10_mass", 10.021 - 2 * math.log10(0.73 / 0.7) - 0.04),
+                (84, "log10_phi", -2.540 + 3 * math.log10(0.73 / 0.7)),
+            ],
+            "smd": [(25, "log10_rho", 8.26 + math.log10(0.73 / 0.7) - 0.0492)],
+        }
+        for name, witnesses in expected.items():
+            got = by_name[name].witnesses
+            self.assertEqual([(w.row, w.column) for w in got], [w[:2] for w in witnesses], name)
+            for witness, (_, _, value) in zip(got, witnesses, strict=True):
+                self.assertAlmostEqual(witness.actual, value, places=12)
+        self.assertEqual(by_name["bhbm_z0"].witnesses, ())
 
     def test_wrong_snapshot_refused(self):
         """smf_z0 at snapshot 48 (z = 0.509) lies outside its window [0, 0.2]."""

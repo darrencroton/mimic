@@ -1,0 +1,15 @@
+quantity: "black hole mass against spheroid (bulge) stellar mass, individual nearby galaxies (log10): 40 spirals and 41 early-type galaxies"
+paper: "Davis, Graham & Cameron 2019, ApJ 873, 85 (Table 3, the 40 spirals with a bulge mass, Cygnus A excluded); Sahu, Graham & Davis 2019, ApJ 876, 155 (Table 4, 41 galaxies)"
+source: "rebuilt 2026-12-15 from the two papers' tables (arXiv:1810.04887v3 and arXiv:1903.04738v1)"
+redshift: "z ~ 0 (local): nearby galaxies at individual distances (to 158 Mpc in Sahu et al. Table 4; Davis et al. Table 2 lists each spiral's distance)"
+columns:
+  - {name: galaxy, kind: label, units: none, h_power: 0, log: false}
+  - {name: source, kind: label, units: none, h_power: 0, log: false}
+  - {name: log10_msph, kind: number, units: Msun, h_power: not stated, log: true}
+  - {name: log10_mbh, kind: number, units: Msun, h_power: not stated, log: true}
+  - {name: err_msph, kind: number, units: dex, h_power: 0, log: false}
+  - {name: err_mbh, kind: number, units: dex, h_power: 0, log: false}
+table_h: not stated
+imf: "Chabrier (2003): the Meidt et al. (2014) 3.6 um mass scale, based on a Chabrier IMF (0.453 on the observed light in Davis et al., derived from it; 0.6 in Sahu et al.), with Davis et al.'s galaxies observed in other bands calibrated to it (their eqs. 7 and 8); the Milky Way's bulge mass is from Licquia & Newman (2015)"
+errors: "per-galaxy uncertainties in dex on the log10 columns, the mean of the upper and lower log errors where the paper prints them asymmetric. Davis et al.: 1 sigma, black hole mass errors include the distance uncertainty, bulge mass errors add the magnitude, distance and mass-to-light errors in quadrature (their eq. 9); Sahu et al.: the black hole mass error from the source papers added in quadrature with the distance error, the spheroid mass error from the magnitude, distance and a 15% mass-to-light error (their eq. 9)"
+checked: "yes: rebuilt from Davis et al. 2019 Table 3 and Sahu et al. 2019 Table 4 (arXiv:1810.04887v3 and 1903.04738v1; the published versions were not compared), each value read from the paper's text and compared with the earlier SAGEswarm compilation (all 81 rows equal); the masses are used as published: most distances are redshift-independent, but a few are Hubble-flow distances (flagged in Davis et al. Table 2 and Sahu et al. Table 4), so no single h conversion applies to the table; the IMF and mass-to-light ratios from Davis et al. section 2.8 and Sahu et al. section 3.3"

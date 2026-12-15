@@ -3,15 +3,15 @@ paper: "Driver et al. 2018, MNRAS 475, 2891, table 4"
 source: "SAGEswarm 89ff292 (MIT licence) data/Driver_SFRD.dat"
 redshift: "0.02 to 5.0, per row (z_min, z_max)"
 columns:
-  - {name: age_gyr, kind: number, units: Gyr, h_power: 0, log: false}
+  - {name: age_gyr, kind: number, units: Gyr, h_power: not stated, log: false}
   - {name: z_min, kind: number, units: none, h_power: 0, log: false}
   - {name: z_max, kind: number, units: none, h_power: 0, log: false}
-  - {name: log10_sfrd, kind: number, units: Msun/yr/cMpc^3, h_power: not stated, log: true}
-  - {name: edd_bias, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: err_sum_1, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: err_sum_2, kind: number, units: not stated, h_power: not stated, log: not stated}
-  - {name: err_sum_3, kind: number, units: not stated, h_power: not stated, log: not stated}
+  - {name: log10_sfrd, kind: number, units: Msun yr^-1 h_0.7 Mpc^-3, h_power: 1, log: true}
+  - {name: edd_bias, kind: number, units: dex, h_power: 0, log: false}
+  - {name: err_poisson, kind: number, units: dex, h_power: 0, log: false}
+  - {name: err_cosmic_variance, kind: number, units: dex, h_power: 0, log: false}
+  - {name: err_agn, kind: number, units: dex, h_power: 0, log: false}
 table_h: 0.7
-imf: not stated
-errors: "three summable error components on log10_sfrd, as the header states; the meaning of each component is not stated"
-checked: "not checked: the paper was not consulted"
+imf: "Chabrier (2003), time-invariant (section 1)"
+errors: "table 4, in dex on log10_sfrd: edd_bias is the Eddington bias, already subtracted from log10_sfrd (footnote: 'these values have had the Eddington Bias (given in Col. 4) subtracted from the initial measurement'); err_poisson is the Poisson error (printed 'possion'), err_cosmic_variance the cosmic variance error and err_agn the AGN classification uncertainty, each symmetric; section 4.3 and figs 13-15 show the three 'added linearly'; the paper gives no single combined sigma"
+checked: "yes: all 152 cells (19 rows x 8 columns) compared with table 4 of arXiv:1710.06628v2 (p. 23), no difference; the units and h_0.7 from the table header, the IMF and cosmology from section 1, the error meanings from section 4.2 and the table footnotes; the journal version was not reached; the CSV's err_poisson, err_cosmic_variance and err_agn are the file's three summable error columns, renamed for their meaning"

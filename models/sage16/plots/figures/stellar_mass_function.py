@@ -39,6 +39,8 @@ BINWIDTH_DEX = 0.1  # Standard bin width in dex
 PLOT_XLIM = (8.0, 12.5)  # Plot x-axis limits
 PLOT_YLIM = (1.0e-6, 1.0e-1)  # Plot y-axis limits
 SSFR_CUT = -11.0  # log10(sSFR/yr^-1) cut: passive below, star-forming at or above
+BALDRY_TABLE_H = 0.7  # The h of the Baldry et al. (2008) table (H0 = 70)
+BALDRY_SALPETER_SHIFT_DEX = 0.26  # Kroupa/Chabrier to Salpeter (Mutch, Poole & Croton 2013)
 
 
 def plot(
@@ -155,26 +157,31 @@ def plot(
         ax.plot(xaxis, smf_red, "r:", lw=2, label="Model - Passive")
         ax.plot(xaxis, smf_blue, "b:", lw=2, label="Model - Star-forming")
 
-    # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: z~0.1 field stellar
-    # mass function. Columns: log10(M*) (Salpeter IMF; shifted -0.26 dex to
-    # Chabrier below), phi, phi uncertainty — h-dependence removed by the
-    # hubble_h conversions that follow.
+    # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: the field stellar mass function at
+    # 0.0033 < z < 0.05, from the authors' data file. The band runs from phi_min to phi_max, the
+    # range over the stellar mass estimates (phi_max renormalised by 1.13 to z < 0.1), the band
+    # SAGE drew. The masses are the mean of Kroupa and Chabrier estimates and every value assumes
+    # H0 = 70 (table_h 0.7): the conversions take them to the run's h.
     baldry_table, _ = read_table("baldry2008_smf")
-    baldry_log_mass, baldry_phi, baldry_sigma = (
-        baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi", "sigma_phi")
+    baldry_log_mass, baldry_phi_min, baldry_phi_max = (
+        baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi_min", "phi_max")
     )
 
-    # Convert Baldry data to appropriate units and IMF (an invalid hubble_h raises ValueError)
-    imf_shift_dex = -0.26 if whichimf == 1 else 0.0  # Salpeter to Chabrier
-    baldry_xval = convert_log_mass(baldry_log_mass, -2, hubble_h, imf_shift_dex=imf_shift_dex)
-    baldry_yvalU = convert_density(baldry_phi + baldry_sigma, 3, hubble_h)
-    baldry_yvalL = convert_density(baldry_phi - baldry_sigma, 3, hubble_h)
+    # Chabrier (WhichIMF 1): no IMF shift. Salpeter (WhichIMF 0): +0.26 dex, the
+    # Kroupa/Chabrier-to-Salpeter shift of Mutch, Poole & Croton (2013).
+    imf_shift_dex = BALDRY_SALPETER_SHIFT_DEX if whichimf == 0 else 0.0
+    # An invalid hubble_h raises ValueError.
+    baldry_xval = convert_log_mass(
+        baldry_log_mass, -2, hubble_h, table_h=BALDRY_TABLE_H, imf_shift_dex=imf_shift_dex
+    )
+    baldry_yvalU = convert_density(baldry_phi_max, 3, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_yvalL = convert_density(baldry_phi_min, 3, hubble_h, table_h=BALDRY_TABLE_H)
 
     # Plot observational data with uncertainty band
     ax.fill_between(baldry_xval, baldry_yvalU, baldry_yvalL, facecolor="purple", alpha=0.25)
 
     # Add a legend entry for Baldry data
-    ax.plot([], [], color="purple", alpha=0.3, lw=8, label="Baldry et al. 2008 (z=0.1)")
+    ax.plot([], [], color="purple", alpha=0.3, lw=8, label="Baldry et al. 2008 (z<0.05)")
 
     # Customize the plot
     ax.set_yscale("log")

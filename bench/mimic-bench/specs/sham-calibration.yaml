@@ -1,6 +1,6 @@
 # Calibration spec: sham on the real micro-Uchuu horizontal box, against its own analytic target.
 #
-# SECOND-PACKAGE AND MODULARITY CHECK (D9): NO RESULT IS QUOTED. This spec exists to run the
+# SECOND-PACKAGE AND MODULARITY CHECK: NO RESULT IS QUOTED. This spec exists to run the
 # bench's whole chain on a package with no galaxy physics, under the horizontal driver, against an
 # analytic target named by an extension file, with a small design; nothing it produces is a
 # calibration of sham or a statement about its target.

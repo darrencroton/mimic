@@ -1,12 +1,15 @@
-quantity: "galaxy stellar mass function: log10 stellar mass, phi and phi uncertainty"
-paper: "Baldry, Glazebrook & Driver 2008, MNRAS 388, 945"
-source: "models/sage16/plots/figures/stellar_mass_function.py at d181c887, the baldry array and its comment (the figure's h conversions are at lines 209-214)"
-redshift: "z ~ 0.1"
+quantity: "field galaxy stellar mass function: log10 stellar mass bin centre, galaxy count, phi from the average stellar masses, its Poisson error, and the minimum and maximum phi over the stellar mass estimates"
+paper: "Baldry, Glazebrook & Driver 2008, MNRAS 388, 945 (arXiv:0804.2892)"
+source: "the authors' data file gsmf-BGD08.txt (https://www.astro.ljmu.ac.uk/~ikb/research/data/gsmf-BGD08.txt, linked from I. K. Baldry's page https://www.astro.ljmu.ac.uk/~ikb/research/gsmf-paper.html, fetched 2026-12-15), the data of the paper's Figure 6, values unchanged"
+redshift: "0.0033 < z < 0.05 (the SDSS NYU-VAGC DR4 low-redshift sample, paper section 3); phi_max includes a factor 1.13 renormalising to the z < 0.1 volume"
 columns:
-  - {name: log10_mass, kind: number, units: not stated, h_power: -2, log: true}
-  - {name: phi, kind: number, units: not stated, h_power: 3, log: false}
-  - {name: sigma_phi, kind: number, units: not stated, h_power: 3, log: false}
-table_h: 1
-imf: Salpeter
-errors: not stated
-checked: "not checked: the paper was not consulted"
+  - {name: log10_mass, kind: number, units: Msun, h_power: -2, log: true}
+  - {name: n_gal, kind: number, units: none, h_power: 0, log: false}
+  - {name: phi, kind: number, units: Mpc^-3 dex^-1, h_power: 3, log: false}
+  - {name: sigma_phi, kind: number, units: Mpc^-3 dex^-1, h_power: 3, log: false}
+  - {name: phi_min, kind: number, units: Mpc^-3 dex^-1, h_power: 3, log: false}
+  - {name: phi_max, kind: number, units: Mpc^-3 dex^-1, h_power: 3, log: false}
+table_h: 0.7
+imf: "the mean of Kroupa (2001) and Chabrier (2003) estimates: each galaxy's log M is the mean of four estimates, two with a Kroupa IMF (the Kauffmann and Glazebrook methods) and two with a Chabrier IMF (the Gallazzi and Panter methods), paper section 3"
+errors: "sigma_phi is the nominal Poisson error, sqrt(sum of weights^2); phi_min and phi_max are the minimum and maximum phi over the various stellar mass estimates, phi_max multiplied by 1.13 to renormalise to z < 0.1 (the file's header; paper section 3.2 and Fig. 6 caption). No cosmic variance error is given. Rows with log10_mass < 8.5 are lower limits (surface-brightness incompleteness, Fig. 6 caption); the rows 11.75 and 11.85 hold no galaxy and have phi 0"
+checked: "yes: the values are the authors' data file gsmf-BGD08.txt, unchanged; the conventions were read in arXiv:0804.2892v2 sections 1, 2, 3, 3.2, eq. (1)-(3), the Fig. 6 caption and Appendix A, and on the authors' page; the MNRAS version was not seen; the h powers follow from the stated H0 = 70 and the units Msun and Mpc^-3"
