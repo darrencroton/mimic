@@ -10,17 +10,20 @@ Usage::
     python experiments/lab-ladder/checks.py same-content OUTPUT_A OUTPUT_B [--control]
                                                          [--block-rows N]
     python experiments/lab-ladder/checks.py same-bytes TREE_A TREE_B [--leave-out PATH ...]
+    python experiments/lab-ladder/checks.py same-record RUN_DIR_A RUN_DIR_B
 
 Each command runs the function of the same name and prints one JSON object: ``check``,
 ``subject`` (the arguments), ``verdict``, ``reasons`` and ``differences`` (empty but for
-``same-content`` and ``same-bytes``). The exit status is 0 for ``pass``, 1 for ``fail``, 2 for
-``error`` and 64 for a refused argument, which includes an option the check does not take.
+``same-content``, ``same-bytes`` and ``same-record``). The exit status is 0 for ``pass``, 1 for
+``fail``, 2 for ``error`` and 64 for a refused argument, which includes an option the check does
+not take.
 
 ``fail`` means that the thing checked is wrong; a file that a run or a tree should hold but does
 not is wrong. ``error`` means that the check could not be made, because an input to it is absent
 (a reference run file, ``ladder.yaml``, ``simulation_info.yaml``, ``run.json``, the manifest, a
-whole directory) or any file is unreadable. Every reason found is listed, those of an ``error``
-first, and ``error`` wins over ``fail``.
+whole directory), any file is unreadable or not of the form the check relies on, or there is
+nothing to check (a run without galaxies, two trees without a file to compare). Every reason found
+is listed, those of an ``error`` first, and ``error`` wins over ``fail``.
 
 Nothing here writes a file, applies a tolerance, or imports the generator or the driver, so that
 a mistake in either is not repeated in the check of its work.
@@ -34,6 +37,7 @@ import copy
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -777,9 +781,29 @@ def verify_run(run_dir: Path, root: Path = DEFAULT_ROOT) -> Verdict:
 # last_rung_is_shipped
 # ---------------------------------------------------------------------------------------------
 
+# The keys, by section, that a rung's run file sets for itself.
+RUNG_OWN_KEYS = {
+    "input": ("first_file", "last_file"),
+    "output": ("output_directory", "snapshot_list"),
+}
+
+
+def _without_own_keys(document: dict[str, Any], section: str) -> Any:
+    """Return a section of a run file less the keys a rung sets for itself.
+
+    An absent ``input`` is an empty one, since a run file needs none to read a whole box.
+    """
+    if section not in document:
+        return {} if section == "input" else ABSENT
+    own = RUNG_OWN_KEYS[section]
+    return {key: value for key, value in document[section].items() if key not in own}
+
 
 def last_rung_is_shipped(package: str, box: str, root: Path = DEFAULT_ROOT) -> Verdict:
-    """Decide whether a package's last rung runs the pipeline and time step the package ships.
+    """Decide whether a package's last rung is the run file the package ships, its own keys aside.
+
+    The tree-file range, the output directory and the output snapshots are a rung's own. All else
+    is compared, in order but for the top-level keys.
 
     Args:
         package: A package of the ladder.
@@ -794,20 +818,31 @@ def last_rung_is_shipped(package: str, box: str, root: Path = DEFAULT_ROOT) -> V
             with result.step(str(path)):
                 document = _load_yaml(path)
                 _mapping(document.get("modules"), f"{path}: modules")
+                for section in RUNG_OWN_KEYS:
+                    if section in document:
+                        _mapping(document[section], f"{path}: {section}")
                 documents.append(document)
         if len(documents) < 2:
             return result
         rung, shipped = documents
-        pairs = [((key,), rung, shipped) for key in TIMESTEP_KEYS]
+        pairs = [
+            ((key,), rung.get(key, ABSENT), shipped.get(key, ABSENT))
+            for key in dict.fromkeys([*TIMESTEP_KEYS, *rung, *shipped])
+            if key != "modules" and key not in RUNG_OWN_KEYS
+        ]
+        pairs += [
+            ((section,), _without_own_keys(rung, section), _without_own_keys(shipped, section))
+            for section in RUNG_OWN_KEYS
+        ]
         # Section by section, so that the order of the phases, the modules and the parameters
         # counts and that of the sections themselves does not.
+        modules_a, modules_b = rung["modules"], shipped["modules"]
         pairs += [
-            (("modules", key), rung["modules"], shipped["modules"])
-            for key in dict.fromkeys([*rung["modules"], *shipped["modules"]])
+            (("modules", key), modules_a.get(key, ABSENT), modules_b.get(key, ABSENT))
+            for key in dict.fromkeys([*modules_a, *modules_b])
         ]
-        for where, part_a, part_b in pairs:
-            values = part_a.get(where[-1], ABSENT), part_b.get(where[-1], ABSENT)
-            for what, path, a, b in _data_differences(*values, where):
+        for where, value_a, value_b in pairs:
+            for what, path, a, b in _data_differences(value_a, value_b, where):
                 result.failures.append(
                     f"{what} of {_dotted(path)} is {_show(a)} in {name}, and {_show(b)} in the "
                     f"shipped run file"
@@ -1665,7 +1700,8 @@ def same_bytes(tree_a: Path, tree_b: Path, leave_out: Sequence[str] = ()) -> Ver
     """Decide whether two directory trees hold the same files, byte for byte.
 
     Empty directories are ignored. A symbolic link anywhere in either tree, the tree itself
-    included, is an error; one in the path that leads to a tree is not.
+    included, is an error; one in the path that leads to a tree is not. Two
+    trees that hold no file to compare between them are an error too.
 
     Args:
         tree_a: One directory.
@@ -1697,7 +1733,10 @@ def same_bytes(tree_a: Path, tree_b: Path, leave_out: Sequence[str] = ()) -> Ver
     if len(listings) < 2:
         return result
     files_a, files_b = listings
-    for name in sorted({*files_a, *files_b} - set(left_out)):
+    names = sorted({*files_a, *files_b} - set(left_out))
+    if not names and not result.errors:
+        result.errors.append(f"neither {tree_a} nor {tree_b} holds a file to compare")
+    for name in names:
         if name not in files_a or name not in files_b:
             held = ["present" if name in files else ABSENT for files in (files_a, files_b)]
             _report(result, _Difference(name, "", "file", *held), accepted=False)
@@ -1710,6 +1749,151 @@ def same_bytes(tree_a: Path, tree_b: Path, leave_out: Sequence[str] = ()) -> Ver
             if offset is not None:
                 difference = _byte_difference(name, files_a[name], files_b[name], offset)
                 _report(result, difference, accepted=False)
+    return result
+
+
+# ---------------------------------------------------------------------------------------------
+# same_record
+# ---------------------------------------------------------------------------------------------
+
+# Every field the driver writes in a run's ``run.json``.
+RECORD_FIELDS = (
+    "name",
+    "box",
+    "package",
+    "kind",
+    "probe",
+    "state",
+    "reason",
+    "run_file",
+    "run_file_sha256",
+    "executable",
+    "executable_sha256",
+    "source_commit",
+    "command",
+    "snapshots_target",
+    "started",
+    "finished",
+    "wall_seconds",
+    "hash_seconds",
+    "exit_status",
+    "peak_memory_gb",
+    "concurrent_at_start",
+    "concurrent_max",
+    "output_file_count",
+    "output_bytes",
+    "warnings",
+)
+
+# What may differ between the records of two runs of one run file: text that says which build ran
+# and when, with the form it must have, and measurements, each a number or null. The executable,
+# and the first item of the command, which repeats it, may differ too.
+RECORD_PROVENANCE: dict[str, Callable[[str], bool]] = {
+    "executable_sha256": _matches(r"[0-9a-f]{64}"),
+    "source_commit": _is_commit,
+    "started": _is_time,
+    "finished": _is_time,
+}
+# The size in bytes is of compressed files, so it moves with the provenance inside them.
+RECORD_MEASUREMENTS = (
+    "wall_seconds",
+    "hash_seconds",
+    "peak_memory_gb",
+    "concurrent_at_start",
+    "concurrent_max",
+    "output_bytes",
+)
+RECORD_MAY_DIFFER = {"executable", "command", *RECORD_PROVENANCE, *RECORD_MEASUREMENTS}
+
+
+def _is_own_executable(value: Any, record: dict[str, Any]) -> bool:
+    """Whether a value is the path of the executable built for a record's package and box."""
+    pair = record.get("package"), record.get("box")
+    return (
+        isinstance(value, str)
+        and all(isinstance(part, str) for part in pair)
+        and PurePosixPath(value).parts[-3:] == ("builds", "-".join(pair), "mimic")
+    )
+
+
+def _is_measurement(value: Any) -> bool:
+    """Whether a value is a number or null; a boolean, a NaN and an infinity are not."""
+    return value is None or _is_int(value) or (isinstance(value, float) and math.isfinite(value))
+
+
+def _is_command(value: Any) -> bool:
+    """Whether a value is a list of texts with at least one."""
+    return isinstance(value, list) and bool(value) and all(isinstance(v, str) for v in value)
+
+
+def _record_faults(record: dict[str, Any]) -> dict[str, str]:
+    """Say, by field, which values of a run record are not what they must be in any record."""
+    faults = {}
+    for name, value in record.items():
+        if name == "state" and value != "complete":
+            faults[name] = "not 'complete'"
+        elif name == "executable" and not _is_own_executable(value, record):
+            faults[name] = "not the path builds/<package>-<box>/mimic of the record's own pair"
+        elif name in RECORD_PROVENANCE:
+            if not isinstance(value, str) or not RECORD_PROVENANCE[name](value):
+                faults[name] = "not of the form it must have"
+        elif name in RECORD_MEASUREMENTS and not _is_measurement(value):
+            faults[name] = "not a number or null"
+        elif name == "command" and not _is_command(value):
+            faults[name] = "not a list of texts with at least one"
+        elif name == "command" and value[0] != record.get("executable"):
+            faults[name] = "not a command that starts with the record's own executable"
+    return faults
+
+
+def same_record(run_dir_a: Path, run_dir_b: Path) -> Verdict:
+    """Decide whether two runs' records say the same, provenance and measurements aside.
+
+    Both must be of complete runs and hold every field of `RECORD_FIELDS`. What may differ must
+    have its form in both records, whether or not it differs. The order of the fields does not
+    count.
+
+    Args:
+        run_dir_a: One run's directory, which holds ``run.json``.
+        run_dir_b: The other's.
+    """
+    result = Verdict("same_record", {"run_dir_a": str(run_dir_a), "run_dir_b": str(run_dir_b)})
+    paths = run_dir_a / "run.json", run_dir_b / "run.json"
+    records = []
+    for path in paths:
+        with result.step(str(path)):
+            records.append(_load_json(path))
+    if len(records) < 2:
+        return result
+    record_a, record_b = records
+
+    for name in RECORD_FIELDS:
+        if name not in record_a and name not in record_b:
+            result.failures.append(f"{name}: neither record has the field")
+    malformed = set()
+    for path, record in zip(paths, records, strict=True):
+        for name, fault in _record_faults(record).items():
+            malformed.add(name)
+            result.failures.append(f"{path}: {name} is {record[name]!r}, {fault}")
+
+    for name in dict.fromkeys([*record_a, *record_b]):
+        a, b = record_a.get(name, ABSENT), record_b.get(name, ABSENT)
+        # JSON gives the keys of an object no order.
+        if all(what == "key order" for what, *_ in _data_differences(a, b)):
+            continue
+        lacking = a is ABSENT or b is ABSENT
+        accepted = name in RECORD_MAY_DIFFER and name not in malformed and not lacking
+        if accepted and name == "command":
+            accepted = a[1:] == b[1:]
+        text_a, text_b = _show(a), _show(b)
+        if text_a == text_b:  # a text and a number, say
+            text_a, text_b = repr(a), repr(b)
+        what = "field" if lacking else "value"
+        result.differences.append(
+            {"object": name, "what": what, "a": text_a, "b": text_b, "accepted": accepted}
+        )
+        if not accepted:
+            result.failures.append(f"{name}: {what} differs: {text_a} against {text_b}")
     return result
 
 
@@ -1783,6 +1967,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="files not to compare, relative to the trees",
     )
+    add(same_record, ("run_dir_a", Path), ("run_dir_b", Path))
     return parser
 
 

@@ -841,8 +841,83 @@ class LastRungTests(LadderCase):
                 self.fails(self.judge("sage26"), rf"{line.split(':')[0]} is \(absent\)", 1)
 
     def test_what_a_rung_may_change_is_not_compared(self) -> None:
-        replace_text(self.rung("sage16-10-radio-mode"), "last_file: 7", "last_file: 5")
+        path = self.rung("sage16-10-radio-mode")
+        replace_text(path, "last_file: 7", "last_file: 5")
+        replace_text(path, "/sage16-10-radio-mode/output", "/elsewhere")
+        replace_text(path, "snapshot_list: [63, ", "snapshot_list: [")
         self.passes(self.judge("sage16"))
+
+    def test_input_block_of_the_file_range_alone_may_be_on_one_side(self) -> None:
+        # The shipped sage16 run file has an input block on Millennium and none on mini-Millennium.
+        block = "input:\n  first_file: 0\n  last_file: {}\n"
+        self.assertNotIn("input:", self.shipped("sage16").read_text())
+        self.passes(self.judge("sage16"))
+        replace_text(self.rung("sage16-10-radio-mode", BOXES[1]), block.format(511), "")
+        self.passes(self.judge("sage16", BOXES[1]))
+        replace_text(self.rung("sage16-10-radio-mode"), block.format(7), "input: {}\n")
+        self.passes(self.judge("sage16"))
+
+    def test_other_content_that_differs_fails(self) -> None:
+        path = self.rung("sage16-10-radio-mode")
+        text = path.read_text()
+        for old, new, reason in (
+            ("output_format: hdf5", "output_format: binary", r"output\.output_format is binary"),
+            ("output_filename: model", "output_filename: other", r"output\.output_filename is oth"),
+            (
+                "  last_file: 7\n",
+                "  last_file: 7\n  tree_name: trees\n",
+                r"input\.tree_name is trees in .* \(absent\) in the shipped",
+            ),
+            ("SubSteps: 10\n", "SubSteps: 10\nExtra: 1\n", r"value of Extra is 1 in .* \(absent\)"),
+            ("name: sage16\n", "name: sage26\n", r"model\.name is sage26 in .* sage16 in the ship"),
+            ("  output_format: hdf5\n", "", r"output\.output_format is \(absent\)"),
+        ):
+            with self.subTest(new or old):
+                path.write_text(text)
+                replace_text(path, old, new)
+                self.fails(self.judge("sage16"), reason, 1)
+
+    def test_key_the_shipped_run_file_alone_has_fails(self) -> None:
+        path = self.shipped("sage16")
+        text = path.read_text()
+        for extra, reason in (
+            ("Extra: 1\n", r"value of Extra is \(absent\) in .* and 1 in the shipped"),
+            ("input:\n  tree_name: trees\n", r"input\.tree_name is \(absent\) in .* and trees"),
+        ):
+            with self.subTest(extra):
+                path.write_text(text + extra)
+                self.fails(self.judge("sage16"), reason, 1)
+
+    def test_lost_output_block_fails(self) -> None:
+        path = self.rung("sage16-10-radio-mode")
+        text = path.read_text()
+        start, end = text.index("output:\n"), text.index("SubSteps:")
+        path.write_text(text[:start] + text[end:])
+        self.fails(self.judge("sage16"), r"value of output is \(absent\)", 1)
+
+    def test_order_of_sub_keys_counts_and_of_top_level_keys_does_not(self) -> None:
+        path = self.rung("sage16-10-radio-mode")
+        text = path.read_text()
+        start, end = text.index("model:\n"), text.index("output:\n")
+        path.write_text(text[:start] + text[end:] + text[start:end])
+        self.passes(self.judge("sage16"))
+        path.write_text(text)
+        replace_text(path, "  output_filename: model\n", "")
+        replace_text(
+            path, "  output_format: hdf5\n", "  output_format: hdf5\n  output_filename: model\n"
+        )
+        self.fails(self.judge("sage16"), "key order of output is", 1)
+
+    def test_section_that_is_not_a_mapping_is_an_error(self) -> None:
+        for path in (self.rung("sage16-10-radio-mode"), self.shipped("sage16")):
+            text = path.read_text()
+            for section in ("input", "output"):
+                for value in ("", " [1]", " hdf5"):
+                    with self.subTest(file=path.name, section=section, value=value):
+                        lines = re.sub(rf"(?m)^{section}:\n(?:  .*\n)+", "", text)
+                        path.write_text(f"{lines}{section}:{value}\n")
+                        self.errors(self.judge("sage16"), f"{section} is not a mapping")
+            path.write_text(text)
 
     def test_shipped_control_is_not_the_reference(self) -> None:
         replace_text(self.rung("shipped-sage16"), "Yield: 0.025", "Yield: 0.5")
@@ -1813,6 +1888,19 @@ class SameBytesTests(Case):
                 self.fails(self.judge(), r"two\.csv: file differs: .*\(absent\)", 1)
                 (self.base / "kept").rename(path)
 
+    def test_two_trees_with_nothing_to_compare_are_an_error(self) -> None:
+        self.errors(self.judge("one.csv", "deep/er/two.csv"), "neither .* holds a file to compare")
+        for name in ("c", "d"):
+            (self.base / name / "empty directory").mkdir(parents=True)
+        result = checks.same_bytes(self.base / "c", self.base / "d")
+        self.errors(result, "neither .* holds a file to compare")
+
+    def test_one_tree_alone_empty_fails(self) -> None:
+        (self.base / "c").mkdir()
+        for trees in ((self.a, self.base / "c"), (self.base / "c", self.a)):
+            with self.subTest(trees):
+                self.fails(checks.same_bytes(*trees), r"csv: file differs: .*\(absent\)", 2)
+
     def test_left_out_paths_are_not_compared_and_are_reported(self) -> None:
         (self.b / "one.csv").write_text("other\n")
         (self.b / "log.txt").write_text("only here\n")
@@ -1877,6 +1965,257 @@ class SameBytesTests(Case):
 
 
 # ---------------------------------------------------------------------------------------------
+# same_record
+# ---------------------------------------------------------------------------------------------
+
+# The records of two runs of one run file, as the driver writes them: every field that may differ
+# does, and no other.
+RECORD_A = {
+    "name": "sage16-02-full",
+    "box": "demo-box",
+    "package": "sage16",
+    "kind": "run",
+    "probe": None,
+    "state": "complete",
+    "reason": None,
+    "run_file": "runfiles/demo-box/sage16-02-full.yaml",
+    "run_file_sha256": "fd6b3507722b4e0d5fd1e06dc4478d26b96116afc43145b19b56739fa93a3131",
+    "executable": "/one/work/builds/sage16-demo-box/mimic",
+    "executable_sha256": "421aeedcfed00e0867c4f7acf2e3621e0463b15913cf4f76cc984f0ed07f8dfd",
+    "source_commit": "ef1cd8e9f175c6ece4529e215f1188b9737b67bb",
+    "command": [
+        "/one/work/builds/sage16-demo-box/mimic",
+        "--compress",
+        "runfiles/demo-box/sage16-02-full.yaml",
+    ],
+    "snapshots_target": "/data/demo-box",
+    "started": "2026-12-15T06:30:30Z",
+    "finished": "2026-12-15T06:30:31Z",
+    "wall_seconds": 1.779,
+    "hash_seconds": 0.25,
+    "exit_status": 0,
+    "peak_memory_gb": 0.078,
+    "concurrent_at_start": 2,
+    "concurrent_max": 3,
+    "output_file_count": 15,
+    "output_bytes": 25397001,
+    "warnings": [],
+}
+CHANGES_B = {
+    "executable": "/two/builds/sage16-demo-box/mimic",
+    "executable_sha256": "0123456789abcdef" * 4,
+    "source_commit": "0123456789abcdef0123456789abcdef01234567",
+    "command": ["/two/builds/sage16-demo-box/mimic", *RECORD_A["command"][1:]],
+    "started": "2027-01-05T23:59:58Z",
+    "finished": "2027-01-06T00:00:00Z",
+    "wall_seconds": 2,
+    "hash_seconds": None,
+    "peak_memory_gb": 0.08,
+    "concurrent_at_start": 1,
+    "concurrent_max": 1,
+    "output_bytes": 25397002,
+}
+
+
+class SameRecordTests(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        self.a, self.b = self.base / "a", self.base / "b"
+        for run in (self.a, self.b):
+            run.mkdir()
+        self.write()
+
+    def write(self, *lost: str, **changes: Any) -> None:
+        """Write both records, the second with fields changed or lost."""
+        second = {**RECORD_A, **CHANGES_B, **changes}
+        write_json(self.a / "run.json", RECORD_A)
+        write_json(self.b / "run.json", {k: v for k, v in second.items() if k not in lost})
+
+    def judge(self) -> checks.Verdict:
+        return checks.same_record(self.a, self.b)
+
+    def judge_both(self, pattern: str, count: int) -> None:
+        """Assert that the second record fails against the first, and so the other way round."""
+        self.fails(self.judge(), pattern, count)
+        self.fails(checks.same_record(self.b, self.a), pattern, count)
+
+    def refused(self, result: checks.Verdict) -> list[tuple[str, str, str, str]]:
+        """List the differences that did not pass."""
+        return [
+            (item["object"], item["what"], item["a"], item["b"])
+            for item in result.differences
+            if not item["accepted"]
+        ]
+
+    def test_every_field_that_may_differ_does(self) -> None:
+        result = self.judge()
+        self.passes(result)
+        self.assertEqual({item["object"] for item in result.differences}, set(CHANGES_B))
+        self.assertEqual(len(result.differences), len(CHANGES_B))
+        for item in result.differences:
+            self.assertEqual(list(item), ["object", "what", "a", "b", "accepted"])
+            self.assertEqual((item["what"], item["accepted"]), ("value", True))
+        shown = {item["object"]: (item["a"], item["b"]) for item in result.differences}
+        self.assertEqual(shown["wall_seconds"], ("1.779", "2"))
+        self.assertEqual(shown["source_commit"][1], CHANGES_B["source_commit"])
+
+    def test_same_record_in_another_order_has_no_difference(self) -> None:
+        write_json(self.b / "run.json", dict(reversed(RECORD_A.items())))
+        result = self.judge()
+        self.passes(result)
+        self.assertEqual(result.differences, [])
+
+    def test_order_inside_an_object_does_not_count(self) -> None:
+        for run, probe in ((self.a, {"tag": "x", "first": 0}), (self.b, {"first": 0, "tag": "x"})):
+            write_json(run / "run.json", {**RECORD_A, "probe": probe})
+        self.passes(self.judge())
+
+    def test_other_field_that_differs_fails(self) -> None:
+        for name, value, text in (
+            ("run_file_sha256", "0" * 64, "0" * 64),
+            ("warnings", ["a tree was odd"], "['a tree was odd']"),
+            ("snapshots_target", "/data/other", "/data/other"),
+            ("output_file_count", 14, "14"),
+            ("output_file_count", 15.0, "15.0"),
+            ("exit_status", False, "False"),
+            ("a field of no driver", 1, "1"),
+        ):
+            with self.subTest(name, value=value):
+                self.write(**{name: value})
+                self.judge_both(f"^{name}: (value|field) differs: ", 1)
+                ((field, what, _, shown),) = self.refused(self.judge())
+                self.assertEqual((field, shown), (name, text))
+                self.assertEqual(what, "value" if name in RECORD_A else "field")
+
+    def test_values_that_read_alike_are_told_apart(self) -> None:
+        self.write(exit_status="0")
+        self.fails(self.judge(), "^exit_status: value differs: 0 against '0'$", 1)
+
+    def test_state_must_be_complete_in_both(self) -> None:
+        self.write(state="failed")
+        self.judge_both("state is 'failed', not 'complete'|^state: value differs", 2)
+        write_json(self.a / "run.json", {**RECORD_A, "state": "failed"})
+        self.judge_both("state is 'failed', not 'complete'", 2)  # equal, and wrong in each
+
+    def test_command_must_be_the_same_after_its_executable(self) -> None:
+        own, *rest = CHANGES_B["command"]
+        for command in (
+            [own, rest[0], "runfiles/demo-box/sage16-01-other.yaml"],
+            [own, rest[1]],
+            [own, *rest, "--quiet"],
+            [own, *reversed(rest)],
+        ):
+            with self.subTest(command):
+                self.write(command=command)
+                self.judge_both("^command: value differs", 1)
+        self.write(command=RECORD_A["command"])  # the first record's executable, not its own
+        self.fails(self.judge(), "b/run.json: command is .* the record's own executable", 1)
+        self.assertNotIn("command", {item["object"] for item in self.judge().differences})
+
+    def test_command_that_is_no_list_of_texts_fails(self) -> None:
+        for command in ([], None, "mimic", {}, [CHANGES_B["executable"], 1], [None]):
+            with self.subTest(command=command):
+                self.write(command=command)
+                self.judge_both("command is .* not a list of texts|^command: value differs", 2)
+
+    def test_executable_must_be_of_the_records_own_pair(self) -> None:
+        for executable in (
+            "/two/builds/sage26-demo-box/mimic",
+            "/two/builds/sage16-other-box/mimic",
+            "/two/builds/sage16-demo-box/other",
+            "/two/elsewhere/sage16-demo-box/mimic",
+            "/two/builds/sage16-demo-box/mimic/mimic",
+            "mimic",
+            "",
+        ):
+            with self.subTest(executable):
+                self.write(executable=executable, command=[executable, *RECORD_A["command"][1:]])
+                self.judge_both("executable is .* own pair|^executable: value differs", 2)
+
+    def test_malformed_value_fails(self) -> None:
+        for name, value in (
+            ("source_commit", "ef1cd8e"),
+            ("source_commit", "g" * 40),
+            ("source_commit", None),
+            ("executable_sha256", "0" * 63),
+            ("executable_sha256", 5),
+            ("started", "2026-12-15 06:30:30"),
+            ("started", "2026-02-30T06:30:30Z"),
+            ("finished", "2026-12-15T06:30:31"),
+            ("finished", None),
+            ("wall_seconds", True),
+            ("hash_seconds", "0.25"),
+            ("peak_memory_gb", float("nan")),
+            ("concurrent_at_start", False),
+            ("concurrent_max", [3]),
+            ("output_bytes", {"size": 1}),
+        ):
+            with self.subTest(name, value=value):
+                self.write(**{name: value})
+                self.judge_both(f"run.json: {name} is .*, not |^{name}: value differs", 2)
+                self.assertEqual([item[0] for item in self.refused(self.judge())], [name])
+
+    def test_malformed_value_fails_when_both_records_have_it(self) -> None:
+        for name, value in (
+            ("source_commit", "unknown"),
+            ("started", "yesterday"),
+            ("wall_seconds", True),
+            ("executable_sha256", None),
+            ("command", []),
+        ):
+            with self.subTest(name):
+                for run in (self.a, self.b):
+                    write_json(run / "run.json", {**RECORD_A, name: value})
+                result = self.judge()
+                self.fails(result, f"run.json: {name} is .*, not ", 2)
+                self.assertEqual(result.differences, [])
+
+    def test_field_one_record_lacks_fails(self) -> None:
+        for name in ("warnings", "hash_seconds", "started", "reason"):
+            with self.subTest(name):
+                self.write(name)
+                self.judge_both(rf"^{name}: field differs: .*\(absent\)", 1)
+                ((field, what, _, shown),) = self.refused(self.judge())
+                self.assertEqual((field, what, shown), (name, "field", "(absent)"))
+
+    def test_field_both_records_lack_fails(self) -> None:
+        for name in RECORD_A:
+            with self.subTest(name):
+                kept = {key: value for key, value in RECORD_A.items() if key != name}
+                for run in (self.a, self.b):
+                    write_json(run / "run.json", kept)
+                result = self.judge()
+                self.assertEqual(result.verdict, "fail")
+                self.assertEqual(result.reasons[0], f"{name}: neither record has the field")
+                self.assertEqual(result.differences, [])
+                # Without its pair or its executable, what rests on one is wrong in each record.
+                rests_on_it = name in ("package", "box", "executable")
+                self.assertEqual(len(result.reasons), 3 if rests_on_it else 1, result.reasons)
+
+    def test_null_pair_makes_no_executable_its_own(self) -> None:
+        path = "/one/builds/None-demo-box/mimic"
+        record = {**RECORD_A, "package": None, "executable": path}
+        for run in (self.a, self.b):
+            write_json(run / "run.json", {**record, "command": [path]})
+        self.fails(self.judge(), "executable is .* own pair", 2)
+
+    def test_absent_or_unreadable_record_is_an_error(self) -> None:
+        for run in (self.a, self.b):
+            path = run / "run.json"
+            with self.subTest(run.name):
+                path.unlink()
+                self.errors(self.judge(), f"{re.escape(str(path))} is absent")
+                for text in ("{", "[]", '{"name": 1, "name": 1}'):
+                    path.write_text(text)
+                    self.errors(self.judge(), f"{re.escape(str(path))} is not ")
+                self.write()
+                self.lock(path)
+                self.errors(self.judge(), f"{re.escape(str(path))} cannot be read")
+                path.chmod(0o644)
+        self.errors(checks.same_record(self.base / "none", self.b), "none/run.json is absent")
+
+
+# ---------------------------------------------------------------------------------------------
 # The command line
 # ---------------------------------------------------------------------------------------------
 
@@ -1923,6 +2262,9 @@ class CommandLineTests(RunCase):
     def test_every_check_is_a_command(self) -> None:
         run = self.make_run(EMPTY)
         out = run / "output"
+        record = self.base / "record"
+        record.mkdir()
+        write_json(record / "run.json", RECORD_A)
         for args, subject in (
             (("no-stellar-mass", run, "--block-rows", "3"), {"run_dir": str(run)}),
             (
@@ -1937,6 +2279,7 @@ class CommandLineTests(RunCase):
                     "leave_out": ["model.hdf5", "example_plot.py"],
                 },
             ),
+            (("same-record", record, record), {"run_dir_a": str(record), "run_dir_b": str(record)}),
             # The default root is the repository that holds the script.
             (
                 ("last-rung-is-shipped", "sage26", "mini-uchuu"),
@@ -1951,6 +2294,17 @@ class CommandLineTests(RunCase):
                 data = self.report(0, *args)
                 self.assertEqual(data["check"], str(args[0]).replace("-", "_"))
                 self.assertEqual(data["subject"], subject)
+
+    def test_same_record_has_the_exit_status_of_its_verdict(self) -> None:
+        runs = self.base / "a", self.base / "b"
+        for run, warnings in zip(runs, ([], ["one"]), strict=True):
+            run.mkdir()
+            write_json(run / "run.json", {**RECORD_A, "warnings": warnings})
+        data = self.report(1, "same-record", *runs)
+        self.assertEqual([item["object"] for item in data["differences"]], ["warnings"])
+        self.report(2, "same-record", runs[0], self.base / "none")
+        for args in ((runs[0],), (*runs, runs[0]), (*runs, "--control")):
+            self.assertEqual(self.call("same-record", *args)[0], 64)
 
     def test_block_rows_reaches_the_reader(self) -> None:
         run = self.make_run(EMPTY)

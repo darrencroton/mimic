@@ -473,6 +473,75 @@ EXPECTED_JOIN_BINS = {
     ),
 }
 
+# A second pair of runs, for the two thresholds of the match: galaxies on each side of both. No
+# float32 is 10^8 Msun/h, 0.01 in the stored unit: float32(0.01) is 0.00999999977648258, the last
+# below it, and the next float32, 0.0100000007078052, is the first above.
+LAST_BELOW = np.float32(0.01)
+FIRST_ABOVE = np.nextafter(LAST_BELOW, np.float32(1.0))
+# {galaxy: (sage16 mass, sage26 mass)}. A and B have one mass in both runs. C, D, E and G have
+# the exact sage16 masses 1, 2, 4 and 8, each in a bin of its own, so that their ratios are
+# 10^0.09, 10^0.11, 10^-0.09 and 10^-0.11 as float32 rounds them.
+THRESHOLD_RATIOS = {
+    name: float(np.float32(10.0**dex))
+    for name, dex in ((C, 0.09), (D, 0.11), (E, -0.09), (G, -0.11))
+}
+THRESHOLD_MASSES = {
+    A: (LAST_BELOW, LAST_BELOW),
+    B: (FIRST_ABOVE, FIRST_ABOVE),
+    C: (1.0, 1.0 * THRESHOLD_RATIOS[C]),
+    D: (2.0, 2.0 * THRESHOLD_RATIOS[D]),
+    E: (4.0, 4.0 * THRESHOLD_RATIOS[E]),
+    G: (8.0, 8.0 * THRESHOLD_RATIOS[G]),
+}
+
+
+def threshold_catalogue(run):
+    """The galaxies of `THRESHOLD_MASSES` with their masses in run 0 (``sage16``) or 1."""
+    rows = [
+        {**dict.fromkeys(NAMES, 0.0), "UniqueGalaxyID": name, "StellarMass": masses[run]}
+        for name, masses in THRESHOLD_MASSES.items()
+    ]
+    return {LATE: [rows[:3], rows[3:]]}
+
+
+def expected_threshold_row(denominator, agree):
+    """The ``join_match.csv`` row: 6 galaxies in each run, all matched and binned."""
+    fraction = agree / denominator
+    return (LATE, 0.0, 6, 6, 6, 0, 0, 6, 0, 0, 0, denominator, 0, agree, fraction)
+
+
+# A is below 10^8 and not tested, so the denominator is B, C, D, E and G: 5. B (0 dex), C (0.09)
+# and E (-0.09) are within 0.1 dex, D (0.11) and G (-0.11) are not: 3 agree.
+EXPECTED_THRESHOLD_ROW = expected_threshold_row(5, 3)
+# The same with one threshold moved:
+#   10^7.9 (0.00794): A is tested too, and agrees: 6 and 4.
+#   10^8.1 (0.0126): B is not tested: C, D, E and G, of which C and E agree: 4 and 2.
+#   0.08 dex: C and E no longer agree, B alone does: 5 and 1.
+#   0.12 dex: D and G agree too: 5 and 5.
+MOVED_THRESHOLDS = (
+    ("AGREEMENT_MASS_MIN", 10.0**-2.1, expected_threshold_row(6, 4)),
+    ("AGREEMENT_MASS_MIN", 10.0**-1.9, expected_threshold_row(4, 2)),
+    ("AGREEMENT_DEX", 0.08, expected_threshold_row(5, 1)),
+    ("AGREEMENT_DEX", 0.12, expected_threshold_row(5, 5)),
+)
+# Each galaxy is alone in its bin: A in the last below 10^8, B in the first from it, and C, D, E
+# and G (1, 2, 4 and 8) in those from 10^10, 10^10.3, 10^10.6 and 10^10.9.
+EXPECTED_THRESHOLD_BINS = expected_bins(
+    LATE,
+    0.0,
+    (7, 15),
+    10,
+    (0, 0, *NO_QUANTILES),
+    {
+        7.9: (1, 0, 1.0, 1.0, 1.0),
+        8.0: (1, 0, 1.0, 1.0, 1.0),
+        10.0: (1, 0, *[THRESHOLD_RATIOS[C]] * 3),
+        10.3: (1, 0, *[THRESHOLD_RATIOS[D]] * 3),
+        10.6: (1, 0, *[THRESHOLD_RATIOS[E]] * 3),
+        10.9: (1, 0, *[THRESHOLD_RATIOS[G]] * 3),
+    },
+)
+
 
 # ---------------------------------------------------------------------------------------------
 # Tests
@@ -943,6 +1012,27 @@ class TestJoinMatch(TableCase):
                 self.assert_rows(bin_rows, EXPECTED_JOIN_BINS[snapshot])
                 self.assertEqual(len(match_rows[0]), len(lt.JOIN_MATCH_COLUMNS))
                 self.assertEqual(len(bin_rows[0]), len(lt.JOIN_MATCH_BINS_COLUMNS))
+
+    def join_at_thresholds(self):
+        """Match the two runs whose galaxies lie on each side of both thresholds."""
+        return lt.join_match(
+            self.read("threshold16", threshold_catalogue(0)),
+            self.read("threshold26", threshold_catalogue(1), "sage26"),
+        )
+
+    def test_masses_and_ratios_on_each_side_of_the_thresholds(self):
+        self.assertLess(float(LAST_BELOW), 0.01)
+        self.assertGreater(float(FIRST_ABOVE), 0.01)
+        match_rows, bin_rows = self.join_at_thresholds()
+        self.assert_rows(match_rows, [EXPECTED_THRESHOLD_ROW])
+        self.assert_rows(bin_rows, EXPECTED_THRESHOLD_BINS)
+
+    def test_a_threshold_that_moves_changes_the_row(self):
+        for name, value, expected in MOVED_THRESHOLDS:
+            with self.subTest(name, value=value), mock.patch.object(lt, name, value):
+                match_rows, _ = self.join_at_thresholds()
+                self.assert_rows(match_rows, [expected])
+                self.assertFalse(self.same_rows(match_rows, [EXPECTED_THRESHOLD_ROW]))
 
     def test_a_match_without_sage26_stars_disagrees_and_is_counted(self):
         # G alone changes from 0 to its sage16 mass: the denominator stays, one more agrees.
