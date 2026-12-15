@@ -25,12 +25,12 @@ table, and the plan of the figures' rules is in the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
 an axis (a table that is missing is reported on standard error; a value outside an axis on standard
-error and, as a list under "Values outside the axes, so not seen:", in the figure's caption); 1 when there is nothing to draw, a table is
-unreadable, two tables disagree on a redshift or a figure cannot be written; 2 when the command
-refused to start: it was called wrongly or a file it would write already exists, so that a second
-call goes to another figures directory. Every table of every box is read and checked before
-anything is drawn, so an error leaves no figure and no ``captions.md``, and the figures directory is
-made only once every check has passed.
+error and, as a list under "Values outside the axes, so not seen:", in the figure's caption); 1 when
+there is nothing to draw, a table is unreadable, two tables disagree on a redshift or a figure
+cannot be written; 2 when the command refused to start: it was called wrongly or a file it would
+write already exists, so that a second call goes to another figures directory. Every table of every
+box is read and checked before anything is drawn, so an error leaves no figure and no
+``captions.md``, and the figures directory is made only once every check has passed.
 """
 
 import argparse
@@ -154,8 +154,8 @@ record, which reach 1.10 h^3 Mpc^-3 dex^-1 (mini-Uchuu, ``sage16-03-star-formati
 10^13.5 Msun/h (Millennium, ``sage16-04-reionization``), with room above each. The last two are the
 real mini-Millennium tables' range (0.015 to 0.82 Msun/yr h^3 Mpc^-3 and 2.8e5 to 4.0e9
 h^2 Msun Mpc^-3 at z = 0, each over every rung) with a decade of room each side; the highest output
-redshift of the Millennium trees is about 7.3. The stellar-to-halo figure leaves medians far below its
-lower limit outside by choice; the captions list what lies outside any axes."""
+redshift of the Millennium trees is about 7.3. The stellar-to-halo figure leaves medians far below
+its lower limit outside by choice; the captions list what lies outside any axes."""
 
 HIGH_REDSHIFT_TARGET = 2.0
 
