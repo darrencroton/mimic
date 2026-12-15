@@ -648,7 +648,7 @@ class TestCommand(PlotTestCase):
         self.assertIn(BOX, smf)
         self.assertIn("redshift 2.0700273232431767", smf)
         self.assertIn("0.1 dex", smf)
-        self.assertIn("baryon fraction 0.17", smf)
+        self.assertIn("baryon fraction (0.17", smf)
         self.assertIn("baryon line in both rows is `sage16-00-empty`'s", smf)
         self.assertIn(f"`tables/{BOX}/{plot.EMPTY_RUNG}/baryon_hmf.csv`", smf)
         self.assertIn(f"`tables/{BOX}/observed_smf.csv`", smf)
@@ -659,6 +659,204 @@ class TestCommand(PlotTestCase):
         for body in sections.values():
             self.assertNotIn(str(self.tmp), body)
         self.assertNotRegex(text, r"\d{4}-\d{2}-\d{2}")
+
+
+class TestCorrections(PlotTestCase):
+    """Regression tests for the corrections after the first attempt."""
+
+    def put_observed(self, rows):
+        write(self.product.base / "observed_smf.csv", plot.OBSERVED_COLUMNS, rows)
+
+    def captions(self):
+        data = self.product.read()
+        results = plot.draw_box(data)
+        text = plot.captions_text([(data, results)])
+        return text, data, results
+
+    @staticmethod
+    def section(text, name):
+        return text.split(f"### `{name}`")[1].split("\n### ")[0]
+
+    def test_sfrd_caption_lists_every_snapshot_with_its_redshift(self):
+        text, _, _ = self.captions()
+        sfrd = self.section(text, "sfrd_ladder")
+        for snapshot, z in SNAPSHOTS.items():
+            self.assertIn(f"snapshot {snapshot}, redshift {z}", sfrd)
+
+    def test_smf_caption_says_the_fraction_scales_the_mass(self):
+        text, _, _ = self.captions()
+        smf = self.section(text, "smf_ladder")
+        self.assertIn(
+            "each halo placed at the baryon fraction (0.17, as `baryon_hmf.csv` gives it)", smf
+        )
+        self.assertIn(
+            "times its `Mvir`: the fraction scales the mass coordinate and not the density", smf
+        )
+        ax = self.draw("smf_ladder").figure.axes[0]
+        self.assertTrue(
+            self.legend_labels(ax)[len(SAGE16)].startswith("Baryon fraction x halo mass function")
+        )
+
+    def test_captions_read_properly_when_each_kind_of_table_is_absent(self):
+        broken = ("not stated (no table", "no baryon fraction (no table", "(no table), as")
+        cases = {
+            "baryon_hmf.csv": (
+                "smf_ladder",
+                "is missing or has no chosen snapshot, so it is not drawn",
+            ),
+            "observed_smf.csv": ("smf_ladder", "its table is missing, so it is not drawn"),
+            "smf.csv": ("smf_ladder", "No `smf.csv` was read, so no bin width is stated."),
+            "shmr.csv": ("shmr_ladder", "No `shmr.csv` was read, so no bin width is stated."),
+            "density.csv": ("sfrd_ladder", "none, since no `density.csv` was read"),
+        }
+        for name, (figure, phrase) in cases.items():
+            with self.subTest(table=name):
+                product = Product(self.tmp / f"p-{name}")
+                if name == "observed_smf.csv":
+                    (product.base / name).unlink()
+                elif name == "baryon_hmf.csv":
+                    product.remove(plot.EMPTY_RUNG, name)
+                else:
+                    for rung in RUNGS:
+                        product.remove(rung, name)
+                data = product.read()
+                text = plot.captions_text([(data, plot.draw_box(data))])
+                self.assertIn(phrase, self.section(text, figure))
+                for fragment in broken:
+                    self.assertNotIn(fragment, text)
+
+    def test_a_lone_range_is_visible(self):
+        self.product.put(
+            LAST16, "shmr.csv", plot.SHMR_COLUMNS, shmr_rows(LAST16, p16=[1e-3, 0.0, 1e-3])
+        )
+        ax = self.draw("shmr_ladder").figure.axes[0]
+        (bars,) = [c for c in ax.collections if c.get_gid() == f"range:{LAST16}:lone"]
+        k = RUNGS.index(LAST16) + 1
+        segments = bars.get_segments()
+        self.assertEqual(len(segments), 2)
+        for (bottom, top), j in zip(segments, (0, 2), strict=True):
+            centre = math.sqrt(SHMR_LO[j] * SHMR_HI[j]) * 1e10
+            self.assertAlmostEqual(bottom[0] / centre, 1.0)
+            self.assertAlmostEqual(top[0] / centre, 1.0)
+            self.assertAlmostEqual(bottom[1] / (1e-3 * 1e10), 1.0)
+            self.assertAlmostEqual(top[1] / (5e-3 * k * (j + 1) * 1e10), 1.0)
+        self.assertGreaterEqual(bars.get_linewidth()[0], 1.0)
+        self.assertEqual(bars.get_alpha(), 0.25)
+
+    def test_a_lone_observed_band_interval_is_visible(self):
+        rows = observed_rows()
+        for i in (16, 18):
+            rows[i][3] = 0.0
+        self.put_observed(rows)
+        ax = self.draw("smf_ladder").figure.axes[0]
+        (bars,) = [c for c in ax.collections if c.get_gid() == "observed:band:lone"]
+        mass = [1e-3 * (i + 1) * 1e10 for i in range(20)]
+        found = {round(seg[0][0] / mass[17], 6) for seg in bars.get_segments()}
+        self.assertIn(1.0, found)
+        seg = [s for s in bars.get_segments() if abs(s[0][0] / mass[17] - 1) < 1e-9][0]
+        self.assertAlmostEqual(seg[0][1], 0.5e-2)
+        self.assertAlmostEqual(seg[1][1], 2e-2)
+
+    def test_an_observed_table_with_nothing_to_draw_is_marked_none(self):
+        for rows in ([[r[0], 0.0, 0.0, 0.0, 0.0, 0] for r in observed_rows()], []):
+            with self.subTest(rows=len(rows)):
+                self.put_observed(rows)
+                text, data, results = self.captions()
+                ax = results[0].figure.axes[0]
+                self.assertTrue(self.legend_labels(ax)[-1].endswith("(none)"))
+                self.assertIn(
+                    "observed series, sage16, snapshot 63 panel", self.section(text, "smf_ladder")
+                )
+
+    def test_error_bar_ends_count_in_the_warning(self):
+        rows = observed_rows()
+        rows[16] = [rows[16][0], 0.9, 0.3, 0.5, 0.95, 10]
+        for i in range(15, 20):
+            if i != 16:
+                rows[i] = [rows[i][0], 1.5e-8, 1.5e-8, 1e-8, 2e-8, 10]
+        self.put_observed(rows)
+        data = self.product.read()
+        warnings = plot.figure_smf(data).warnings
+        bars = [w for w in warnings if "observed error bars" in w]
+        self.assertEqual(len(bars), 2)
+        self.assertTrue(all(": 1 value(s)" in w for w in bars), bars)
+
+    def test_a_suppressed_lower_bar_does_not_count(self):
+        rows = observed_rows()
+        for i in range(15, 20):
+            rows[i] = [rows[i][0], 1.5e-8, 1.5e-8, 1.5e-8, 1.5e-8, 10]
+        self.put_observed(rows)
+        warnings = plot.figure_smf(self.product.read()).warnings
+        self.assertEqual([w for w in warnings if "error bars" in w], [])
+
+    def test_observed_warnings_name_their_panel_and_are_not_repeated(self):
+        rows = observed_rows()
+        rows[18][1] = 5.0
+        self.put_observed(rows)
+        warnings = plot.figure_smf(self.product.read()).warnings
+        self.assertEqual(len(warnings), len(set(warnings)))
+        points = [w for w in warnings if "observed points" in w]
+        self.assertEqual(len(points), 2)
+        self.assertIn("sage16, snapshot 63 panel", points[0])
+        self.assertIn("sage26, snapshot 63 panel", points[1])
+
+    def test_the_observed_label_wraps_without_a_lone_word(self):
+        ax = self.draw("smf_ladder").figure.axes[0]
+        label = self.legend_labels(ax)[-1]
+        self.assertEqual(" ".join(label.split()), plot.OBSERVED_LABEL)
+        for line in label.splitlines():
+            self.assertGreater(len(line.split()), 1, line)
+
+    def test_a_header_only_baryon_table_has_no_snapshot(self):
+        self.product.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, [])
+        notes = []
+        data = self.product.read(notes.append)
+        self.assertEqual(sum("baryon_hmf.csv: no table for snapshot" in n for n in notes), 2)
+        ax = plot.figure_smf(data).figure.axes[0]
+        self.assertIn("(no table)", " ".join(self.legend_labels(ax)))
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertIn("is missing or has no chosen snapshot", (figures / "captions.md").read_text())
+
+    def test_a_nan_redshift_is_unreadable(self):
+        # One table of one row, so that no other row or table can disagree with the nan.
+        only = Product(self.tmp / "only", rungs=())
+        rows = smf_rows(SAGE16[0], {63: "nan"})[:1]
+        only.put(SAGE16[0], "smf.csv", plot.SMF_COLUMNS, rows)
+        only.remove(plot.EMPTY_RUNG, "baryon_hmf.csv")
+        with self.assertRaisesRegex(plot.PlotError, "redshift is 'nan'"):
+            only.read()
+        self.product = only
+        status, err, figures = self.command()
+        self.assertEqual(status, 1, err)
+        self.assertFalse(figures.exists())
+
+    def test_box_takes_several_names_in_either_form(self):
+        Product(self.product.root, box="mini-uchuu", rungs=RUNGS[:2])
+        for index, args in enumerate(
+            (
+                ("--box", "mini-uchuu", "mini-millennium"),
+                ("--box", "mini-uchuu", "--box", "mini-millennium"),
+            )
+        ):
+            status, err, figures = self.command(*args, figures=f"both{index}")
+            self.assertEqual(status, 0, err)
+            self.assertTrue((figures / "smf_ladder_mini-uchuu.png").exists())
+            self.assertTrue((figures / "smf_ladder_mini-millennium.png").exists())
+
+    def test_a_failed_write_takes_back_only_what_it_made(self):
+        figures = self.tmp / "out"
+        figures.mkdir()
+        (figures / "mine.txt").write_text("keep")
+        with self.assertRaises(plot.PlotError):
+            plot.write_all(figures, {"a.png": b"1", "b.pdf": b"2", "no/such/dir.md": b"3"})
+        self.assertEqual([p.name for p in figures.iterdir()], ["mine.txt"])
+        plot.write_all(figures, {"a.png": b"1", "b.pdf": b"2"})
+        # a file that already exists is not this call's to remove
+        with self.assertRaises(plot.PlotError):
+            plot.write_all(figures, {"c.png": b"3", "a.png": b"9"})
+        self.assertEqual(sorted(p.name for p in figures.iterdir()), ["a.png", "b.pdf", "mine.txt"])
+        self.assertEqual((figures / "a.png").read_bytes(), b"1")
 
 
 if __name__ == "__main__":

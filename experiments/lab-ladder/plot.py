@@ -33,6 +33,7 @@ made only once every check has passed.
 """
 
 import argparse
+import contextlib
 import csv
 import io
 import math
@@ -166,6 +167,8 @@ OBSERVED_LABEL = (
     "Baldry, Glazebrook & Driver 2008; mean of Kroupa and Chabrier masses, no shift; "
     "h = 0.7 converted to the box's h"
 )
+OBSERVED_WRAP = 40
+"""The legend's line width for the observed label, which leaves no line of one short word."""
 OBSERVED_ARROW_FACTOR = 2.0
 """The length of a lower limit's arrow, as a factor of its value; presentation only."""
 RESERVOIR_COLORS = {
@@ -340,6 +343,8 @@ def _read_rows(file, path, columns, text_columns=()):
                     raise PlotError(f"{path}: line {line}: snapshot is {cell!r}") from None
             else:
                 row[column] = _number(path, line, column, cell)
+                if column == "redshift" and math.isnan(row[column]):
+                    raise PlotError(f"{path}: line {line}: redshift is {cell!r}, not a number")
         if "redshift" in row:
             row["redshift_text"] = cells[columns.index("redshift")]
         parsed.append(row)
@@ -383,6 +388,8 @@ def read_smf(file, path):
 def read_baryon_hmf(file, path):
     """Read a ``baryon_hmf.csv``, keeping its baryon fraction as written."""
     rows = _read_rows(file, path, BARYON_HMF_COLUMNS, text_columns=("baryon_fraction",))
+    if not rows:
+        return Table(path, {}, {})
     texts = {row["baryon_fraction"] for row in rows}
     if len(texts) != 1:
         raise PlotError(f"{path}: baryon_fraction is not one value in every row")
@@ -667,6 +674,26 @@ def _line(ax, gid, x, y, colour, style, width=RUNG_LINEWIDTH, marker=None, zorde
     return line
 
 
+def _lone_intervals(ax, x, low, high, both, colour, alpha, gid):
+    """Draw as a vertical bar each drawn interval whose neighbours are both undrawn.
+
+    ``fill_between`` leaves such an interval a polygon of no width, so it would be in the legend
+    and not on the figure. The bar runs from its low to its high end, without bridging the gap.
+    """
+    lone = _isolated(np.asarray(both, dtype=float))
+    if len(lone):
+        bars = ax.vlines(
+            np.asarray(x)[lone],
+            np.asarray(low)[lone],
+            np.asarray(high)[lone],
+            color=colour,
+            alpha=alpha,
+            linewidth=2.0,
+            gid=gid,
+        )
+        bars.set_zorder(2)
+
+
 def _mark(label, state):
     """Return a legend label followed by its state: ``(no table)``, ``(none)`` or nothing."""
     return f"{label} {state}" if state else label
@@ -751,14 +778,15 @@ def _draw_baryon(ax, data, snapshot, result):
     return handle, _mark("\n".join(textwrap.wrap(BARYON_LABEL, 38)), state)
 
 
-def _draw_observed(ax, observed, data, result):
+def _draw_observed(ax, observed, data, result, panel):
     """Draw the observed series on a z = 0 panel; return its legend entry."""
     handle = Line2D([], [], color=OBSERVED_COLOR, marker="o", linestyle="-", markersize=4)
-    label = "\n".join(textwrap.wrap(OBSERVED_LABEL, 38))
+    label = "\n".join(textwrap.wrap(OBSERVED_LABEL, OBSERVED_WRAP))
     if observed is None:
         return handle, _mark(label, NO_TABLE)
     result.sources.append(observed.path)
     table = observed.data
+    here = f"{panel} panel"
     mass = table["mass"] * MASS_FACTOR
     split = OBSERVED_LOWER_LIMIT_ROWS
 
@@ -798,7 +826,7 @@ def _draw_observed(ax, observed, data, result):
     _warn(
         result,
         data.box,
-        "observed lower limits",
+        f"observed lower limits, {here}",
         _outside(x, phi, result.xlim, result.ylim),
     )
 
@@ -820,6 +848,7 @@ def _draw_observed(ax, observed, data, result):
         gid="observed:band",
     )
     band.set_zorder(1)
+    _lone_intervals(ax, x, low, high, both, OBSERVED_COLOR, 0.2, "observed:band:lone")
     keep = _drawable(phi)
     xk, pk, sk = x[keep], phi[keep], np.nan_to_num(sigma[keep], nan=0.0)
     below = np.where(pk - sk > 0, sk, 0.0)
@@ -839,15 +868,29 @@ def _draw_observed(ax, observed, data, result):
             bars.set_gid("observed:error_bars")
         for artist in (container.lines[0], *container.lines[2]):
             artist.set_zorder(4)
-    _warn(result, data.box, "observed points", _outside(xk, pk, result.xlim, result.ylim))
+    _warn(result, data.box, f"observed points, {here}", _outside(xk, pk, result.xlim, result.ylim))
+    # The ends of the bars that are drawn: every upper end, and a lower end only where it is.
+    drawn_lower = below > 0
+    bar_ends = _outside(
+        np.concatenate((xk[sk > 0], xk[drawn_lower])),
+        np.concatenate(((pk + sk)[sk > 0], (pk - below)[drawn_lower])),
+        result.xlim,
+        result.ylim,
+    )
+    _warn(result, data.box, f"observed error bars, {here}", bar_ends)
     ends = _outside(
         np.concatenate((x[both], x[both])),
         np.concatenate((low[both], high[both])),
         result.xlim,
         result.ylim,
     )
-    _warn(result, data.box, "observed band", ends)
-    return handle, label
+    _warn(result, data.box, f"observed band, {here}", ends)
+    nothing = not (
+        np.any(_drawable(mass[:split]) & _drawable(table["phi"][:split])) or len(xk) or np.any(both)
+    )
+    if nothing:
+        result.nothing.append(f"observed series, {here}")
+    return handle, _mark(label, NOTHING if nothing else "")
 
 
 def figure_smf(data):
@@ -887,7 +930,9 @@ def figure_smf(data):
             handles.append(baryon[0])
             labels.append(baryon[1])
             if column == 0:
-                handle, label = _draw_observed(ax, data.observed, data, result)
+                handle, label = _draw_observed(
+                    ax, data.observed, data, result, f"{package}, snapshot {snapshot}"
+                )
                 handles.append(handle)
                 labels.append(label)
             _finish_axes(
@@ -952,6 +997,7 @@ def figure_shmr(data):
                     gid=f"range:{last}",
                 )
                 band.set_zorder(2)
+                _lone_intervals(ax, x, p16, p84, both, colour, 0.25, f"range:{last}:lone")
                 ends = _outside(
                     np.concatenate((x[both], x[both])),
                     np.concatenate((p16[both], p84[both])),
@@ -1137,71 +1183,107 @@ def _width(data, name):
     return None
 
 
-def _dex(width):
-    return "not stated (no table was read)" if width is None else f"{width:g} dex"
+def _bins(width, table):
+    """Return the clause that gives a bin width, or says there is none to give."""
+    if width is None:
+        return f"No `{table}` was read, so no bin width is stated."
+    return f"A bin is drawn at the geometric mean of its edges and is {width:g} dex wide."
 
 
 def _redshift_text(data, snapshot):
     return f"snapshot {snapshot}, redshift {data.redshift_of(snapshot)[1]}"
 
 
-def _baryon_fraction(data):
+def _density_snapshots(data):
+    """Return the snapshots of the ``density.csv`` tables read, each with its redshift text."""
+    found = {}
+    for (_, name), table in data.tables.items():
+        if name == "density.csv":
+            found.update({snapshot: text for snapshot, (_, text) in table.redshift.items()})
+    return [f"snapshot {s}, redshift {found[s]}" for s in sorted(found)]
+
+
+def _baryon_sentence(data):
+    """Return the caption's sentence on the baryon line, whether or not its table was read."""
     table = data.table(EMPTY_RUNG, "baryon_hmf.csv")
-    return None if table is None else table.baryon_fraction
+    if table is None or table.baryon_fraction is None:
+        return (
+            "The dotted black line would be the halo mass function of `sage16-00-empty` with "
+            "each halo placed at the baryon fraction times its `Mvir`; its `baryon_hmf.csv` is "
+            "missing or has no chosen snapshot, so it is not drawn. The baryon line in both rows "
+            "is `sage16-00-empty`'s."
+        )
+    width = _width(data, "baryon_hmf.csv")
+    return (
+        "The dotted black line in every panel is the halo mass function of `sage16-00-empty`, "
+        "every `Type` 0 halo, with each halo placed at the baryon fraction "
+        f"({table.baryon_fraction}, as `baryon_hmf.csv` gives it) times its `Mvir`: the fraction "
+        f"scales the mass coordinate and not the density. Its bins are {width:g} dex wide in that "
+        "baryon mass. The baryon line in both rows is `sage16-00-empty`'s."
+    )
+
+
+def _observed_sentence(data):
+    """Return the caption's sentence on the observed series."""
+    source = (
+        "the observed field stellar mass function of Baldry, Glazebrook & Driver (2008), "
+        "MNRAS 388, 945, from `observed_smf.csv`, with the mean of Kroupa and Chabrier masses "
+        "and no IMF shift, and h = 0.7 converted to the box's h"
+    )
+    if data.observed is None:
+        return f"The left panels would carry {source}; its table is missing, so it is not drawn."
+    return (
+        f"The left panels carry {source}. Its first 15 rows, which the table's documentation "
+        "calls lower limits, are open symbols with an upward arrow, with no error bar and no "
+        "band. The other rows are points with error bars of `sigma_phi`, the Poisson error, and "
+        "a band from `phi_min` to `phi_max`, the range over the stellar mass estimates, "
+        "`phi_max` raised by 1.13 by the authors to renormalise to z < 0.1. No point is drawn "
+        "where `phi` is zero, no band where `phi_min` or `phi_max` is zero, and no lower error "
+        "bar where `phi` minus `sigma_phi` is not above zero. A drawn interval whose neighbours "
+        "are not drawn is a vertical bar."
+    )
 
 
 def _caption_body(name, data):
     """Return the text of a figure's caption, apart from its sources and what is missing."""
     z0, z_high = _redshift_text(data, data.z0), _redshift_text(data, data.z_high)
     package_list = " and ".join(f"the {package} rungs" for package in data.ladder.packages)
+    panels = (
+        f"Four panels: {package_list} in the top and bottom row, {z0} in the left column and "
+        f"{z_high} in the right column."
+    )
     if name == "smf_ladder":
-        fraction = _baryon_fraction(data)
-        fraction = (
-            "no baryon fraction (no table)" if fraction is None else f"baryon fraction {fraction}"
-        )
         return (
             f"The stellar mass function of the {data.box} box: number density in h^3 Mpc^-3 dex^-1 "
-            f"against stellar mass in Msun/h, one line per rung. Four panels: {package_list} in the "
-            f"top and bottom row, {z0} in the left column and {z_high} in the right column. A bin "
-            f"is drawn at the geometric mean of its edges and is "
-            f"{_dex(_width(data, 'smf.csv'))} wide. Each rung's line is "
-            "`smf.csv`: every galaxy of any `Type` with `StellarMass` above zero. The dotted "
-            f"black line in every panel is the baryon fraction ({fraction}, as `baryon_hmf.csv` "
-            "gives it) times the halo mass function: every `Type` 0 halo, per "
-            f"{_dex(_width(data, 'baryon_hmf.csv'))} of the baryon fraction "
-            "times `Mvir`; the baryon line in both rows is `sage16-00-empty`'s. The left panels "
-            "carry the observed field stellar mass function of Baldry, Glazebrook & Driver (2008), "
-            "MNRAS 388, 945, from `observed_smf.csv`, with the mean of Kroupa and Chabrier masses "
-            "and no IMF shift, and h = 0.7 converted to the box's h. Its first 15 rows, which the "
-            "table's documentation calls lower limits, are open symbols with an upward arrow, with "
-            "no error bar and no band. The other rows are points with error bars of `sigma_phi`, "
-            "the Poisson error, and a band from `phi_min` to `phi_max`, the range over the "
-            "stellar mass estimates, `phi_max` raised by 1.13 by the authors to renormalise to "
-            "z < 0.1. No point is drawn where `phi` is zero, no band where `phi_min` or `phi_max` "
-            "is zero, and no lower error bar where `phi` minus `sigma_phi` is not above zero. A "
-            "value that is zero or `nan` is not drawn and its line breaks there."
+            f"against stellar mass in Msun/h, one line per rung. {panels} "
+            f"{_bins(_width(data, 'smf.csv'), 'smf.csv')} Each rung's line is `smf.csv`: every "
+            f"galaxy of any `Type` with `StellarMass` above zero. {_baryon_sentence(data)} "
+            f"{_observed_sentence(data)} A value that is zero or `nan` is not drawn and its line "
+            "breaks there."
         )
     if name == "shmr_ladder":
         return (
             f"The stellar-to-halo mass relation of the {data.box} box: the median `StellarMass` of "
             "`Type` 0 galaxies, with and without stars, in Msun/h, against their own `Mvir` in "
-            f"Msun/h, one line per rung, in `shmr.csv`. Four panels: {package_list} in the top and "
-            f"bottom row, {z0} in the left column and {z_high} in the right column. A bin is drawn "
-            "at the geometric mean of its edges and is "
-            f"{_dex(_width(data, 'shmr.csv'))} wide. Centrals without stars "
+            f"Msun/h, one line per rung, in `shmr.csv`. {panels} "
+            f"{_bins(_width(data, 'shmr.csv'), 'shmr.csv')} Centrals without stars "
             "enter the quantiles as zeros, so a median of zero is not drawn and the line breaks "
             "there. The shaded range is the 16th to 84th percentile of the last rung of each "
-            "package alone, and is broken where either end is zero or `nan`."
+            "package alone, and is broken where either end is zero or `nan`; a drawn interval "
+            "whose neighbours are not drawn is a vertical bar."
         )
     if name == "sfrd_ladder":
+        snapshots = _density_snapshots(data)
+        listed = "; ".join(snapshots) if snapshots else "none, since no `density.csv` was read"
         return (
             f"The cosmic star formation rate density of the {data.box} box in Msun/yr h^3 Mpc^-3 "
             "against redshift, one line per rung with a marker at each output snapshot, in "
             "`density.csv`: the sum of `StarFormationRate` over every galaxy of the box, over its "
-            f"volume. One panel per package: {package_list}. The rate is an average over the "
-            "interval before each snapshot (the mass of stars formed over the snapshot interval "
-            "divided by the interval's length), not an instantaneous rate. A value that is zero or "
-            "`nan` is not drawn and its line breaks there."
+            f"volume. One panel per package: {package_list}. The snapshots drawn are {listed}. "
+            "The rate is an average over the interval before each snapshot (the mass of stars "
+            "formed over the snapshot interval divided by the interval's length), not an "
+            "instantaneous rate. A value that is zero or `nan` is not drawn and its line breaks "
+            "there."
         )
     return (
         f"The cosmic density of each baryon reservoir of the {data.box} box at {z0}, in "
@@ -1294,7 +1376,8 @@ def parse_arguments(argv):
     parser.add_argument(
         "--box",
         action="append",
-        help="a box to draw; repeat for more (default: every box with a rung's directory)",
+        nargs="+",
+        help="a box to draw, or several; may be repeated (default: every box with a rung)",
     )
     return parser.parse_args(argv)
 
@@ -1302,12 +1385,18 @@ def parse_arguments(argv):
 def write_all(figures, files):
     """Make ``figures`` if need be and write ``files`` (name to bytes), refusing to overwrite."""
     figures = Path(figures)
+    created = []
     try:
         figures.mkdir(parents=True, exist_ok=True)
         for name, content in files.items():
             with open(figures / name, "xb") as handle:
+                created.append(figures / name)
                 handle.write(content)
     except OSError as error:
+        # Take back what this call made, so that a retry is not refused; nothing else is touched.
+        for path in created:
+            with contextlib.suppress(OSError):
+                path.unlink()
         raise PlotError(f"{figures}: cannot be written: {error}") from error
 
 
@@ -1315,7 +1404,8 @@ def run(arguments, emit):
     """Do what the command says; ``emit`` writes a line to standard error. Return the exit status."""
     product, figures = arguments.product, arguments.figures
     ladder = read_ladder()
-    boxes = choose_boxes(product, ladder, arguments.box)
+    requested = [box for group in arguments.box or [] for box in group]
+    boxes = choose_boxes(product, ladder, requested)
     clashes = existing_outputs(figures, boxes)
     if clashes:
         for path in clashes:
