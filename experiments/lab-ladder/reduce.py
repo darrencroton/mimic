@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""Reduce the runs of the pipeline ladder to tables.
+
+Usage:
+    reduce.py run RUN_DIR --out PRODUCT_DIR
+    reduce.py all --runs RUNS_DIR --out PRODUCT_DIR [--jobs N]
+
+``run`` writes the tables of one run, ``RUN_DIR`` being ``<box>/<run name>`` with the run's
+``run.json`` and ``output/``. ``all`` reduces every ladder run under ``RUNS_DIR``, at most ``N`` at
+a time and each in its own process, then writes each box's join and observed tables, the runs' costs
+and the list of missing tables. ``SCHEMA.md`` beside this file describes every table.
+
+Nothing is computed here: ``ladder_tables.py`` returns the rows and this command chooses the runs
+and writes them. A table is never overwritten. The tables of one run are written to a temporary
+directory beside ``tables`` and renamed into place together, so they are all there or none is.
+
+Exit status: 0 when every reduction succeeded, also when the grid of runs is partial; 1 when a
+reduction failed or the costs or the gaps could not be written; 2 when the command refused to start
+(or its arguments were wrong).
+"""
+
+import argparse
+import contextlib
+import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+
+import ladder_tables as lt
+
+BOXES = ("mini-millennium", "millennium", "mini-uchuu")
+"""The boxes, in the order of every product-wide table; also Mimic's simulation packages."""
+
+RUNGS = (
+    "sage16-00-empty",
+    "sage16-01-infall",
+    "sage16-02-cooling",
+    "sage16-03-star-formation",
+    "sage16-04-reionization",
+    "sage16-05-supernova",
+    "sage16-06-reincorporation",
+    "sage16-07-mergers",
+    "sage16-08-black-holes",
+    "sage16-09-disk-instability",
+    "sage16-10-radio-mode",
+    "sage26-00-join",
+    "sage26-01-classic",
+    "sage26-02-structure",
+    "sage26-03-cgm",
+    "sage26-04-molecular",
+    "sage26-05-fire",
+    "sage26-06-bursts",
+)
+"""The ladder, in order. A name's prefix is the run's model package."""
+
+EMPTY_RUNG = "sage16-00-empty"
+"""The one rung with ``baryon_hmf.csv``."""
+
+JOIN_RUNGS = ("sage16-10-radio-mode", "sage26-00-join")
+"""The two rungs of a box that its join tables compare; ratios are the second over the first."""
+
+CONTROL_PREFIX = "shipped-"
+"""Directories with this prefix hold control runs, which are not rungs and are never reduced."""
+
+RUN_COSTS_COLUMNS = (
+    "box",
+    "run",
+    "wall_seconds",
+    "peak_memory_gb",
+    "concurrent_at_start",
+    "concurrent_max",
+)
+GAPS_COLUMNS = ("box", "run", "table", "reason")
+
+RUN_TABLES = {
+    "smf.csv": lt.SMF_COLUMNS,
+    "baryon_hmf.csv": lt.BARYON_HMF_COLUMNS,
+    "shmr.csv": lt.SHMR_COLUMNS,
+    "reservoirs.csv": lt.RESERVOIRS_COLUMNS,
+    "density.csv": lt.DENSITY_COLUMNS,
+    "counts.csv": lt.COUNTS_COLUMNS,
+}
+JOIN_TABLES = {
+    "join_match.csv": lt.JOIN_MATCH_COLUMNS,
+    "join_match_bins.csv": lt.JOIN_MATCH_BINS_COLUMNS,
+}
+OBSERVED_TABLES = {"observed_smf.csv": lt.OBSERVED_SMF_COLUMNS}
+
+RECORD_KEYS = {
+    "name": str,
+    "box": str,
+    "package": str,
+    "state": str,
+    "wall_seconds": (int, float),
+    "peak_memory_gb": (int, float),
+    "concurrent_at_start": int,
+    "concurrent_max": int,
+}
+"""The keys read from ``run.json``, with their types."""
+
+POLL_SECONDS = 0.1
+
+REDUCTION_FAILED = 1
+REFUSED = 2
+
+
+class Refusal(Exception):
+    """A reason not to start; the message names what is wrong."""
+
+
+# ---------------------------------------------------------------------------------------------
+# Choosing runs
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LadderRun:
+    """A complete run of one rung on one box, with what its ``run.json`` says."""
+
+    directory: Path
+    box: str
+    name: str
+    record: dict
+
+    @property
+    def package(self):
+        """The run's model package."""
+        return package_of(self.name)
+
+    @property
+    def output(self):
+        """The directory of Mimic's own output."""
+        return self.directory / "output"
+
+
+def package_of(rung):
+    """Return the model package a rung's name starts with."""
+    return rung.partition("-")[0]
+
+
+def read_record(path):
+    """Read a ``run.json``, refusing one that is not the sound record of a complete run."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise Refusal(f"{path}: cannot be read: {error}") from error
+    if not isinstance(record, dict):
+        raise Refusal(f"{path}: is not a JSON object")
+    missing = [key for key in RECORD_KEYS if key not in record]
+    if missing:
+        raise Refusal(f"{path}: lacks {', '.join(missing)}")
+    if record["state"] != "complete":
+        raise Refusal(f"{path}: state is {record['state']!r}, not 'complete'")
+    for key, kind in RECORD_KEYS.items():
+        value = record[key]
+        # bool is a subclass of int, and JSON as Python reads it allows NaN and Infinity.
+        if not isinstance(value, kind) or isinstance(value, bool):
+            raise Refusal(f"{path}: {key} has the wrong type: {value!r}")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise Refusal(f"{path}: {key} is {value!r}")
+    return record
+
+
+def read_ladder_run(directory):
+    """Return the :class:`LadderRun` in ``directory``, refusing anything else."""
+    directory = Path(os.path.abspath(directory))
+    name, box = directory.name, directory.parent.name
+    if name not in RUNGS or box not in BOXES:
+        raise Refusal(f"{directory}: {box}/{name} is not a ladder rung on one of the boxes")
+    path = directory / "run.json"
+    record = read_record(path)
+    for key, expected in (("name", name), ("box", box), ("package", package_of(name))):
+        if record[key] != expected:
+            raise Refusal(f"{path}: {key} is {record[key]!r}, its directory says {expected!r}")
+    return LadderRun(directory=directory, box=box, name=name, record=record)
+
+
+def _subdirectories(directory):
+    """Return the directories in ``directory`` by name, without the control runs."""
+    found = []
+    try:
+        for entry in sorted(directory.iterdir()):
+            if entry.name.startswith(CONTROL_PREFIX):
+                continue
+            if entry.is_dir():
+                found.append(entry)
+            elif entry.is_symlink():
+                # A run whose link is broken must not pass for one that was never made.
+                raise Refusal(f"{entry}: is a link to no directory")
+    except OSError as error:
+        raise Refusal(f"{directory}: cannot be listed: {error}") from error
+    return found
+
+
+def find_runs(runs_dir):
+    """Return every :class:`LadderRun` under ``runs_dir`` by (box, name), in grid order.
+
+    Refuses a directory that is neither a control nor a ladder rung on one of the boxes.
+    """
+    if not os.path.isdir(runs_dir):
+        raise Refusal(f"{runs_dir}: no such directory, or it cannot be reached")
+    found = {}
+    for box in _subdirectories(runs_dir):
+        if box.name not in BOXES:
+            raise Refusal(f"{box}: is not one of the boxes")
+        for directory in _subdirectories(box):
+            found[box.name, directory.name] = read_ladder_run(directory)
+    return {
+        place: found[place] for box in BOXES for rung in RUNGS if (place := (box, rung)) in found
+    }
+
+
+# ---------------------------------------------------------------------------------------------
+# Placing tables
+# ---------------------------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _temporary_directory(product):
+    """Give a temporary directory beside ``tables``, removed on leaving the context.
+
+    One that cannot be removed is reported and no more: the tables already renamed out of it stand.
+    """
+    with tempfile.TemporaryDirectory(
+        prefix=".partial-", dir=product, ignore_cleanup_errors=True
+    ) as name:
+        yield Path(name)
+    if os.path.lexists(name):
+        print(f"reduce.py: {name}: could not be removed", file=sys.stderr)
+
+
+def place_files(product, box, columns, rows):
+    """Write tables and rename them into ``tables``, or into ``tables/<box>`` unless box is None.
+
+    ``columns`` and ``rows`` are by file name. Nothing is renamed until every table is written, and
+    a rename that fails takes back those before it, so the tables are all there or none is.
+    """
+    target = product / "tables" if box is None else product / "tables" / box
+    target.mkdir(exist_ok=True)
+    with _temporary_directory(product) as partial:
+        for name, header in columns.items():
+            lt.write_table(partial / name, header, rows[name])
+        placed = []
+        try:
+            for name in columns:
+                (partial / name).rename(target / name)
+                placed.append(target / name)
+        except BaseException:
+            for path in placed:
+                path.unlink()
+            raise
+
+
+def place_run(product, run, rows):
+    """Write a run's tables and rename their directory to ``tables/<box>/<run name>``."""
+    target = product / "tables" / run.box / run.name
+    with _temporary_directory(product) as partial:
+        # A directory of its own, because the temporary one is readable by its owner only.
+        directory = partial / run.name
+        directory.mkdir()
+        for name in rung_tables(run.name):
+            lt.write_table(directory / name, RUN_TABLES[name], rows[name])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        directory.rename(target)
+
+
+# ---------------------------------------------------------------------------------------------
+# Reductions
+# ---------------------------------------------------------------------------------------------
+
+
+def rung_tables(rung):
+    """Return the file names of a rung's tables, in order."""
+    return tuple(name for name in RUN_TABLES if name != "baryon_hmf.csv" or rung == EMPTY_RUNG)
+
+
+def run_fields(rung):
+    """Return every galaxy field that the tables of ``rung`` use, each once."""
+    package = package_of(rung)
+    fields = (
+        *lt.SMF_FIELDS,
+        *(lt.BARYON_HMF_FIELDS if rung == EMPTY_RUNG else ()),
+        *lt.SHMR_FIELDS,
+        *lt.reservoir_fields(package),
+        *lt.density_fields(package),
+        *lt.COUNTS_FIELDS,
+    )
+    return tuple(dict.fromkeys(fields))
+
+
+def _output_snapshots(run, box):
+    """Return the output snapshots of a run, refusing a run that has none."""
+    snapshots = lt.read_run(run.output, box).snapshots
+    if not snapshots:
+        raise lt.ReductionError(f"{run.output}: no output snapshot")
+    return snapshots
+
+
+def _run_snapshot(run, box, snapshot, baryon_fraction):
+    """Return the rows of a run's tables at one snapshot, by file name.
+
+    A function of its own so that one snapshot's galaxies are freed before the next are read.
+    """
+    galaxies = lt.read_snapshot(run.output, box, snapshot, run_fields(run.name))
+    rows = {
+        "smf.csv": lt.stellar_mass_function(galaxies),
+        "shmr.csv": lt.stellar_to_halo_relation(galaxies),
+        "reservoirs.csv": lt.reservoir_sums(galaxies, run.package),
+        "density.csv": lt.cosmic_densities(galaxies, run.package),
+        "counts.csv": lt.galaxy_counts(galaxies, baryon_fraction),
+    }
+    if baryon_fraction is not None:
+        rows["baryon_hmf.csv"] = lt.baryon_mass_function(galaxies, baryon_fraction)
+    return rows
+
+
+def reduce_run(run, product):
+    """Reduce one run and place its tables."""
+    box = lt.read_box(run.box)
+    baryon_fraction = lt.read_baryon_fraction(run.box) if run.name == EMPTY_RUNG else None
+    rows = {name: [] for name in rung_tables(run.name)}
+    for snapshot in _output_snapshots(run, box):
+        for name, more in _run_snapshot(run, box, snapshot, baryon_fraction).items():
+            rows[name].extend(more)
+    place_run(product, run, rows)
+
+
+def _join_snapshot(pair, box, snapshot):
+    """Return the rows of the two join tables at one snapshot, freeing the galaxies after it."""
+    return lt.join_match(
+        *(lt.read_snapshot(run.output, box, snapshot, lt.JOIN_FIELDS) for run in pair)
+    )
+
+
+def reduce_join(pair, product):
+    """Compare the two join runs of a box and place its join tables."""
+    box = lt.read_box(pair[0].box)
+    rows = {name: [] for name in JOIN_TABLES}
+    for snapshot in _output_snapshots(pair[0], box):
+        for name, more in zip(JOIN_TABLES, _join_snapshot(pair, box, snapshot), strict=True):
+            rows[name].extend(more)
+    place_files(product, pair[0].box, JOIN_TABLES, rows)
+
+
+def reduce_observed(box, product):
+    """Convert the observed mass function to the units of ``box`` and place its table."""
+    rows = {"observed_smf.csv": lt.observed_mass_function(lt.read_box(box).hubble_h)}
+    place_files(product, box, OBSERVED_TABLES, rows)
+
+
+def _succeeds(function, failure, *arguments):
+    """Call a function and return whether it succeeded, reporting ``failure`` if it did not.
+
+    Any exception is a failure and none is passed on, so that one bad run does not stop the others.
+    """
+    try:
+        function(*arguments)
+    except lt.ReductionError as error:
+        print(f"reduce.py: {failure}: {error}", file=sys.stderr)
+    except Exception:
+        print(f"reduce.py: {failure}:", file=sys.stderr)
+        traceback.print_exc()
+    else:
+        return True
+    return False
+
+
+def reduce_side_by_side(runs, product, jobs):
+    """Reduce ``runs``, at most ``jobs`` at a time, each in a process of its own.
+
+    Each process is given a product directory of its own, inside a temporary one, and its tables
+    are moved to ``product`` only once it has succeeded. So nothing that a process leaves, however
+    it ends, is taken for a table, and only what was made here is removed.
+
+    Returns the (box, name) of every run whose reduction failed.
+    """
+    waiting, running, failed = list(runs), [], set()
+
+    def fail(run, why):
+        failed.add((run.box, run.name))
+        print(f"reduce.py: {run.box}/{run.name}: reduction failed: {why}", file=sys.stderr)
+
+    with _temporary_directory(product) as partial:
+        try:
+            while waiting or running:
+                while waiting and len(running) < jobs:
+                    run = waiting.pop(0)
+                    own = partial / f"{run.box}-{run.name}"
+                    command = [sys.executable, os.path.abspath(__file__), "run"]
+                    command += [str(run.directory), "--out", str(own)]
+                    try:
+                        running.append((run, own, subprocess.Popen(command)))
+                    except OSError as error:
+                        fail(run, f"its process did not start: {error}")
+                finished = [entry for entry in running if entry[2].poll() is not None]
+                if running and not finished:
+                    time.sleep(POLL_SECONDS)
+                for entry in finished:
+                    running.remove(entry)
+                    run, own, process = entry
+                    if process.returncode != 0:
+                        fail(run, f"exit status {process.returncode}")
+                        continue
+                    place = Path("tables", run.box, run.name)
+                    try:
+                        (product / place).parent.mkdir(exist_ok=True)
+                        (own / place).rename(product / place)
+                    except OSError as error:
+                        fail(run, f"its tables could not be placed: {error}")
+        finally:
+            # Only an interruption leaves processes here.
+            for _, _, process in running:
+                process.terminate()
+            for _, _, process in running:
+                process.wait()
+    return failed
+
+
+# ---------------------------------------------------------------------------------------------
+# The two tables of the whole product
+# ---------------------------------------------------------------------------------------------
+
+
+def cost_rows(runs):
+    """Return the ``run_costs.csv`` rows: what each run's ``run.json`` says it took."""
+    return [
+        (run.box, run.name, *(run.record[key] for key in RUN_COSTS_COLUMNS[2:])) for run in runs
+    ]
+
+
+def gap_rows(runs, failed):
+    """Return the ``gaps.csv`` rows: every missing table of the full grid, with the reason.
+
+    ``runs`` and ``failed`` hold the (box, name) of the runs found and of the reductions that
+    failed, a box's join and observed tables being named ``join`` and ``observed``.
+    """
+    rows = []
+    for box in BOXES:
+        groups = [(rung, rung_tables(rung), (rung,), "no run") for rung in RUNGS]
+        groups.append(("join", JOIN_TABLES, JOIN_RUNGS, "partner missing"))
+        groups.append(("observed", OBSERVED_TABLES, (), ""))
+        for name, tables, needed, absent in groups:
+            if any((box, rung) not in runs for rung in needed):
+                reason = absent
+            elif (box, name) in failed:
+                reason = "reduction failed"
+            else:
+                continue
+            rows.extend((box, name, table, reason) for table in tables)
+    return rows
+
+
+# ---------------------------------------------------------------------------------------------
+# The commands
+# ---------------------------------------------------------------------------------------------
+
+
+def command_run(run_dir, product):
+    """Write the tables of one run; return the exit status."""
+    run = read_ladder_run(run_dir)
+    target = product / "tables" / run.box / run.name
+    if os.path.lexists(target):
+        raise Refusal(f"{target}: already exists")
+    _make_product(product)
+    succeeded = _succeeds(reduce_run, f"{run.box}/{run.name}: reduction failed", run, product)
+    return 0 if succeeded else REDUCTION_FAILED
+
+
+def command_all(runs_dir, product, jobs):
+    """Write every table that the runs under ``runs_dir`` allow; return the exit status."""
+    runs = find_runs(runs_dir)
+    if os.path.lexists(product / "tables"):
+        raise Refusal(f"{product / 'tables'}: already exists")
+    _make_product(product)
+    try:
+        (product / "tables").mkdir()
+    except OSError as error:
+        raise Refusal(f"{product / 'tables'}: cannot be made: {error}") from error
+
+    failed = reduce_side_by_side(runs.values(), product, jobs)
+    for box in BOXES:
+        failure = f"{box}/join: reduction failed"
+        pair = [runs[box, rung] for rung in JOIN_RUNGS if (box, rung) in runs]
+        if len(pair) == 2 and not _succeeds(reduce_join, failure, pair, product):
+            failed.add((box, "join"))
+        failure = f"{box}/observed: reduction failed"
+        if not _succeeds(reduce_observed, failure, box, product):
+            failed.add((box, "observed"))
+
+    gaps = gap_rows(runs, failed)
+    written = [
+        _succeeds(place_files, f"{name}: not written", product, None, {name: columns}, {name: rows})
+        for name, columns, rows in (
+            ("run_costs.csv", RUN_COSTS_COLUMNS, cost_rows(runs.values())),
+            ("gaps.csv", GAPS_COLUMNS, gaps),
+        )
+    ]
+    print(f"{len(runs)} run(s), {len(failed)} failed reduction(s), {len(gaps)} gap(s)")
+    return REDUCTION_FAILED if failed or not all(written) else 0
+
+
+def _make_product(product):
+    """Make the product directory unless it is there."""
+    try:
+        product.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise Refusal(f"{product}: cannot be made: {error}") from error
+
+
+def _absolute(text):
+    """Return a path argument as an absolute path, its links kept."""
+    return Path(os.path.abspath(text))
+
+
+def _positive(text):
+    """Return a positive integer argument."""
+    value = int(text)
+    if value < 1:
+        raise ValueError(text)
+    return value
+
+
+def main(arguments=None):
+    """Run the command line and return its exit status."""
+    parser = argparse.ArgumentParser(description="Reduce the runs of the pipeline ladder to tables")
+    commands = parser.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("run", help="write the tables of one run")
+    one.add_argument("run_dir", metavar="RUN_DIR", type=_absolute)
+    every = commands.add_parser("all", help="write every table of every ladder run")
+    every.add_argument("--runs", metavar="RUNS_DIR", type=_absolute, required=True)
+    every.add_argument("--jobs", metavar="N", type=_positive, default=1, help="runs side by side")
+    for command in (one, every):
+        command.add_argument("--out", metavar="PRODUCT_DIR", type=_absolute, required=True)
+    options = parser.parse_args(arguments)
+    try:
+        if options.command == "run":
+            return command_run(options.run_dir, options.out)
+        return command_all(options.runs, options.out, options.jobs)
+    except Refusal as error:
+        print(f"reduce.py: refused: {error}", file=sys.stderr)
+        return REFUSED
+
+
+if __name__ == "__main__":
+    sys.exit(main())
