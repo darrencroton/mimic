@@ -24,7 +24,8 @@ A value of zero or ``nan`` is not drawn and its line breaks there. ``SCHEMA.md``
 table, and the plan of the figures' rules is in the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
-an axis (both are reported on standard error); 1 when there is nothing to draw, a table is
+an axis (a table that is missing is reported on standard error; a value outside an axis on standard
+error and, as a list under "Values outside the axes, so not seen:", in the figure's caption); 1 when there is nothing to draw, a table is
 unreadable, two tables disagree on a redshift or a figure cannot be written; 2 when the command
 refused to start: it was called wrongly or a file it would write already exists, so that a second
 call goes to another figures directory. Every table of every box is read and checked before
@@ -141,16 +142,20 @@ MASS_DENSITY_FACTOR = 1e10
 # The figures' rules
 # ---------------------------------------------------------------------------------------------
 
-SMF_XLIM = (10.0**6.5, 1e13)
-SMF_YLIM = (1e-8, 1.0)
+SMF_XLIM = (10.0**6.5, 1e14)
+SMF_YLIM = (1e-8, 10.0)
 SHMR_XLIM = (1e10, 1e16)
 SHMR_YLIM = (1e6, 1e13)
 SFRD_XLIM = (-0.2, 8.0)
 SFRD_YLIM = (1e-3, 1e1)
 BUDGET_YLIM = (1e4, 1e11)
-"""The axis limits, the same for every box. The last two are the real mini-Millennium tables' range
-(0.015 to 0.82 Msun/yr h^3 Mpc^-3 and 2.8e5 to 4.0e9 h^2 Msun Mpc^-3 at z = 0, each over every rung)
-with a decade of room each side; the highest output redshift of the Millennium trees is about 7.3."""
+"""The axis limits, the same for every box. The mass function's hold every curve of the runs of
+record, which reach 1.10 h^3 Mpc^-3 dex^-1 (mini-Uchuu, ``sage16-03-star-formation``, z = 0) and
+10^13.5 Msun/h (Millennium, ``sage16-04-reionization``), with room above each. The last two are the
+real mini-Millennium tables' range (0.015 to 0.82 Msun/yr h^3 Mpc^-3 and 2.8e5 to 4.0e9
+h^2 Msun Mpc^-3 at z = 0, each over every rung) with a decade of room each side; the highest output
+redshift of the Millennium trees is about 7.3. The stellar-to-halo figure leaves medians far below its
+lower limit outside by choice; the captions list what lies outside any axes."""
 
 HIGH_REDSHIFT_TARGET = 2.0
 
@@ -608,6 +613,8 @@ class FigureResult:
     sources: list = field(default_factory=list)
     absent: list = field(default_factory=list)
     nothing: list = field(default_factory=list)
+    outside: list = field(default_factory=list)
+    """``(curve, count)`` of each warning of values outside the limits, in the warnings' order."""
     xlim: tuple = (0.0, 0.0)
     ylim: tuple = (0.0, 0.0)
 
@@ -647,6 +654,7 @@ def _outside(x, y, xlim, ylim):
 def _warn(result, box, curve, count):
     """Record the warning for ``count`` drawable values of ``curve`` outside the limits."""
     if count:
+        result.outside.append((curve, count))
         result.warnings.append(
             f"WARNING: {box}: {result.name}: {curve}: {count} value(s) outside the axis limits"
         )
@@ -1306,6 +1314,10 @@ def caption(name, data, result):
     if result.nothing:
         lines.append("Nothing to draw, so the curve is marked `(none)`:")
         lines += [f"- {item}" for item in result.nothing]
+        lines.append("")
+    if result.outside:
+        lines.append("Values outside the axes, so not seen:")
+        lines += [f"- {curve}: {count} value(s)" for curve, count in result.outside]
         lines.append("")
     lines.append("Drawn from these tables, as paths relative to the product directory:")
     lines += [f"- `{path}`" for path in result.sources]

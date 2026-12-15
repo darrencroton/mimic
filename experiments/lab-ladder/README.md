@@ -125,6 +125,8 @@ python experiments/lab-ladder/drive.py run --box mini-millennium --rung sage16-0
 
 `drive.py build` always builds the pairs it is given, replacing their executables, and the driver refuses complete runs made by another executable. Move those runs away first, as below.
 
+For a run made again, `checks.py same-record RUN_DIR_A RUN_DIR_B` compares the two run records, provenance and measurements aside, and `checks.py same-content OUTPUT_A OUTPUT_B` the two runs' output.
+
 ## Clearing a run
 
 Nothing here ever moves, overwrites or deletes a run directory. One that is failed, interrupted or unreadable, or that was made from another run file or by another executable than the present ones, is refused until you move it away. List them with their states and reasons:

@@ -291,7 +291,7 @@ class TestFigures(PlotTestCase):
                     self.assertEqual(ax.get_ylim(), ylim)
                     if xlim:
                         self.assertEqual(ax.get_xlim(), xlim)
-        self.assertEqual(plot.SMF_XLIM, (10**6.5, 1e13))
+        self.assertEqual(plot.SMF_XLIM, (10**6.5, 1e14))
         self.assertEqual(plot.SFRD_XLIM, (-0.2, 8.0))
 
     def test_titles_give_package_and_redshift(self):
@@ -507,7 +507,7 @@ class TestFigures(PlotTestCase):
         self.assertFalse([a for a in ax.get_lines() if str(a.get_gid()).startswith("observed")])
 
     def test_values_outside_the_limits_warn_and_do_not_fail(self):
-        big = smf_rows(SAGE16[6], values=[2.0, 0.5, 1e-12])
+        big = smf_rows(SAGE16[6], values=[20.0, 0.5, 1e-12])
         self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, big)
         status, err, figures = self.command()
         self.assertEqual(status, 0, err)
@@ -677,6 +677,56 @@ class TestCorrections(PlotTestCase):
     def section(text, name):
         return text.split(f"### `{name}`")[1].split("\n### ")[0]
 
+    def test_outside_values_are_listed_in_the_caption_as_the_warning_gives_them(self):
+        big = smf_rows(SAGE16[6], values=[20.0, 0.5, 1e-12])
+        self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, big)
+        text, data, results = self.captions()
+        smf = self.section(text, "smf_ladder")
+        result = [r for r in results if r.name == "smf_ladder"][0]
+        self.assertTrue(result.outside)
+        pattern = re.compile(rf"WARNING: {BOX}: smf_ladder: (.*): (\d+) value\(s\) outside")
+        pairs = [(m.group(1), int(m.group(2))) for m in map(pattern.match, result.warnings)]
+        self.assertEqual(pairs, result.outside)
+        header = "Values outside the axes, so not seen:"
+        self.assertEqual(smf.count(header), 1)
+        block = smf.split(header + "\n")[1].split("\n\n")[0]
+        self.assertEqual(block.splitlines(), [f"- {c}: {n} value(s)" for c, n in pairs])
+        self.assertIn(f"- {SAGE16[6]} (snapshot 63): 2 value(s)", block)
+        # just before "Drawn from these tables", with a blank line after it
+        self.assertIn(block + "\n\nDrawn from these tables", smf)
+
+    def test_a_figure_without_outside_values_has_no_such_paragraph(self):
+        # The synthetic stellar-to-halo medians lie below their limit, so that figure is left out.
+        text, _, results = self.captions()
+        for result in results:
+            if result.name != "shmr_ladder":
+                self.assertEqual(result.outside, [], result.name)
+                self.assertNotIn("Values outside the axes", self.section(text, result.name))
+        shmr = [r for r in results if r.name == "shmr_ladder"][0]
+        self.assertIn("Values outside the axes", self.section(text, "shmr_ladder"))
+        self.assertEqual(len(shmr.outside), len(shmr.warnings))
+
+    def test_the_outside_paragraph_follows_the_no_table_and_nothing_paragraphs(self):
+        self.product.remove(SAGE16[2], "smf.csv")
+        big = smf_rows(SAGE16[6], values=[20.0, 0.5, 1e-12])
+        self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, big)
+        smf = self.section(self.captions()[0], "smf_ladder")
+        order = [
+            smf.index("No table, so the curve"),
+            smf.index("Values outside the axes"),
+            smf.index("Drawn from these tables"),
+        ]
+        self.assertEqual(order, sorted(order))
+
+    def test_a_mass_function_reaching_the_runs_of_record_gives_no_warning(self):
+        # 1.1 h^3 Mpc^-3 dex^-1, and a bin at 10^13.5 Msun/h (10^3.5 in the table's 1e10 Msun/h)
+        rows = smf_rows(SAGE16[6], values=[1.1, 0.5, 1e-3])
+        rows[2][2], rows[2][3] = 10**3.45, 10**3.55
+        self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, rows)
+        result = plot.figure_smf(self.product.read())
+        self.assertEqual(result.warnings, [])
+        self.assertEqual(result.outside, [])
+
     def test_sfrd_caption_lists_every_snapshot_with_its_redshift(self):
         text, _, _ = self.captions()
         sfrd = self.section(text, "sfrd_ladder")
@@ -770,7 +820,7 @@ class TestCorrections(PlotTestCase):
 
     def test_error_bar_ends_count_in_the_warning(self):
         rows = observed_rows()
-        rows[16] = [rows[16][0], 0.9, 0.3, 0.5, 0.95, 10]
+        rows[16] = [rows[16][0], 9.9, 0.3, 0.5, 9.95, 10]
         for i in range(15, 20):
             if i != 16:
                 rows[i] = [rows[i][0], 1.5e-8, 1.5e-8, 1e-8, 2e-8, 10]
@@ -791,7 +841,7 @@ class TestCorrections(PlotTestCase):
 
     def test_observed_warnings_name_their_panel_and_are_not_repeated(self):
         rows = observed_rows()
-        rows[18][1] = 5.0
+        rows[18][1] = 50.0
         self.put_observed(rows)
         warnings = plot.figure_smf(self.product.read()).warnings
         self.assertEqual(len(warnings), len(set(warnings)))
