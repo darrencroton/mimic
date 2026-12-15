@@ -12,6 +12,7 @@ exercised through its functions and, for interrupts, as a real subprocess that i
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import hashlib
 import io
 import json
@@ -1030,6 +1031,165 @@ class StatusTests(Rig):
         status, out, _ = self.drive("status")
         self.assertEqual(status, 0)
         self.assertEqual(len(out.splitlines()), 1)
+
+
+# ---------------------------------------------------------------------------------------------
+# Wall time and hashing time
+# ---------------------------------------------------------------------------------------------
+
+
+class RaisingEvent(threading.Event):
+    """An event that reads as clear for its first `calls` tests and then raises."""
+
+    def __init__(self, calls: int) -> None:
+        super().__init__()
+        self._left = calls
+
+    def is_set(self) -> bool:
+        self._left -= 1
+        if self._left < 0:
+            raise RuntimeError("a fault in the driver")
+        return False
+
+
+class WallTimeTests(Rig):
+    """What follows the process is made slow by DELAY, far above what the stand-in takes."""
+
+    DELAY = 3.0
+    NAME = "r1"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", (self.NAME,))
+        self.install("sage16", "mini-millennium")
+        self.job = drive.make_job(
+            self.ctx,
+            self.ctx.runfiles / "mini-millennium" / f"{self.NAME}.yaml",
+            "mini-millennium",
+            None,
+        )
+
+    def seconds_to_finish(self, rec: dict[str, Any]) -> float:
+        started, finished = (dt.datetime.fromisoformat(rec[key]) for key in ("started", "finished"))
+        return (finished - started).total_seconds()
+
+    def slow_log_read(self) -> Any:
+        """Make reading ``run.log`` take DELAY longer."""
+        read_text = Path.read_text
+
+        def slow(path: Path, *args: Any, **kwargs: Any) -> str:
+            if path.name == "run.log":
+                time.sleep(self.DELAY)
+            return read_text(path, *args, **kwargs)
+
+        return mock.patch.object(Path, "read_text", slow)
+
+    def assert_taken_at_the_end_of_the_process(self, rec: dict[str, Any]) -> None:
+        self.assertGreater(rec["wall_seconds"], 0.0)
+        self.assertLess(rec["wall_seconds"], self.DELAY - 1)
+        self.assertLess(self.seconds_to_finish(rec), self.DELAY)
+
+    def test_a_slow_manifest_is_in_hash_seconds_alone(self) -> None:
+        write_manifest = drive.write_manifest
+
+        def slow(job: drive.Job) -> None:
+            time.sleep(self.DELAY)
+            write_manifest(job)
+
+        with mock.patch.object(drive, "write_manifest", slow):
+            self.assertEqual(self.drive("run")[0], 0)
+        rec = self.record("mini-millennium", self.NAME)
+        self.assertEqual(rec["state"], "complete")
+        self.assert_taken_at_the_end_of_the_process(rec)
+        self.assertGreaterEqual(rec["hash_seconds"], self.DELAY)
+        self.assertLess(rec["hash_seconds"], self.DELAY + 2)
+
+    def test_a_slow_log_read_is_in_neither(self) -> None:
+        with self.slow_log_read():
+            self.assertEqual(self.drive("run")[0], 0)
+        rec = self.record("mini-millennium", self.NAME)
+        self.assert_taken_at_the_end_of_the_process(rec)
+        self.assertLess(rec["hash_seconds"], 1.0)
+
+    def test_an_interrupted_run_is_timed_to_the_end_of_its_process(self) -> None:
+        self.set_mode({"sleep": 60})
+        control = drive.Control(term_grace=0.5)
+        control.stop = FlipEvent(3)
+        with self.slow_log_read():
+            outcome, message = drive.execute(self.ctx, self.job, control)
+        self.assertEqual(outcome, "interrupted")
+        rec = self.record("mini-millennium", self.NAME)
+        self.assertEqual((rec["state"], rec["reason"]), ("failed", "interrupted"))
+        self.assert_taken_at_the_end_of_the_process(rec)
+        self.assertIsNone(rec["hash_seconds"])
+        self.assertEqual(
+            message, f"mini-millennium/r1: interrupted in {rec['wall_seconds']} s: interrupted"
+        )
+
+    def test_a_driver_error_is_timed_to_the_end_of_the_process(self) -> None:
+        self.set_mode({"sleep": 60})
+        control = drive.Control(term_grace=0.5)
+        control.stop = RaisingEvent(3)
+        with self.slow_log_read(), self.assertRaisesRegex(RuntimeError, "a fault in the driver"):
+            drive.execute(self.ctx, self.job, control)
+        rec = self.record("mini-millennium", self.NAME)
+        self.assertEqual(rec["state"], "failed")
+        self.assertIn("driver error", rec["reason"])
+        self.assert_taken_at_the_end_of_the_process(rec)
+        self.assertIsNone(rec["hash_seconds"])
+
+    def assert_never_started(self, rec: dict[str, Any]) -> None:
+        self.assertEqual(rec["state"], "failed")
+        self.assertIsNone(rec["wall_seconds"])
+        self.assertIsNone(rec["hash_seconds"])
+        self.assertLess(self.seconds_to_finish(rec), self.DELAY)
+        self.assertEqual(self.invocations(), [])
+
+    def test_a_stop_before_the_process_starts_leaves_no_wall_time(self) -> None:
+        control = drive.Control(term_grace=0.5)
+        control.stop = FlipEvent(1)
+        outcome, message = drive.execute(self.ctx, self.job, control)
+        self.assertEqual(outcome, "interrupted")
+        self.assertEqual(
+            message, "mini-millennium/r1: interrupted, the run never started: interrupted"
+        )
+        self.assert_never_started(self.record("mini-millennium", self.NAME))
+        self.assertEqual(self.drive("status")[0], 0)
+
+    def test_a_process_that_cannot_be_started_leaves_no_wall_time(self) -> None:
+        with mock.patch.object(drive.subprocess, "Popen", side_effect=OSError("no more processes")):
+            with self.assertRaisesRegex(OSError, "no more processes"):
+                drive.execute(self.ctx, self.job, drive.Control())
+        rec = self.record("mini-millennium", self.NAME)
+        self.assertIn("no more processes", rec["reason"])
+        self.assert_never_started(rec)
+
+    def test_a_manifest_that_cannot_be_written_has_no_hash_seconds(self) -> None:
+        with mock.patch.object(drive, "write_manifest", side_effect=OSError("No space left")):
+            self.assertEqual(self.drive("run")[0], 1)
+        rec = self.record("mini-millennium", self.NAME)
+        self.assertEqual(rec["state"], "failed")
+        self.assertEqual(rec["reason"], "manifest.sha256 could not be written: No space left")
+        self.assertIsNone(rec["hash_seconds"])
+        self.assertIsInstance(rec["wall_seconds"], float)
+
+    def test_a_record_without_hash_seconds_is_still_read_and_skipped(self) -> None:
+        self.drive("run")
+        rec = self.record("mini-millennium", self.NAME)
+        del rec["hash_seconds"]
+        path = self.run_dir("mini-millennium", self.NAME) / "run.json"
+        drive.write_json_atomic(path, rec)
+        status, out, _ = self.drive("status")
+        self.assertEqual(status, 0)
+        row = out.splitlines()[1].split()
+        self.assertEqual(
+            row[:3], ["runs/mini-millennium/r1", "complete", f"{rec['wall_seconds']:.1f}"]
+        )
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 0)
+        self.assertIn("already complete", out)
+        self.assertEqual(len(self.invocations()), 1)
+        self.assertEqual(json.loads(path.read_text()), rec)
 
 
 # ---------------------------------------------------------------------------------------------

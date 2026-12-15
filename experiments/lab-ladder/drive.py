@@ -34,6 +34,11 @@ build with a non-zero exit status.
 ``run_file`` is its derived ``runfile.yaml``, and its ``probe`` block names the source run file
 and that file's digest.
 
+``wall_seconds`` and ``finished`` are taken when the Mimic process ends, before its log is read
+or its output hashed; ``hash_seconds`` is the time ``manifest.sha256`` took, null when none was
+written. When no process was started, ``wall_seconds`` is null and ``finished`` is the time the
+record was made.
+
 Exit status: 0 when every selected run is complete or was skipped as already complete; 1 when
 any run was refused, failed its pre-run check or failed; 2 for a refused argument or build;
 128 plus the signal number after an interrupt.
@@ -699,6 +704,7 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
         "started": started,
         "finished": None,
         "wall_seconds": None,
+        "hash_seconds": None,
         "exit_status": None,
         "peak_memory_gb": None,
         "concurrent_at_start": at_start,
@@ -745,6 +751,9 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
             exit_status = proc.returncode
         raise
     finally:
+        finished = now_iso()
+        wall_seconds = None if proc is None else round(time.monotonic() - clock, 3)
+        hash_seconds = None
         concurrent_max = control.tracker.end(key)
         log_path = job.run_dir / "run.log"
         log_text = (
@@ -756,15 +765,18 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
         warnings, peak = log_facts(log_text)
         files = output_files(out)
         if not reasons:
+            hash_clock = time.monotonic()
             try:
                 write_manifest(job)
+                hash_seconds = round(time.monotonic() - hash_clock, 3)
             except Exception as err:  # a full disk, say: the run is not complete without it
                 reasons.append(f"manifest.sha256 could not be written: {err}")
         record.update(
             state="failed" if reasons else "complete",
             reason="; ".join(reasons) if reasons else None,
-            finished=now_iso(),
-            wall_seconds=round(time.monotonic() - clock, 3),
+            finished=finished,
+            wall_seconds=wall_seconds,
+            hash_seconds=hash_seconds,
             exit_status=exit_status,
             peak_memory_gb=peak,
             concurrent_max=concurrent_max,
@@ -774,7 +786,8 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
         )
         write_json_atomic(job.run_dir / "run.json", record)
     outcome = "interrupted" if reasons == ["interrupted"] else ("failed" if reasons else "complete")
-    summary = f"{job.label}: {outcome} in {record['wall_seconds']} s"
+    took = ", the run never started" if wall_seconds is None else f" in {wall_seconds} s"
+    summary = f"{job.label}: {outcome}{took}"
     return outcome, summary + (f": {record['reason']}" if reasons else "")
 
 
