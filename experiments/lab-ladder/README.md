@@ -74,7 +74,7 @@ python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" 
 
 `--box` takes one or more boxes. `--jobs N` sets how many runs, and later how many reductions, go side by side; each run is one process, and their memory adds up.
 
-The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while a run of any box is failed, running or unreadable ([Clearing a run](#clearing-a-run)). Complete runs of a box you did not name enter the tables and figures without being checked by this invocation, and the command warns of them: name that box too, or use another work directory.
+The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while any directory under `runs/` is failed, running or unreadable ([Clearing a run](#clearing-a-run)). A complete one that this invocation does not make enters the tables and figures unchecked, and the command warns of it by name. If it is a run of a box you did not name, name that box too, or use another work directory. If no run file has its name, as after a rung is renamed, naming the box does not help: move the directory to `archive/`.
 
 The first step that fails stops the command, which names the step and exits with a non-zero status. An interrupt (Ctrl-C, SIGTERM or SIGHUP) is passed on to the step that is running, and the driver then stops its runs and records them as failed.
 

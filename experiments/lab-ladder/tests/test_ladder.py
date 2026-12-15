@@ -700,11 +700,39 @@ class ExistingRunTests(RefusalRig):
         self.assertEqual(done.returncode, 0, done.stderr)
         warnings = [line for line in done.stderr.splitlines() if line.startswith("warning: ")]
         self.assertEqual(len(warnings), 1, done.stderr)
-        self.assertIn("complete runs of boxes not named, millennium and mini-uchuu,", warnings[0])
-        self.assertIn("without being checked", warnings[0])
+        self.assertIn(f": millennium/{SAGE16[5]}, mini-uchuu/{SAGE16[5]}. ", warnings[0])
+        self.assertIn("unchecked", warnings[0])
+        self.assertIn("name its box too", warnings[0])
         self.assertEqual(self.printed(done), flat({**self.expected_calls(MINI), "build": []}))
         self.assertEqual(self.mini().returncode, 0)
         self.assertEqual(len(self.verdicts()), 4 + 23, "the set of checks is that of the box named")
+
+    def add_stray(self, state: str) -> Path:
+        """Put a run directory that no run file has the name of beside the runs of a box."""
+        stray = self.work / "runs" / MINI / "sage16-99-stray"
+        stray.mkdir(parents=True)
+        drive.write_json_atomic(stray / "run.json", {"state": state})
+        return stray
+
+    def test_a_stray_directory_of_a_box_named_that_is_not_complete(self) -> None:
+        stray = self.add_stray("failed")
+        stderr = self.assert_refused(
+            f"the run directory {stray} is failed: move it to archive/", ladder.CLEAR_RUN
+        )
+        self.assertEqual(stderr.count("refused: "), 1)
+
+    def test_a_stray_directory_of_a_box_named_that_is_complete(self) -> None:
+        self.add_run(f"{MINI}/{SAGE16[5]}")
+        self.add_stray("complete")
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        warnings = [line for line in done.stderr.splitlines() if line.startswith("warning: ")]
+        self.assertEqual(len(warnings), 1, done.stderr)
+        self.assertIn(f": {MINI}/sage16-99-stray. ", warnings[0])
+        self.assertIn("unchecked", warnings[0])
+        self.assertIn("archive/", warnings[0])
+        self.assertIn(ladder.CLEAR_RUN, warnings[0])
+        self.assertIn(f"1 of 20 on {MINI}", done.stdout, "a stray is not one of the box's runs")
 
     def test_runs_of_the_boxes_named_alone_bring_no_warning(self) -> None:
         self.add_run(f"{MINI}/{SAGE16[5]}")

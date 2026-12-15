@@ -26,7 +26,7 @@ directory.
 Before anything runs, everything that would stop the command later and can be seen now is looked
 for and reported: a missing directory, link or Python module, an output already there, a file that
 does not belong among the run files, a run or build in the work directory that the driver would
-refuse, and a run of another box that the reducer would. Nothing is ever moved or deleted:
+refuse, and any other run there that the reducer would. Nothing is ever moved or deleted:
 ``README.md``, beside this script, says what to do about each. ``--dry-run`` reports the same and
 prints the commands, and changes nothing.
 
@@ -347,30 +347,30 @@ def inspect_runs(
     return refusals, complete
 
 
-def inspect_other_runs(ctx: WorkContext, boxes: Iterable[str]) -> tuple[list[str], list[str]]:
-    """Look at the runs of every box not named, since the reducer is given them too.
+def inspect_other_runs(ctx: WorkContext, planned: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Look at every run directory that this invocation would not make: the reducer gets it too.
 
     Only their states count: which run file and which build made them is not judged.
 
     Args:
         ctx: The driver's context for the work directory.
-        boxes: The boxes named.
+        planned: The run files of the boxes named, each ``<box>/<run name>``.
 
     Returns:
-        The refusals, for the runs that are not complete, and the boxes that have complete ones.
+        The refusals, for the runs that are not complete, and the complete ones' labels.
     """
     refusals = []
-    complete = set()
+    complete = []
     for directory in sorted((ctx.work() / "runs").glob("*/*")):
-        box = directory.parent.name
-        if box in boxes or not directory.is_dir():
+        label = f"{directory.parent.name}/{directory.name}"
+        if label in planned or not directory.is_dir():
             continue
         state, _ = drive.inspect_dir(directory)
         if state == "complete":
-            complete.add(box)
+            complete.append(label)
         else:
             refusals.append(refuse_run(directory, state))
-    return refusals, sorted(complete)
+    return refusals, complete
 
 
 # ---------------------------------------------------------------------------------------------
@@ -448,13 +448,14 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
     pairs = [(package, box) for box in plan.boxes for package in ladder["packages"]]
     builds = {pair: why_build(ctx, pair) for pair in pairs}
     refusals, complete = inspect_runs(ctx, texts, builds)
-    other_refusals, other_boxes = inspect_other_runs(ctx, plan.boxes)
+    other_refusals, unchecked = inspect_other_runs(ctx, texts)
     plan.refusals += refusals + other_refusals
-    if other_boxes:
+    if unchecked:
         plan.warnings.append(
-            "the work directory holds complete runs of boxes not named, "
-            f"{' and '.join(other_boxes)}, which will enter the tables and figures without being checked by this invocation: "
-            "name those boxes too, or use another work directory"
+            "the work directory holds complete runs that this invocation does not make, and they "
+            f"will enter the tables and figures unchecked: {', '.join(unchecked)}. For a run of "
+            "a box not named, name its box too or use another work directory; move one that no "
+            f"run file has the name of to archive/ by hand ({see(CLEAR_RUN)})"
         )
     needed = [pair for pair in pairs if builds[pair] is not None]
     rewrites = len(differences) > len(extras)
