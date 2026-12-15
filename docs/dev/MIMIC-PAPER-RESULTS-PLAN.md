@@ -88,7 +88,7 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 | 1 | Phase G's WG1: the observations checked against their papers (**done 2026-12-15**) | **Owner**, with a session | 1 to 3 days | Nothing |
 | 2 | The owner's decisions (**done 2026-12-15**, except the standard of a fit) | **Owner** decides; a session drafts | About half a day | 1 (at least the Baldry decision) |
 | 3 | Phase G's WG2 and WF7, and `sage26`'s ranges | A session; **owner signs off** | About 2 days and a few hundred runs | 1 and 2; `sage26`'s ranges on 3a |
-| 3a | `sage26` brought to SAGE26 v1.1.2 | A port campaign: a session writes the brief, the owner launches | About 3 days (`sage26-v101` ran 2026-12-08 to 12-10) | Nothing; may run beside `lab-ladder` |
+| 3a | `sage26` brought to SAGE26 v1.1.2 | A port campaign: a session writes the brief, the owner launches | About 3 days (`sage26-v101` ran 2026-12-08 to 12-10) | `lab-ladder` signed off (owner's choice) |
 | 4 | The bench work (**done 2026-12-11**) | A Project Manager, then a post-run review | Five slices | Nothing |
 | 5 | Phase G's WG3, the exit test | A session | Mostly reuses the stored runs | 1 to 4 |
 | 6 | The Result 3 campaign: brief, then launch | Owner, with a session | Weeks (`calibration` alone ran 8 to 9 days) | 5 |
@@ -175,11 +175,18 @@ Also: remove the campaign labels from `models/sage16/parameter_ranges.yaml` (`D4
 
 ### Step 3a: `sage26` at SAGE26 v1.1.2
 
+**Decided (owner, 2026-12-15): launched after `lab-ladder` closes, and its brief and dossier are written then, not before.** When `lab-ladder` is signed off, a session does these, in order:
+1. Commit the ai-agent-coder entry *One ledger per campaign* in `docs/deferred-machinery.md`, left uncommitted on 2026-12-15 because `lab-ladder`'s preflight requires the toolkit checkout at its pinned `24b0a74`; the new brief then pins the toolkit's new head.
+2. Check SAGE26 for a release after v1.1.2 (`git fetch --tags` in `/Users/dcroton/Local/git-repos/SAGE26`; its `CHANGELOG.md`) and target the newest tag, reading what it changes.
+3. Write the dossier from `campaigns/sage26-v101` (brief, launcher, owner guide, setup, sandbox), carrying the lessons under the pathway's *Where Things Stand* (*For the next campaign's brief*) and the exclusions `lab-ladder`'s brief has gained (the `calibration`, `sage26-v101` and `lab-ladder` campaigns, the second checkout `mimic2` and `/Volumes/Internal/results/archive`); its base is `main` at that time.
+4. Have the brief reviewed by the external panel, then the owner runs `campaign-preflight --owner` and launches.
+5. When it lands: archive `SAGE26-V101-HANDBACK.md` as answered, write step 3's `sage26` ranges, and re-run `lab-ladder`'s `sage26` rungs by its one command with a rung for each new switch.
+
 SAGE26 answered the second hand-back in v1.1.0 (2026-12-11) and has released v1.1.1 and v1.1.2 since; its `CHANGELOG.md` lists the changes. v1.1.0 changes the model: satellite stripping becomes time-based (1 - exp(-dt / t_dyn) per substep, no longer dependent on the substep count), a new `RamPressureStrippingOn` (default 1), the factor 1/h in the CGM cooling time and the hot-halo cooling density, the 1/h in the Bondi-Hoyle rate with `RadioModeEfficiency` rescaled to keep the calibration, feedback-free-burst classification for centrals only, the merger and round-off conservation fixes, `dT` held in double, and diagnostics corrected. v1.1.1 reverts its feedback-free-burst ejection change; v1.1.2 adds output options only (bit-identical); the commits after it change provenance, plotting and data only.
 
 What it changes here: Mimic's `sage26` is behind its upstream, so every `sage26` result (Result 2's `sage26` half, Result 3's `sage26` milestones, step 3's `sage26` ranges) should be made on v1.1.2. Time-based stripping removes one substep dependence from the model Result 3(b) studies. Several items of Mimic's alignment set and of the hand-back are answered upstream, so the import also shrinks them.
 
-How: a port campaign like `sage26-v101` (dossier `campaigns/sage26-v101`, with the lessons under the pathway's *Where Things Stand*), targeting the tag `v1.1.2`. It is expected to touch mainly `models/sage26/` (the brief settles any core change it needs). It may run beside `lab-ladder`, whose base is pinned (its runs are mini-Millennium scale), but the campaign toolkit's ledger is one directory shared by every campaign, and two campaigns writing it at once is untested: either launch it after `lab-ladder` closes, or give it its own ledger directory (`PM_LEDGER_DIR`) in its launcher.
+How: a port campaign like `sage26-v101` (dossier `campaigns/sage26-v101`, with the lessons under the pathway's *Where Things Stand*), targeting the tag `v1.1.2`. It is expected to touch mainly `models/sage26/` (the brief settles any core change it needs). Launching it after `lab-ladder` also keeps the campaign toolkit's one shared ledger from being written by two campaigns at once, which is untested.
 
 Done when:
 - the brief is written, approved and launched;
