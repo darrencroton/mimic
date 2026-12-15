@@ -586,6 +586,24 @@ class RefusalTests(RefusalRig):
         path.write_text(path.read_text().replace("SfrEfficiency", "Renamed"))
         self.assert_refused("the run files cannot be worked out", "SfrEfficiency")
 
+    def test_a_file_among_the_run_files_that_the_generator_would_not_write(self) -> None:
+        (self.lab / "runfiles" / MINI / "mine.yaml").touch()
+        (self.lab / "runfiles" / "millennium" / "notes.txt").touch()
+        stderr = self.assert_refused(
+            f"{LAB_REL}/runfiles/{MINI}/mine.yaml",
+            f"{LAB_REL}/runfiles/millennium/notes.txt",
+            "archive/",
+            ladder.EXTRA_FILE,
+        )
+        self.assertEqual(stderr.count("refused: "), 2)
+        self.assertNotIn("warning", stderr, "an extra file is not one generate.py will modify")
+
+    def test_a_missing_or_differing_run_file_is_no_refusal(self) -> None:
+        (self.lab / "runfiles" / MINI / f"{SAGE16[1]}.yaml").unlink()
+        (self.lab / "runfiles" / MINI / f"{SAGE16[2]}.yaml").write_text("out of date")
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_jobs_below_one(self) -> None:
         done = self.mini("--jobs", "0")
         self.assertEqual(done.returncode, 2)
@@ -655,9 +673,42 @@ class ExistingRunTests(RefusalRig):
         bad = [self.add_run(f"{MINI}/{name}", state="failed") for name in SAGE16[3:6]]
         self.assert_refused(*map(str, bad))
 
-    def test_a_run_of_a_box_not_named_is_not_looked_at(self) -> None:
-        self.add_run(f"millennium/{SAGE16[5]}", state="failed")
-        self.assertEqual(self.mini("--dry-run").returncode, 0)
+    def test_a_run_of_a_box_not_named_that_the_reducer_would_refuse(self) -> None:
+        bad = {
+            self.add_run(f"millennium/{SAGE16[5]}", state="failed"): "failed",
+            self.add_run(f"millennium/{SAGE16[6]}", state="running"): "running",
+            self.add_run(f"mini-uchuu/{SAGE16[5]}", state="odd"): "unreadable",
+        }
+        empty = self.work / "runs" / "mini-uchuu" / SAGE16[7]
+        empty.mkdir()
+        bad[empty] = "unreadable"
+        stderr = self.assert_refused(
+            *(
+                f"the run directory {path} is {state}: move it to archive/"
+                for path, state in bad.items()
+            ),
+            ladder.CLEAR_RUN,
+        )
+        self.assertEqual(stderr.count("refused: "), len(bad))
+        self.assertNotIn("warning", stderr)
+
+    def test_complete_runs_of_boxes_not_named_are_warned_of_and_not_judged(self) -> None:
+        for box in ("millennium", "mini-uchuu"):
+            self.add_run(f"{box}/{SAGE16[5]}", run_file_sha256="0" * 64, executable_sha256="0" * 64)
+        (self.work / "runs" / "millennium" / "a-file").touch()
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        warnings = [line for line in done.stderr.splitlines() if line.startswith("warning: ")]
+        self.assertEqual(len(warnings), 1, done.stderr)
+        self.assertIn("complete runs of boxes not named, millennium and mini-uchuu,", warnings[0])
+        self.assertIn("without being checked", warnings[0])
+        self.assertEqual(self.printed(done), flat({**self.expected_calls(MINI), "build": []}))
+        self.assertEqual(self.mini().returncode, 0)
+        self.assertEqual(len(self.verdicts()), 4 + 23, "the set of checks is that of the box named")
+
+    def test_runs_of_the_boxes_named_alone_bring_no_warning(self) -> None:
+        self.add_run(f"{MINI}/{SAGE16[5]}")
+        self.assertNotIn("warning", self.mini("--dry-run").stderr)
 
     def test_the_digest_is_that_of_what_the_generator_would_write(self) -> None:
         path = self.lab / "runfiles" / f"{self.LABEL}.yaml"
@@ -983,7 +1034,7 @@ class ReadmeTests(unittest.TestCase):
                 self.assertTrue((LAB / "runfiles" / args.box / f"{rung}.yaml").is_file(), rung)
 
     def test_it_has_the_sections_the_refusals_name(self) -> None:
-        for section in (ladder.NEEDS, ladder.CLEAR_RUN, ladder.CONTINUE):
+        for section in (ladder.NEEDS, ladder.CLEAR_RUN, ladder.EXTRA_FILE, ladder.CONTINUE):
             self.assertIn(f"\n## {section}\n", self.text)
 
     def test_every_step_is_described(self) -> None:

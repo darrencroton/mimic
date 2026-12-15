@@ -74,7 +74,7 @@ python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" 
 
 `--box` takes one or more boxes. `--jobs N` sets how many runs, and later how many reductions, go side by side; each run is one process, and their memory adds up.
 
-The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. Clear an unfinished run of another box too before you start.
+The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while a run of any box is failed, running or unreadable ([Clearing a run](#clearing-a-run)). Complete runs of a box you did not name enter the tables and figures without being checked by this invocation, and the command warns of them: name that box too, or use another work directory.
 
 The first step that fails stops the command, which names the step and exits with a non-zero status. An interrupt (Ctrl-C, SIGTERM or SIGHUP) is passed on to the step that is running, and the driver then stops its runs and records them as failed.
 
@@ -141,6 +141,17 @@ mv "$WORK/runs/mini-millennium/sage16-05-supernova" "$WORK/archive/sage16-05-sup
 ```
 
 Give the same `ladder.py` command again, and the run is made afresh.
+
+## Clearing an extra run file
+
+`runfiles/` holds only what `generate.py` writes, and `generate.py` fails on any other file there. The command names each one before it starts. Move it away, and give the same command again:
+
+```bash
+mkdir -p "$WORK/archive"
+mv experiments/lab-ladder/runfiles/mini-millennium/mine.yaml "$WORK/archive/"
+```
+
+A run file that is missing or out of date needs nothing from you: the `generate` step writes it again. To add a rung, add it to `ladder.yaml`.
 
 ## Continuing after a failed reduce or draw step
 

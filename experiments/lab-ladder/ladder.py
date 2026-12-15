@@ -24,8 +24,9 @@ checks before it fails, and the verdicts made so far are kept in ``checks.json``
 directory.
 
 Before anything runs, everything that would stop the command later and can be seen now is looked
-for and reported: a missing directory, link or Python module, an output already there, and a run
-or build in the work directory that the driver would refuse. Nothing is ever moved or deleted:
+for and reported: a missing directory, link or Python module, an output already there, a file that
+does not belong among the run files, a run or build in the work directory that the driver would
+refuse, and a run of another box that the reducer would. Nothing is ever moved or deleted:
 ``README.md``, beside this script, says what to do about each. ``--dry-run`` reports the same and
 prints the commands, and changes nothing.
 
@@ -66,7 +67,11 @@ README = f"{LAB}/README.md"
 # The README's sections that the refusals name.
 NEEDS = "What you need"
 CLEAR_RUN = "Clearing a run"
+EXTRA_FILE = "Clearing an extra run file"
 CONTINUE = "Continuing after a failed reduce or draw step"
+
+# How generate.compare begins its report of a file that is no run file of the ladder.
+EXTRA = "extra: "
 
 # The exit status checks.py gives with each verdict.
 VERDICT_STATUS = {"pass": 0, "fail": 1, "error": 2}
@@ -177,6 +182,20 @@ def directory_refusals(places: Places) -> list[str]:
     return refusals
 
 
+def extra_file_refusals(differences: Iterable[str]) -> list[str]:
+    """Refuse each file among the run files that generate.py would not write, as it would itself.
+
+    Args:
+        differences: What ``generate.compare`` reports.
+    """
+    return [
+        f"{LAB}/runfiles/{difference.removeprefix(EXTRA)} is not a run file of the ladder, and "
+        f"generate.py fails on it: move it to archive/ by hand ({see(EXTRA_FILE)})"
+        for difference in differences
+        if difference.startswith(EXTRA)
+    ]
+
+
 def snapshot_refusals(root: Path, boxes: Iterable[str]) -> list[str]:
     """Refuse a box whose tree files are not linked."""
     return [
@@ -274,6 +293,13 @@ def configures_no_module(text: str) -> bool:
     return not any(phases)
 
 
+def refuse_run(directory: Path, fault: str) -> str:
+    """Say why a run directory stops the command, and what to do about it."""
+    return (
+        f"the run directory {directory} is {fault}: move it to archive/ by hand ({see(CLEAR_RUN)})"
+    )
+
+
 def inspect_runs(
     ctx: WorkContext, texts: dict[str, str], builds: dict[Pair, str | None]
 ) -> tuple[list[str], dict[str, int]]:
@@ -310,10 +336,7 @@ def inspect_runs(
                 if record.get("executable_sha256") != build.get("executable_sha256"):
                     faults.append("complete, but by another executable than its pair's build")
         if faults:
-            refusals.append(
-                f"the run directory {directory} is {'; '.join(faults)}: move it to archive/ by "
-                f"hand ({see(CLEAR_RUN)})"
-            )
+            refusals.append(refuse_run(directory, "; ".join(faults)))
     for pair, directories in made_by.items():
         if builds[pair] is not None and directories:
             refusals.append(
@@ -322,6 +345,32 @@ def inspect_runs(
                 f"directories to archive/ by hand ({see(CLEAR_RUN)}): {', '.join(directories)}"
             )
     return refusals, complete
+
+
+def inspect_other_runs(ctx: WorkContext, boxes: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Look at the runs of every box not named, since the reducer is given them too.
+
+    Only their states count: which run file and which build made them is not judged.
+
+    Args:
+        ctx: The driver's context for the work directory.
+        boxes: The boxes named.
+
+    Returns:
+        The refusals, for the runs that are not complete, and the boxes that have complete ones.
+    """
+    refusals = []
+    complete = set()
+    for directory in sorted((ctx.work() / "runs").glob("*/*")):
+        box = directory.parent.name
+        if box in boxes or not directory.is_dir():
+            continue
+        state, _ = drive.inspect_dir(directory)
+        if state == "complete":
+            complete.add(box)
+        else:
+            refusals.append(refuse_run(directory, state))
+    return refusals, sorted(complete)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -386,6 +435,9 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
         return plan
     plan.boxes = [box for box in ladder["boxes"] if not boxes or box in boxes]
     plan.refusals += snapshot_refusals(root, plan.boxes)
+    differences = generate.compare(files, root / LAB / "runfiles")
+    extras = extra_file_refusals(differences)
+    plan.refusals += extras
 
     texts = {
         name.removesuffix(".yaml"): text
@@ -396,10 +448,17 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
     pairs = [(package, box) for box in plan.boxes for package in ladder["packages"]]
     builds = {pair: why_build(ctx, pair) for pair in pairs}
     refusals, complete = inspect_runs(ctx, texts, builds)
-    plan.refusals += refusals
+    other_refusals, other_boxes = inspect_other_runs(ctx, plan.boxes)
+    plan.refusals += refusals + other_refusals
+    if other_boxes:
+        plan.warnings.append(
+            "the work directory holds complete runs of boxes not named, "
+            f"{' and '.join(other_boxes)}, which will enter the tables and figures without being checked by this invocation: "
+            "name those boxes too, or use another work directory"
+        )
     needed = [pair for pair in pairs if builds[pair] is not None]
-    rewritten = generate.compare(files, root / LAB / "runfiles")
-    if needed and (rewritten or git_diff_status(root, "HEAD", ".") != 0):
+    rewrites = len(differences) > len(extras)
+    if needed and (rewrites or git_diff_status(root, "HEAD", ".") != 0):
         plan.warnings.append(
             "a tracked file is modified, or generate.py will modify one, so the builds made now "
             "will not be kept by a later invocation, nor the runs made with them: commit first "
