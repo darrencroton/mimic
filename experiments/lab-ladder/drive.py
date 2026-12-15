@@ -24,8 +24,15 @@ executable is refused, and the owner moves it to ``archive/`` by hand.
 
 Every run starts Mimic from the repository root with ``--compress``, serially (one process, no
 ``mpirun``), at most ``--jobs`` processes side by side, and sends its standard output and error
-unfiltered to ``run.log``. An interrupted driver stops every child (SIGTERM, then SIGKILL) and
-records each started run ``failed`` with the reason ``interrupted``.
+unfiltered to ``run.log``. A driver that receives SIGINT, SIGTERM or SIGHUP (SIGHUP unless it
+was ignored at start) stops every child, SIGTERM then SIGKILL, and records each started run
+``failed`` with the reason ``interrupted``; ``build`` likewise stops make's whole process group,
+starts no further pair, leaves no executable for the pair it was building and records that pair's
+build with a non-zero exit status.
+
+``run.json``'s ``run_file`` is the file Mimic read and ``run_file_sha256`` its digest. A probe's
+``run_file`` is its derived ``runfile.yaml``, and its ``probe`` block names the source run file
+and that file's digest.
 
 Exit status: 0 when every selected run is complete or was skipped as already complete; 1 when
 any run was refused, failed its pre-run check or failed; 2 for a refused argument or build;
@@ -243,15 +250,50 @@ def all_pairs(ctx: Context) -> list[tuple[str, str]]:
     return [(package, box) for box in boxes for package in PACKAGES]
 
 
-def build_pair(ctx: Context, package: str, box: str, jobs: int) -> dict[str, Any]:
+def run_logged(command: list[str], cwd: Path, log: Any, control: Control) -> int:
+    """Run a command in its own process group, output to `log`; stop it if `control` says stop.
+
+    Returns:
+        The exit status, or 128 plus the signal number when the driver was interrupted.
+    """
+    if control.stop.is_set():
+        return 128 + control.signum
+    proc = subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    try:
+        while True:
+            try:
+                return proc.wait(timeout=POLL_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+            if control.stop.is_set():
+                terminate_group(proc, control)
+                return 128 + control.signum
+    finally:
+        if proc.poll() is None:
+            terminate_group(proc, control)
+
+
+def build_pair(
+    ctx: Context, package: str, box: str, jobs: int, control: Control | None = None
+) -> dict[str, Any]:
     """Build one pair from a clean build tree and write its build record.
 
-    The old executable and record are removed first, so a failed build leaves neither. The same
-    ``MODEL`` and ``SIMULATION`` are given to every make invocation.
+    The old executable and record are removed first, so a failed or interrupted build leaves
+    neither executable nor a stale record. The same ``MODEL`` and ``SIMULATION`` are given to
+    every make invocation. When `control` is told to stop, make's process group is stopped and
+    the record is written with exit status 128 plus the signal number.
 
     Returns:
         The build record as written.
     """
+    control = control or Control()
     pair = f"{package}:{box}"
     out = ctx.build_dir(package, box)
     out.mkdir(parents=True, exist_ok=True)
@@ -266,13 +308,15 @@ def build_pair(ctx: Context, package: str, box: str, jobs: int) -> dict[str, Any
         for command in (clean, build):
             log.write(f"$ {' '.join(command)}\n")
             log.flush()
-            status = subprocess.run(
-                command, cwd=ctx.root, stdout=log, stderr=subprocess.STDOUT, check=False
-            ).returncode
+            status = run_logged(command, ctx.root, log, control)
             if status != 0:
                 break
+        if control.stop.is_set():
+            log.write(f"interrupted by signal {control.signum}\n")
     exe_sha = None
     produced = ctx.root / "mimic"
+    if status == 0 and control.stop.is_set():
+        status = 128 + control.signum
     if status == 0:
         if not produced.is_file():
             status = 1
@@ -321,7 +365,6 @@ class Job:
     output_base: str
     probe: dict[str, Any] | None = None
     label: str = ""
-    extra: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.label = f"{self.box}/{self.run_dir.name}"
@@ -378,7 +421,13 @@ def make_job(ctx: Context, runfile: Path, box: str, probe: tuple[int, int, str] 
         derived, f"{name} on {box}: cost probe of files {first} to {last}, tag {tag}"
     )
     arg = f"{LINK_REL}/probes/{box}/{name}-{tag}/runfile.yaml"
-    info = {"tag": tag, "first_file": first, "last_file": last}
+    info = {
+        "tag": tag,
+        "first_file": first,
+        "last_file": last,
+        "source_run_file": runfile.relative_to(ctx.root).as_posix(),
+        "source_run_file_sha256": sha256_file(runfile),
+    }
     return Job(name, box, package, runfile, "probe", text, arg, run_dir, first, last, base, info)
 
 
@@ -582,8 +631,13 @@ def write_manifest(job: Job) -> None:
     out = job.run_dir / "output"
     lines = [f"{sha256_file(p)}  {p.relative_to(out).as_posix()}\n" for p in output_files(out)]
     tmp = job.run_dir / ".manifest.sha256.tmp"
-    tmp.write_text("".join(lines), encoding="utf-8")
-    os.replace(tmp, job.run_dir / "manifest.sha256")
+    try:
+        tmp.write_text("".join(lines), encoding="utf-8")
+        os.replace(tmp, job.run_dir / "manifest.sha256")
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
+        raise
 
 
 def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
@@ -635,7 +689,7 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
         "probe": job.probe,
         "state": "running",
         "reason": None,
-        "run_file": job.runfile.relative_to(ctx.root).as_posix(),
+        "run_file": job.runfile_arg,
         "run_file_sha256": run_sha,
         "executable": str(exe),
         "executable_sha256": build["executable_sha256"],
@@ -701,6 +755,11 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
             reasons = failure_reasons(job, exit_status, out, log_text)
         warnings, peak = log_facts(log_text)
         files = output_files(out)
+        if not reasons:
+            try:
+                write_manifest(job)
+            except Exception as err:  # a full disk, say: the run is not complete without it
+                reasons.append(f"manifest.sha256 could not be written: {err}")
         record.update(
             state="failed" if reasons else "complete",
             reason="; ".join(reasons) if reasons else None,
@@ -713,8 +772,6 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
             output_bytes=sum(p.stat().st_size for p in files),
             warnings=warnings,
         )
-        if not reasons:
-            write_manifest(job)
         write_json_atomic(job.run_dir / "run.json", record)
     outcome = "interrupted" if reasons == ["interrupted"] else ("failed" if reasons else "complete")
     summary = f"{job.label}: {outcome} in {record['wall_seconds']} s"
@@ -723,11 +780,18 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
 
 @contextlib.contextmanager
 def handling_signals(control: Control) -> Iterator[None]:
-    """Route SIGINT and SIGTERM to `control` for the duration, then restore the old handlers."""
+    """Route SIGINT, SIGTERM and SIGHUP to `control`, then restore the old handlers.
+
+    SIGHUP is left alone when it was already ignored at start (for example under ``nohup``).
+    """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    old = {s: signal.signal(s, control.handle) for s in (signal.SIGINT, signal.SIGTERM)}
+    old = {}
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if sig == signal.SIGHUP and signal.getsignal(sig) == signal.SIG_IGN:
+            continue
+        old[sig] = signal.signal(sig, control.handle)
     try:
         yield
     finally:
@@ -862,6 +926,7 @@ def build_parser() -> argparse.ArgumentParser:
     link.add_argument("--replace", action="store_true", help="replace a link to somewhere else")
     build = sub.add_parser("build", help="build executables")
     build.add_argument("--pair", action="append", metavar="PACKAGE:BOX", help="a pair (repeatable)")
+    build.add_argument("--term-grace", type=float, default=TERM_GRACE, help=argparse.SUPPRESS)
     run = sub.add_parser("run", help="run run files")
     run.add_argument("--box", help="only this box (default: every box with run files)")
     run.add_argument("--rung", action="append", metavar="NAME", help="a run file stem (repeatable)")
@@ -911,15 +976,22 @@ def _dispatch(ctx: Context, args: argparse.Namespace, control: Control) -> int:
         ctx.work()
         pairs = [parse_pair(p, ctx) for p in args.pair] if args.pair else all_pairs(ctx)
         failed = 0
-        for package, box in pairs:
-            record = build_pair(ctx, package, box, max(1, os.cpu_count() or 1))
-            ok = record["exit_status"] == 0
-            failed += 0 if ok else 1
-            print(
-                f"{package}:{box}: {'built' if ok else 'FAILED'} "
-                f"(exit {record['exit_status']}, sha256 {record['executable_sha256']})",
-                flush=True,
-            )
+        control.term_grace = args.term_grace
+        with handling_signals(control):
+            for package, box in pairs:
+                if control.stop.is_set():
+                    break
+                record = build_pair(ctx, package, box, max(1, os.cpu_count() or 1), control)
+                ok = record["exit_status"] == 0
+                failed += 0 if ok else 1
+                print(
+                    f"{package}:{box}: {'built' if ok else 'FAILED'} "
+                    f"(exit {record['exit_status']}, sha256 {record['executable_sha256']})",
+                    flush=True,
+                )
+        if control.stop.is_set():
+            print(f"interrupted by signal {control.signum}", flush=True)
+            return 128 + control.signum
         return 2 if failed else 0
     if args.jobs < 1:
         raise DriveError("--jobs must be at least 1")

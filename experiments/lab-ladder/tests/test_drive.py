@@ -25,6 +25,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
@@ -104,6 +105,11 @@ INFO = """input:
   tree_type: lhalo_binary
   simulation_dir: simulations/{box}/snapshots
 """
+
+
+def drive_probe_path(name: str, tag: str) -> str:
+    """Return the repository-relative path of a probe's derived run file on mini-Millennium."""
+    return f"experiments/lab-ladder/work/probes/mini-millennium/{name}-{tag}/runfile.yaml"
 
 
 def tree_digest(path: Path) -> dict[str, tuple[str, int]]:
@@ -279,7 +285,9 @@ clean:
 """
 
 
-class BuildTests(Rig):
+class BuildRig(Rig):
+    """A stand-in repository under git with a stand-in Makefile."""
+
     def setUp(self) -> None:
         super().setUp()
         (self.root / "Makefile").write_text(MAKEFILE)
@@ -294,6 +302,8 @@ class BuildTests(Rig):
             ["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True
         ).stdout.strip()
 
+
+class BuildTests(BuildRig):
     def test_builds_every_pair_by_default_with_one_model_and_simulation_each(self) -> None:
         status, out, _ = self.drive("build")
         self.assertEqual(status, 0, out)
@@ -357,6 +367,65 @@ class BuildTests(Rig):
         self.assertEqual(status, 1)
         self.assertIn("failed build", out)
         self.assertFalse(self.run_dir("mini-millennium", "sage16-00-empty").exists())
+
+
+SLEEPING_MAKEFILE = """mimic:
+\techo $$$$ > recipe.pid
+\texec sleep 600
+
+clean:
+\trm -f mimic recipe.pid
+"""
+
+
+class BuildInterruptTests(BuildRig):
+    def interrupt_build(self, sig: int) -> int:
+        (self.root / "Makefile").write_text(SLEEPING_MAKEFILE)
+        driver = subprocess.Popen(
+            [
+                sys.executable,
+                str(LAB / "drive.py"),
+                "--root",
+                str(self.root),
+                "build",
+                "--term-grace",
+                "0.5",
+                "--pair",
+                "sage16:millennium",
+                "--pair",
+                "sage26:millennium",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        pid_file = self.root / "recipe.pid"
+        deadline = time.time() + 20
+        while time.time() < deadline and not (pid_file.exists() and pid_file.read_text().strip()):
+            time.sleep(0.05)
+        self.assertTrue(pid_file.exists(), "the build recipe did not start")
+        recipe = int(pid_file.read_text())
+        driver.send_signal(sig)
+        driver.communicate(timeout=30)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(recipe, 0)
+        directory = self.ctx.build_dir("sage16", "millennium")
+        self.assertFalse((directory / "mimic").exists())
+        record = json.loads((directory / "build.json").read_text())
+        self.assertEqual(record["exit_status"], 128 + sig)
+        self.assertIsNone(record["executable_sha256"])
+        self.assertFalse(self.ctx.build_dir("sage26", "millennium").exists(), "a later pair began")
+        return driver.returncode
+
+    def test_sigint(self) -> None:
+        self.assertEqual(self.interrupt_build(signal.SIGINT), 128 + signal.SIGINT)
+
+    def test_sigterm(self) -> None:
+        self.assertEqual(self.interrupt_build(signal.SIGTERM), 128 + signal.SIGTERM)
+
+    def test_sighup(self) -> None:
+        self.assertEqual(self.interrupt_build(signal.SIGHUP), 128 + signal.SIGHUP)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -516,6 +585,56 @@ class RunTests(Rig):
         self.assertEqual(rec["warnings"], ["WARNING: first", "WARNING: second"])
         self.assertEqual(rec["kind"], "run")
         self.assertIsNone(rec["probe"])
+
+    def test_run_file_digest_is_that_of_the_file_named(self) -> None:
+        self.drive("run")
+        rec = self.record("mini-millennium", self.name)
+        self.assertEqual(rec["run_file_sha256"], drive.sha256_file(self.root / rec["run_file"]))
+        self.drive(
+            "run", "--first-file", "0", "--last-file", "1", "--tag", "d1", "--rung", self.name
+        )
+        directory = self.run_dir("mini-millennium", f"{self.name}-d1", kind="probes")
+        probe = json.loads((directory / "run.json").read_text())
+        self.assertEqual(probe["run_file"], drive_probe_path(self.name, "d1"))
+        self.assertEqual(probe["run_file_sha256"], drive.sha256_file(self.root / probe["run_file"]))
+        source = self.ctx.runfiles / "mini-millennium" / f"{self.name}.yaml"
+        self.assertEqual(
+            probe["probe"]["source_run_file"],
+            f"experiments/lab-ladder/runfiles/mini-millennium/{self.name}.yaml",
+        )
+        self.assertEqual(probe["probe"]["source_run_file_sha256"], drive.sha256_file(source))
+        self.assertNotEqual(probe["probe"]["source_run_file_sha256"], probe["run_file_sha256"])
+
+    def test_a_manifest_that_cannot_be_written_fails_the_run(self) -> None:
+        with mock.patch.object(drive, "write_manifest", side_effect=OSError("No space left")):
+            status, _, _ = self.drive("run")
+        self.assertEqual(status, 1)
+        rec = self.record("mini-millennium", self.name)
+        self.assertEqual(rec["state"], "failed")
+        self.assertIn("manifest.sha256 could not be written: No space left", rec["reason"])
+        self.assertFalse((self.run_dir("mini-millennium", self.name) / "manifest.sha256").exists())
+
+    def test_a_failed_manifest_write_leaves_no_partial_file(self) -> None:
+        self.drive("run")
+        directory = self.run_dir("mini-millennium", self.name)
+        (directory / "manifest.sha256").unlink()
+        job = drive.make_job(
+            self.ctx,
+            self.ctx.runfiles / "mini-millennium" / f"{self.name}.yaml",
+            "mini-millennium",
+            None,
+        )
+        with mock.patch.object(drive.os, "replace", side_effect=OSError("No space left")):
+            with self.assertRaises(OSError):
+                drive.write_manifest(job)
+        self.assertEqual(
+            sorted(
+                p.name
+                for p in directory.iterdir()
+                if p.name.startswith(".manifest") or p.name == "manifest.sha256"
+            ),
+            [],
+        )
 
     def test_runs_start_in_the_repository_root_with_compress(self) -> None:
         self.drive("run")
@@ -790,7 +909,10 @@ class ProbeTests(Rig):
         rec = json.loads((directory / "run.json").read_text())
         self.assertEqual(rec["state"], "complete")
         self.assertEqual(rec["kind"], "probe")
-        self.assertEqual(rec["probe"], {"tag": "p1", "first_file": 1, "last_file": 2})
+        self.assertEqual(
+            {k: rec["probe"][k] for k in ("tag", "first_file", "last_file")},
+            {"tag": "p1", "first_file": 1, "last_file": 2},
+        )
         self.assertEqual(rec["name"], self.name)
         self.assertEqual(rec["run_file_sha256"], drive.sha256_text(derived))
         names = sorted(p.name for p in (directory / "output").glob("model*.hdf5"))
@@ -1040,6 +1162,27 @@ class InterruptTests(Rig):
     def test_sigterm(self) -> None:
         status, _ = self.interrupt(signal.SIGTERM, {"sleep": 60})
         self.assertEqual(status, 128 + signal.SIGTERM)
+
+    def test_sighup(self) -> None:
+        status, _ = self.interrupt(signal.SIGHUP, {"sleep": 60})
+        self.assertEqual(status, 128 + signal.SIGHUP)
+
+    def test_sighup_is_left_ignored_when_it_was_ignored_at_start(self) -> None:
+        self.set_mode({"sleep": 1.5})
+        driver = subprocess.Popen(
+            [sys.executable, str(LAB / "drive.py"), "--root", str(self.root), "run", "--jobs", "2"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN),
+        )
+        self.wait_for_marks(("r1", "r2"))
+        driver.send_signal(signal.SIGHUP)
+        driver.communicate(timeout=60)
+        self.assertEqual(driver.returncode, 0)
+        for name in self.NAMES:
+            self.assertEqual(self.record("mini-millennium", name)["state"], "complete")
 
     def test_a_child_that_ignores_the_first_signal_is_still_stopped(self) -> None:
         status, _ = self.interrupt(signal.SIGINT, {"sleep": 60, "ignore_term": True})
