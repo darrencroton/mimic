@@ -10,6 +10,7 @@ Run with ``python -m unittest discover -s experiments/lab-ladder/tests``.
 
 import contextlib
 import csv
+import errno
 import io
 import json
 import math
@@ -187,6 +188,27 @@ class ReduceCase(unittest.TestCase):
     def assert_no_partial(self):
         """Fail if a temporary directory was left in the product directory."""
         self.assertEqual([path.name for path in self.product.iterdir()], ["tables"])
+
+    def assert_gaps_are_the_missing_tables(self):
+        """Fail unless ``gaps.csv`` lists exactly the tables of the grid that are not there."""
+        tables = self.product / "tables"
+        missing = []
+        for box, run, name in full_grid():
+            directory = tables / box if run in ("join", "observed") else tables / box / run
+            if not (directory / name).exists():
+                missing.append((box, run, name))
+        self.assertEqual([row[:3] for row in self.gaps()], missing)
+
+    def failing_rename(self, target):
+        """Make the rename of a file or directory to ``target`` fail."""
+        rename = Path.rename
+
+        def failing(path, destination):
+            if Path(destination) == target:
+                raise OSError(errno.EIO, "Input/output error")
+            return rename(path, destination)
+
+        return mock.patch.object(Path, "rename", failing)
 
 
 class TestEndToEnd(unittest.TestCase):
@@ -536,6 +558,28 @@ class TestRefusals(ReduceCase):
         self.runs.rmdir()
         self.assert_refused(self.call_all(), "no such directory")
 
+    def test_a_directory_that_cannot_be_listed_is_refused(self):
+        self.add_run(STARS)
+        iterdir = Path.iterdir
+        for closed in (self.runs, self.runs / "mini-millennium"):
+
+            def denied(path, closed=closed):
+                if path == closed:
+                    raise PermissionError(errno.EACCES, "Permission denied")
+                return iterdir(path)
+
+            with self.subTest(closed=closed.name), mock.patch.object(Path, "iterdir", denied):
+                self.assert_refused(self.call_all(), f"{closed}: cannot be listed")
+
+    def test_tables_that_cannot_be_made_are_refused(self):
+        self.add_run(STARS)
+        self.product.mkdir()
+        self.product.chmod(0o500)
+        self.addCleanup(self.product.chmod, 0o700)
+        status, errors = self.call_all()
+        self.assertEqual(status, 2)
+        self.assertIn("tables: cannot be made", errors)
+
     def test_all_refuses_a_product_with_tables(self):
         self.small_box()
         self.add_run(STARS)
@@ -654,6 +698,42 @@ class TestFailures(ReduceCase):
         )
         self.assertFalse((self.product / "tables" / "mini-millennium" / JOIN_TABLES[0]).exists())
 
+    def test_a_join_that_is_half_placed_is_taken_back(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN)
+        for name in JOIN_TABLES:
+            with self.subTest(failing=name):
+                with self.failing_rename(self.product / "tables" / "mini-millennium" / name):
+                    status, errors = self.call_all()
+                self.assertEqual(status, 1)
+                self.assertIn("mini-millennium/join: reduction failed", errors)
+                self.assert_no_partial()
+                self.assert_gaps_are_the_missing_tables()
+                for table in JOIN_TABLES:
+                    row = ("mini-millennium", "join", table, "reduction failed")
+                    self.assertIn(row, self.gaps())
+            shutil.rmtree(self.product)
+
+    def test_the_costs_and_the_gaps_are_written_each_on_its_own(self):
+        self.add_run(STARS)
+        write_table = lt.write_table
+        for failing, other in (("run_costs.csv", "gaps.csv"), ("gaps.csv", "run_costs.csv")):
+
+            def full_disk(path, columns, rows, failing=failing):
+                if path.name == failing:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                write_table(path, columns, rows)
+
+            with self.subTest(failing=failing):
+                with mock.patch.object(lt, "write_table", full_disk):
+                    status, errors = self.call_all()
+                self.assertEqual(status, 1)
+                self.assertIn(f"{failing}: not written", errors)
+                self.assert_no_partial()
+                self.assertFalse((self.product / "tables" / failing).exists())
+                self.assertTrue((self.product / "tables" / other).exists())
+            shutil.rmtree(self.product)
+
     def test_a_missing_partner_is_not_a_failure(self):
         for present in (RADIO, JOIN):
             directory = self.add_run(present)
@@ -750,10 +830,11 @@ class TestProcesses(ReduceCase):
             "import os, pathlib, signal, sys; pathlib.Path(sys.argv[1]).mkdir(); "
             "os.kill(os.getpid(), signal.SIGKILL)"
         )
-        partial = self.product / f".partial-mini-millennium-{STARS}-abc"
 
         def killed(command):
-            return popen([sys.executable, "-c", script, str(partial)])
+            own = Path(command[-1])  # the process's --out
+            own.mkdir(parents=True, exist_ok=True)
+            return popen([sys.executable, "-c", script, str(own / ".partial-abc")])
 
         with mock.patch.object(reduce.subprocess, "Popen", side_effect=killed):
             status, errors = self.call_all()
@@ -761,6 +842,92 @@ class TestProcesses(ReduceCase):
         self.assertIn(f"exit status {-signal.SIGKILL}", errors)
         self.assert_no_partial()
         self.assertIn(("mini-millennium", STARS, "smf.csv", "reduction failed"), self.gaps())
+
+    def test_a_process_killed_after_placing_its_tables_leaves_none(self):
+        self.small_box()
+        self.add_run(STARS)
+        self.add_run(RADIO)
+        finished = []
+
+        class KilledAtTheEnd(FakeProcess):
+            """A process that does all its work and is killed before it exits."""
+
+            def __init__(self, command):
+                super().__init__(command)
+                finished.append(self.returncode)
+                if command[3].endswith(STARS):
+                    self.returncode = -signal.SIGKILL
+
+        with mock.patch.object(reduce.subprocess, "Popen", KilledAtTheEnd):
+            status, _ = self.call_all()
+        self.assertEqual(finished, [0, 0])  # the tables were in place before the kill
+        self.assertEqual(status, 1)
+        self.assert_no_partial()
+        self.assert_gaps_are_the_missing_tables()
+        self.assertIn(("mini-millennium", STARS, "smf.csv", "reduction failed"), self.gaps())
+
+    def test_a_process_that_does_not_start_fails_its_run_only(self):
+        self.small_box()
+        runs = [self.add_run(name) for name in (EMPTY, STARS, RADIO)]
+        for refused in runs:
+
+            class NoProcess(FakeProcess):
+                """A process that the system will not start for one of the runs."""
+
+                def __init__(self, command, refused=str(refused)):
+                    if command[3] == refused:
+                        raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+                    super().__init__(command)
+
+            for jobs in ("1", "3"):
+                with (
+                    self.subTest(refused=refused.name, jobs=jobs),
+                    mock.patch.object(reduce.subprocess, "Popen", NoProcess),
+                ):
+                    status, errors = self.call_all("--jobs", jobs)
+                    self.assertEqual(status, 1)
+                    self.assertIn(f"{refused.name}: reduction failed", errors)
+                    self.assert_no_partial()
+                    self.assert_gaps_are_the_missing_tables()
+                    failed = {row[1] for row in self.gaps() if row[3] == "reduction failed"}
+                    self.assertEqual(failed, {refused.name})
+                shutil.rmtree(self.product)
+
+    def test_tables_that_cannot_be_placed_are_a_failed_reduction(self):
+        self.small_box()
+        self.add_run(STARS)
+        self.add_run(RADIO)
+        target = self.product / "tables" / "mini-millennium" / STARS
+        with self.failing_rename(target):
+            status, errors = self.call_all()
+        self.assertEqual(status, 1)
+        self.assertIn(f"mini-millennium/{STARS}: reduction failed", errors)
+        self.assert_no_partial()
+        self.assert_gaps_are_the_missing_tables()
+
+    def test_a_partial_directory_of_another_is_left_alone(self):
+        self.small_box()
+        directory = self.add_run(STARS)
+        others = [
+            self.product / f".partial-mini-millennium-{STARS}-mine" / "keep.txt",
+            self.product / ".partial-mine" / "keep.txt",
+        ]
+        for spoiled in (False, True):
+            if spoiled:
+                (directory / "output" / "model_001.hdf5").write_bytes(b"not HDF5")
+            for path in others:
+                path.parent.mkdir(parents=True)
+                path.write_text("mine", encoding="utf-8")
+            with self.subTest(spoiled=spoiled):
+                self.assertEqual(self.call_all()[0], int(spoiled))
+                self.assertEqual(
+                    [path.read_text(encoding="utf-8") for path in others], ["mine"] * 2
+                )
+                self.assertEqual(
+                    {path.name for path in self.product.iterdir()},
+                    {"tables", *(path.parent.name for path in others)},
+                )
+            shutil.rmtree(self.product)
 
     def test_an_interruption_stops_the_processes(self):
         self.add_run(STARS)
@@ -774,6 +941,7 @@ class TestProcesses(ReduceCase):
             self.call_all("--jobs", "2")
         process.terminate.assert_called_once_with()
         process.wait.assert_called_once_with()
+        self.assert_no_partial()
 
 
 class TestMemory(ReduceCase):

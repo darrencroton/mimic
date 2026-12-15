@@ -15,14 +15,15 @@ and writes them. A table is never overwritten. The tables of one run are written
 directory beside ``tables`` and renamed into place together, so they are all there or none is.
 
 Exit status: 0 when every reduction succeeded, also when the grid of runs is partial; 1 when a
-reduction failed; 2 when the command refused to start (or its arguments were wrong).
+reduction failed or the costs or the gaps could not be written; 2 when the command refused to start
+(or its arguments were wrong).
 """
 
 import argparse
+import contextlib
 import json
 import math
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,14 +184,17 @@ def read_ladder_run(directory):
 def _subdirectories(directory):
     """Return the directories in ``directory`` by name, without the control runs."""
     found = []
-    for entry in sorted(directory.iterdir()):
-        if entry.name.startswith(CONTROL_PREFIX):
-            continue
-        if entry.is_dir():
-            found.append(entry)
-        elif entry.is_symlink():
-            # A run whose link is broken must not pass for one that was never made.
-            raise Refusal(f"{entry}: is a link to no directory")
+    try:
+        for entry in sorted(directory.iterdir()):
+            if entry.name.startswith(CONTROL_PREFIX):
+                continue
+            if entry.is_dir():
+                found.append(entry)
+            elif entry.is_symlink():
+                # A run whose link is broken must not pass for one that was never made.
+                raise Refusal(f"{entry}: is a link to no directory")
+    except OSError as error:
+        raise Refusal(f"{directory}: cannot be listed: {error}") from error
     return found
 
 
@@ -199,8 +203,8 @@ def find_runs(runs_dir):
 
     Refuses a directory that is neither a control nor a ladder rung on one of the boxes.
     """
-    if not runs_dir.is_dir():
-        raise Refusal(f"{runs_dir}: no such directory")
+    if not os.path.isdir(runs_dir):
+        raise Refusal(f"{runs_dir}: no such directory, or it cannot be reached")
     found = {}
     for box in _subdirectories(runs_dir):
         if box.name not in BOXES:
@@ -217,36 +221,48 @@ def find_runs(runs_dir):
 # ---------------------------------------------------------------------------------------------
 
 
-def _partial_prefix(place):
-    """Return how the name of the temporary directory for a run's or a box's tables starts."""
-    return f".partial-{'-'.join(place)}-"
+@contextlib.contextmanager
+def _temporary_directory(product):
+    """Give a temporary directory beside ``tables``, removed on leaving the context.
 
-
-def _temporary_directory(product, place):
-    """Return a temporary directory beside ``tables``, removed on leaving its context."""
-    return tempfile.TemporaryDirectory(prefix=_partial_prefix(place), dir=product)
+    One that cannot be removed is reported and no more: the tables already renamed out of it stand.
+    """
+    with tempfile.TemporaryDirectory(
+        prefix=".partial-", dir=product, ignore_cleanup_errors=True
+    ) as name:
+        yield Path(name)
+    if os.path.lexists(name):
+        print(f"reduce.py: {name}: could not be removed", file=sys.stderr)
 
 
 def place_files(product, box, columns, rows):
     """Write tables and rename them into ``tables``, or into ``tables/<box>`` unless box is None.
 
-    ``columns`` and ``rows`` are by file name. Nothing is renamed until every table is written.
+    ``columns`` and ``rows`` are by file name. Nothing is renamed until every table is written, and
+    a rename that fails takes back those before it, so the tables are all there or none is.
     """
     target = product / "tables" if box is None else product / "tables" / box
     target.mkdir(exist_ok=True)
-    with _temporary_directory(product, (box or "product",)) as partial:
+    with _temporary_directory(product) as partial:
         for name, header in columns.items():
-            lt.write_table(Path(partial) / name, header, rows[name])
-        for name in columns:
-            (Path(partial) / name).rename(target / name)
+            lt.write_table(partial / name, header, rows[name])
+        placed = []
+        try:
+            for name in columns:
+                (partial / name).rename(target / name)
+                placed.append(target / name)
+        except BaseException:
+            for path in placed:
+                path.unlink()
+            raise
 
 
 def place_run(product, run, rows):
     """Write a run's tables and rename their directory to ``tables/<box>/<run name>``."""
     target = product / "tables" / run.box / run.name
-    with _temporary_directory(product, (run.box, run.name)) as partial:
+    with _temporary_directory(product) as partial:
         # A directory of its own, because the temporary one is readable by its owner only.
-        directory = Path(partial) / run.name
+        directory = partial / run.name
         directory.mkdir()
         for name in rung_tables(run.name):
             lt.write_table(directory / name, RUN_TABLES[name], rows[name])
@@ -338,17 +354,17 @@ def reduce_observed(box, product):
     place_files(product, box, OBSERVED_TABLES, rows)
 
 
-def _succeeds(reduction, what, *arguments):
-    """Call a reduction and return whether it succeeded, reporting on standard error if not.
+def _succeeds(function, failure, *arguments):
+    """Call a function and return whether it succeeded, reporting ``failure`` if it did not.
 
-    Any exception is a failed reduction, so that one bad run does not stop the others.
+    Any exception is a failure and none is passed on, so that one bad run does not stop the others.
     """
     try:
-        reduction(*arguments)
+        function(*arguments)
     except lt.ReductionError as error:
-        print(f"reduce.py: {what}: reduction failed: {error}", file=sys.stderr)
+        print(f"reduce.py: {failure}: {error}", file=sys.stderr)
     except Exception:
-        print(f"reduce.py: {what}: reduction failed:", file=sys.stderr)
+        print(f"reduce.py: {failure}:", file=sys.stderr)
         traceback.print_exc()
     else:
         return True
@@ -358,40 +374,51 @@ def _succeeds(reduction, what, *arguments):
 def reduce_side_by_side(runs, product, jobs):
     """Reduce ``runs``, at most ``jobs`` at a time, each in a process of its own.
 
+    Each process is given a product directory of its own, inside a temporary one, and its tables
+    are moved to ``product`` only once it has succeeded. So nothing that a process leaves, however
+    it ends, is taken for a table, and only what was made here is removed.
+
     Returns the (box, name) of every run whose reduction failed.
     """
     waiting, running, failed = list(runs), [], set()
 
-    def clear(run):
-        # A process that was killed could not remove its temporary directory itself.
-        for partial in product.glob(_partial_prefix((run.box, run.name)) + "*"):
-            shutil.rmtree(partial)
+    def fail(run, why):
+        failed.add((run.box, run.name))
+        print(f"reduce.py: {run.box}/{run.name}: reduction failed: {why}", file=sys.stderr)
 
-    try:
-        while waiting or running:
-            while waiting and len(running) < jobs:
-                command = [sys.executable, os.path.abspath(__file__), "run"]
-                command += [str(waiting[0].directory), "--out", str(product)]
-                running.append((waiting.pop(0), subprocess.Popen(command)))
-            finished = [pair for pair in running if pair[1].poll() is not None]
-            if not finished:
-                time.sleep(POLL_SECONDS)
-            for run, process in finished:
-                running.remove((run, process))
-                clear(run)
-                if process.returncode != 0:
-                    failed.add((run.box, run.name))
-                    print(
-                        f"reduce.py: {run.box}/{run.name}: exit status {process.returncode}",
-                        file=sys.stderr,
-                    )
-    finally:
-        # Only an interruption leaves processes here.
-        for _, process in running:
-            process.terminate()
-        for run, process in running:
-            process.wait()
-            clear(run)
+    with _temporary_directory(product) as partial:
+        try:
+            while waiting or running:
+                while waiting and len(running) < jobs:
+                    run = waiting.pop(0)
+                    own = partial / f"{run.box}-{run.name}"
+                    command = [sys.executable, os.path.abspath(__file__), "run"]
+                    command += [str(run.directory), "--out", str(own)]
+                    try:
+                        running.append((run, own, subprocess.Popen(command)))
+                    except OSError as error:
+                        fail(run, f"its process did not start: {error}")
+                finished = [entry for entry in running if entry[2].poll() is not None]
+                if running and not finished:
+                    time.sleep(POLL_SECONDS)
+                for entry in finished:
+                    running.remove(entry)
+                    run, own, process = entry
+                    if process.returncode != 0:
+                        fail(run, f"exit status {process.returncode}")
+                        continue
+                    place = Path("tables", run.box, run.name)
+                    try:
+                        (product / place).parent.mkdir(exist_ok=True)
+                        (own / place).rename(product / place)
+                    except OSError as error:
+                        fail(run, f"its tables could not be placed: {error}")
+        finally:
+            # Only an interruption leaves processes here.
+            for _, _, process in running:
+                process.terminate()
+            for _, _, process in running:
+                process.wait()
     return failed
 
 
@@ -441,7 +468,7 @@ def command_run(run_dir, product):
     if os.path.lexists(target):
         raise Refusal(f"{target}: already exists")
     _make_product(product)
-    succeeded = _succeeds(reduce_run, f"{run.box}/{run.name}", run, product)
+    succeeded = _succeeds(reduce_run, f"{run.box}/{run.name}: reduction failed", run, product)
     return 0 if succeeded else REDUCTION_FAILED
 
 
@@ -451,21 +478,31 @@ def command_all(runs_dir, product, jobs):
     if os.path.lexists(product / "tables"):
         raise Refusal(f"{product / 'tables'}: already exists")
     _make_product(product)
-    (product / "tables").mkdir()
+    try:
+        (product / "tables").mkdir()
+    except OSError as error:
+        raise Refusal(f"{product / 'tables'}: cannot be made: {error}") from error
 
     failed = reduce_side_by_side(runs.values(), product, jobs)
     for box in BOXES:
+        failure = f"{box}/join: reduction failed"
         pair = [runs[box, rung] for rung in JOIN_RUNGS if (box, rung) in runs]
-        if len(pair) == 2 and not _succeeds(reduce_join, f"{box}/join", pair, product):
+        if len(pair) == 2 and not _succeeds(reduce_join, failure, pair, product):
             failed.add((box, "join"))
-        if not _succeeds(reduce_observed, f"{box}/observed", box, product):
+        failure = f"{box}/observed: reduction failed"
+        if not _succeeds(reduce_observed, failure, box, product):
             failed.add((box, "observed"))
-    costs = {"run_costs.csv": cost_rows(runs.values())}
-    place_files(product, None, {"run_costs.csv": RUN_COSTS_COLUMNS}, costs)
-    gaps = {"gaps.csv": gap_rows(runs, failed)}
-    place_files(product, None, {"gaps.csv": GAPS_COLUMNS}, gaps)
-    print(f"{len(runs)} run(s), {len(failed)} failed reduction(s), {len(gaps['gaps.csv'])} gap(s)")
-    return REDUCTION_FAILED if failed else 0
+
+    gaps = gap_rows(runs, failed)
+    written = [
+        _succeeds(place_files, f"{name}: not written", product, None, {name: columns}, {name: rows})
+        for name, columns, rows in (
+            ("run_costs.csv", RUN_COSTS_COLUMNS, cost_rows(runs.values())),
+            ("gaps.csv", GAPS_COLUMNS, gaps),
+        )
+    ]
+    print(f"{len(runs)} run(s), {len(failed)} failed reduction(s), {len(gaps)} gap(s)")
+    return REDUCTION_FAILED if failed or not all(written) else 0
 
 
 def _make_product(product):
