@@ -466,6 +466,29 @@ class CheckMode(unittest.TestCase):
         self.assertIn("extra: mini-millennium/sage16-11-extra.yaml", err)
         self.assertTrue(extra.exists())
 
+    def test_crlf_copy_is_named_by_check_and_restored_by_generate(self) -> None:
+        target = self.out / "millennium" / "sage16-02-cooling.yaml"
+        good = target.read_bytes()
+        target.write_bytes(good.replace(b"\n", b"\r\n"))
+        status, err = self.run_check()
+        self.assertNotEqual(status, 0)
+        self.assertIn("differs: millennium/sage16-02-cooling.yaml", err)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(generate.main(["--out", str(self.out)]), 0)
+        self.assertEqual(target.read_bytes(), good)
+
+    def test_non_utf8_file_is_named_by_check_and_restored_by_generate(self) -> None:
+        target = self.out / "mini-uchuu" / "sage26-00-join.yaml"
+        good = target.read_bytes()
+        target.write_bytes(good + b"# \xff\xfe\n")
+        status, err = self.run_check()
+        self.assertNotEqual(status, 0)
+        self.assertIn("differs: mini-uchuu/sage26-00-join.yaml", err)
+        self.assertNotIn("Traceback", err)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(generate.main(["--out", str(self.out)]), 0)
+        self.assertEqual(target.read_bytes(), good)
+
     def test_generating_into_a_directory_with_an_extra_file_reports_it(self) -> None:
         (self.out / "stray.yaml").write_text("a: b\n")
         err = io.StringIO()
