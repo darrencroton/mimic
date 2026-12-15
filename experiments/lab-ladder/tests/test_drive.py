@@ -1,0 +1,1086 @@
+"""Tests for the run driver (``drive.py``).
+
+Run with ``python -m unittest discover -s experiments/lab-ladder/tests``.
+
+Mimic is never built here. A stand-in repository (run files, simulation info, tree files, a work
+directory) is made in a temporary directory, and the "executable" is a small Python script that
+reads the run file it is given and behaves as a ``standin.json`` file beside the repository
+says: write the output a good run writes, or fail in one chosen way, or hang. The driver is
+exercised through its functions and, for interrupts, as a real subprocess that is sent signals.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+LAB = HERE.parent
+sys.path.insert(0, str(LAB))
+
+import drive  # noqa: E402  (the path is set just above)
+
+STANDIN = """#!{python}
+import json, os, re, signal, sys, time
+root = os.getcwd()
+mode = json.load(open(os.path.join(root, "standin.json")))
+text = open(sys.argv[-1]).read()
+
+
+def grab(key, default=None):
+    found = re.search(r"^\\s*%s:\\s*(\\S+)" % key, text, re.M)
+    return found.group(1) if found else default
+
+
+out = grab("output_directory")
+name = out.split("/")[-2]
+first, last = int(grab("first_file", 0)), int(grab("last_file", 1))
+m = dict(mode)
+m.update(mode.get("per", {}).get(name, {}))
+marks = os.path.join(root, "marks")
+os.makedirs(marks, exist_ok=True)
+with open(os.path.join(marks, "start." + name), "w") as handle:
+    handle.write(str(os.getpid()))
+with open(os.path.join(marks, "invocations"), "a") as handle:
+    handle.write(name + " " + " ".join(sys.argv[1:-1]) + "\\n")
+if m.get("ignore_term"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print("Mimic stand-in for " + name)
+print("Run memory profile (GB = 1e9 B):")
+print("  Peak process RSS: " + m.get("rss", "0.036 GB"))
+for line in m.get("warn", []):
+    sys.stderr.write(line + "\\n")
+sys.stdout.flush()
+sys.stderr.flush()
+deadline = time.time() + m.get("sleep", 0)
+while time.time() < deadline:
+    time.sleep(0.05)
+os.makedirs(os.path.join(out, "metadata"), exist_ok=True)
+open(os.path.join(out, "metadata", "run.yaml"), "w").write(text)
+for n in range(first, last + 1):
+    if n not in m.get("skip", []):
+        open(os.path.join(out, "model_%03d.hdf5" % n), "w").write("galaxies %d" % n)
+for extra in m.get("extra", []):
+    open(os.path.join(out, extra), "w").write("extra")
+if not m.get("no_master"):
+    open(os.path.join(out, "model.hdf5"), "w").write("master")
+if m.get("inflight"):
+    open(os.path.join(out, "model_000.inflight"), "w").write("")
+sys.exit(m.get("exit", 0))
+"""
+
+RUNFILE = """model:
+  name: {package}
+simulation:
+  name: {box}
+{input}output:
+  output_filename: model
+  output_directory: experiments/lab-ladder/work/runs/{box}/{name}/output
+  output_format: hdf5
+SubSteps: 10
+modules:
+  pre_timestep:
+  phases: {{}}
+  post_timestep:
+  parameters: {{}}
+"""
+
+INFO = """input:
+  first_file: 0
+  last_file: 1
+  tree_name: trees_063
+  tree_type: lhalo_binary
+  simulation_dir: simulations/{box}/snapshots
+"""
+
+
+def tree_digest(path: Path) -> dict[str, tuple[str, int]]:
+    """Describe every file under `path` (content digest and mtime) to show it is untouched."""
+    seen = {}
+    for item in sorted(path.rglob("*")):
+        if item.is_file():
+            data = hashlib.sha256(item.read_bytes()).hexdigest()
+            seen[item.relative_to(path).as_posix()] = (data, item.stat().st_mtime_ns)
+    return seen
+
+
+class Rig(unittest.TestCase):
+    """A stand-in repository with a work directory and stand-in executables."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name).resolve()
+        self.root = base / "repo"
+        self.workdir = base / "work"
+        self.workdir.mkdir()
+        (self.root / "experiments" / "lab-ladder" / "runfiles").mkdir(parents=True)
+        self.ctx = drive.Context(self.root)
+        drive.do_link(self.ctx, self.workdir, replace=False)
+        self.set_mode({})
+
+    # ---- building the stand-in repository -------------------------------------------------
+
+    def set_mode(self, mode: dict[str, Any]) -> None:
+        (self.root / "standin.json").write_text(json.dumps(mode))
+
+    def add_box(self, box: str, names: tuple[str, ...] = ("sage16-00-empty",), files: int = 2):
+        """Add a box with `files` non-empty tree files and one run file per name."""
+        sim = self.root / "simulations" / box
+        data = self.workdir.parent / f"data-{box}"
+        data.mkdir()
+        for n in range(files):
+            (data / f"trees_063.{n}").write_bytes(b"tree")
+        sim.mkdir(parents=True)
+        os.symlink(data, sim / "snapshots")
+        (sim / "simulation_info.yaml").write_text(INFO.format(box=box))
+        for name in names:
+            self.add_runfile(box, name)
+
+    def add_runfile(self, box: str, name: str, package: str = "sage16", with_input: bool = True):
+        section = "input:\n  first_file: 0\n  last_file: 1\n" if with_input else ""
+        folder = self.ctx.runfiles / box
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.yaml").write_text(
+            RUNFILE.format(package=package, box=box, name=name, input=section)
+        )
+
+    def install(
+        self,
+        package: str,
+        box: str,
+        script: str | None = None,
+        record: dict[str, Any] | None = None,
+    ) -> Path:
+        """Put a stand-in executable and its build record where the driver looks for them."""
+        out = self.ctx.build_dir(package, box)
+        out.mkdir(parents=True, exist_ok=True)
+        exe = out / "mimic"
+        exe.write_text(script or STANDIN.replace("{python}", sys.executable))
+        exe.chmod(0o755)
+        data = {
+            "pair": f"{package}:{box}",
+            "package": package,
+            "box": box,
+            "source_commit": "c0ffee",
+            "tracked_files_modified": False,
+            "command": ["make"],
+            "exit_status": 0,
+            "executable_sha256": drive.sha256_file(exe),
+        }
+        data.update(record or {})
+        drive.write_json_atomic(out / "build.json", data)
+        return exe
+
+    # ---- driving ---------------------------------------------------------------------------
+
+    def drive(self, *args: str, control: drive.Control | None = None) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        control = control or drive.Control(term_grace=0.5)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = drive.main(["--root", str(self.root), *args], control)
+        return status, out.getvalue(), err.getvalue()
+
+    def run_dir(self, box: str, name: str, kind: str = "runs") -> Path:
+        return self.workdir / kind / box / name
+
+    def record(self, box: str, name: str) -> dict[str, Any]:
+        return json.loads((self.run_dir(box, name) / "run.json").read_text())
+
+    def invocations(self) -> list[str]:
+        path = self.root / "marks" / "invocations"
+        return path.read_text().splitlines() if path.exists() else []
+
+
+# ---------------------------------------------------------------------------------------------
+# link
+# ---------------------------------------------------------------------------------------------
+
+
+class LinkTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name).resolve()
+        self.ctx = drive.Context(base / "repo")
+        (base / "repo" / "experiments" / "lab-ladder").mkdir(parents=True)
+        self.one = base / "one"
+        self.two = base / "two"
+        self.one.mkdir()
+        self.two.mkdir()
+
+    def test_creates_the_link(self) -> None:
+        drive.do_link(self.ctx, self.one, replace=False)
+        self.assertTrue(self.ctx.link.is_symlink())
+        self.assertEqual(Path(os.path.realpath(self.ctx.link)), self.one)
+
+    def test_same_target_is_accepted_without_replace(self) -> None:
+        drive.do_link(self.ctx, self.one, replace=False)
+        drive.do_link(self.ctx, self.one, replace=False)
+
+    def test_link_elsewhere_is_refused_without_replace(self) -> None:
+        drive.do_link(self.ctx, self.one, replace=False)
+        with self.assertRaisesRegex(drive.DriveError, "--replace"):
+            drive.do_link(self.ctx, self.two, replace=False)
+        self.assertEqual(Path(os.path.realpath(self.ctx.link)), self.one)
+
+    def test_replace_repoints_a_link(self) -> None:
+        drive.do_link(self.ctx, self.one, replace=False)
+        drive.do_link(self.ctx, self.two, replace=True)
+        self.assertEqual(Path(os.path.realpath(self.ctx.link)), self.two)
+
+    def test_a_directory_is_never_replaced(self) -> None:
+        self.ctx.link.mkdir()
+        (self.ctx.link / "keep").write_text("x")
+        for replace in (False, True):
+            with self.assertRaisesRegex(drive.DriveError, "not a link"):
+                drive.do_link(self.ctx, self.one, replace=replace)
+        self.assertTrue((self.ctx.link / "keep").exists())
+
+    def test_a_file_is_never_replaced(self) -> None:
+        self.ctx.link.write_text("x")
+        with self.assertRaisesRegex(drive.DriveError, "not a link"):
+            drive.do_link(self.ctx, self.one, replace=True)
+        self.assertEqual(self.ctx.link.read_text(), "x")
+
+    def test_missing_target_is_refused(self) -> None:
+        with self.assertRaisesRegex(drive.DriveError, "not an existing directory"):
+            drive.do_link(self.ctx, self.one / "nowhere", replace=False)
+
+    def test_commands_need_the_link(self) -> None:
+        with self.assertRaisesRegex(drive.DriveError, "link --work"):
+            self.ctx.work()
+
+
+# ---------------------------------------------------------------------------------------------
+# build
+# ---------------------------------------------------------------------------------------------
+
+MAKEFILE = """mimic:
+\tprintf '#!/bin/sh\\necho $(MODEL) $(SIMULATION)\\n' > mimic
+\tchmod +x mimic
+\tif [ "$(MODEL)" = "$(FAIL_MODEL)" ]; then echo broken; exit 3; fi
+
+clean:
+\trm -f mimic
+\techo cleaned $(MODEL) $(SIMULATION)
+"""
+
+
+class BuildTests(Rig):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "Makefile").write_text(MAKEFILE)
+        (self.root / "tracked.txt").write_text("one\n")
+        (self.root / ".gitignore").write_text("mimic\n")
+        self.add_box("mini-millennium")
+        self.add_box("millennium")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org"]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "stand-in"]):
+            subprocess.run([*git, *args], cwd=self.root, check=True, capture_output=True)
+        self.commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True
+        ).stdout.strip()
+
+    def test_builds_every_pair_by_default_with_one_model_and_simulation_each(self) -> None:
+        status, out, _ = self.drive("build")
+        self.assertEqual(status, 0, out)
+        for package in drive.PACKAGES:
+            for box in ("mini-millennium", "millennium"):
+                directory = self.ctx.build_dir(package, box)
+                record = json.loads((directory / "build.json").read_text())
+                self.assertEqual(record["pair"], f"{package}:{box}")
+                self.assertEqual(record["source_commit"], self.commit)
+                self.assertIs(record["tracked_files_modified"], False)
+                self.assertEqual(record["exit_status"], 0)
+                self.assertIn(f"MODEL={package}", record["command"])
+                self.assertIn(f"SIMULATION={box}", record["command"])
+                self.assertIn(f"MODEL={package}", record["clean_command"])
+                self.assertEqual(
+                    record["executable_sha256"], drive.sha256_file(directory / "mimic")
+                )
+                built = subprocess.run(
+                    [str(directory / "mimic")], capture_output=True, text=True
+                ).stdout
+                self.assertEqual(built.strip(), f"{package} {box}")
+                log = (directory / "build.log").read_text()
+                self.assertLess(log.index("cleaned"), log.index("printf"))
+
+    def test_pair_option_limits_the_build(self) -> None:
+        status, _, _ = self.drive("build", "--pair", "sage26:millennium")
+        self.assertEqual(status, 0)
+        self.assertTrue((self.ctx.build_dir("sage26", "millennium") / "mimic").exists())
+        self.assertFalse(self.ctx.build_dir("sage16", "millennium").exists())
+
+    def test_bad_pairs_are_refused(self) -> None:
+        for pair in ("sage16", "sage99:millennium", "sage16:nowhere"):
+            status, _, err = self.drive("build", "--pair", pair)
+            self.assertEqual(status, 2, pair)
+            self.assertIn("refused", err)
+
+    def test_modified_tracked_file_is_recorded(self) -> None:
+        (self.root / "tracked.txt").write_text("two\n")
+        self.drive("build", "--pair", "sage16:millennium")
+        record = json.loads((self.ctx.build_dir("sage16", "millennium") / "build.json").read_text())
+        self.assertIs(record["tracked_files_modified"], True)
+
+    def test_failed_build_leaves_no_executable_and_a_failed_record(self) -> None:
+        self.drive("build", "--pair", "sage16:millennium")
+        directory = self.ctx.build_dir("sage16", "millennium")
+        self.assertTrue((directory / "mimic").exists())
+        env_make = MAKEFILE.replace("$(FAIL_MODEL)", "sage16")
+        (self.root / "Makefile").write_text(env_make)
+        status, out, _ = self.drive("build", "--pair", "sage16:millennium")
+        self.assertEqual(status, 2)
+        self.assertIn("FAILED", out)
+        self.assertFalse((directory / "mimic").exists())
+        record = json.loads((directory / "build.json").read_text())
+        self.assertNotEqual(record["exit_status"], 0)
+        self.assertIsNone(record["executable_sha256"])
+
+    def test_a_failed_build_blocks_the_run(self) -> None:
+        (self.root / "Makefile").write_text(MAKEFILE.replace("$(FAIL_MODEL)", "sage16"))
+        self.drive("build", "--pair", "sage16:mini-millennium")
+        status, out, _ = self.drive("run", "--box", "mini-millennium")
+        self.assertEqual(status, 1)
+        self.assertIn("failed build", out)
+        self.assertFalse(self.run_dir("mini-millennium", "sage16-00-empty").exists())
+
+
+# ---------------------------------------------------------------------------------------------
+# Before a run starts
+# ---------------------------------------------------------------------------------------------
+
+
+class PreflightTests(Rig):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", ("sage16-00-empty", "sage16-01-infall"))
+        self.install("sage16", "mini-millennium")
+        self.name = "sage16-00-empty"
+
+    def assert_not_started(self, status: int, out: str, *causes: str) -> None:
+        self.assertEqual(status, 1, out)
+        for cause in causes:
+            self.assertIn(cause, out)
+        self.assertEqual(self.invocations(), [])
+        self.assertFalse((self.workdir / "runs").exists(), "a run directory was created")
+
+    def test_missing_tree_file(self) -> None:
+        (self.root / "simulations/mini-millennium/snapshots/trees_063.1").unlink()
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "tree file missing", "trees_063.1")
+
+    def test_empty_tree_file(self) -> None:
+        (self.root / "simulations/mini-millennium/snapshots/trees_063.0").write_bytes(b"")
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "empty", "trees_063.0")
+
+    def test_missing_snapshots_link(self) -> None:
+        (self.root / "simulations/mini-millennium/snapshots").unlink()
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "tree file missing")
+
+    def test_a_file_outside_the_range_is_not_needed(self) -> None:
+        self.add_runfile("mini-millennium", "narrow")
+        path = self.ctx.runfiles / "mini-millennium" / "narrow.yaml"
+        path.write_text(path.read_text().replace("last_file: 1", "last_file: 0"))
+        (self.root / "simulations/mini-millennium/snapshots/trees_063.1").unlink()
+        status, _, _ = self.drive("run", "--rung", "narrow")
+        self.assertEqual(status, 0)
+
+    def test_tampered_executable(self) -> None:
+        exe = self.ctx.build_dir("sage16", "mini-millennium") / "mimic"
+        exe.write_text(exe.read_text() + "\n# tampered\n")
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "does not match the SHA-256")
+
+    def test_missing_executable(self) -> None:
+        (self.ctx.build_dir("sage16", "mini-millennium") / "mimic").unlink()
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "executable missing")
+
+    def test_build_record_for_another_pair(self) -> None:
+        self.install("sage16", "mini-millennium", record={"pair": "sage26:mini-millennium"})
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "build record names 'sage26:mini-millennium'")
+
+    def test_build_record_for_another_box(self) -> None:
+        self.install(
+            "sage16",
+            "mini-millennium",
+            record={"box": "millennium", "pair": "sage16:millennium"},
+        )
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "build record names")
+
+    def test_failed_build_with_a_leftover_executable(self) -> None:
+        self.install("sage16", "mini-millennium", record={"exit_status": 2})
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "failed build (exit 2)")
+
+    def test_no_build_record(self) -> None:
+        (self.ctx.build_dir("sage16", "mini-millennium") / "build.json").unlink()
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "no readable build record")
+
+    def test_unreadable_build_record(self) -> None:
+        (self.ctx.build_dir("sage16", "mini-millennium") / "build.json").write_text("{nope")
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(status, out, "no readable build record")
+
+    def test_a_refused_run_does_not_stop_the_others(self) -> None:
+        self.add_box("millennium", ("sage16-00-empty",))
+        (self.root / "simulations/millennium/snapshots/trees_063.0").unlink()
+        self.install("sage16", "millennium")
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 1)
+        self.assertIn("millennium/sage16-00-empty: not started", out)
+        self.assertFalse(self.run_dir("millennium", "sage16-00-empty").exists())
+        for name in ("sage16-00-empty", "sage16-01-infall"):
+            self.assertEqual(self.record("mini-millennium", name)["state"], "complete")
+
+    def test_a_shipped_control_takes_its_range_from_simulation_info(self) -> None:
+        self.add_runfile("mini-millennium", "shipped-sage16", with_input=False)
+        status, _, _ = self.drive("run", "--rung", "shipped-sage16")
+        self.assertEqual(status, 0)
+        self.assertEqual(self.record("mini-millennium", "shipped-sage16")["state"], "complete")
+
+    def test_unknown_rung_and_box_are_refused(self) -> None:
+        self.assertEqual(self.drive("run", "--rung", "nothing")[0], 2)
+        self.assertEqual(self.drive("run", "--box", "nowhere")[0], 2)
+        self.assertEqual(self.drive("run", "--jobs", "0")[0], 2)
+
+
+# ---------------------------------------------------------------------------------------------
+# A good run
+# ---------------------------------------------------------------------------------------------
+
+
+class RunTests(Rig):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", ("sage16-00-empty",))
+        self.install("sage16", "mini-millennium")
+        self.name = "sage16-00-empty"
+
+    def test_a_good_run_is_recorded_complete(self) -> None:
+        self.set_mode({"warn": ["WARNING: first", "\x1b[33mWARNING: second\x1b[0m"]})
+        status, _, _ = self.drive("run")
+        self.assertEqual(status, 0)
+        rec = self.record("mini-millennium", self.name)
+        exe = self.ctx.build_dir("sage16", "mini-millennium") / "mimic"
+        self.assertEqual(rec["state"], "complete")
+        self.assertIsNone(rec["reason"])
+        for key in ("name", "box", "package"):
+            self.assertIsInstance(rec[key], str)
+        self.assertEqual(
+            (rec["name"], rec["box"], rec["package"]),
+            (self.name, "mini-millennium", "sage16"),
+        )
+        self.assertEqual(
+            rec["run_file"], f"experiments/lab-ladder/runfiles/mini-millennium/{self.name}.yaml"
+        )
+        self.assertEqual(rec["run_file_sha256"], drive.sha256_file(self.root / rec["run_file"]))
+        self.assertEqual(rec["executable_sha256"], drive.sha256_file(exe))
+        self.assertEqual(rec["source_commit"], "c0ffee")
+        self.assertEqual(rec["command"], [str(exe), "--compress", rec["run_file"]])
+        self.assertEqual(
+            rec["snapshots_target"],
+            os.path.realpath(self.root / "simulations/mini-millennium/snapshots"),
+        )
+        self.assertEqual(rec["exit_status"], 0)
+        self.assertIsInstance(rec["wall_seconds"], float)
+        self.assertEqual(rec["peak_memory_gb"], 0.036)
+        self.assertEqual((rec["concurrent_at_start"], rec["concurrent_max"]), (0, 0))
+        self.assertTrue(rec["started"].endswith("Z") and rec["finished"].endswith("Z"))
+        files = [
+            p
+            for p in (self.run_dir("mini-millennium", self.name) / "output").rglob("*")
+            if p.is_file()
+        ]
+        self.assertEqual(rec["output_file_count"], len(files))
+        self.assertEqual(rec["output_bytes"], sum(p.stat().st_size for p in files))
+        self.assertEqual(rec["warnings"], ["WARNING: first", "WARNING: second"])
+        self.assertEqual(rec["kind"], "run")
+        self.assertIsNone(rec["probe"])
+
+    def test_runs_start_in_the_repository_root_with_compress(self) -> None:
+        self.drive("run")
+        self.assertEqual(self.invocations(), [f"{self.name} --compress"])
+
+    def test_log_is_the_unfiltered_output_and_error(self) -> None:
+        self.set_mode({"warn": ["\x1b[33mWARNING: coloured\x1b[0m"]})
+        self.drive("run")
+        log = (self.run_dir("mini-millennium", self.name) / "run.log").read_text()
+        self.assertIn("\x1b[33mWARNING: coloured\x1b[0m\n", log)
+        self.assertIn(f"Mimic stand-in for {self.name}\n", log)
+        self.assertIn("  Peak process RSS: 0.036 GB\n", log)
+
+    def test_peak_memory_is_null_when_unavailable_or_absent(self) -> None:
+        self.set_mode({"rss": "unavailable on this platform"})
+        self.drive("run")
+        self.assertIsNone(self.record("mini-millennium", self.name)["peak_memory_gb"])
+        self.assertEqual(drive.log_facts("nothing here\n"), ([], None))
+        self.assertEqual(drive.log_facts("  Peak process RSS: 1.250 GB\n"), ([], 1.25))
+
+    def test_warning_lines_are_found_in_every_log_format(self) -> None:
+        text = (
+            "WARNING: plain\n"
+            "[12:00:01] WARNING - file.c:12 - debug form\n"
+            "task 3: WARNING: ranked\n"
+            "INFO line mentioning WARNING later\n"
+            "ERROR: not a warning\n"
+        )
+        warnings, _ = drive.log_facts(text)
+        self.assertEqual(
+            warnings,
+            [
+                "WARNING: plain",
+                "[12:00:01] WARNING - file.c:12 - debug form",
+                "task 3: WARNING: ranked",
+            ],
+        )
+
+    def test_manifest_is_readable_by_shasum_and_lists_every_output_file(self) -> None:
+        self.drive("run")
+        directory = self.run_dir("mini-millennium", self.name)
+        lines = (directory / "manifest.sha256").read_text().splitlines()
+        listed = {}
+        for line in lines:
+            digest, _, rel = line.partition("  ")
+            listed[rel] = digest
+        out = directory / "output"
+        on_disk = {p.relative_to(out).as_posix(): p for p in out.rglob("*") if p.is_file()}
+        self.assertEqual(set(listed), set(on_disk))
+        self.assertIn("metadata/run.yaml", listed)
+        for rel, path in on_disk.items():
+            self.assertEqual(listed[rel], drive.sha256_file(path))
+        shasum = subprocess.run(
+            ["shasum", "-a", "256", "-c", "../manifest.sha256"],
+            cwd=out,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(shasum.returncode, 0, shasum.stderr)
+
+    def test_state_is_running_while_mimic_runs_and_run_json_is_never_partial(self) -> None:
+        self.set_mode({"sleep": 1.0})
+        seen: list[str] = []
+        stop = threading.Event()
+        target = self.run_dir("mini-millennium", self.name) / "run.json"
+
+        def watch() -> None:
+            while not stop.is_set():
+                try:
+                    seen.append(json.loads(target.read_text())["state"])
+                except FileNotFoundError:
+                    pass
+                time.sleep(0.01)
+
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        self.drive("run")
+        stop.set()
+        watcher.join()
+        self.assertIn("running", seen)
+        self.assertEqual(json.loads(target.read_text())["state"], "complete")
+
+    def test_second_invocation_skips_a_complete_run(self) -> None:
+        self.drive("run")
+        before = tree_digest(self.run_dir("mini-millennium", self.name))
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 0)
+        self.assertIn("already complete", out)
+        self.assertEqual(len(self.invocations()), 1)
+        self.assertEqual(tree_digest(self.run_dir("mini-millennium", self.name)), before)
+
+    def test_no_process_pool_is_used(self) -> None:
+        source = (LAB / "drive.py").read_text()
+        for word in ("multiprocessing", "ProcessPool", "Pool("):
+            self.assertNotIn(word, source)
+
+
+# ---------------------------------------------------------------------------------------------
+# Failure reasons
+# ---------------------------------------------------------------------------------------------
+
+
+class FailureTests(Rig):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", ("sage16-00-empty",))
+        self.install("sage16", "mini-millennium")
+        self.name = "sage16-00-empty"
+
+    def fails_with(self, mode: dict[str, Any], *reasons: str) -> dict[str, Any]:
+        self.set_mode(mode)
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 1, out)
+        rec = self.record("mini-millennium", self.name)
+        self.assertEqual(rec["state"], "failed")
+        for reason in reasons:
+            self.assertIn(reason, rec["reason"])
+        self.assertFalse((self.run_dir("mini-millennium", self.name) / "manifest.sha256").exists())
+        return rec
+
+    def test_nonzero_exit(self) -> None:
+        rec = self.fails_with({"exit": 3}, "Mimic exited with status 3")
+        self.assertEqual(rec["exit_status"], 3)
+
+    def test_missing_per_file_output(self) -> None:
+        self.fails_with({"skip": [1]}, "missing 1 per-file output(s): model_001.hdf5")
+
+    def test_extra_per_file_output(self) -> None:
+        self.fails_with(
+            {"extra": ["model_002.hdf5"]}, "unexpected per-file output(s): model_002.hdf5"
+        )
+
+    def test_missing_master_file(self) -> None:
+        self.fails_with({"no_master": True}, "master file model.hdf5 is missing")
+
+    def test_remaining_inflight_marker(self) -> None:
+        self.fails_with({"inflight": True}, "in-flight marker(s) remain: model_000.inflight")
+
+    def test_missing_file_warning_in_the_log(self) -> None:
+        line = "WARNING: 1 of 2 requested input files are missing and were skipped"
+        self.fails_with({"warn": [line]}, "the log reports a missing tree file")
+
+    def test_every_reason_is_listed(self) -> None:
+        rec = self.fails_with(
+            {"exit": 1, "skip": [0], "no_master": True}, "exited", "missing 1", "master"
+        )
+        self.assertEqual(rec["reason"].count(";"), 2)
+
+    def test_failed_run_is_kept_and_then_refused(self) -> None:
+        self.set_mode({"exit": 1})
+        self.drive("run")
+        before = tree_digest(self.run_dir("mini-millennium", self.name))
+        self.set_mode({})
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 1)
+        self.assertIn("is failed", out)
+        self.assertIn(str(self.ctx.link / "runs" / "mini-millennium" / self.name), out)
+        self.assertEqual(tree_digest(self.run_dir("mini-millennium", self.name)), before)
+        self.assertEqual(len(self.invocations()), 1)
+
+
+# ---------------------------------------------------------------------------------------------
+# Directories in other states
+# ---------------------------------------------------------------------------------------------
+
+
+class RefusalTests(Rig):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", ("sage16-00-empty",))
+        self.install("sage16", "mini-millennium")
+        self.name = "sage16-00-empty"
+        self.directory = self.run_dir("mini-millennium", self.name)
+
+    def refused(self, state_text: str) -> None:
+        before = tree_digest(self.directory)
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 1, out)
+        self.assertIn(str(self.ctx.link / "runs" / "mini-millennium" / self.name), out)
+        self.assertIn(f"is {state_text}", out)
+        self.assertEqual(tree_digest(self.directory), before, "the directory was touched")
+        self.assertEqual(self.invocations().count(self.name + " --compress"), self._starts)
+
+    def finish_one_run(self) -> None:
+        self.drive("run")
+        self._starts = 1
+
+    def test_running(self) -> None:
+        self.finish_one_run()
+        rec = self.record("mini-millennium", self.name)
+        rec["state"] = "running"
+        drive.write_json_atomic(self.directory / "run.json", rec)
+        self.refused("running")
+
+    def test_failed(self) -> None:
+        self.finish_one_run()
+        rec = self.record("mini-millennium", self.name)
+        rec["state"] = "failed"
+        drive.write_json_atomic(self.directory / "run.json", rec)
+        self.refused("failed")
+
+    def test_complete_with_another_run_file_digest(self) -> None:
+        self.finish_one_run()
+        path = self.ctx.runfiles / "mini-millennium" / f"{self.name}.yaml"
+        path.write_text(path.read_text() + "# corrected\n")
+        self.refused("complete, with another run-file or executable digest")
+
+    def test_complete_with_another_executable_digest(self) -> None:
+        self.finish_one_run()
+        self.install(
+            "sage16",
+            "mini-millennium",
+            script=STANDIN.replace("{python}", sys.executable) + "\n# new\n",
+        )
+        self.refused("complete, with another run-file or executable digest")
+
+    def test_unreadable_run_json(self) -> None:
+        self.finish_one_run()
+        (self.directory / "run.json").write_text('{"state": "comp')
+        self.refused("unreadable")
+
+    def test_missing_run_json(self) -> None:
+        self.finish_one_run()
+        (self.directory / "run.json").unlink()
+        self.refused("unreadable")
+
+    def test_a_state_that_is_not_a_state(self) -> None:
+        self.finish_one_run()
+        (self.directory / "run.json").write_text('{"state": "done"}')
+        self.refused("unreadable")
+
+    def test_an_empty_directory(self) -> None:
+        self.directory.mkdir(parents=True)
+        self._starts = 0
+        self.refused("unreadable")
+
+    def test_a_file_where_a_directory_belongs(self) -> None:
+        self.directory.parent.mkdir(parents=True)
+        self.directory.write_text("x")
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 1)
+        self.assertIn("unreadable", out)
+        self.assertEqual(self.directory.read_text(), "x")
+
+
+# ---------------------------------------------------------------------------------------------
+# Probes
+# ---------------------------------------------------------------------------------------------
+
+
+class ProbeTests(Rig):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", ("sage16-00-empty",), files=4)
+        self.install("sage16", "mini-millennium")
+        self.name = "sage16-00-empty"
+        self.probe = ("run", "--box", "mini-millennium", "--first-file", "1", "--last-file", "2")
+
+    def test_a_probe_writes_a_derived_run_file_and_output_under_probes(self) -> None:
+        status, out, _ = self.drive(*self.probe, "--tag", "p1")
+        self.assertEqual(status, 0, out)
+        directory = self.run_dir("mini-millennium", f"{self.name}-p1", kind="probes")
+        self.assertFalse((self.workdir / "runs").exists())
+        derived = (directory / "runfile.yaml").read_text()
+        self.assertIn("first_file: 1", derived)
+        self.assertIn("last_file: 2", derived)
+        self.assertIn(
+            "output_directory: experiments/lab-ladder/work/probes/mini-millennium/"
+            f"{self.name}-p1/output",
+            derived,
+        )
+        rec = json.loads((directory / "run.json").read_text())
+        self.assertEqual(rec["state"], "complete")
+        self.assertEqual(rec["kind"], "probe")
+        self.assertEqual(rec["probe"], {"tag": "p1", "first_file": 1, "last_file": 2})
+        self.assertEqual(rec["name"], self.name)
+        self.assertEqual(rec["run_file_sha256"], drive.sha256_text(derived))
+        names = sorted(p.name for p in (directory / "output").glob("model*.hdf5"))
+        self.assertEqual(names, ["model.hdf5", "model_001.hdf5", "model_002.hdf5"])
+        self.assertTrue(
+            rec["command"][-1].endswith(f"probes/mini-millennium/{self.name}-p1/runfile.yaml")
+        )
+        self.assertTrue((directory / "manifest.sha256").exists())
+
+    def test_the_committed_run_file_is_not_changed(self) -> None:
+        path = self.ctx.runfiles / "mini-millennium" / f"{self.name}.yaml"
+        before = path.read_bytes()
+        self.drive(*self.probe, "--tag", "p1")
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_a_probe_checks_only_its_own_range(self) -> None:
+        (self.root / "simulations/mini-millennium/snapshots/trees_063.3").unlink()
+        self.assertEqual(self.drive(*self.probe, "--tag", "p1")[0], 0)
+        status, out, _ = self.drive(
+            "run",
+            "--box",
+            "mini-millennium",
+            "--first-file",
+            "2",
+            "--last-file",
+            "3",
+            "--tag",
+            "p2",
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("trees_063.3", out)
+
+    def test_probe_is_skipped_when_complete_and_refused_when_not(self) -> None:
+        self.drive(*self.probe, "--tag", "p1")
+        status, out, _ = self.drive(*self.probe, "--tag", "p1")
+        self.assertEqual((status, "already complete" in out), (0, True))
+        status, out, _ = self.drive(
+            "run",
+            "--box",
+            "mini-millennium",
+            "--first-file",
+            "0",
+            "--last-file",
+            "2",
+            "--tag",
+            "p1",
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("another run-file or executable digest", out)
+
+    def test_options_come_together(self) -> None:
+        for args in (
+            ["--first-file", "0"],
+            ["--last-file", "1"],
+            ["--tag", "x"],
+            ["--first-file", "0", "--last-file", "1"],
+            ["--first-file", "0", "--tag", "x"],
+            ["--last-file", "1", "--tag", "x"],
+        ):
+            status, _, err = self.drive("run", *args)
+            self.assertEqual(status, 2, args)
+            self.assertIn("together", err)
+        self.assertFalse((self.workdir / "probes").exists())
+
+    def test_a_tag_cannot_leave_probes(self) -> None:
+        for tag in ("../x", "a/b", "..", ".", "/abs", "", ".hidden", "a b"):
+            status, _, err = self.drive(*self.probe, "--tag", tag)
+            self.assertEqual(status, 2, tag)
+            self.assertIn("--tag", err)
+        self.assertFalse((self.workdir / "probes").exists())
+        self.assertFalse((self.workdir / "runs").exists())
+
+    def test_an_empty_range_is_refused(self) -> None:
+        status, _, err = self.drive("run", "--first-file", "3", "--last-file", "1", "--tag", "x")
+        self.assertEqual(status, 2)
+        self.assertIn("empty", err)
+
+    def test_status_lists_a_probe_as_it_lists_a_run(self) -> None:
+        self.drive(*self.probe, "--tag", "p1")
+        _, out, _ = self.drive("status")
+        self.assertIn(f"probes/mini-millennium/{self.name}-p1", out)
+        self.assertIn("complete", out)
+
+
+# ---------------------------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------------------------
+
+
+class StatusTests(Rig):
+    def test_lists_every_directory_with_its_state(self) -> None:
+        self.add_box("mini-millennium", ("a-ok", "b-failed", "c-hand", "d-empty"))
+        self.install("sage16", "mini-millennium")
+        self.set_mode({"per": {"b-failed": {"exit": 1}}})
+        self.drive("run", "--rung", "a-ok", "--rung", "b-failed")
+        hand = self.run_dir("mini-millennium", "c-hand")
+        hand.mkdir(parents=True)
+        (hand / "run.json").write_text("not json")
+        self.run_dir("mini-millennium", "d-empty").mkdir()
+        status, out, _ = self.drive("status")
+        self.assertEqual(status, 0)
+        rows = {line.split()[0]: line.split()[1] for line in out.splitlines()[1:]}
+        self.assertEqual(
+            rows,
+            {
+                "runs/mini-millennium/a-ok": "complete",
+                "runs/mini-millennium/b-failed": "failed",
+                "runs/mini-millennium/c-hand": "unreadable",
+                "runs/mini-millennium/d-empty": "unreadable",
+            },
+        )
+        self.assertIn("run  ", out.splitlines()[0])
+
+    def test_empty_work_directory(self) -> None:
+        status, out, _ = self.drive("status")
+        self.assertEqual(status, 0)
+        self.assertEqual(len(out.splitlines()), 1)
+
+
+# ---------------------------------------------------------------------------------------------
+# Concurrency
+# ---------------------------------------------------------------------------------------------
+
+
+class ConcurrencyTests(Rig):
+    NAMES = ("r1", "r2", "r3")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", self.NAMES)
+        self.install("sage16", "mini-millennium")
+        self.set_mode({"sleep": 0.8})
+
+    def counts(self) -> list[tuple[int, int]]:
+        return [
+            (
+                self.record("mini-millennium", n)["concurrent_at_start"],
+                self.record("mini-millennium", n)["concurrent_max"],
+            )
+            for n in self.NAMES
+        ]
+
+    def test_one_job_runs_one_at_a_time(self) -> None:
+        self.assertEqual(self.drive("run", "--jobs", "1")[0], 0)
+        self.assertEqual(self.counts(), [(0, 0)] * 3)
+
+    def test_jobs_above_one_are_counted(self) -> None:
+        self.assertEqual(self.drive("run", "--jobs", "3")[0], 0)
+        counts = self.counts()
+        self.assertEqual(max(c[1] for c in counts), 2)
+        self.assertEqual(sorted(c[0] for c in counts), [0, 1, 2])
+        for at_start, largest in counts:
+            self.assertGreaterEqual(largest, at_start)
+
+    def test_jobs_never_exceeds_the_limit(self) -> None:
+        self.assertEqual(self.drive("run", "--jobs", "2")[0], 0)
+        counts = self.counts()
+        self.assertEqual(max(c[1] for c in counts), 1)
+        self.assertTrue(all(isinstance(v, int) for c in counts for v in c))
+
+
+# ---------------------------------------------------------------------------------------------
+# Interrupts
+# ---------------------------------------------------------------------------------------------
+
+
+class FlipEvent(threading.Event):
+    """An event that reads as clear for its first `calls` tests and as set afterwards."""
+
+    def __init__(self, calls: int) -> None:
+        super().__init__()
+        self._left = calls
+
+    def is_set(self) -> bool:
+        if self._left > 0:
+            self._left -= 1
+            return super().is_set()
+        return True
+
+
+class InterruptTests(Rig):
+    NAMES = ("r1", "r2", "r3", "r4")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", self.NAMES)
+        self.install("sage16", "mini-millennium")
+
+    def start_driver(self) -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            [
+                sys.executable,
+                str(LAB / "drive.py"),
+                "--root",
+                str(self.root),
+                "run",
+                "--jobs",
+                "2",
+                "--term-grace",
+                "0.5",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+
+    def wait_for_marks(self, names: tuple[str, ...]) -> list[int]:
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            marks = [self.root / "marks" / f"start.{n}" for n in names]
+            if all(m.exists() and m.read_text() for m in marks):
+                return [int(m.read_text()) for m in marks]
+            time.sleep(0.05)
+        self.fail("the stand-in runs did not start")
+
+    def alive(self, pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def interrupt(self, sig: int, mode: dict[str, Any]) -> tuple[int, str]:
+        self.set_mode(mode)
+        driver = self.start_driver()
+        pids = self.wait_for_marks(("r1", "r2"))
+        driver.send_signal(sig)
+        out, _ = driver.communicate(timeout=30)
+        for pid in pids:
+            self.assertFalse(self.alive(pid), "a child survived the driver")
+        for name in ("r1", "r2"):
+            rec = self.record("mini-millennium", name)
+            self.assertEqual(rec["state"], "failed", name)
+            self.assertIn("interrupted", rec["reason"])
+            self.assertFalse((self.run_dir("mini-millennium", name) / "manifest.sha256").exists())
+        for name in ("r3", "r4"):
+            self.assertFalse(self.run_dir("mini-millennium", name).exists(), "a queued run started")
+            self.assertFalse((self.root / "marks" / f"start.{name}").exists())
+        return driver.returncode, out
+
+    def test_sigint(self) -> None:
+        status, out = self.interrupt(signal.SIGINT, {"sleep": 60})
+        self.assertEqual(status, 128 + signal.SIGINT)
+        self.assertIn("2 queued run(s) not started", out)
+
+    def test_sigterm(self) -> None:
+        status, _ = self.interrupt(signal.SIGTERM, {"sleep": 60})
+        self.assertEqual(status, 128 + signal.SIGTERM)
+
+    def test_a_child_that_ignores_the_first_signal_is_still_stopped(self) -> None:
+        status, _ = self.interrupt(signal.SIGINT, {"sleep": 60, "ignore_term": True})
+        self.assertEqual(status, 128 + signal.SIGINT)
+
+    def test_a_signal_between_the_pre_run_check_and_the_launch(self) -> None:
+        self.set_mode({"sleep": 60})
+        control = drive.Control(term_grace=0.5)
+        control.stop = FlipEvent(1)
+        control.signum = signal.SIGTERM
+        job = drive.make_job(
+            self.ctx, self.ctx.runfiles / "mini-millennium" / "r1.yaml", "mini-millennium", None
+        )
+        outcome, _ = drive.execute(self.ctx, job, control)
+        self.assertEqual(outcome, "interrupted")
+        rec = self.record("mini-millennium", "r1")
+        self.assertEqual((rec["state"], rec["reason"]), ("failed", "interrupted"))
+        self.assertEqual(self.invocations(), [], "Mimic started after the signal")
+
+    def test_a_signal_just_after_the_launch(self) -> None:
+        self.set_mode({"sleep": 60, "ignore_term": True})
+        control = drive.Control(term_grace=0.3)
+        control.stop = FlipEvent(3)
+        job = drive.make_job(
+            self.ctx, self.ctx.runfiles / "mini-millennium" / "r1.yaml", "mini-millennium", None
+        )
+        outcome, _ = drive.execute(self.ctx, job, control)
+        self.assertEqual(outcome, "interrupted")
+        rec = self.record("mini-millennium", "r1")
+        self.assertEqual((rec["state"], rec["reason"]), ("failed", "interrupted"))
+        pid = int((self.root / "marks" / "start.r1").read_text())
+        self.assertFalse(self.alive(pid))
+
+    def test_a_signal_before_any_run_starts_creates_nothing(self) -> None:
+        control = drive.Control(term_grace=0.5)
+        control.stop.set()
+        control.signum = signal.SIGINT
+        status, _, _ = self.drive("run", control=control)
+        self.assertEqual(status, 128 + signal.SIGINT)
+        self.assertFalse((self.workdir / "runs").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
