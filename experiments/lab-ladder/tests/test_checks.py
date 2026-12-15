@@ -350,13 +350,14 @@ class RunCase(Case):
         self.info.write_text(SIMULATION_INFO)
 
     def make_run(self, name: str = FULL, **changes: Any) -> Path:
-        """Write a complete run of one of the run files above."""
+        """Write a complete run of one of the run files above, in place of an earlier one."""
         facts: dict[str, Any] = {"modules": MODULES, "parameters": PARAMETERS}
         if name == EMPTY:
             facts = {"modules": [], "parameters": [], "mass": 0.0}
         if name == DYNAMIC_RUN:
             facts["scheme"] = (10, "dynamic", 10, 30)
         run = self.base / "work" / "runs" / BOX / name
+        shutil.rmtree(run, ignore_errors=True)
         write_output(run / "output", name, BUILD_A, **{**facts, **changes})
         (run / "run.log").write_text("Mimic completed successfully\n")
         digest = hashlib.sha256(RUN_FILES[name].encode()).hexdigest()
@@ -558,6 +559,68 @@ class VerifyRunTests(RunCase):
                 )
                 shutil.rmtree(run)
 
+    def test_output_snapshot_must_be_a_group_with_galaxies(self) -> None:
+        def relink(link: Any) -> Callable[[h5py.File], None]:
+            def change(handle: h5py.File) -> None:
+                del handle["Snap037"]
+                handle["Snap037"] = link
+
+            return change
+
+        def no_galaxies(handle: h5py.File) -> None:
+            del handle["Snap037/Galaxies"]
+
+        def linked_galaxies(handle: h5py.File) -> None:
+            no_galaxies(handle)
+            handle["Snap037/Galaxies"] = h5py.SoftLink("/nowhere")
+
+        def borrowed_galaxies(handle: h5py.File) -> None:
+            no_galaxies(handle)
+            handle["Snap037/Galaxies"] = h5py.SoftLink("/Snap063/Galaxies")
+
+        def grouped_galaxies(handle: h5py.File) -> None:
+            no_galaxies(handle)
+            handle.create_group("Snap037/Galaxies")
+
+        outside = h5py.ExternalLink("gone.hdf5", "/Snap037")
+        for file, change, pattern in (
+            ("model_001.hdf5", relink(h5py.SoftLink("/nowhere")), "Snap037 is not a group"),
+            ("model_001.hdf5", relink(h5py.SoftLink("/Snap063")), "Snap037 is not a group"),
+            ("model_001.hdf5", relink(outside), "Snap037 is not a group"),
+            ("model_001.hdf5", relink(np.arange(3)), "Snap037 is not a group"),
+            ("model.hdf5", relink(h5py.SoftLink("/nowhere")), "Snap037 is not a group"),
+            ("model_001.hdf5", no_galaxies, "Snap037 has no Galaxies dataset"),
+            ("model_001.hdf5", linked_galaxies, "Snap037 has no Galaxies dataset"),
+            ("model_001.hdf5", borrowed_galaxies, "Snap037 has no Galaxies dataset"),
+            ("model_001.hdf5", grouped_galaxies, "Snap037 has no Galaxies dataset"),
+        ):
+            with self.subTest(file=file, change=change.__name__, pattern=pattern):
+                run = self.make_run()
+                self.edit(run, file, change)
+                self.fails(self.verify(run), rf"{re.escape(file)}: output snapshot {pattern}", 1)
+                shutil.rmtree(run)
+
+    def test_output_snapshot_without_rows_passes(self) -> None:
+        self.passes(self.verify(self.make_run(count=0)))
+
+    def test_master_links_are_not_followed(self) -> None:
+        run = self.make_run()
+        opened = []
+        real = h5py.File
+
+        def record(path: Any, *args: Any, **kwargs: Any) -> h5py.File:
+            opened.append(Path(path).name)
+            return real(path, *args, **kwargs)
+
+        def point_elsewhere(handle: h5py.File) -> None:
+            del handle["Snap063/File000/Galaxies"]
+            handle["Snap063/File000/Galaxies"] = h5py.ExternalLink("gone.hdf5", "/none")
+
+        self.edit(run, "model.hdf5", point_elsewhere)
+        with mock.patch.object(checks.h5py, "File", side_effect=record):
+            self.passes(self.verify(run))
+        self.assertEqual(sorted(opened), ["model.hdf5", "model_000.hdf5", "model_001.hdf5"])
+
     def test_record_that_is_not_of_a_complete_run_fails(self) -> None:
         for key, value in (
             ("state", "failed"),
@@ -622,6 +685,15 @@ class VerifyRunTests(RunCase):
         self.passes(self.verify(run))
         (run / "output" / "metadata" / "extra.txt").unlink()
         self.fails(self.verify(run), "names metadata/extra.txt, which the output does not hold", 1)
+
+    def test_unreadable_file_the_manifest_omits_is_an_error(self) -> None:
+        run = self.make_run()
+        extra = run / "output" / "extra.txt"
+        extra.write_text("x")
+        self.lock(extra)
+        result = self.verify(run)
+        self.errors(result, "extra.txt: cannot be read")
+        self.assertRegex("\n".join(result.reasons), "does not name extra.txt")
 
     def test_manifest_digest_that_differs_fails(self) -> None:
         run = self.make_run()
@@ -1059,6 +1131,29 @@ class NoStellarMassTests(RunCase):
                 self.fails(checks.no_stellar_mass(run), f"{re.escape(lost)} is missing", 1)
                 shutil.rmtree(run)
 
+    def test_recorded_range_that_is_no_range_is_an_error(self) -> None:
+        for first, last in ((1, 0), (-1, 1), (5, 3)):
+            with self.subTest(first=first, last=last):
+                run = self.make_run(EMPTY)
+                (run / "output" / "model_001.hdf5").unlink()
+
+                def record(handle: h5py.File, values: tuple[int, int] = (first, last)) -> None:
+                    for name, value in zip(("FirstFile", "LastFile"), values, strict=True):
+                        handle["RunProperties"].attrs.create(name, np.array([value], dtype="i4"))
+
+                self.edit(run, "model.hdf5", record)
+                self.errors(checks.no_stellar_mass(run), "does not record a tree-file range")
+                shutil.rmtree(run)
+
+    def test_no_partition_left_is_an_error_that_lists_them(self) -> None:
+        run = self.make_run(EMPTY)
+        for number in range(2):
+            (run / "output" / f"model_{number:03d}.hdf5").unlink()
+        result = checks.no_stellar_mass(run)
+        self.errors(result, "holds no galaxy")
+        for reason, number in zip(result.reasons[1:], range(2), strict=True):
+            self.assertIn(f"model_{number:03d}.hdf5 is missing", reason)
+
     def test_absent_directory_is_an_error(self) -> None:
         self.errors(checks.no_stellar_mass(self.base / "none"), "none/output is absent")
 
@@ -1168,6 +1263,37 @@ class SameContentTests(SameContentCase):
                         ),
                     )
                     self.fails(self.judge(), f"model_000.hdf5: .*Version attribute {key}", 1)
+
+    def test_every_tag_git_allows_is_a_version(self) -> None:
+        commit = "ef1cd8e9"
+        for value, passes in (
+            ("v1.8", True),
+            ("v1.8+build", True),
+            (f"v1.8+build-12-g{commit}-dirty", True),
+            ("v2/rc1", True),
+            (commit, True),
+            (f"{commit}-dirty", True),
+            ("v1..invalid", False),
+            ("v1..invalid-3-gef1cd8e9", False),
+            ("v1.8.lock", False),
+            ("v1.8~1", False),
+            ("v1.8/", False),
+            ("version1", False),
+            ("1.8+build", False),
+        ):
+            with self.subTest(value):
+                self.write_pair()
+                self.edit(
+                    "model_000.hdf5",
+                    lambda h, v=value: text_attribute(
+                        h["RunProperties/Version"], "version", v, 128
+                    ),
+                )
+                edit_json(self.b / INFO, "version", value=value)
+                if passes:
+                    self.passes(self.judge())
+                else:
+                    self.fails(self.judge(), "version", 2)
 
     def test_run_end_time_without_its_form_fails(self) -> None:
         for value in ("", "2026-12-15", "2026-12-15 06:30:51", "2026-12-15T25:00:00Z"):
@@ -1405,6 +1531,47 @@ class SameContentTests(SameContentCase):
                 self.edit("model.hdf5", change)
                 self.fails(self.judge(control=True), pattern, 1)
 
+    def test_external_link_is_compared_as_a_file_and_a_path(self) -> None:
+        for pair in (
+            (("x:y", "z"), ("x", "y:z")),
+            (("x", "y"), ("x", "z")),
+            (("x", "y"), ("z", "y")),
+        ):
+            with self.subTest(pair):
+                self.write_pair()
+                for out, target in zip((self.a, self.b), pair, strict=True):
+                    link = h5py.ExternalLink(*target)
+                    self.edit("model.hdf5", lambda h, t=link: h.__setitem__("Snap063/odd", t), out)
+                self.fails(self.judge(), "/Snap063/odd: link differs", 1)
+
+    def test_two_names_of_one_object_are_not_two_objects(self) -> None:
+        def alias(handle: h5py.File) -> None:
+            handle["Snap063/Again"] = handle["Snap063/TreeHalosPerSnap"]
+
+        def duplicate(handle: h5py.File) -> None:
+            handle["Snap063/Again"] = handle["Snap063/TreeHalosPerSnap"][:]
+
+        for changes, differs in (
+            ((alias, duplicate), True),
+            ((duplicate, alias), True),
+            ((alias, alias), False),
+            ((duplicate, duplicate), False),
+        ):
+            with self.subTest([change.__name__ for change in changes]):
+                self.write_pair()
+                for out, change in zip((self.a, self.b), changes, strict=True):
+                    self.edit("model_000.hdf5", change, out)
+                if differs:
+                    self.fails(self.judge(), "/Snap063/TreeHalosPerSnap: link differs", 1)
+                else:
+                    self.passes(self.judge())
+
+    def test_group_that_holds_itself_is_compared_once(self) -> None:
+        self.write_pair()
+        for out in (self.a, self.b):
+            self.edit("model_000.hdf5", lambda h: h.__setitem__("Snap063/up", h["/"]), out)
+        self.passes(self.judge())
+
     def test_table_order_differs(self) -> None:
         self.write_pair(modules=[MODULES[0], MODULES[2], MODULES[1], *MODULES[3:]])
         self.fails(self.judge(), "/RunProperties/EnabledModules field module_name", 3)
@@ -1439,6 +1606,27 @@ class SameContentTests(SameContentCase):
         self.write_pair()
         self.lock(self.b / "example_plot.py")
         self.errors(self.judge(), "example_plot.py")
+
+    def test_unreadable_file_of_one_output_alone_is_an_error(self) -> None:
+        for out in (self.a, self.b):
+            for name, damage in (
+                ("extra.txt", self.lock),
+                ("model_002.hdf5", lambda path: path.write_text("not HDF5")),
+            ):
+                with self.subTest(side=out.name, name=name):
+                    self.write_pair()
+                    (out / name).write_text("x")
+                    damage(out / name)
+                    result = self.judge()
+                    self.errors(result, re.escape(name))
+                    text = "\n".join(result.reasons)
+                    self.assertRegex(text, f"{re.escape(name)}: file differs")
+        for name in (INFO, SCHEMA):
+            with self.subTest(name):
+                self.write_pair()
+                (self.a / name).unlink()
+                (self.b / name).write_text("{ not this")
+                self.errors(self.judge(), re.escape(name))
 
     def test_data_without_bytes_of_its_own_is_an_error(self) -> None:
         self.write_pair()
@@ -1662,6 +1850,27 @@ class SameBytesTests(Case):
         self.lock(self.a / "deep")
         self.errors(self.judge(), "deep cannot be read")
 
+    def test_unreadable_file_of_one_tree_alone_is_an_error(self) -> None:
+        for tree in (self.a, self.b):
+            with self.subTest(tree.name):
+                extra = tree / "extra.csv"
+                extra.write_text("x")
+                self.lock(extra)
+                result = self.judge()
+                self.errors(result, "extra.csv: cannot be read")
+                self.assertRegex("\n".join(result.reasons), "extra.csv: file differs")
+                self.passes(self.judge("extra.csv"))  # what is left out is not read
+                extra.unlink()
+
+    def test_tree_that_is_a_symbolic_link_is_an_error(self) -> None:
+        link = self.base / "link"
+        link.symlink_to(self.b)
+        self.errors(checks.same_bytes(self.a, link), "link is a symbolic link")
+        self.errors(checks.same_bytes(link, self.a), "link is a symbolic link")
+        above = self.base / "above"
+        above.symlink_to(self.base)
+        self.passes(checks.same_bytes(above / "a", above / "b"))
+
     def test_thing_that_is_not_a_file_is_an_error(self) -> None:
         os.mkfifo(self.a / "pipe")
         self.errors(self.judge(), "pipe is not a regular file")
@@ -1756,6 +1965,16 @@ class CommandLineTests(RunCase):
             (self.base / tree / "file").write_text(tree)
         data = self.report(1, "same-bytes", self.base / "a", self.base / "b")
         self.assertEqual([item["file"] for item in data["differences"]], ["file"])
+
+    def test_exception_that_escapes_a_check_is_an_error(self) -> None:
+        def same_content(*_: Any, **__: Any) -> None:
+            raise RuntimeError("something unforeseen")
+
+        with mock.patch.object(checks, "same_content", same_content):
+            data = self.report(2, "same-content", "x", "y", "--control", "--block-rows", "3")
+        self.assertEqual((data["check"], data["verdict"]), ("same_content", "error"))
+        self.assertEqual(data["subject"], {"output_a": "x", "output_b": "y", "control": True})
+        self.assertRegex(data["reasons"][0], "RuntimeError: something unforeseen")
 
     def test_refused_arguments(self) -> None:
         for args in (

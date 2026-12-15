@@ -440,6 +440,12 @@ def _open_hdf5(path: Path) -> Iterator[h5py.File]:
         yield handle
 
 
+def _holds(group: h5py.Group, name: str, kind: type) -> bool:
+    """Whether a group itself holds an object of a kind by a name; a link elsewhere is not one."""
+    link = group.get(name, getlink=True)
+    return isinstance(link, h5py.HardLink) and isinstance(group[name], kind)
+
+
 def _read_rows(dataset: h5py.Dataset, start: int, stop: int, name: str | None = None) -> np.ndarray:
     """Read rows `start` to `stop` of a dataset; every read of a dataset with rows is made here.
 
@@ -666,8 +672,16 @@ def _check_hdf5(result: Verdict, path: Path, reference: _Reference, is_master: b
         properties = handle["RunProperties"] if "RunProperties" in handle else {}
         _check_pipeline(result, path, properties, reference)
         snapshots = {name for name in handle if name.startswith("Snap")}
-        for name in sorted(reference.snapshots - snapshots):
-            result.failures.append(f"{path}: output snapshot {name} is missing")
+        for name in sorted(reference.snapshots):
+            if name not in snapshots:
+                fault = "is missing"
+            elif not _holds(handle, name, h5py.Group):
+                fault = "is not a group of this file"
+            elif not is_master and not _holds(handle[name], "Galaxies", h5py.Dataset):
+                fault = "has no Galaxies dataset"  # Mimic makes one even for no galaxy
+            else:
+                continue
+            result.failures.append(f"{path}: output snapshot {name} {fault}")
         for name in sorted(snapshots - reference.snapshots):
             result.failures.append(f"{path}: {name} is not an output snapshot of the run file")
         if not is_master:
@@ -696,6 +710,8 @@ def _check_manifest(result: Verdict, path: Path, files: dict[str, Path]) -> None
     for name, file in files.items():
         if name not in listed:
             result.failures.append(f"{path} does not name {name}, which the output holds")
+            with result.step(str(file)):
+                _sha256_file(file)  # an unreadable file is an error, whatever else is wrong
             continue
         with result.step(str(file)):
             if _sha256_file(file) != listed[name]:
@@ -1036,7 +1052,10 @@ def no_stellar_mass(run_dir: Path, block_rows: int = BLOCK_ROWS) -> Verdict:
             else:
                 recorded = _recorded_range(output / MASTER)
                 if recorded is None:
-                    raise CheckError(f"{output / MASTER} does not record FirstFile and LastFile")
+                    raise CheckError(
+                        f"{output / MASTER} does not record a tree-file range, "
+                        "0 <= FirstFile <= LastFile"
+                    )
                 for number in range(recorded[0], recorded[1] + 1):
                     if f"model_{number:03d}.hdf5" not in present:
                         result.failures.append(f"{output}/model_{number:03d}.hdf5 is missing")
@@ -1050,13 +1069,15 @@ def no_stellar_mass(run_dir: Path, block_rows: int = BLOCK_ROWS) -> Verdict:
 
 
 def _recorded_range(master: Path) -> tuple[int, int] | None:
-    """Read the tree-file range a master file records; None when it records none."""
+    """Read the tree-file range a master file records; None when it records no such range."""
     with _open_hdf5(master) as handle:
         properties = handle.get("RunProperties")
         if properties is None:
             return None
         first, last = (_scalar_attribute(properties.attrs, n) for n in ("FirstFile", "LastFile"))
-    return (first, last) if _is_int(first) and _is_int(last) else None
+    if not _is_int(first) or not _is_int(last) or not 0 <= first <= last:
+        return None
+    return first, last
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1185,10 +1206,18 @@ class _Hdf5Comparison:
         self.found = found
         self.name = name
         self.block_rows = block_rows
+        # For each file, the address of every object reached and the first path that reached it.
+        self.first_paths: tuple[dict[int, str], dict[int, str]] = ({}, {})
 
     def add(self, where: str, what: str, a: Any, b: Any, **more: Any) -> None:
         """Record one difference."""
         self.found.append(_Difference(self.name, where, what, a, b, **more))
+
+    def compare(self, a: h5py.File, b: h5py.File) -> None:
+        """Compare two whole files."""
+        for file, first_paths in zip((a, b), self.first_paths, strict=True):
+            first_paths[self.address(file["/"])] = "/"
+        self.objects(a["/"], b["/"], "/")
 
     def objects(self, a: Any, b: Any, where: str, above: tuple[Any, ...] = ()) -> None:
         """Compare two objects of one path: their kind, attributes, contents."""
@@ -1199,7 +1228,7 @@ class _Hdf5Comparison:
         self.attributes(a, b, where)
         if isinstance(a, h5py.Group):
             # A group that holds itself, directly or not, is compared once.
-            addresses = tuple(h5py.h5o.get_info(item.id).addr for item in (a, b))
+            addresses = self.address(a), self.address(b)
             if addresses not in above:
                 self.members(a, b, where, (*above, addresses))
         elif isinstance(a, h5py.Dataset):
@@ -1215,22 +1244,37 @@ class _Hdf5Comparison:
         for name in sorted(names[0] | names[1]):
             path = f"{where.rstrip('/')}/{name}"
             links = [
-                self.link_text(group.get(name, getlink=True)) if name in held else ABSENT
-                for group, held in zip((a, b), names, strict=True)
+                self.link(group, name, path, first) if name in held else ABSENT
+                for group, held, first in zip((a, b), names, self.first_paths, strict=True)
             ]
             if links[0] != links[1]:
-                self.add(path, "link", *links)
-            elif links[0] == "hard link":
+                self.add(path, "link", *links, shown=tuple(map(self.link_text, links)))
+            if all(link is not ABSENT and link[0] == "hard link" for link in links):
                 self.objects(a[name], b[name], path, above)
 
     @staticmethod
-    def link_text(link: Any) -> str:
-        """Write a link's kind and target."""
+    def address(item: Any) -> int:
+        """Return where in its file an object is, which tells two names of it from two objects."""
+        return h5py.h5o.get_info(item.id).addr
+
+    def link(
+        self, group: h5py.Group, name: str, path: str, first_paths: dict[int, str]
+    ) -> tuple[str, ...]:
+        """Return a link's kind and target: for a hard link, the first path to the same object."""
+        link = group.get(name, getlink=True)
         if isinstance(link, h5py.ExternalLink):
-            return f"external link to {link.filename}:{link.path}"
+            return "external link", link.path, link.filename
         if isinstance(link, h5py.SoftLink):
-            return f"soft link to {link.path}"
-        return "hard link"
+            return "soft link", link.path
+        return "hard link", first_paths.setdefault(self.address(group[name]), path)
+
+    @staticmethod
+    def link_text(link: Any) -> str:
+        """Write a link's kind and target so that two links that differ read differently."""
+        if link is ABSENT:
+            return repr(ABSENT)
+        kind, target, *file = link
+        return f"{kind} to {target!r}" + "".join(f" of file {name!r}" for name in file)
 
     @staticmethod
     def type_texts(a: np.dtype, b: np.dtype) -> tuple[str, str]:
@@ -1356,10 +1400,11 @@ def _is_time(text: str) -> bool:
     )
 
 
-def _is_branch(text: str) -> bool:
-    """Whether a text can be a git branch's name (the rules of ``git check-ref-format``)."""
+def _is_ref_name(text: str) -> bool:
+    """Whether a text can name a git branch or tag (the rules of ``git check-ref-format``)."""
     return (
         _matches(r"[^\x00-\x20\x7f~^:?*\[\\]+")(text)
+        and text != "@"
         and not text.startswith(("-", "/"))
         and not text.endswith(("/", "."))
         and not any(bad in text for bad in ("..", "//", "@{"))
@@ -1367,9 +1412,18 @@ def _is_branch(text: str) -> bool:
     )
 
 
-# A release tag with, after it, the distance and commit of a later build; or, in a checkout
-# without tags, the commit alone.
-_is_describe = _matches(r"(?:v\d[0-9A-Za-z._-]*|[0-9a-f]{7,40})(?:-dirty)?")
+def _is_describe(text: str) -> bool:
+    """Whether a text is what ``git describe`` gives a build.
+
+    That is a release tag, ``v`` and a digit first, with the distance and commit of a later build
+    and ``-dirty`` after it where they apply; or, in a checkout without tags, the commit alone.
+    A tag with those endings is itself a name that a tag may have, so one rule covers both.
+    """
+    if _matches(r"[0-9a-f]{7,40}(?:-dirty)?")(text):
+        return True
+    return _matches(r"v[0-9].*")(text) and _is_ref_name(text)
+
+
 _is_commit = _matches(r"[0-9a-f]{40}")
 _is_md5 = _matches(r"[0-9a-f]{32}")
 
@@ -1377,14 +1431,14 @@ _is_md5 = _matches(r"[0-9a-f]{32}")
 VERSION_ATTRIBUTES: dict[str, Callable[[str], bool]] = {
     "version": _is_describe,
     "git_commit": _is_commit,
-    "git_branch": _is_branch,
+    "git_branch": _is_ref_name,
     "git_date": _is_date,
     "build_date": _is_date,
 }
 DOCUMENT_FIELDS: dict[tuple[str, tuple[str, ...]], Callable[[str], bool]] = {
     (VERSION_INFO, ("version",)): _is_describe,
     (VERSION_INFO, ("git_commit",)): _is_commit,
-    (VERSION_INFO, ("git_branch",)): _is_branch,
+    (VERSION_INFO, ("git_branch",)): _is_ref_name,
     (VERSION_INFO, ("build_date",)): _is_compiler_date,
     (VERSION_INFO, ("run_date",)): _is_time,
     (VERSION_INFO, ("parameters", "parameter_md5_checksum")): _is_md5,
@@ -1481,13 +1535,23 @@ def _compare_file(
     if name.endswith(".hdf5"):
         with _open_hdf5(path_a) as file_a, _open_hdf5(path_b) as file_b:
             comparison = _Hdf5Comparison(result, found, name, block_rows)
-            comparison.objects(file_a["/"], file_b["/"], "/")
+            comparison.compare(file_a, file_b)
     elif name in (VERSION_INFO, OUTPUT_SCHEMA):
         found += _compare_documents(name, _load_json(path_a), _load_json(path_b))
     else:
         offset = _first_byte_apart(path_a, path_b)
         if offset is not None:
             found.append(_byte_difference(name, path_a, path_b, offset))
+
+
+def _read_alone(name: str, path: Path) -> None:
+    """Read a file that one output alone holds, since an unreadable one is an error even so."""
+    _sha256_file(path)
+    if name.endswith(".hdf5"):
+        with _open_hdf5(path):
+            pass
+    elif name in (VERSION_INFO, OUTPUT_SCHEMA):
+        _load_json(path)
 
 
 def _byte_difference(name: str, path_a: Path, path_b: Path, offset: int) -> _Difference:
@@ -1571,6 +1635,9 @@ def same_content(
         if name not in files_a or name not in files_b:
             held = ["present" if name in files else ABSENT for files in (files_a, files_b)]
             found.append(_Difference(name, "", "file", *held))
+            path = files_a.get(name) or files_b[name]
+            with result.step(str(path)):
+                _read_alone(name, path)
             continue
         with result.step(f"{files_a[name]} and {files_b[name]}"):
             _compare_file(result, found, name, (files_a[name], files_b[name]), block_rows)
@@ -1597,7 +1664,8 @@ def same_content(
 def same_bytes(tree_a: Path, tree_b: Path, leave_out: Sequence[str] = ()) -> Verdict:
     """Decide whether two directory trees hold the same files, byte for byte.
 
-    Empty directories are ignored, and a symbolic link anywhere in either tree is an error.
+    Empty directories are ignored. A symbolic link anywhere in either tree, the tree itself
+    included, is an error; one in the path that leads to a tree is not.
 
     Args:
         tree_a: One directory.
@@ -1620,6 +1688,8 @@ def same_bytes(tree_a: Path, tree_b: Path, leave_out: Sequence[str] = ()) -> Ver
     listings = []
     for tree in (tree_a, tree_b):
         with result.step(str(tree)):
+            if tree.is_symlink():
+                raise CheckError(f"{tree} is a symbolic link")
             _require_directory(tree)
             files, problems = _list_files(tree, refuse_links=True)
             result.errors.extend(problems)
@@ -1631,6 +1701,9 @@ def same_bytes(tree_a: Path, tree_b: Path, leave_out: Sequence[str] = ()) -> Ver
         if name not in files_a or name not in files_b:
             held = ["present" if name in files else ABSENT for files in (files_a, files_b)]
             _report(result, _Difference(name, "", "file", *held), accepted=False)
+            path = files_a.get(name) or files_b[name]
+            with result.step(str(path)):
+                _sha256_file(path)  # an unreadable file is an error, whatever else is wrong
             continue
         with result.step(f"{files_a[name]} and {files_b[name]}"):
             offset = _first_byte_apart(files_a[name], files_b[name])
@@ -1714,7 +1787,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run one check and print its result; return the process exit status."""
+    """Run one check and print its result; return the process exit status.
+
+    An exception that a check lets escape is an ``error`` too: a traceback would end with the
+    exit status of ``fail``.
+    """
     parser = build_parser()
     arguments = vars(parser.parse_args(argv))
     del arguments["command"]
@@ -1723,6 +1800,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = function(**arguments)
     except Refused as err:
         parser.error(str(err))
+    except Exception as err:
+        subject = {
+            name: str(value) if isinstance(value, Path) else value
+            for name, value in arguments.items()
+            if name not in ("root", "block_rows")
+        }
+        result = Verdict(function.__name__, subject)
+        result.errors.append(f"the check could not be made: {type(err).__name__}: {err}")
     print(json.dumps(result.as_dict(), indent=2))
     return EXIT_STATUS[result.verdict]
 
