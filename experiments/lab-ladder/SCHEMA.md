@@ -240,7 +240,7 @@ density = published     x (h / 0.7)^3  Mpc^-3 dex^-1,  then / h^3        for (Mp
 
 The box's h cancels in the density, which is the published value / 0.343 in every box, to rounding in the last digit. In the mass it does not: `mass` is 10^log10_mass x 0.49 / h / 1e10.
 
-**IMF.** No shift is applied. The published masses are the mean of estimates with a Kroupa and with a Chabrier IMF. The ladder's run files set no `WhichIMF`, and the shipped figure then takes the model as Chabrier and shifts nothing (`models/sage16/plots/figures/stellar_mass_function.py:166-170`).
+**IMF.** No shift is applied. The published masses are the mean of estimates with a Kroupa and with a Chabrier IMF. The ladder's run files set no `WhichIMF`, and the shipped figure then takes the model as Chabrier and shifts nothing (`models/sage16/plots/figures/stellar_mass_function.py:79-82` for the default and `:170-172` for the choice of shift).
 
 **Limits.** The first 15 rows, published at log10 mass below 8.5, are lower limits because the sample misses galaxies of low surface brightness. The two rows published at 11.75 and 11.85, the 48th and 49th, hold no galaxy: `n_gal` is `0` and `phi` is `0.0`. No error for cosmic variance is given.
 
