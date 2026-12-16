@@ -41,13 +41,14 @@ Classify by what the change touches. Run gates in the order listed; each column'
 | Simulation package | `simulations/<s>/` (halo_properties.yaml, simulation_info.yaml, a_list, fixtures) | `make MODEL=<m> SIMULATION=<s> generate` → `make MODEL=<m> SIMULATION=<s> check-generated` → `make MODEL=<m> SIMULATION=<s>` → `make MODEL=<m> SIMULATION=<s> tests` (same selector everywhere) |
 | Converter | `convert/mimic-convert/`, or a Mimic file its suite reads or builds (`src/`, `scripts/`, simulation metadata and fixtures; full list under Testing in `docs/DEVELOPER-GUIDE.md`) | `make tests-converter` (~6 min, delegate it) on top of the other classes' gates; `make tests` does not run it |
 | Bench | `bench/mimic-bench/`, the run-file keys it writes or verifies, the `RunProperties` and `version_info.json` fields it verifies, the output schema, or `plot/mimic-plot/hdf5_reader.py` / `output_schema.py`, or `observations/mimic_observations.py` (full list under Testing in `docs/DEVELOPER-GUIDE.md`) | `make tests-bench` (about 7 min, delegate it) on top of the other classes' gates; `make tests` does not run it; a change to what a command prints, costs or refuses, or to what a verdict means → sweep the `mimic-calibration` skill |
+| Ladder experiment | `experiments/lab-ladder/`, or a Mimic file its suite reads: the shipped `sage16` and `sage26` run files of mini-Millennium, Millennium and mini-Uchuu (`models/<m>/input/<m>_<box>.yaml`), those boxes' `simulation_info.yaml`, `observations/mimic_observations.py` and the `baldry2008_smf` table, the `RunProperties`, `FieldMetadata` and `metadata/` output it reads, or the marker runner (full list under Testing in `docs/DEVELOPER-GUIDE.md`) | `make tests-ladder` (about 3 min, no Mimic build needed) on top of the other classes' gates; `make tests` does not run it. **Editing a shipped run file or a box's `simulation_info.yaml` requires `python experiments/lab-ladder/generate.py` and committing the regenerated `experiments/lab-ladder/runfiles/`**: the suite compares them with a fresh generation byte for byte, so it fails until you do |
 | Rate mode | `src/core/rate_integrator.*`, `rate_assembly.*`, the rate parts of `module_registry.c`, `reservoir:` and `rates:`/`changes_totals` metadata, `src/module_system/test_rate_*` | Core/framework gates plus `make tests-converter` and `make tests-bench` when run-file keys, `RunProperties` or the schema change, `make tests-rate` (manual, needs MPI), and `make tests-reference-identity REFERENCE_COMMIT=<hash>` (production output must not move, apart from the `source_md5` provenance label the gates treat as build provenance); the `Rate Callback Contract` in `docs/DEVELOPER-GUIDE.md` and the Doxygen of `rate_assembly.h` / `rate_integrator.h` change in the same commit |
 | Plotting | `plot/mimic-plot/`, `models/<m>/plots/` | plot tests under `plot/mimic-plot/tests/` → run `mimic-plot` on real output → see the `mimic-plots-and-analysis` skill |
 | Docs only | `*.md`, `docs/` | `make check-docs` → no hard-wrapped prose → `make check-format` (harmless, CI runs it anyway) |
 | Generated output | any `*/generated/*`, `tests/generated/` | never edited directly — regenerate via `make generate` and commit alongside the metadata change that produced it |
 | Baselines | `tests/data/output/baseline/`, `models/sage16/modules/_tests/baseline/`, `models/sage26/modules/_tests/baseline/` | only via documented regeneration procedures (non-negotiable F), never hand-edited, justification in the commit message |
 
-Core, property-metadata and simulation-package changes usually also fall in the Converter class. Every class additionally passes through the pre-commit checklist (section 3). Long-running tiers (unit and integration, up to ~3 min each with large output) should be delegated to a subagent that captures a log and returns a pass/fail summary; scientific is fast (~30 s). Capture pattern:
+Core, property-metadata and simulation-package changes usually also fall in the Converter class, and a change to a shipped `sage16` or `sage26` run file or a box's `simulation_info.yaml` also in the Ladder class. Every class additionally passes through the pre-commit checklist (section 3). Long-running tiers (unit and integration, up to ~3 min each with large output) should be delegated to a subagent that captures a log and returns a pass/fail summary; scientific is fast (~30 s). Capture pattern:
 
 ```bash
 mkdir -p archive/test-logs   # archive/ is a gitignored local dir; create it if absent
@@ -55,7 +56,7 @@ make tests-unit > archive/test-logs/tests-unit.log 2>&1; rc=$?
 echo "exit_code=$rc"
 ```
 
-Treat any non-zero exit code as failure regardless of what the log text looks like. `make tests` runs the core suite (clean + build + check-docs + validate-modules + the three tiers; not `tests-converter` or `tests-bench`); append the `summary` goal to any test target to filter output down to `MIMIC_RESULT:` FAIL/SKIP/WARN/ERROR lines (PASS and NA are suppressed; NA means not applicable to the selected pair).
+Treat any non-zero exit code as failure regardless of what the log text looks like. `make tests` runs the core suite (clean + build + check-docs + validate-modules + the three tiers; not `tests-converter`, `tests-bench` or `tests-ladder`); append the `summary` goal to any test target to filter output down to `MIMIC_RESULT:` FAIL/SKIP/WARN/ERROR lines (PASS and NA are suppressed; NA means not applicable to the selected pair).
 
 ## 2. Non-negotiables
 
@@ -142,9 +143,10 @@ Job `test` (Build and Test), default selectors, steps in order:
 5. `make validate-modules`
 6. `make tests-converter` (not part of `make tests`)
 7. `make tests-bench` (not part of `make tests`)
-8. `make tests-unit`
-9. `make tests-integration`
-10. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (up to 8.4e-4 relative for sage26, apart from `tcool` and `CoolingRate`, which its baseline test holds to 1e-2 under the relaxed gate; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
+8. `make tests-ladder` (not part of `make tests`)
+9. `make tests-unit`
+10. `make tests-integration`
+11. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (up to 8.4e-4 relative for sage26, apart from `tcool` and `CoolingRate`, which its baseline test holds to 1e-2 under the relaxed gate; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
 
 Job `horizontal-v3` (45 min timeout), needs no real dataset:
 
@@ -160,7 +162,7 @@ Notes: `make` runs `lint-parameters` automatically as pre-build validation, so C
 
 ## Provenance and maintenance
 
-Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-10-20; the note on per-snapshot arrays added on 2026-12-10 and checked against `scripts/generate_properties.py` then. Re-verify before relying on volatile specifics:
+Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-12-16 (the ladder step added); the note on per-snapshot arrays added on 2026-12-10 and checked against `scripts/generate_properties.py` then. Re-verify before relying on volatile specifics:
 
 ```bash
 grep -n 'DEFAULT_MODEL\|DEFAULT_SIMULATION' Makefile             # current default selectors

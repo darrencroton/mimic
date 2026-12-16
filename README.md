@@ -75,6 +75,7 @@ Useful entry points along the way:
 - **[plot/mimic-plot/README.md](plot/mimic-plot/README.md)** — the plotting manual: available plots, options, and adding new figures
 - **[convert/mimic-convert/README.md](convert/mimic-convert/README.md)** — the converter manual: converting merger trees to horizontal input
 - **[bench/mimic-bench/README.md](bench/mimic-bench/README.md)** — the bench manual: calibrating a model against observations
+- **[experiments/lab-ladder/README.md](experiments/lab-ladder/README.md)** — the ladder manual: galaxy formation built up one step at a time, on three boxes
 - **[tests/README.md](tests/README.md)** — running the test suite
 - **[CHANGELOG.md](CHANGELOG.md)** — what changed in each release
 

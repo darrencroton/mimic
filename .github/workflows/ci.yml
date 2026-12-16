@@ -58,6 +58,10 @@ jobs:
       run: |
         make tests-bench
 
+    - name: Run ladder tests
+      run: |
+        make tests-ladder
+
     - name: Run unit tests
       run: |
         make tests-unit

@@ -49,11 +49,12 @@ make tests                    # Core suite: check-docs, validate-modules, then u
 make tests summary            # Same, showing only warnings/failures/skips/outcomes
 make tests-converter          # Converter self-tests (~6 min); manual, not part of make tests
 make tests-bench              # Bench self-tests (about 7 min); manual, not part of make tests
+make tests-ladder             # Ladder self-tests (about 3 min, no Mimic build); manual, not part of make tests
 ```
 
 **MODEL/SIMULATION invariant (footgun):** Mimic builds one model set and one simulation package at a time. Use the **same** `MODEL=` and `SIMULATION=` for `generate`, `validate-modules`, tests, and `make` — mixing selectors produces silently inconsistent output. Missing packages fail loudly (`Unknown MODEL` / `Unknown SIMULATION`). Defaults are `sage16` / `mini-millennium`.
 
-**Testing note:** Unit and integration tiers take up to ~3 min and produce large output — **delegate them to a subagent** that captures logs and returns a pass/fail summary; act on that in the main context. Scientific tests are fast (~30 s). The converter and bench suites are manual: run `make tests-converter` when a change touches `convert/mimic-convert/` or a Mimic file it reads or builds, and `make tests-bench` when a change touches `bench/mimic-bench/`, the run-file keys or `RunProperties`/`version_info.json` metadata it verifies, the output schema, or `plot/mimic-plot/hdf5_reader.py` or `output_schema.py`, or `observations/mimic_observations.py` (the lists are under Testing in `docs/DEVELOPER-GUIDE.md`). Never run multiple test suites in parallel. Details, markers, and baselines: `mimic-validation-and-qa`.
+**Testing note:** Unit and integration tiers take up to ~3 min and produce large output — **delegate them to a subagent** that captures logs and returns a pass/fail summary; act on that in the main context. Scientific tests are fast (~30 s). The converter, bench and ladder suites are manual: run `make tests-converter` when a change touches `convert/mimic-convert/` or a Mimic file it reads or builds, and `make tests-bench` when a change touches `bench/mimic-bench/`, the run-file keys or `RunProperties`/`version_info.json` metadata it verifies, the output schema, or `plot/mimic-plot/hdf5_reader.py` or `output_schema.py`, or `observations/mimic_observations.py`, and `make tests-ladder` when a change touches `experiments/lab-ladder/`, the shipped `sage16` or `sage26` run files or `simulation_info.yaml` of mini-Millennium, Millennium or mini-Uchuu (after editing a run file, regenerate the ladder's copies with `python experiments/lab-ladder/generate.py`), the `RunProperties`, `FieldMetadata` or `metadata/` output it reads, or the Baldry table (the lists are under Testing in `docs/DEVELOPER-GUIDE.md`). Never run multiple test suites in parallel. Details, markers, and baselines: `mimic-validation-and-qa`.
 
 ---
 
@@ -86,6 +87,8 @@ bench/mimic-bench/   Offline calibration bench (run store, emulator, specs). Com
                      adopt, emulate, sensitivity, region, benchmark, check, confirm, rescore,
                      report, compare, trend, predict, plant
 bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
+experiments/lab-ladder/  The ladder: galaxy formation built up one step at a time (run files, driver, checks,
+                     reducer, plots, tests); consumes Mimic's run files, executable and output only
 ```
 
 **Load-bearing boundaries** (details in the architecture skill):
@@ -119,6 +122,7 @@ Full rules: `docs/STYLE-GUIDE.md` (human readability) and the formatter (mechani
 - `convert/mimic-convert/README.md` — merger-tree converter manual (producing horizontal HDF5 input)
 - `convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md` — horizontal HDF5 input contract (`format_version` ratchet)
 - `bench/mimic-bench/README.md` — bench manual (calibrating a model against observations: a calibration start to finish, reading the outputs and their cost, commands, calibration spec, fit and check definitions, run store); `bench/mimic-bench/REFERENCE.md` — its stored files' fields and each command's refusals
+- `experiments/lab-ladder/README.md` — the ladder manual (its run files, runs, tables and figures) · `experiments/lab-ladder/SCHEMA.md` — its table schema
 - `docs/dev/` — Mimic's own development pathway (plans and briefs); not user documentation. **Reference rule:** documents inside `docs/dev/` may reference anything, but no document outside it (the guides, READMEs, CHANGELOG, skills, code comments, tests) may reference a `docs/dev/` document; completed plans leave the tree for the gitignored `archive/`, so such a reference would break for anyone who clones the repository
 - `plot/mimic-plot/README.md` — plotting manual · `tests/README.md` — test-suite quick reference
 - `models/<model>/README.md` — package science scope, pipeline, parameters, plots, references
