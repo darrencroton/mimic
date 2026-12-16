@@ -284,55 +284,117 @@ def inspect_runs(
     return refusals, complete
 
 
+def _broken_link(path: Path) -> str:
+    """Refuse a link under ``runs/`` that leads to no directory, as the reducer does."""
+    return (
+        f"{path} is a link to no directory, and the reducer refuses the product with it: move it "
+        f"to archive/ by hand ({see(CLEAR_RUN)})"
+    )
+
+
+def _reducer_refusals(box: Path, grid: Any) -> tuple[list[str], list[str]]:
+    """Read a box this invocation does not select the way the reducer will read it.
+
+    Every directory of the box but a control (``shipped-*``), which the reducer passes over, is
+    read with ``reduce.read_ladder_run``, and a link to no directory is refused, as
+    ``reduce.find_runs`` does; each ``reduce.Refusal`` becomes a refusal here.
+
+    Returns:
+        The refusals, and the labels of the runs the reducer accepts.
+    """
+    refusals, accepted = [], []
+    try:
+        entries = sorted(box.iterdir())
+    except OSError as err:
+        return [f"{box} cannot be listed ({err}), and the reducer refuses the product"], []
+    for entry in entries:
+        if entry.name.startswith(reduce.CONTROL_PREFIX):
+            continue
+        if entry.is_dir():
+            try:
+                reduce.read_ladder_run(entry, grid)
+            except reduce.Refusal as err:
+                refusals.append(
+                    f"{err}: the reducer refuses the product with the run directory {entry}, so "
+                    f"move it to archive/ by hand ({see(CLEAR_RUN)})"
+                )
+            else:
+                accepted.append(f"{box.name}/{entry.name}")
+        elif entry.is_symlink():
+            refusals.append(_broken_link(entry))
+    return refusals, accepted
+
+
 def inspect_other_runs(
-    ctx: WorkContext, planned: Iterable[str], grid: Any
+    ctx: WorkContext, planned: Iterable[str], boxes: Iterable[str], grid: Any
 ) -> tuple[list[str], list[str]]:
     """Look at every run directory that this invocation would not make: the reducer gets it too.
 
-    The reducer refuses the whole product for a directory under ``runs/`` that is no box of the
-    ladder, or no rung of it (a control, ``shipped-*``, aside), whatever its state, and for a run
-    that is not complete; each is refused here. Of a complete run of a rung, which run file and
-    which build made it is not judged.
+    Under ``runs/``, a directory that is no box of the ladder, and a link to no directory, are
+    refused, as the reducer refuses the product for them. A box this invocation does not select
+    is read as the reducer will read it (:func:`_reducer_refusals`). In a box it selects, whose
+    runs are still to be made, a directory that is no rung of the ladder (a control,
+    ``shipped-*``, aside) is refused whatever its state, and any other run that is not
+    complete; of a complete run, which run file and which build made it is not judged.
 
     Args:
         ctx: The driver's context for the work directory.
         planned: The run files of the boxes named, each ``<box>/<run name>``.
+        boxes: The boxes this invocation selects.
         grid: The reducer's grid of the ladder (``reduce.grid_of``); None when it cannot be made,
             and then only the states are judged.
 
     Returns:
         The refusals, and the labels of the complete runs of rungs.
     """
-    refusals = []
-    complete = []
+    refusals: list[str] = []
+    complete: list[str] = []
     prefix = "shipped-"
+    selected = set(boxes)
     runs = ctx.work() / "runs"
-    for box in sorted(runs.iterdir()) if runs.is_dir() and grid is not None else []:
-        if box.is_dir() and not box.name.startswith(prefix) and box.name not in grid.boxes:
+    for box in sorted(runs.iterdir()) if runs.is_dir() else []:
+        if box.name.startswith(prefix):
+            continue
+        if box.is_symlink() and not box.is_dir():
+            refusals.append(_broken_link(box))
+            continue
+        if not box.is_dir():
+            continue
+        if grid is not None and box.name not in grid.boxes:
             refusals.append(
                 f"the directory {box} is no box of the ladder, and the reducer refuses the "
                 f"product: move it to archive/ by hand ({see(CLEAR_RUN)})"
             )
-    for directory in sorted(runs.glob("*/*")):
-        label = f"{directory.parent.name}/{directory.name}"
-        if label in planned or not directory.is_dir():
             continue
-        if grid is not None and directory.parent.name not in grid.boxes:
-            continue  # refused with its box above
-        state, _ = drive.inspect_dir(directory)
-        if grid is not None and not directory.name.startswith(prefix):
-            if directory.name not in grid.rungs:
-                refusals.append(
-                    refuse_run(
-                        directory,
-                        f"{state}, of no rung of the ladder, and the reducer refuses the product",
-                    )
-                )
+        if grid is not None and box.name not in selected:
+            found, accepted = _reducer_refusals(box, grid)
+            refusals += found
+            complete += accepted
+            continue
+        for directory in sorted(box.iterdir()):
+            label = f"{box.name}/{directory.name}"
+            if label in planned:
                 continue
-        if state == "complete":
-            complete.append(label)
-        else:
-            refusals.append(refuse_run(directory, state))
+            if directory.is_symlink() and not directory.is_dir():
+                refusals.append(_broken_link(directory))
+                continue
+            if not directory.is_dir():
+                continue
+            state, _ = drive.inspect_dir(directory)
+            if grid is not None and not directory.name.startswith(prefix):
+                if directory.name not in grid.rungs:
+                    refusals.append(
+                        refuse_run(
+                            directory,
+                            f"{state}, of no rung of the ladder, and the reducer refuses the "
+                            "product",
+                        )
+                    )
+                    continue
+            if state == "complete":
+                complete.append(label)
+            else:
+                refusals.append(refuse_run(directory, state))
     return refusals, complete
 
 
@@ -424,7 +486,7 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
         pair: drive.why_rebuild(ctx, *pair, drive.present_toolchain(root, *pair)) for pair in pairs
     }
     refusals, complete = inspect_runs(ctx, texts, builds)
-    other_refusals, unchecked = inspect_other_runs(ctx, texts, grid)
+    other_refusals, unchecked = inspect_other_runs(ctx, texts, plan.boxes, grid)
     plan.refusals += refusals + other_refusals
     if unchecked:
         plan.warnings.append(

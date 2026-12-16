@@ -218,9 +218,16 @@ class Rig(unittest.TestCase):
         directory = self.work / "runs" / label
         directory.mkdir(parents=True)
         record = {
+            "name": name,
+            "box": box,
+            "package": package,
             "state": "complete",
             "run_file_sha256": drive.sha256_file(LAB / "runfiles" / f"{label}.yaml"),
             "executable_sha256": build.get("executable_sha256"),
+            "wall_seconds": 1.5,
+            "peak_memory_gb": 0.25,
+            "concurrent_at_start": 0,
+            "concurrent_max": 0,
             **changes,
         }
         drive.write_json_atomic(directory / "run.json", record)
@@ -785,15 +792,41 @@ class ExistingRunTests(RefusalRig):
         empty = self.work / "runs" / "mini-uchuu" / SAGE16[7]
         empty.mkdir()
         bad[empty] = "unreadable"
+        said = {"failed": "state is 'failed'", "running": "state is 'running'"}
         stderr = self.assert_refused(
             *(
-                f"the run directory {path} is {state}: move it to archive/"
-                for path, state in bad.items()
+                f"the reducer refuses the product with the run directory {path}, so move it to "
+                "archive/"
+                for path in bad
             ),
+            *said.values(),
+            "state is 'odd'",
+            f"{empty / 'run.json'}: cannot be read",
             ladder.CLEAR_RUN,
         )
         self.assertEqual(stderr.count("refused: "), len(bad))
         self.assertNotIn("warning", stderr)
+
+    def test_a_box_not_named_is_read_as_the_reducer_reads_it(self) -> None:
+        # A link to no directory, and a complete record that the reducer cannot read, are refused;
+        # a failed control is passed over, as the reducer passes it over.
+        lost = self.work / "runs" / "millennium" / SAGE16[5]
+        lost.parent.mkdir(parents=True)
+        lost.symlink_to(self.base / "an-unmounted-disk")
+        malformed = self.add_run(f"millennium/{SAGE16[6]}")
+        record = drive.read_record(malformed / "run.json") or {}
+        del record["wall_seconds"]
+        drive.write_json_atomic(malformed / "run.json", record)
+        control = self.work / "runs" / "millennium" / CONTROLS[0]
+        control.mkdir()
+        drive.write_json_atomic(control / "run.json", {"state": "failed"})
+        stderr = self.assert_refused(
+            f"{lost} is a link to no directory, and the reducer refuses the product",
+            f"{malformed / 'run.json'}: lacks wall_seconds",
+            ladder.CLEAR_RUN,
+        )
+        self.assertEqual(stderr.count("refused: "), 2)
+        self.assertNotIn(str(control), stderr)
 
     def test_complete_runs_of_boxes_not_named_are_warned_of_and_not_judged(self) -> None:
         for box in ("millennium", "mini-uchuu"):
@@ -834,11 +867,10 @@ class ExistingRunTests(RefusalRig):
         drive.write_json_atomic(other / "run.json", {"state": "complete"})
         strays.append(other)
         stderr = self.assert_refused(
-            *(
-                f"the run directory {stray} is complete, of no rung of the ladder, and the reducer "
-                "refuses the product: move it to archive/"
-                for stray in strays
-            ),
+            f"the run directory {strays[0]} is complete, of no rung of the ladder, and the reducer "
+            "refuses the product: move it to archive/",
+            f"millennium/sage16-99-renamed is not a ladder rung on one of the boxes: the reducer "
+            f"refuses the product with the run directory {other}",
             ladder.CLEAR_RUN,
         )
         self.assertEqual(stderr.count("refused: "), 2)

@@ -1194,6 +1194,39 @@ class TestCoincidentCurves(PlotTestCase):
         self.assertEqual(ticks[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
         self.assertEqual(ticks[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
 
+    def test_reservoir_densities_equal_only_as_tabled_in_the_budget(self):
+        # At z = 0 (snapshot 63, rows 2 to 7 of the table) the last reservoir, BlackHoleMass, is
+        # row 7. EARLIER and LATER_COPY have no value for it, ONE_OFF has a nan, COPY has zero,
+        # and the other densities are the same. A zero is a value; a nan and an absence are not.
+        def black_hole_row(rows):
+            self.assertEqual(rows[7][2], "BlackHoleMass")
+            return rows[7]
+
+        def drop(rows):
+            black_hole_row(rows)
+            del rows[7]
+
+        self.copy_table("density.csv")
+        self.edit(self.EARLIER, "density.csv", drop)
+        self.edit(self.LATER_COPY, "density.csv", drop)
+        self.edit(self.COPY, "density.csv", lambda rows: black_hole_row(rows).__setitem__(4, "0.0"))
+        self.edit(
+            self.ONE_OFF, "density.csv", lambda rows: black_hole_row(rows).__setitem__(4, "nan")
+        )
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.listed(figures, "budget_ladder"),
+            [
+                f"- {self.ONE_OFF} (sage16) equals {self.EARLIER}",
+                f"- {self.LATER_COPY} (sage16) equals {self.EARLIER}",
+            ],
+        )
+        ticks = [t.get_text() for t in self.draw("budget_ladder").figure.axes[0].get_xticklabels()]
+        self.assertEqual(ticks[SAGE16.index(self.COPY)], plot.short_name(self.COPY))
+        self.assertEqual(ticks[SAGE16.index(self.ONE_OFF)], self.marked(self.ONE_OFF))
+        self.assertEqual(ticks[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
+
     def test_a_curve_equal_to_another_packages_is_not_coincident(self):
         # The panels are by package: a sage26 curve on top of a sage16 one is in another panel.
         shutil.copyfile(

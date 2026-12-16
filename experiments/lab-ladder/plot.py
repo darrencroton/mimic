@@ -744,21 +744,27 @@ def _as_drawn(x, y):
     return x[drawn], y[drawn], np.diff(drawn) > 1
 
 
-def _coincidences(series):
-    """Return ``{rung: earlier rung}`` for each rung whose drawn series equals an earlier one's.
+def _as_tabled(_, y):
+    """Return the values of a series as tabled, a missing one as ``nan``, in a tuple to compare."""
+    return (np.asarray(y, dtype=float),)
 
-    ``series`` holds ``(rung, x, y)`` in ladder order, the values as drawn. Equal is exactly equal
-    in what is drawn (:func:`_as_drawn`), with no tolerance, and a rung is named for the earliest
-    rung it equals, which is itself drawn apart from every other. A series with nothing drawn
-    equals none.
+
+def _coincidences(series, form=_as_drawn):
+    """Return ``{rung: earlier rung}`` for each rung whose series equals an earlier one's.
+
+    ``series`` holds ``(rung, x, y)`` in ladder order, the values as drawn. Two series are equal
+    when ``form`` of each, a tuple of arrays, is exactly equal, with no tolerance and a ``nan``
+    equal to a ``nan``: by default what is drawn (:func:`_as_drawn`), so that a curve that
+    cannot be seen apart from another coincides with it. A rung is named for the earliest rung it
+    equals, which is itself different from every other. A series with nothing drawn equals none.
     """
     seen, found = [], {}
     for rung, x, y in series:
         if not np.any(_drawable(y)):
             continue
-        shown = _as_drawn(x, y)
+        shown = form(x, y)
         for earlier, other in seen:
-            if all(np.array_equal(a, b) for a, b in zip(shown, other, strict=True)):
+            if all(np.array_equal(a, b, equal_nan=True) for a, b in zip(shown, other, strict=True)):
                 found[rung] = earlier
                 break
         else:
@@ -766,12 +772,13 @@ def _coincidences(series):
     return found
 
 
-def _note_coincident(result, rungs, labels, series, panel):
+def _note_coincident(result, rungs, labels, series, panel, form=_as_drawn):
     """Mark each rung that lies on an earlier one in ``labels`` (one per rung) and list it.
 
-    ``panel`` names the panel after the rung in the caption's list, as the warnings name it.
+    ``panel`` names the panel after the rung in the caption's list, as the warnings name it, and
+    ``form`` is how :func:`_coincidences` compares two series.
     """
-    found = _coincidences(series)
+    found = _coincidences(series, form)
     for place, rung in enumerate(rungs):
         if rung in found:
             labels[place] = _mark(labels[place], f"(= {short_name(found[rung])})")
@@ -1214,13 +1221,14 @@ def figure_budget(data):
             _mark(short_name(rung), NO_TABLE if table is None else "")
             for rung, table in zip(rungs, tables, strict=True)
         ]
-        # A rung's series is its reservoirs' densities, in the package's order.
+        # A rung's series is its reservoirs' densities, in the package's order. Two rungs are
+        # equal when every density is, as tabled: the figure states that, not what can be seen.
         series = [
             (rung, np.arange(len(drawn)), np.array([y[place] for y in drawn.values()]))
             for place, (rung, table) in enumerate(zip(rungs, tables, strict=True))
             if table is not None
         ]
-        _note_coincident(result, rungs, ticks, series, package)
+        _note_coincident(result, rungs, ticks, series, package, _as_tabled)
         ax.set_xticks(places)
         ax.set_xticklabels(
             ticks,
