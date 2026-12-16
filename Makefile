@@ -327,7 +327,7 @@ GIT_DIR := $(shell git rev-parse --git-dir 2>/dev/null)
 # -----------------------------------------------------------------------------
 # Build Targets
 # -----------------------------------------------------------------------------
-.PHONY: all clean tidy help info generate generate-modules generate-test-inputs check-generated check-docs check-format tests tests-unit tests-integration tests-scientific tests-horizontal-v3 tests-snapshot-global tests-snapshot-global-sham tests-snapshot-global-hod tests-snapshot-global-identity tests-reference-identity tests-rate tests-converter tests-bench test-clean validate-modules lint-parameters validate-build summary dump-ctrees-topology-tool
+.PHONY: all clean tidy help info generate generate-modules generate-test-inputs check-generated check-docs check-format tests tests-unit tests-integration tests-scientific tests-horizontal-v3 tests-snapshot-global tests-snapshot-global-sham tests-snapshot-global-hod tests-snapshot-global-identity tests-reference-identity tests-rate tests-converter tests-bench tests-ladder test-clean validate-modules lint-parameters validate-build summary dump-ctrees-topology-tool
 
 all: validate-build $(EXEC)
 
@@ -519,6 +519,7 @@ help:
 	@echo "  make tests-rate         - Run the rate battery: the rate fixtures and test_rate_jump on halos-only, vertical against horizontal on the committed mini-Millennium tree file and its conversion (explicit fixed and dynamic, implicit fixed, and explicit with the rate coefficients scaled by 1e3) and the horizontal run in three orders of the rate modules, then on the forest_blocks fixture serial against -np 1, 2, 3, 4, 8 and forest_chunks 2, 3, 8, every order of the four rate modules under both schemes, and record creation (created rows with non-zero fixture state) across task counts; needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; rebuild with make afterwards. The integrator cost driver is separate: python3 tests/manual/run_rate_cost.py (needs a built tree)"
 	@echo "  make tests-converter    - Run the converter self-tests (manual, ~6 min; not run by make tests)"
 	@echo "  make tests-bench        - Run the bench self-tests (manual, ~7 min; the three test classes that run ./mimic need it built for sage16 on mini-millennium with the mini-millennium trees and otherwise skip; not run by make tests)"
+	@echo "  make tests-ladder       - Run the lab-ladder experiment self-tests (manual, ~3 min; needs no Mimic build and no tree data, only git, make and the venv stack; not run by make tests)"
 	@echo "  make tests summary      - Run make tests with concise warning/failure/skip output"
 	@echo "  make test-clean         - Clean test artifacts"
 	@echo "  make generate-test-registry - Discover selected tests"
@@ -858,6 +859,41 @@ tests-bench:
 		exit 1; \
 	else \
 		printf "$${GREEN}=== TLDR: ALL BENCH TESTS PASSED ===$${NC}\n"; \
+		echo ""; \
+	fi
+
+# Lab-ladder self-tests: stdlib-unittest suite for experiments/lab-ladder/ (the run files, driver,
+# checks, reducer and plotter of the ladder). Independent of MODEL/SIMULATION. Manual, about 3
+# minutes: `make tests` does not run it; CI does. It needs no Mimic build and no merger-tree data
+# (its driver tests use a stand-in repository and a stand-in Mimic), only git, make and the venv
+# stack (PyYAML, numpy, h5py, matplotlib), so it reuses CONVERTER_PYTHON.
+tests-ladder:
+	@. scripts/lib/colors.sh; \
+	printf "$${BLUE}============================================================$${NC}\n"; \
+	printf "$${BLUE}RUNNING LADDER TESTS$${NC}\n"; \
+	printf "$${BLUE}============================================================$${NC}\n"
+	@. scripts/lib/colors.sh; . scripts/lib/test_tally.sh; \
+	run_tallied env PYTHONPATH=tests $(CONVERTER_PYTHON) -m framework.unittest_runner \
+	    experiments/lab-ladder/tests; \
+	rc=$$?; \
+	print_tally_line Ladder; \
+	if [ $$rc -ne 0 ]; then \
+		mkdir -p build; \
+		failed_modules=$$(printf '%s\n' $$TALLY_FAIL_NAMES \
+		    | sed 's/^unittest\.loader\._FailedTest\.//; s/\..*//' | sort -u); \
+		for module in $$failed_modules; do \
+			failure="ladder: experiments/lab-ladder/tests/$$module.py"; \
+			grep -qxF "$$failure" build/.test_failures 2>/dev/null || echo "$$failure" >> build/.test_failures; \
+		done; \
+		printf "$${RED}=== TLDR: LADDER TESTS FAILED ===$${NC}\n"; \
+		printf "$${RED}Failed tests:$${NC}\n"; \
+		for module in $$failed_modules; do \
+			echo "  - experiments/lab-ladder/tests/$$module.py"; \
+		done; \
+		echo ""; \
+		exit 1; \
+	else \
+		printf "$${GREEN}=== TLDR: ALL LADDER TESTS PASSED ===$${NC}\n"; \
 		echo ""; \
 	fi
 

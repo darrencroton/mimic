@@ -59,6 +59,7 @@ Keep changes in the package that owns the behavior.
 - `plot/mimic-plot/` owns plotting, schema readers, plotting profiles, and plot validation helpers.
 - `convert/mimic-convert/` owns the merger-tree converters, the horizontal HDF5 format specification, converter profiles, and converter tests.
 - `bench/mimic-bench/` owns the calibration bench: the calibration-spec, fit-definition and check-definition formats, the design, the run store and its run verification, the emulator and the analyses built on it, the extension contracts, the shipped specs and extension files, and the bench's tests. It consumes Mimic through the run-file interface and the output schema, reads its tables through `observations/mimic_observations.py`, and names no model in code.
+- `experiments/<name>/` is a self-contained experiment: its definition, generator, driver, checks, reducer, plots, tests and documents. It consumes Mimic through the shipped run files, the executable, the output schema and the observation tables' reader, and nothing in `src/`, `models/`, `simulations/`, `plot/` or `bench/` depends on it.
 - `tests/` owns cross-package framework, unit, integration, and scientific tests.
 
 Do not put model-specific physics in the core. Do not make a simulation package depend on a model package. Cross-model experiments should become a new model package with reconciled properties, parameters, dependencies, tests, and plots.

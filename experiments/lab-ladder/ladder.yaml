@@ -1,0 +1,134 @@
+# The ladder: how galaxy formation is built up one step at a time.
+#
+# This file states structure only. Every module entry, parameter value and time-step key of a
+# rung comes from the package's shipped run file, and every whole-box tree-file range from
+# simulations/<box>/simulation_info.yaml, when generate.py runs. The only values stated here
+# are the classic switch values and the join rung's TimestepScheme.
+
+# The reducer reads this file too. It takes the empty rung, the one that has `baryon_hmf.csv`, to
+# be the first rung of a package of groups when that rung lists no entries, and the join to
+# compare the last rung of the first package with the first rung of the second.
+
+# The boxes, and the snapshots each writes: the word `shipped` takes the shipped run file's
+# list; an explicit list replaces it.
+boxes:
+  mini-millennium:
+    snapshots: shipped
+  millennium:
+    snapshots: shipped
+  mini-uchuu:
+    snapshots: shipped
+
+# Boxes that also get a copy of each package's shipped run file, with only its output
+# directory changed, to be run beside the last rungs.
+shipped_controls:
+  - mini-millennium
+
+packages:
+
+  # An sage16 rung keeps the shipped pipeline's entries of its own and earlier groups, in the
+  # shipped order, and the parameters its groups list. An entry is a (phase, module, mode)
+  # triple whose mode is the shipped one; a `mode` is stated only where a phase holds the same
+  # module under two modes.
+  sage16:
+    rungs:
+      - name: sage16-00-empty
+        entries: []
+        parameters: []
+
+      - name: sage16-01-infall
+        entries:
+          - {phase: pre_timestep, module: sage_prepare_infall_budget}
+          - {phase: galaxy_physics, module: sage_apply_infall}
+          - {phase: galaxy_physics, module: sage_satellite_stripping}
+        parameters: [GlobalBaryonFraction]
+
+      - name: sage16-02-cooling
+        entries:
+          - {phase: galaxy_physics, module: sage_calculate_cooling_budget}
+          - {phase: galaxy_physics, module: sage_apply_cooling}
+        parameters: []
+
+      - name: sage16-03-star-formation
+        entries:
+          - {phase: pre_timestep, module: sage_set_disk_scale_radius}
+          - {phase: galaxy_physics, module: sage_calculate_star_formation}
+          - {phase: galaxy_physics, module: sage_apply_star_formation_supernova}
+          - {phase: galaxy_physics, module: sage_apply_metal_enrichment}
+        parameters: [SfrEfficiency, StarFormingDiskFactor, RecycleFraction, Yield, FracZleaveDisk]
+
+      - name: sage16-04-reionization
+        entries:
+          - {phase: pre_timestep, module: sage_reionization}
+        parameters: []
+
+      - name: sage16-05-supernova
+        entries:
+          - {phase: galaxy_physics, module: sage_calculate_supernova_feedback}
+        parameters: [FeedbackReheatingEpsilon, FeedbackEjectionEfficiency]
+
+      - name: sage16-06-reincorporation
+        entries:
+          - {phase: galaxy_physics, module: sage_reincorporation}
+        parameters: [ReIncorporationFactor]
+
+      - name: sage16-07-mergers
+        entries:
+          - {phase: pre_timestep, module: sage_initialise_merger_clock}
+          - {phase: satellite_mergers, module: sage_resolve_mergers_and_disruption}
+          - {phase: satellite_mergers, module: sage_starburst_feedback}
+        parameters: [ThresholdMajorMerger, ThresholdSatDisruption]
+
+      - name: sage16-08-black-holes
+        entries:
+          - {phase: satellite_mergers, module: sage_quasar_mode}
+        parameters: [AGNrecipe, BlackHoleGrowthRate, QuasarModeEfficiency]
+
+      - name: sage16-09-disk-instability
+        entries:
+          - {phase: galaxy_physics, module: sage_disk_instability}
+          - {phase: galaxy_physics, module: sage_quasar_mode}
+          - {phase: galaxy_physics, module: sage_starburst_feedback}
+        parameters: []
+
+      - name: sage16-10-radio-mode
+        entries:
+          - {phase: galaxy_physics, module: sage_radio_mode_heating}
+        parameters: [RadioModeEfficiency]
+
+  # An sage26 rung runs the shipped pipeline whole. Its parameters are the shipped ones with
+  # every switch below at its classic value until the rung that restores it (the shipped value)
+  # or an earlier one. `timestep` applies to its own rung only: `set` gives a time-step key a
+  # value, `omit` removes a key.
+  sage26:
+    classic_switches:
+      CGMrecipeOn: 0
+      EnhancedStarFormationOn: 0
+      ConcentrationOn: 0
+      SFprescription: 0
+      FIREmodeOn: 0
+      BulgeSizeOn: 0
+    rungs:
+      - name: sage26-00-join
+        restore: []
+        timestep:
+          set: {TimestepScheme: fixed}
+          omit: [MinDynamicSubsteps, MaxDynamicSubsteps]
+
+      - name: sage26-01-classic
+        restore: []
+
+      - name: sage26-02-structure
+        restore: [ConcentrationOn, BulgeSizeOn]
+
+      - name: sage26-03-cgm
+        restore: [CGMrecipeOn]
+
+      - name: sage26-04-molecular
+        restore: [SFprescription]
+
+      - name: sage26-05-fire
+        restore: [FIREmodeOn]
+
+      - name: sage26-06-bursts
+        restore: [EnhancedStarFormationOn]
