@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** The standing plan for producing the Mimic paper's three results: how ready Mimic and its tools are for each, and the ordered steps before the Result 3 campaign. It is the readiness review of 2026-12-10, kept current as the steps are done.
-**Status:** Active, revised 2026-12-15 (step 1's check done and its decisions taken; step 2's decisions taken except the standard of a fit). Results 1 and 2 need no Mimic work. Result 3 needs phase G (the owner's), phase G's re-analysis, and then its campaign; the bench work it needed (step 4) is done and on `main` (2026-12-11). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
+**Status:** Active, revised 2026-12-15 (later): steps 1 and 2 done (the standard of a fit apart) and committed in `ca397a21`; `lab-ladder` re-pinned and ready to launch; SAGE26 has released v1.1.x, which answers the second hand-back and changes the model, so a new step 3a brings `sage26` to it. Results 1 and 2 need no Mimic work. Result 3 needs phase G (the owner's), phase G's re-analysis, and then its campaign; the bench work it needed (step 4) is done and on `main` (2026-12-11). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
 
 ---
 
@@ -84,10 +84,11 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 
 | Step | Work | Who | Size | Depends on |
 |---|---|---|---|---|
-| 0 | Re-pin and launch `lab-ladder` (Result 2); run Result 1 whenever the Studio is free | Owner, with a session | About an hour to re-pin | Nothing |
-| 1 | Phase G's WG1: the observations checked against their papers | **Owner**, with a session | 1 to 3 days | Nothing |
-| 2 | The owner's decisions | **Owner** decides; a session drafts | About half a day | 1 (at least the Baldry decision) |
-| 3 | Phase G's WG2 and WF7, and `sage26`'s ranges | A session; **owner signs off** | About 2 days and a few hundred runs | 1 and 2 |
+| 0 | Re-pin and launch `lab-ladder` (Result 2; **re-pinned 2026-12-15, ready to launch**); run Result 1 whenever the Studio is free | Owner, with a session | About 3 days of campaign once launched | Nothing |
+| 1 | Phase G's WG1: the observations checked against their papers (**done 2026-12-15**) | **Owner**, with a session | 1 to 3 days | Nothing |
+| 2 | The owner's decisions (**done 2026-12-15**, except the standard of a fit) | **Owner** decides; a session drafts | About half a day | 1 (at least the Baldry decision) |
+| 3 | Phase G's WG2 and WF7, and `sage26`'s ranges | A session; **owner signs off** | About 2 days and a few hundred runs | 1 and 2; `sage26`'s ranges on 3a |
+| 3a | `sage26` brought to SAGE26 v1.1.2 | A port campaign: a session writes the brief, the owner launches | About 3 days (`sage26-v101` ran 2026-12-08 to 12-10) | `lab-ladder` signed off (owner's choice) |
 | 4 | The bench work (**done 2026-12-11**) | A Project Manager, then a post-run review | Five slices | Nothing |
 | 5 | Phase G's WG3, the exit test | A session | Mostly reuses the stored runs | 1 to 4 |
 | 6 | The Result 3 campaign: brief, then launch | Owner, with a session | Weeks (`calibration` alone ran 8 to 9 days) | 5 |
@@ -103,6 +104,8 @@ Done when:
 - the paper's numbers are re-run on the release the paper describes (pathway step 5).
 
 **Result 2** needs the `lab-ladder` dossier and the re-pin and design points under *Result 2* above.
+
+**State (2026-12-15).** Re-pinned to `main` at `ca397a21` (the corrected observation tables), toolkit `24b0a74`; the join rung and the baryon-budget starting line added; disk 2 TB with every whole-box run compressed, and a single run over 300 GB comes to the owner; reviewed clean by the external panel. Its `sage26` rungs run SAGE26 v1.0.1; once step 3a lands they are re-run by the campaign's one command, with a rung added for each new switch (`RamPressureStrippingOn`).
 
 Done when:
 - the brief is re-pinned, with the halo-mass-function start and the fixed-10 join added;
@@ -168,6 +171,28 @@ Done when:
 - the spec labels are removed;
 - `make tests-bench` passes and the owner has signed off.
 
+Also: remove the campaign labels from `models/sage16/parameter_ranges.yaml` (`D4 item 4`) with the WF7 edit, before step 5 records that file's SHA-256 in a new benchmark parameter set. `sage26`'s ranges wait for step 3a, since v1.1.0 changes its parameters (for example `RadioModeEfficiency` is now 0.0584, which is 0.08 h).
+
+### Step 3a: `sage26` at SAGE26 v1.1.2
+
+**Decided (owner, 2026-12-15): launched after `lab-ladder` closes, and its brief and dossier are written then, not before.** When `lab-ladder` is signed off, a session does these, in order:
+1. Commit the ai-agent-coder entry *One ledger per campaign* in `docs/deferred-machinery.md`, left uncommitted on 2026-12-15 because `lab-ladder`'s preflight requires the toolkit checkout at its pinned `24b0a74`; the new brief then pins the toolkit's new head.
+2. Check SAGE26 for a release after v1.1.2 (`git fetch --tags` in `/Users/dcroton/Local/git-repos/SAGE26`; its `CHANGELOG.md`) and target the newest tag, reading what it changes.
+3. Write the dossier from `campaigns/sage26-v101` (brief, launcher, owner guide, setup, sandbox), carrying the lessons under the pathway's *Where Things Stand* (*For the next campaign's brief*) and the exclusions `lab-ladder`'s brief has gained (the `calibration`, `sage26-v101` and `lab-ladder` campaigns, the second checkout `mimic2` and `/Volumes/Internal/results/archive`); its base is `main` at that time.
+4. Have the brief reviewed by the external panel, then the owner runs `campaign-preflight --owner` and launches.
+5. When it lands: archive `SAGE26-V101-HANDBACK.md` as answered, write step 3's `sage26` ranges, and re-run `lab-ladder`'s `sage26` rungs by its one command with a rung for each new switch.
+
+SAGE26 answered the second hand-back in v1.1.0 (2026-12-11) and has released v1.1.1 and v1.1.2 since; its `CHANGELOG.md` lists the changes. v1.1.0 changes the model: satellite stripping becomes time-based (1 - exp(-dt / t_dyn) per substep, no longer dependent on the substep count), a new `RamPressureStrippingOn` (default 1), the factor 1/h in the CGM cooling time and the hot-halo cooling density, the 1/h in the Bondi-Hoyle rate with `RadioModeEfficiency` rescaled to keep the calibration, feedback-free-burst classification for centrals only, the merger and round-off conservation fixes, `dT` held in double, and diagnostics corrected. v1.1.1 reverts its feedback-free-burst ejection change; v1.1.2 adds output options only (bit-identical); the commits after it change provenance, plotting and data only.
+
+What it changes here: Mimic's `sage26` is behind its upstream, so every `sage26` result (Result 2's `sage26` half, Result 3's `sage26` milestones, step 3's `sage26` ranges) should be made on v1.1.2. Time-based stripping removes one substep dependence from the model Result 3(b) studies. Several items of Mimic's alignment set and of the hand-back are answered upstream, so the import also shrinks them.
+
+How: a port campaign like `sage26-v101` (dossier `campaigns/sage26-v101`, with the lessons under the pathway's *Where Things Stand*), targeting the tag `v1.1.2`. It is expected to touch mainly `models/sage26/` (the brief settles any core change it needs). Launching it after `lab-ladder` also keeps the campaign toolkit's one shared ledger from being written by two campaigns at once, which is untested.
+
+Done when:
+- the brief is written, approved and launched;
+- `sage26` follows SAGE26 v1.1.2, with the parity measured as for v1.0.1;
+- it is merged to `main` with CI green on Linux, and `SAGE26-V101-HANDBACK.md` is archived as answered.
+
 ### Step 4: The bench work (done 2026-12-11)
 
 Five slices, run by a Project Manager on 2026-12-10 from a plan reviewed by an external panel over four rounds (archived, as is its post-run review, in `archive/dev-plans/`); the review's findings were implemented and panel-reviewed on 2026-12-11. The manual, `bench/mimic-bench/README.md`, describes each as built:
@@ -191,7 +216,7 @@ Done: all five slices were accepted, the branch `bench/numerics` was merged to `
 
 Re-analyse the `sage16` demonstration on the calibration campaign's store under the new targets. The store is `/Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7/`, with runs at 10 to 50 substeps on Millennium files 0 to 7. This tests steps 1 to 4 together, and gives the Result 3 campaign its baseline: `sage16` calibrated at 10 substeps.
 
-Depends on steps 1 to 4, all committed and merged, and the store mounted.
+Depends on steps 1 to 4, all committed and merged, and the store mounted. The store's reductions predate the table correction (the `sage16` reducer-set identity changed in `ca397a21`), so its runs are re-reduced first, or re-run where a run's raw output was not kept.
 
 Done when:
 - the emulator is validated under the new fit, and its verdict is recorded (a pass, or a failure with what it implies);
@@ -221,6 +246,7 @@ The pathway's steps 2 to 4 (the `sage16rate` fork, the time-step study and the `
   - The sandbox policy allows ADS/SciX and its API token.
   - The hold-out list still keeps out what the campaign must not read.
   - The targets phase G froze stay out of its reach: it may read the literature around them, but never revise them.
+- **The campaign has its own ledger.** Today the campaign toolkit keeps one ledger for every campaign, and a child can read other campaigns' records in it (ai-agent-coder `docs/deferred-machinery.md`, *One ledger per campaign*). A campaign with frozen targets needs that closed, so the ai-agent-coder machinery is built and reviewed before this brief is frozen (owner, 2026-12-15).
 
 Done when:
 - the brief is approved, frozen by digest, `campaign-preflight --owner` says `ready`, and the campaign is launched;

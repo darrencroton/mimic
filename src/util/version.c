@@ -87,15 +87,19 @@ static int execute_command(const char *command, char *output, size_t size) {
 /**
  * @brief   Gets compiler information
  *
+ * Records "clang " followed by the compiler's own version string (`__clang_version__`, which
+ * distinguishes vendor builds) under Clang, "gcc X.Y.Z" under GCC, and "unknown" otherwise. Clang
+ * defines `__GNUC__` for compatibility, so `__clang__` is tested first. The result is truncated to
+ * the buffer.
+ *
  * @param   compiler_buffer  Buffer to store compiler information
  * @param   size             Size of the buffer
  */
 static void get_compiler_info(char *compiler_buffer, size_t size) {
-#ifdef __GNUC__
+#if defined(__clang__)
+  snprintf(compiler_buffer, size, "clang %s", __clang_version__);
+#elif defined(__GNUC__)
   snprintf(compiler_buffer, size, "gcc %d.%d.%d", __GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__);
-#elif defined(__clang__)
-  snprintf(compiler_buffer, size, "clang %d.%d.%d", __clang_major__, __clang_minor__,
-           __clang_patchlevel__);
 #else
   snprintf(compiler_buffer, size, "%s", "unknown");
 #endif
