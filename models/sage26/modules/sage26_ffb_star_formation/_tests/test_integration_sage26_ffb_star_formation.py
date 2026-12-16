@@ -54,7 +54,7 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
   - H2gas: exactly 0 on every FFBRegime 1 row at snapshot 16. The transaction writes 0.0f, its
     creation value, and sage26_calculate_star_formation returns at once on an FFBRegime 1 row.
   - MassLoading: finite and non-negative on the FFBRegime 1 rows at snapshot 16, with no witness. It
-    is written only with a valid FIRE scaling and otherwise left stale.
+    is the capped loading with a valid FIRE scaling and 0 without one.
   - The FoF central's reservoirs that feedback credits, HotGas, MetalsHotGas, CGMgas, MetalsCGMgas,
     EjectedGas and MetalsEjectedGas: finite and non-negative on every row at snapshot 16, since
     other modules write them too.

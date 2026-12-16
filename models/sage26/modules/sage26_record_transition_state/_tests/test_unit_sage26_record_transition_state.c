@@ -249,8 +249,8 @@ static int test_consecutive_snapshots(void) {
   // The clock reads PreviousType: only 0 -> 1 and non-main 0 -> 2 record an infall
   TEST_ASSERT(a->galaxy->TimeOfInfallState == 41.0f && a->galaxy->infallStellarMassState == 2.0f,
               "0 -> 1: the infall is recorded at the snapshot with the stellar mass");
-  TEST_ASSERT(d->galaxy->infallStellarMassState == 0.9f && d->galaxy->TimeOfInfallState == 30.0f,
-              "0 -> 2: infallStellarMass recorded, the earlier TimeOfInfall kept");
+  TEST_ASSERT(d->galaxy->infallStellarMassState == 0.9f && d->galaxy->TimeOfInfallState == 41.0f,
+              "0 -> 2: the infall is recorded at the snapshot with the stellar mass");
   TEST_ASSERT(b->galaxy->infallStellarMassState == 0.7f && b->galaxy->TimeOfInfallState == 33.0f,
               "1 -> 1: the infall state is kept");
   TEST_ASSERT(c->galaxy->infallStellarMassState == 0.5f && c->galaxy->TimeOfInfallState == 35.0f,
@@ -269,8 +269,8 @@ static int test_consecutive_snapshots(void) {
               "the promoted central keeps its state");
   TEST_ASSERT(a->galaxy->TimeOfInfall == 41.0f && a->galaxy->infallStellarMass == 2.0f,
               "the new satellite is written with its infall values");
-  TEST_ASSERT(d->galaxy->TimeOfInfall == 30.0f && d->galaxy->infallStellarMass == 0.9f,
-              "the new orphan is written with the earlier TimeOfInfall");
+  TEST_ASSERT(d->galaxy->TimeOfInfall == 41.0f && d->galaxy->infallStellarMass == 0.9f,
+              "the new orphan is written with the infall values of its snapshot");
   TEST_ASSERT(c->galaxy->PreviousType == 0 && a->galaxy->PreviousType == 1 &&
                   d->galaxy->PreviousType == 2,
               "the snapshot-41 Types are recorded for snapshot 42");

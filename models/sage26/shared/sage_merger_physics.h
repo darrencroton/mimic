@@ -150,15 +150,15 @@ struct MimicSageMergerLocals {
  * A double is NAN and a flag -1 where the path does not form it.
  */
 struct MimicSageAddLocals {
-  double satellite_disk_mass;   /**< float StellarMass - BulgeMass of the satellite */
-  double disk_mass_post;        /**< the target's float disk mass after the addition */
-  double disk_fraction_post;    /**< the target's disk fraction after the addition */
-  int satellite_disk_positive;  /**< satellite_disk_mass > 0.0 */
-  int disk_fraction_above_half; /**< disk_fraction_post > 0.5 */
-  int satellite_ics_positive;   /**< satellite ICS > 0.0 */
-  int hot_to_cgm;               /**< CGMrecipeOn 1 only: 1 if the satellite's hot and CGM gas
-                                     went to the target's CGM pair (target Regime 0), 0 if to
-                                     its hot pair; -1 with CGMrecipeOn 0 */
+  double satellite_disk_mass;  /**< float StellarMass - BulgeMass of the satellite */
+  double central_disk_mass;    /**< the target's float StellarMass - BulgeMass before the merger */
+  double central_half_stellar; /**< 0.5 * the target's StellarMass before the merger */
+  int satellite_disk_positive; /**< satellite_disk_mass > 0.0 */
+  int central_disk_dominated;  /**< central_disk_mass > central_half_stellar */
+  int satellite_ics_positive;  /**< satellite ICS > 0.0 */
+  int hot_to_cgm;              /**< CGMrecipeOn 1 only: 1 if the satellite's hot and CGM gas
+                                    went to the target's CGM pair (target Regime 0), 0 if to
+                                    its hot pair; -1 with CGMrecipeOn 0 */
   struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the clamp after the phases are added;
                                                         tracks_h2 is its guard */
 };
@@ -185,10 +185,10 @@ static inline void mimic_sage_add_locals_reset(struct MimicSageAddLocals *locals
     return;
   }
   locals->satellite_disk_mass = NAN;
-  locals->disk_mass_post = NAN;
-  locals->disk_fraction_post = NAN;
+  locals->central_disk_mass = NAN;
+  locals->central_half_stellar = NAN;
   locals->satellite_disk_positive = -1;
-  locals->disk_fraction_above_half = -1;
+  locals->central_disk_dominated = -1;
   locals->satellite_ics_positive = -1;
   locals->hot_to_cgm = -1;
   locals->hydrogen_caps.tracks_h2 = -1;
@@ -295,15 +295,16 @@ static inline int mimic_sage_merger_burst_channel(const double mass_ratio,
  * gas; ejected gas with its metals; the ICS, booking a positive satellite ICS and its
  * deposit-time accumulator as accreted and clearing the satellite's ICS history; the black hole;
  * the satellite's stars and stellar metals into the bulge, its two bulge channels into the
- * target's, and its remaining disk stars into the instability channel if the target's
- * post-addition disk fraction exceeds 0.5, the instability channel then updating the target's
- * instability-bulge radius from its own disk radius (a no-op in BulgeSizeOn 0), else the merger
- * channel; each bin of the satellite's disk and bulge SFR step histories into the target's
- * bulge step histories; and each bin of the satellite's per-snapshot disk and bulge histories
- * (SFHMassDisk + SFHMassBulge, MHMetalsDisk + MHMetalsBulge) into the target's bulge bins
- * (mimic_sage_add_satellite_histories, shared/sage_sfr_history.h). The satellite's other
- * reservoirs and its histories are left as they are, as in SAGE26, and its component radii are not
- * averaged into the target's.
+ * target's, and its remaining disk stars into the instability channel if the target was
+ * disk-dominated before the merger (its disk StellarMass - BulgeMass above half its StellarMass,
+ * read before any addition, the test deal_with_galaxy_merger places the burst by), the
+ * instability channel then updating the target's instability-bulge radius from its own disk
+ * radius (a no-op in BulgeSizeOn 0), else the merger channel; each bin of the satellite's disk and
+ * bulge SFR step histories into the target's bulge step histories; and each bin of the satellite's
+ * per-snapshot disk and bulge histories (SFHMassDisk + SFHMassBulge, MHMetalsDisk + MHMetalsBulge)
+ * into the target's bulge bins (mimic_sage_add_satellite_histories, shared/sage_sfr_history.h). The
+ * satellite's other reservoirs and its histories are left as they are, as in SAGE26, and its
+ * component radii are not averaged into the target's.
  *
  * The hot-phase gas: with CGMrecipeOn 1 the satellite's HotGas and CGMgas, with their metals, both
  * go to the reservoir of the TARGET's regime, its CGM pair for Regime 0 and its hot pair
@@ -319,14 +320,20 @@ static inline int mimic_sage_merger_burst_channel(const double mass_ratio,
  * @param sf_prescription  SFprescription (0 or 1), which selects the hydrogen clamp
  * @param cgm_recipe_on    CGMrecipeOn (0 or 1), which with the target's Regime routes the hot-phase
  *                         gas
- * @param locals           Optional: receives the satellite-disk values and flags, the hot-phase
- *                         routing and the clamp's locals
+ * @param locals           Optional: receives the morphology and satellite-disk values and flags,
+ *                         the hot-phase routing and the clamp's locals
  */
 static inline void
 mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *satellite,
                                  const struct MimicSageBulgeSize *sizes, const int sf_prescription,
                                  const int cgm_recipe_on, struct MimicSageAddLocals *locals) {
   mimic_sage_add_locals_reset(locals);
+
+  /* The target's morphology before the satellite is added: it places the satellite's disk stars
+   * below, by the test deal_with_galaxy_merger places the burst by */
+  const double central_disk_mass = target->StellarMass - target->BulgeMass;
+  const double central_half_stellar = 0.5 * target->StellarMass;
+  const int central_disk_dominated = central_disk_mass > central_half_stellar;
 
   target->ColdGas += satellite->ColdGas;
   target->MetalsColdGas += satellite->MetalsColdGas;
@@ -386,20 +393,12 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
   target->InstabilityBulgeMass += satellite->InstabilityBulgeMass;
   target->MergerBulgeMass += satellite->MergerBulgeMass;
 
-  /* SAGE parity: the satellite's disk stars take the channel of the target's disk fraction after
-   * the addition, while the merger burst's channel reads it before, so the two can disagree */
+  // The satellite's disk stars join the bulge the target's morphology before the merger selects
   const double satellite_disk_mass = satellite->StellarMass - satellite->BulgeMass;
   const int satellite_disk_positive = satellite_disk_mass > 0.0;
-  double disk_mass = NAN;
-  double disk_fraction = NAN;
-  int disk_fraction_above_half = -1;
 
   if (satellite_disk_positive) {
-    disk_mass = target->StellarMass - target->BulgeMass;
-    disk_fraction = (target->StellarMass > 0.0) ? disk_mass / target->StellarMass : 0.0;
-    disk_fraction_above_half = disk_fraction > 0.5;
-
-    if (disk_fraction_above_half) {
+    if (central_disk_dominated) {
       target->InstabilityBulgeMass += satellite_disk_mass;
       const double old_disk_radius = target->DiskScaleRadius;
       mimic_sage_update_instability_bulge_radius(target, satellite_disk_mass, old_disk_radius,
@@ -427,10 +426,10 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
 
   if (locals != NULL) {
     locals->satellite_disk_mass = satellite_disk_mass;
-    locals->disk_mass_post = disk_mass;
-    locals->disk_fraction_post = disk_fraction;
+    locals->central_disk_mass = central_disk_mass;
+    locals->central_half_stellar = central_half_stellar;
     locals->satellite_disk_positive = satellite_disk_positive;
-    locals->disk_fraction_above_half = disk_fraction_above_half;
+    locals->central_disk_dominated = central_disk_dominated;
     locals->satellite_ics_positive = satellite_ics_positive;
     locals->hot_to_cgm = hot_to_cgm;
     locals->hydrogen_caps = hydrogen_caps;
@@ -540,7 +539,7 @@ static inline void mimic_sage_disrupt_satellite_to_ics(struct GalaxyData *target
   }
 
   /* SAGE parity: only SAGE26's fields are cleared, and no step or per-snapshot history goes to the
-   * target, so the disrupted stars' formation history leaves the output */
+   * target (SAGE26 adds them only to its SaveFullICS histories), so it leaves the output */
   satellite->ColdGas = satellite->MetalsColdGas = 0.0f;
   satellite->HotGas = satellite->MetalsHotGas = 0.0f;
   satellite->CGMgas = satellite->MetalsCGMgas = 0.0f;

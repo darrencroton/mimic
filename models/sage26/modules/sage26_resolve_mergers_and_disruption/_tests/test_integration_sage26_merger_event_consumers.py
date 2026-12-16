@@ -269,10 +269,12 @@ def merger_bulge_bound_holds(stellar, bulge):
     satellite's own bulge excess never reaches its target, which adds the satellite's
     StellarMass to its bulge). By induction bulge <= stellar holds after every write,
     and the copy shows the bound is attained, so it cannot be tightened. With the
-    merger-event burst or the instability in the pipeline the excess can grow with the
-    number of burst writes (test_integration_sage26_starburst_feedback.py,
-    bulge_upper_bound), and the number of merger bursts a galaxy receives has no limit
-    the run's configuration fixes, so this test isolates the merger writes.
+    merger-event burst in the pipeline MetalsBulgeMass can exceed MetalsStellarMass by
+    roundings that grow with the number of burst writes (the burst clamps BulgeMass to
+    StellarMass, not the bulge metals), and with the instability BulgeMass can exceed
+    StellarMass (test_integration_sage26_starburst_feedback.py, bulge_upper_bound); the
+    number of merger bursts a galaxy receives has no limit the run's configuration fixes, so
+    this test isolates the merger writes.
     """
     stellar = np.asarray(stellar, dtype=np.float32)
     bulge = np.asarray(bulge, dtype=np.float32)

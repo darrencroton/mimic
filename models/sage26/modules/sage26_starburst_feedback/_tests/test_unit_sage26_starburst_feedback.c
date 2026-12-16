@@ -8,8 +8,9 @@
  * bulge star-formation history, FIRE, hydrogen and CGM routing wiring.
  *
  * Expected values are hand-computed from SAGE26's expressions (or written inline in the test with
- * SAGE26's operand order), never obtained by calling the module's own helpers. The bit patterns of
- * test_consecutive_bursts_bulge_excess_grows are SAGE26's results at the inputs its comment states.
+ * SAGE26's operand order), never obtained by calling the module's own helpers. The StellarMass bit
+ * patterns of test_burst_clamps_bulge_to_stellar are SAGE26's results at the inputs its comment
+ * states.
  * Reservoirs are floats, so exact-arithmetic expectations are compared with close_to(): within 1e-6
  * of the expected value's magnitude, or an absolute 1e-6 where that magnitude is below 1;
  * bit-pattern comparisons are exact.
@@ -28,8 +29,11 @@
  *     merger or a spheroid-dominated target and InstabilityBulgeMass for a minor merger onto a
  *     disk-dominated target
  *   - test_per_event_recheck_black_hole_gating: the post-minor-merger recheck grows the black
- *     hole only with the quasar consumer configured, AGNrecipe 2 and a ratio strictly below
- *     ThresholdMajorMerger
+ *     hole only with the quasar consumer configured, AGNrecipe 2 and a ratio at most
+ *     ThresholdMajorMerger (equality included)
+ *   - test_merger_burst_yield_at_threshold: a merger burst at a ratio equal to
+ *     ThresholdMajorMerger keeps its yield share in the cold gas; one double above it sends the
+ *     whole yield to the central
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
  *   - test_process_guards: process() on bad state (ngal != 1, NULL host or central galaxy, a
@@ -50,15 +54,19 @@
  *     bin with the satellite's substep dt carried in the event (value1)
  *   - test_post_merger_recheck_samples_with_event_dt: the post-merger instability burst
  *     samples the same bin with the same dt
- *   - test_consecutive_bursts_bulge_excess_grows: three consecutive instability bursts
- *     leave BulgeMass two floats above StellarMass, bit for bit as SAGE26's own routine
- *     does; pins the limit of the integration test's bulge bound
+ *   - test_burst_clamps_bulge_to_stellar: three consecutive instability bursts whose float
+ *     BulgeMass sum ends above StellarMass by rounding: BulgeMass is clamped to StellarMass, bit
+ *     for bit as SAGE26's expression gives it
  *   - test_hydrogen_refresh_module_wiring: initialised with SFprescription 1 the module wires the
- *     prescription into the burst (the commits' caps and the hydrogen refresh run), and with
- *     SFprescription 0 it does not
+ *     prescription into the burst (the hydrogen refresh runs), and with SFprescription 0 it does
+ *     not; the commits cap H2gas under both
  *   - test_hydrogen_refresh_invariants: the refresh overwrites a stale H1gas with the atomic
- *     remainder, caps H2gas only against the double budget, floors a negative remainder to 0,
- *     keeps a -0.0 H2gas and runs for a zero-star burst
+ *     remainder less its ionised fraction (none without a disk radius), caps H2gas only against
+ *     the double budget, floors a negative remainder to 0, keeps a -0.0 H2gas and runs for a
+ *     zero-star burst
+ *   - test_burst_hydrogen_refresh_ionisation_cut: a burst that forms stars, followed by the
+ *     refresh: H1gas is SAGE26's neutral_atomic_hydrogen of the cold gas the burst leaves, below
+ *     the plain remainder
  *   - test_hydrogen_cap_recheck_growth: the post-minor-merger recheck's black-hole growth
  *     receives the burst's SFprescription (its hydrogen-cap locals)
  *   - test_fire_burst_budget_independent: FIREmodeOn 1: the burst's FIRE budget against
@@ -99,10 +107,11 @@
  * The module's AGNrecipe, FIREmodeOn and CGMrecipeOn refusals are asserted, with diagnostics, by
  * test_unit_sage26_parameter_refusals.c.
  *
- * In the three hydrogen tests the remainder is formed with C's correctly rounded fma, as the
- * shared helper forms it. In the FIRE tests each expectation is SAGE26's expression written in
- * the test with its operand order and literal constants (sb_fire_expected), or the fixture's
- * input, never a call of the package's FIRE helpers.
+ * In the hydrogen tests the remainder is formed with C's correctly rounded fma, as the shared
+ * helper forms it, and the ionised fraction is SAGE26's expression written in the test. In the FIRE
+ * tests each expectation is SAGE26's expression written in the test with its operand order and
+ * literal constants (sb_fire_expected), or the fixture's input, never a call of the package's FIRE
+ * helpers.
  *
  * @author  Mimic Development Team
  * @date    2025-12-23
@@ -566,18 +575,22 @@ static int run_minor_merger(const struct minor_merger *cfg, struct GalaxyData *t
  * 5 and the reheated mass 15, more than the 10 of cold gas, so both scale by 10 / 20: stars 2.5,
  * reheated 7.5. The cold gas, the stellar mass and the bulge lose or gain 0.57 * 2.5 = 1.425 (the
  * recycled fraction stays in the cold gas), the reheated gas goes to the central's hot gas with
- * the cold gas's metallicity, and a burst whose fraction is not below ThresholdMajorMerger sends
- * all of its yield, 0.03 * stars of metals, to the hot gas. A SAGE26 energy product
+ * the cold gas's metallicity, and the yield, 0.03 * stars of metals, takes SAGE26's retained
+ * branch, (mode == 1 || mass_ratio <= ThreshMajorMerger) with more than 1e-8 of cold gas left,
+ * whatever the unstable fraction: FracZleaveDisk * exp(-Mvir / 30) = 0.0178370 of it escapes to
+ * the hot gas and the rest enriches the cold gas (0.0736622 of metals for 2.5 of stars). A SAGE26
+ * energy product
  * EtaSN * EnergySN of 251382.604 (in the test's units) makes the ejection
  * (0.5 * 251382.6 / Vvir^2 - 3) * stars, negative and so floored to 0 at Vvir 300.
  * Rows:
- *   - Vvir 300, trigger 0.5: renormalised, no ejection
+ *   - Vvir 300, trigger 0.5 (above ThresholdMajorMerger): renormalised, no ejection, the yield
+ *     retained less its escaping share
  *   - Vvir 100, trigger 0.5: the ejection (0.5 * 251382.6 / 1e4 - 3) * 2.5 = 23.9228 leaves the
- *     central's hot gas with its metallicity 1.15 / 57.5
- *   - Vvir 300, trigger 0.2: below the threshold, stars 2 and reheated 6 need no renormalisation,
- *     and the yield takes the minor branch: FracZleaveDisk * exp(-Mvir / 30) = 0.0178371 of it
- *     escapes to the hot gas and the rest enriches the cold gas
- *   - Vvir 300, trigger 0.3, Z = 0.05: the metals scale with the cold gas's metallicity
+ *     central's hot gas with its metallicity 1.15 / 57.5, before the yield's escaping share
+ *   - Vvir 300, trigger 0.2: stars 2 and reheated 6 need no renormalisation, and the same share
+ *     of a yield of 0.06 escapes
+ *   - Vvir 300, trigger 0.3 (equal to ThresholdMajorMerger), Z = 0.05: the metals scale with the
+ *     cold gas's metallicity, and the yield is retained as at 0.5
  *
  * Each row must also conserve mass and metals, grow the bulge by what the stellar mass gains,
  * credit the instability channel only and leave the trigger untouched.
@@ -591,14 +604,14 @@ int test_disk_instability_starburst(void) {
     double cold, metals_cold_out, stellar, metals_stellar, bulge, metals_bulge, hot, metals_hot,
         ejected, metals_ejected, outflow, sfr, instability_bulge; /* expected end state */
   } rows[] = {
-      {"Vvir 300, renormalised, no ejection", 300.0, 0.2, 0.5, 1.075, 0.0215, 6.425, 0.1285, 2.425,
-       0.0485, 57.5, 1.225, 0.0, 0.0, 7.5, 25.0, 1.425},
-      {"Vvir 100, ejection", 100.0, 0.2, 0.5, 1.075, 0.0215, 6.425, 0.1285, 2.425, 0.0485,
-       33.57717446, 0.746543489, 23.92282554, 0.478456511, 7.5, 25.0, 1.425},
+      {"Vvir 300, renormalised, no ejection", 300.0, 0.2, 0.5, 1.075, 0.09516222525, 6.425, 0.1285,
+       2.425, 0.0485, 57.5, 1.15133777475, 0.0, 0.0, 7.5, 25.0, 1.425},
+      {"Vvir 100, ejection", 100.0, 0.2, 0.5, 1.075, 0.09516222525, 6.425, 0.1285, 2.425, 0.0485,
+       33.57717446, 0.67288126375, 23.92282554, 0.478456511, 7.5, 25.0, 1.425},
       {"trigger 0.2, minor yield branch", 300.0, 0.2, 0.2, 2.86, 0.11612978, 6.14, 0.1228, 2.14,
        0.0428, 56.0, 1.12107022, 0.0, 0.0, 6.0, 20.0, 1.14},
-      {"Z 0.05, trigger 0.3", 300.0, 0.5, 0.3, 1.075, 0.05375, 6.425, 0.32125, 2.425, 0.12125, 57.5,
-       1.45, 0.0, 0.0, 7.5, 25.0, 1.425},
+      {"Z 0.05, trigger 0.3", 300.0, 0.5, 0.3, 1.075, 0.12741222525, 6.425, 0.32125, 2.425, 0.12125,
+       57.5, 1.37633777475, 0.0, 0.0, 7.5, 25.0, 1.425},
   };
 
   init_memory_system(0);
@@ -861,6 +874,64 @@ int test_merger_burst_bulge_channel(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_merger_burst_yield_at_threshold
+ * @brief   A merger burst whose ratio equals ThresholdMajorMerger keeps its yield share in the
+ *          cold gas; a ratio one double above it sends the whole yield to the central
+ *
+ * SAGE26's yield test is ColdGas > 1e-8 && (mode == 1 || mass_ratio <= ThreshMajorMerger), the
+ * complement of the major test mass_ratio > ThreshMajorMerger. The target holds ColdGas 10 with
+ * metals 0.2 (Z 0.02), Mvir 100, HotGas 50 with metals 1; FeedbackReheatingEpsilon 1, no
+ * ejection (efficiency 0), RecycleFraction 0.43, Yield 0.03 and FracZleaveDisk 0.5, so
+ * stars = 0.56 * ratio^0.7 * 10, reheated = stars, no renormalisation, and the cold metals lose
+ * Z * (0.57 + 1) * stars to the commits while the hot metals gain Z * stars. The retained branch
+ * then adds 0.03 * (1 - f) * stars to the cold metals and 0.03 * f * stars to the hot metals,
+ * f = 0.5 * exp(-100 / 30); the escaping branch adds 0.03 * stars to the hot metals.
+ */
+int test_merger_burst_yield_at_threshold(void) {
+  const double threshold = 0.3;
+  const struct {
+    const char *name;
+    double ratio;
+    int retained;
+  } rows[] = {
+      {"ratio equal to the threshold: minor, the yield share retained", threshold, 1},
+      {"ratio one double above the threshold: major, the whole yield escapes",
+       nextafter(threshold, 1.0), 0},
+  };
+  const double f = 0.5 * exp(-100.0 / 30.0);
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const char *name = rows[k].name;
+    reset_config();
+    setup_test_parameters(1.0, 0.0, 0.43, 0.03, 0.5, threshold);
+    ROW_ASSERT(sage26_starburst_feedback_init() == 0, name, "init succeeds");
+
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+    gal.MergerDiskDominated = 1;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halo);
+    struct ModuleEvent event = merger_event(rows[k].ratio, 0.1);
+    ctx.active_event = &event;
+    ROW_ASSERT(sage26_starburst_feedback_process(&ctx, &halo, 1) == 0, name, "the burst succeeds");
+
+    const double stars = 0.56 * pow(rows[k].ratio, 0.7) * 10.0;
+    const double committed_cold_metals = 0.2 - 0.02 * (0.57 + 1.0) * stars;
+    const double want_cold_metals =
+        rows[k].retained ? committed_cold_metals + 0.03 * (1.0 - f) * stars : committed_cold_metals;
+    const double want_hot_metals =
+        1.0 + 0.02 * stars + (rows[k].retained ? 0.03 * f * stars : 0.03 * stars);
+    ROW_ASSERT(close_to(gal.MetalsColdGas, want_cold_metals), name, "MetalsColdGas");
+    ROW_ASSERT(close_to(gal.MetalsHotGas, want_hot_metals), name, "MetalsHotGas");
+    sage26_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 // ============================================================================
 // THE POST-MINOR-MERGER RECHECK
 // ============================================================================
@@ -869,9 +940,9 @@ int test_merger_burst_bulge_channel(void) {
  * @test    test_per_event_recheck_black_hole_gating
  * @brief   The post-minor-merger disk-instability recheck grows the black hole only when the
  *          quasar event consumer is configured, AGNrecipe is 2 (SAGE26's AGNrecipeOn 0 skips
- *          grow_black_hole in check_disk_instability) and the merger is minor (a ratio strictly
- *          below ThresholdMajorMerger: a major merger, and a ratio equal to the threshold, run no
- *          recheck)
+ *          grow_black_hole in check_disk_instability) and the merger is minor (SAGE26's
+ *          mass_ratio <= ThreshMajorMerger, the complement of the major test: a ratio equal to the
+ *          threshold is rechecked, a major merger is not)
  *
  * The scenario is a minor-merger target of black hole 0.05 with sage26_disk_instability
  * configured; the merger burst forms stars in every row, grown black hole or not.
@@ -888,7 +959,7 @@ int test_per_event_recheck_black_hole_gating(void) {
       {"quasar consumer, AGNrecipe 0", 1, "0", 0.2, 0},
       {"quasar consumer, AGNrecipe 2", 1, "2", 0.2, 1},
       {"major merger runs no recheck", 1, "2", 0.5, 0},
-      {"ratio at the threshold runs no recheck", 1, "2", 0.3, 0},
+      {"ratio at the threshold is minor and rechecked", 1, "2", 0.3, 1},
   };
 
   init_memory_system(0);
@@ -1503,24 +1574,24 @@ int test_post_merger_recheck_samples_with_event_dt(void) {
 }
 
 /**
- * @test    test_consecutive_bursts_bulge_excess_grows
- * @brief   Consecutive bursts can leave BulgeMass more than one float above StellarMass
+ * @test    test_burst_clamps_bulge_to_stellar
+ * @brief   A burst that leaves BulgeMass above StellarMass by rounding clamps it to StellarMass
  *
- * A burst adds the rounded double recycled_stars to BulgeMass while StellarMass takes the same
- * product through a differently rounded update, so each burst can move BulgeMass - StellarMass by
- * one float, and the excess can accumulate over consecutive bursts. With SAGE26's default
- * parameters, ColdGas 1, StellarMass = BulgeMass = 0x3f800001 and three mode-1 bursts, each fed the
- * previous output, SAGE26's collisional_starburst_recipe gives these bits, and the shared burst
- * transaction must give the same: StellarMass/BulgeMass 0x3f800001/0x3f800002, then
- * 0x3f800002/0x3f800003, then 0x3f800002/0x3f800004, a two-float excess. Those bits depend only on
- * ColdGas, the ratios, FeedbackReheatingEpsilon and RecycleFraction (the ejection, the hot gas and
- * the metals do not feed the host's ColdGas, StellarMass or BulgeMass).
- *
- * The integration tests' bulge bound (test_integration_sage26_starburst_feedback.py,
- * bulge_upper_bound) therefore grows with the number of bursts; this case pins why a
- * one-float bound is not SAGE26's.
+ * SAGE26 adds the rounded double recycled_stars = (1 - RecycleFraction) * stars to the float
+ * BulgeMass, then clamps: if (BulgeMass > StellarMass) BulgeMass = StellarMass. StellarMass takes
+ * the same product through a fused multiply-add, so the two can round differently. With SAGE26's
+ * default parameters, ColdGas 1, StellarMass = BulgeMass = 0x3f800001 and three mode-1 bursts of
+ * the ratios below, each fed the previous output (stars = ratio * ColdGas, no renormalisation,
+ * ColdGas then losing the locked stars by a fused multiply-add and the reheated 2.9 * stars), the
+ * bits worked from those expressions outside the module are:
+ *   - StellarMass 0x3f800001, 0x3f800002, 0x3f800002;
+ *   - the unclamped float sum 0x3f800002, 0x3f800002, 0x3f800002, so the first burst's sum lies
+ *     one float above StellarMass and is clamped (flags 1, 0, 0);
+ *   - BulgeMass 0x3f800001, 0x3f800002, 0x3f800002.
+ * The StellarMass and BulgeMass bits are compared exactly, and BulgeMass never ends above
+ * StellarMass.
  */
-int test_consecutive_bursts_bulge_excess_grows(void) {
+int test_burst_clamps_bulge_to_stellar(void) {
   struct GalaxyData gal;
   struct Halo halo;
   memset(&gal, 0, sizeof(gal));
@@ -1563,31 +1634,62 @@ int test_consecutive_bursts_bulge_excess_grows(void) {
 
   const double ratios[3] = {0x1.c11f7039d3166p-24, 0x1.c11f7ace98f2cp-23, 0x1.c11f8fdc142f7p-24};
   const uint32_t expected_stellar[3] = {0x3f800001u, 0x3f800002u, 0x3f800002u};
-  const uint32_t expected_bulge[3] = {0x3f800002u, 0x3f800003u, 0x3f800004u};
+  const uint32_t expected_bulge[3] = {0x3f800001u, 0x3f800002u, 0x3f800002u};
+  const int expected_clamp[3] = {1, 0, 0};
 
   for (int k = 0; k < 3; k++) {
+    struct MimicSageStarburstLocals b;
     mimic_apply_collisional_starburst(ratios[k], &halo, &halo, 1, 0, (double)gal.DiskScaleRadius,
-                                      0.0, 0, 0.01, NAN, &ctx, &params, NULL);
+                                      0.0, 0, 0.01, NAN, &ctx, &params, &b);
     uint32_t stellar_bits;
-    uint32_t bulge_bits;
     memcpy(&stellar_bits, &gal.StellarMass, sizeof(stellar_bits));
-    memcpy(&bulge_bits, &gal.BulgeMass, sizeof(bulge_bits));
     TEST_ASSERT(stellar_bits == expected_stellar[k],
                 "StellarMass must match SAGE26's own routine bit for bit");
-    TEST_ASSERT(bulge_bits == expected_bulge[k],
-                "BulgeMass must match SAGE26's own routine bit for bit");
+
+    uint32_t bulge_bits;
+    memcpy(&bulge_bits, &gal.BulgeMass, sizeof(bulge_bits));
+    TEST_ASSERT(bulge_bits == expected_bulge[k], "BulgeMass must be the clamped sum, bit for bit");
+    TEST_ASSERT(b.bulge_clamp_binds == expected_clamp[k],
+                "the clamp must bind exactly where the sum exceeds StellarMass");
+    TEST_ASSERT(gal.BulgeMass <= gal.StellarMass, "BulgeMass never ends above StellarMass");
   }
-  TEST_ASSERT(gal.BulgeMass > nextafterf(gal.StellarMass, INFINITY),
-              "three bursts leave BulgeMass two floats above StellarMass");
   return TEST_PASS;
 }
 
 /**
- * @brief The refresh's expected H1gas for a galaxy's final ColdGas and H2gas
+ * @brief SAGE26's ionized_gas_fraction of a galaxy's cold disk, written in the test
+ *
+ * Sigma0 = ColdGas 1e10 / h / (2 pi (r_s 1e6 / h)^2) in Msun/pc^2 with r_s = 1.0 * DiskScaleRadius;
+ * 1 at or below the cut 0.5, else (1 + ln(Sigma0 / 0.5)) * 0.5 / Sigma0 clamped to [0, 1]; 0 for a
+ * non-positive gas mass, radius or h.
  */
-static float expected_refreshed_h1(const struct GalaxyData *gal) {
-  const float h1 = (float)fma((double)gal->ColdGas, 0.74, -(double)gal->H2gas);
-  return h1 < 0.0f ? 0.0f : h1;
+static double expected_ionised_fraction(const struct GalaxyData *gal, const double h) {
+  const double cold = gal->ColdGas;
+  const double rs = 1.0 * gal->DiskScaleRadius;
+  if (cold <= 0.0 || rs <= 0.0 || h <= 0.0) {
+    return 0.0;
+  }
+  const double rs_pc = rs * 1.0e6 / h;
+  const double sigma0 = cold * 1.0e10 / h / (2.0 * M_PI * rs_pc * rs_pc);
+  if (sigma0 <= 0.5) {
+    return 1.0;
+  }
+  const double f_ion = (1.0 + log(sigma0 / 0.5)) * 0.5 / sigma0;
+  return f_ion < 0.0 ? 0.0 : (f_ion > 1.0 ? 1.0 : f_ion);
+}
+
+/**
+ * @brief The refresh's expected H1gas for a galaxy's final ColdGas, H2gas and DiskScaleRadius
+ *
+ * SAGE26's neutral_atomic_hydrogen: the remainder ColdGas * 0.74 - H2gas (one fma), floored at 0,
+ * times 1 - ionized_gas_fraction, stored as a float.
+ */
+static float expected_refreshed_h1(const struct GalaxyData *gal, const double h) {
+  double atomic = fma((double)gal->ColdGas, 0.74, -(double)gal->H2gas);
+  if (atomic < 0.0) {
+    atomic = 0.0;
+  }
+  return (float)(atomic * (1.0 - expected_ionised_fraction(gal, h)));
 }
 
 /**
@@ -1595,10 +1697,12 @@ static float expected_refreshed_h1(const struct GalaxyData *gal) {
  * @brief   The module passes its required SFprescription into the burst's parameter bundle
  *
  * One instability burst through process() on a galaxy whose stale H2gas is far above the
- * hydrogen of the cold gas the burst leaves: with SFprescription 1 the commits cap H2gas at the
- * float 0.74 of the remaining cold gas and the refresh overwrites the stale H1gas of 0 with the
- * atomic remainder; with SFprescription 0 neither runs. Dropping the bundle's sf_prescription
- * initialiser would silently disable every burst's caps and refresh, which this test catches.
+ * hydrogen of the cold gas the burst leaves. Under both prescriptions the commits cap H2gas at the
+ * float 0.74 of the remaining cold gas. With SFprescription 1 the refresh then overwrites the
+ * stale H1gas of 0 with neutral_atomic_hydrogen, which with the disk radius 0.01 and the context's
+ * Hubble_h 0.73 removes an ionised fraction; with SFprescription 0 the refresh does not run and
+ * H1gas keeps its 0. Dropping the bundle's sf_prescription initialiser would silently disable
+ * every burst's refresh, which this test catches.
  */
 int test_hydrogen_refresh_module_wiring(void) {
   const int prescriptions[2] = {1, 0};
@@ -1618,20 +1722,20 @@ int test_hydrogen_refresh_module_wiring(void) {
     setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
     gal.H2gas = 9.0f;
     gal.H1gas = 0.0f;
+    gal.DiskScaleRadius = 0.01f;
     gal.UnstableDiskGasFraction = 0.5;
     struct ModuleContext ctx;
     setup_test_context(&ctx, &halo);
     TEST_ASSERT(sage26_starburst_feedback_process(&ctx, &halo, 1) == 0, "process succeeds");
     TEST_ASSERT(gal.ColdGas < 10.0f && gal.ColdGas > 0.0f, "the burst consumes some cold gas");
 
+    const float bound = (float)(gal.ColdGas * 0.74);
+    TEST_ASSERT(gal.H2gas == bound, "the commits cap H2gas at the float bound");
     if (prescriptions[k] == 1) {
-      const float bound = (float)(gal.ColdGas * 0.74);
-      TEST_ASSERT(gal.H2gas == bound, "SFprescription 1: H2gas is capped at the float bound");
-      TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal),
-                  "SFprescription 1: H1gas is the refreshed atomic remainder");
+      TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73),
+                  "SFprescription 1: H1gas is the refreshed, ionisation-corrected remainder");
     } else {
-      TEST_ASSERT(gal.H2gas == 9.0f && gal.H1gas == 0.0f,
-                  "SFprescription 0: no cap and no refresh");
+      TEST_ASSERT(gal.H1gas == 0.0f, "SFprescription 0: no refresh, H1gas keeps its 0");
     }
     sage26_starburst_feedback_cleanup();
     check_memory_leaks();
@@ -1639,20 +1743,24 @@ int test_hydrogen_refresh_module_wiring(void) {
   return TEST_PASS;
 }
 
-/** @brief One zero-star instability burst (mode 1, trigger 0) with SFprescription 1 */
+/** @brief One zero-star instability burst (mode 1, trigger 0) with SFprescription 1, Hubble_h
+ *         0.73 and the given disk radius */
 static void zero_star_burst(struct GalaxyData *gal, const float cold_gas, const float h2,
-                            const float h1, struct MimicSageStarburstLocals *locals) {
+                            const float h1, const float disk_radius,
+                            struct MimicSageStarburstLocals *locals) {
   struct Halo halo;
   setup_test_galaxy(&halo, gal, 0, 100.0, 300.0, 1.0, 0.02, 5.0, 1.0, 50.0, 1.0);
   gal->ColdGas = cold_gas;
   gal->MetalsColdGas = 0.0f;
   gal->H2gas = h2;
   gal->H1gas = h1;
+  gal->DiskScaleRadius = disk_radius;
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
   ctx.params = &MimicConfig;
   MimicConfig.G = 43.00707785642063;
   MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
+  MimicConfig.Hubble_h = 0.73;
   const struct MimicStarburstParams params = {
       .feedback_reheating_epsilon = 2.9,
       .feedback_ejection_efficiency = 0.3,
@@ -1671,30 +1779,38 @@ static void zero_star_burst(struct GalaxyData *gal, const float cold_gas, const 
 /**
  * @test    test_hydrogen_refresh_invariants
  * @brief   The burst's hydrogen refresh is not a pair of caps
+ *
+ * Without a disk radius the ionised fraction is 0 and H1gas is the whole floored remainder; with
+ * one it is that remainder less the ionised fraction (expected_refreshed_h1).
  */
 int test_hydrogen_refresh_invariants(void) {
   struct GalaxyData gal;
   struct MimicSageStarburstLocals b;
 
   /* A zero-star burst moves no gas, and still refreshes: a stale H1gas of 0 is replaced */
-  zero_star_burst(&gal, 2.0f, 0.5f, 0.0f, &b);
+  zero_star_burst(&gal, 2.0f, 0.5f, 0.0f, 0.0f, &b);
   TEST_ASSERT(b.stars == 0.0, "a zero trigger forms no stars");
   TEST_ASSERT(gal.ColdGas == 2.0f, "a zero-star burst leaves the cold gas");
   TEST_ASSERT(b.hydrogen_refresh.tracks_h2 == 1, "SFprescription 1 runs the refresh");
   TEST_ASSERT(gal.H2gas == 0.5f && b.hydrogen_refresh.h2_cap_binds == 0, "H2gas below is kept");
-  TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal) && gal.H1gas > 0.0f,
+  TEST_ASSERT(b.hydrogen_refresh.f_ion == 0.0, "no disk radius: nothing is ionised");
+  TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73) && gal.H1gas > 0.0f,
               "the stale H1gas is overwritten with the atomic remainder");
 
-  /* An H1gas reduced for ionisation is restored to the full remainder (no ionisation term) */
-  const float ionised = 0.5f * expected_refreshed_h1(&gal);
-  zero_star_burst(&gal, 2.0f, 0.5f, ionised, &b);
-  TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal) && gal.H1gas > ionised,
-              "a reduced H1gas is restored to the full remainder");
+  /* With a disk radius the refresh applies the ionisation cut to a stale H1gas of the whole
+   * remainder */
+  const float remainder = (float)fma(2.0, 0.74, -0.5);
+  zero_star_burst(&gal, 2.0f, 0.5f, remainder, 0.01f, &b);
+  const double f_ion = expected_ionised_fraction(&gal, 0.73);
+  TEST_ASSERT(f_ion > 0.0 && f_ion < 1.0, "the disk is partly ionised");
+  TEST_ASSERT(b.hydrogen_refresh.f_ion == f_ion, "the refresh's ionised fraction");
+  TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73) && gal.H1gas < remainder,
+              "H1gas is the remainder less its ionised fraction");
 
   /* ColdGas 1.0: the float bound 0.74f lies above the double budget 1.0 * 0.74, so an H2gas at
    * the float bound binds the refresh's cap (storing the same float), and the remainder
    * is negative and floored to 0 */
-  zero_star_burst(&gal, 1.0f, 0.74f, 0.25f, &b);
+  zero_star_burst(&gal, 1.0f, 0.74f, 0.25f, 0.0f, &b);
   TEST_ASSERT((double)0.74f > 1.0 * 0.74, "the float bound rounds up");
   TEST_ASSERT(b.hydrogen_refresh.h2_cap_binds == 1 && gal.H2gas == 0.74f,
               "the refresh's cap compares with the double budget and stores the same float");
@@ -1702,9 +1818,61 @@ int test_hydrogen_refresh_invariants(void) {
   TEST_ASSERT(b.hydrogen_refresh.h1_floored == 1 && gal.H1gas == 0.0f, "and is floored to 0");
 
   /* No cold gas, H2gas -0.0: the strict caps keep -0.0; H1gas is 0 * 0.74 - (-0.0) = +0.0 */
-  zero_star_burst(&gal, 0.0f, -0.0f, -0.0f, &b);
+  zero_star_burst(&gal, 0.0f, -0.0f, -0.0f, 0.0f, &b);
   TEST_ASSERT(gal.H2gas == 0.0f && signbit(gal.H2gas), "H2gas -0.0 is kept");
   TEST_ASSERT(gal.H1gas == 0.0f && !signbit(gal.H1gas), "H1gas becomes +0.0");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_burst_hydrogen_refresh_ionisation_cut
+ * @brief   A burst that forms stars refreshes H1gas with SAGE26's neutral_atomic_hydrogen
+ *
+ * An instability burst (mode 1, fraction 0.2) of a galaxy with ColdGas 2, H2gas 0.5, a stale
+ * H1gas of 0 and DiskScaleRadius 0.01 at Hubble_h 0.73: stars 0.4 and reheated 0.4 (epsilon 1)
+ * leave 2 - 0.57 * 0.4 - 0.4 = 1.372 of cold gas, whose hydrogen 0.74 * 1.372 exceeds the 0.5 of
+ * H2gas. The refresh then writes H1gas = (ColdGas * 0.74 - H2gas) * (1 - f_ion) with f_ion the
+ * ionised fraction of that cold disk, written in the test; the plain remainder is larger.
+ */
+int test_burst_hydrogen_refresh_ionisation_cut(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 2.0, 0.04, 5.0, 1.0, 50.0, 1.0);
+  gal.H2gas = 0.5f;
+  gal.H1gas = 0.0f;
+  gal.DiskScaleRadius = 0.01f;
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.params = &MimicConfig;
+  MimicConfig.G = 43.00707785642063;
+  MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
+  MimicConfig.Hubble_h = 0.73;
+  const struct MimicStarburstParams params = {
+      .feedback_reheating_epsilon = 1.0,
+      .feedback_ejection_efficiency = 0.0,
+      .recycle_fraction = 0.43,
+      .yield = 0.025,
+      .threshold_major_merger = 0.3,
+      .energy_sn_code = 0.0036701860231271991,
+      .eta_sn_code = 68493150.684931502,
+      .star_forming_disk_factor = 3.0,
+      .sf_prescription = 1,
+  };
+  struct MimicSageStarburstLocals b;
+  TEST_ASSERT(mimic_apply_collisional_starburst(0.2, &halo, &halo, 1, 0, 0.01, 0.0, 0, 0.01, NAN,
+                                                &ctx, &params, &b) == 0,
+              "the burst succeeds");
+  TEST_ASSERT(close_to(b.stars, 0.4) && close_to(gal.ColdGas, 1.372),
+              "the burst forms 0.4 of stars and leaves 1.372 of cold gas");
+  TEST_ASSERT(gal.H2gas == 0.5f && b.hydrogen_refresh.h2_cap_binds == 0,
+              "H2gas lies below the hydrogen of the cold gas");
+  const double f_ion = expected_ionised_fraction(&gal, 0.73);
+  const float plain = (float)fma((double)gal.ColdGas, 0.74, -(double)gal.H2gas);
+  TEST_ASSERT(f_ion > 0.0 && f_ion < 1.0 && b.hydrogen_refresh.f_ion == f_ion,
+              "the refresh removes the cold disk's ionised fraction");
+  TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73),
+              "H1gas is neutral_atomic_hydrogen of the cold gas the burst leaves");
+  TEST_ASSERT(gal.H1gas < plain, "H1gas lies below the plain atomic remainder");
   return TEST_PASS;
 }
 
@@ -2653,6 +2821,7 @@ int main(void) {
   TEST_RUN(test_energy_and_eta_are_parameters);
   TEST_RUN(test_burst_rates_use_full_interval);
   TEST_RUN(test_merger_burst_bulge_channel);
+  TEST_RUN(test_merger_burst_yield_at_threshold);
 
   /* The post-minor-merger recheck */
   TEST_RUN(test_per_event_recheck_black_hole_gating);
@@ -2669,11 +2838,12 @@ int main(void) {
   TEST_RUN(test_instability_burst_samples_bulge_history);
   TEST_RUN(test_merger_burst_samples_with_event_dt);
   TEST_RUN(test_post_merger_recheck_samples_with_event_dt);
-  TEST_RUN(test_consecutive_bursts_bulge_excess_grows);
+  TEST_RUN(test_burst_clamps_bulge_to_stellar);
 
   /* Hydrogen */
   TEST_RUN(test_hydrogen_refresh_module_wiring);
   TEST_RUN(test_hydrogen_refresh_invariants);
+  TEST_RUN(test_burst_hydrogen_refresh_ionisation_cut);
   TEST_RUN(test_hydrogen_cap_recheck_growth);
 
   /* FIRE */

@@ -68,8 +68,8 @@ static const double KAUFFMANN96_SF_THRESHOLD = 0.19;
 /**
  * @brief SAGE26's H I block of starformation_and_feedback
  *
- * SAGE parity: H1gas is formed from the cold gas before star formation and, under SFprescription
- * 0, not refitted after the depletion, so it can exceed the hydrogen the cold gas then holds
+ * H1gas is formed from the cold gas before star formation; under every prescription the commits
+ * of sage26_apply_star_formation_supernova then fit it into the hydrogen the cold gas holds
  */
 static void calculate_h1gas(struct GalaxyData *gal, const double hubble_h) {
   /* ColdGas * HYDROGEN_MASS_FRAC - H2gas floored at zero, times 1 - ionized_gas_fraction */

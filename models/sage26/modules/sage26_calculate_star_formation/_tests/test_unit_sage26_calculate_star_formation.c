@@ -247,7 +247,7 @@ int test_sf_calculation_above_threshold(void) {
     const double disk_radius = 0.05; /* 50 kpc/h */
     const double vvir = 200.0;       /* 200 km/s */
     setup_test_galaxy(&halo, &gal, cold_gas, disk_radius, vvir);
-    gal.H2gas = 0.25f; /* inherited: SFprescription 0 does not write it */
+    gal.H2gas = 0.25f; /* inherited: this module does not write it under SFprescription 0 */
 
     /* Setup context */
     struct ModuleContext ctx;
@@ -312,7 +312,7 @@ int test_sf_calculation_below_threshold(void) {
   const double disk_radius = 0.05; /* 50 kpc/h */
   const double vvir = 200.0;       /* 200 km/s */
   setup_test_galaxy(&halo, &gal, cold_gas, disk_radius, vvir);
-  gal.H2gas = 0.05f; /* inherited: SFprescription 0 does not write it */
+  gal.H2gas = 0.05f; /* inherited: this module does not write it under SFprescription 0 */
 
   struct ModuleContext ctx;
   setup_test_context(&ctx, 0.01);

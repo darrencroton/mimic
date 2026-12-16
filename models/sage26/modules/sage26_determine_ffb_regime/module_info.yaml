@@ -1,17 +1,18 @@
 module:
   name: sage26_determine_ffb_regime
   description: >-
-    Classifies every unmerged row of the FoF group as a feedback-free-burst row (FFBRegime 1) or
-    not (0) with SAGE26's Li et al. (2024) FFB fraction of its Mvir at the current redshift,
-    realised against the galaxy's own FFBDraw, which the module sets the first time it sees the
+    Classifies the FoF central (Type 0) as a feedback-free-burst row (FFBRegime 1) or not (0)
+    with SAGE26's Li et al. (2024) FFB fraction of its Mvir at the current redshift, realised
+    against the galaxy's own FFBDraw, which the module sets the first time it sees an unmerged
     row (halo_uniform of MostBoundID, the snapshot and stream 3, in shared/sage_regime_draws.h);
-    runs only with EnhancedStarFormationOn 1 and writes nothing with EnhancedStarFormationOn 0
+    satellites and orphans keep their FFBRegime; runs only with EnhancedStarFormationOn 1 and
+    writes nothing with EnhancedStarFormationOn 0
 
   supported_processing_modes: [process_full_halo]
 
   dependencies:
     properties:
-      - Type            # read: Type 3 rows (SAGE26's mergeType > 0) are skipped
+      - Type            # read: only Type 0 rows are classified; Type 3 rows are skipped
       - Mvir            # read (narrowed to SAGE26's float)
       - MostBoundID     # read: the halo key of the first-sighting draw
       - FFBDraw         # read, and written once when still unset (EnhancedStarFormationOn 1 only)

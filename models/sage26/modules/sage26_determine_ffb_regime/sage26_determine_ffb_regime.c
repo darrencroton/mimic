@@ -1,11 +1,12 @@
 /**
  * @file    sage26_determine_ffb_regime.c
- * @brief   SAGE26 feedback-free-burst classifier - each unmerged row's FFBRegime from the
+ * @brief   SAGE26 feedback-free-burst classifier - each FoF central's FFBRegime from the
  *          Li et al. (2024) FFB fraction of its Mvir at the current redshift, against the
  *          galaxy's own FFBDraw
  *
- * Sets each unmerged row's FFBRegime to 1 when its FFBDraw falls below the Li et al. (2024) FFB
- * fraction of its float Mvir at the current redshift, else 0. Implements SAGE26's
+ * Sets each Type 0 row's FFBRegime to 1 when its FFBDraw falls below the Li et al. (2024) FFB
+ * fraction of its float Mvir at the current redshift, else 0; satellites and orphans keep the
+ * FFBRegime they had, the value of their last snapshot as a central. Implements SAGE26's
  * determine_and_store_ffb_regime; runs once per FoF in pre_timestep, after
  * sage26_determine_regime and sage26_prepare_infall_budget, and only with
  * EnhancedStarFormationOn 1 (with 0, FFBRegime keeps its creation value 0).
@@ -217,13 +218,18 @@ int sage26_determine_ffb_regime_process(struct ModuleContext *ctx, struct Halo *
   }
 
   for (int p = 0; p < ngal; p++) {
-    // SAGE parity: SAGE26 skips only mergeType > 0 rows (Type 3 here), so satellites and orphans
-    // are classified on their own Mvir too, unlike the CGM regime, which is centrals only
+    // Merged rows (Type 3, SAGE26's mergeType > 0) are neither seen nor classified
     if (halos[p].galaxy == NULL || halos[p].Type == 3) {
       continue;
     }
 
     sage26_determine_ffb_regime_first_sighting(&halos[p], ctx->snapshot_number);
+
+    /* Only centrals are classified, as for the CGM regime: a satellite or orphan keeps its
+     * FFBRegime */
+    if (halos[p].Type != 0) {
+      continue;
+    }
 
     struct Sage26FfbRowTrace trace;
     trace.row = p;

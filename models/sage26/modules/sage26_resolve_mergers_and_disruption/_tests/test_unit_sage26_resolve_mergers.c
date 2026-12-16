@@ -15,9 +15,10 @@
  *     and merger for one reaching 0, and an emitted event for a mass ratio of 0
  *   - test_merger_split_and_transfer: the BulgeSizeOn 0 transaction: the major/minor split
  *     just below, at and just above ThresholdMajorMerger (equality is minor), equal masses at
- *     threshold 1, the satellite disk stars' channel by the target's post-addition disk
- *     fraction, the carried morphology flag, the ICS booking, the bulge-history transfer and
- *     the zeroed bulge radii
+ *     threshold 1, the satellite disk stars' channel by the target's disk fraction before the
+ *     merger (a target whose disk fraction falls to one half or below only once the satellite is
+ *     added included), the carried morphology flag, the ICS booking, the bulge-history transfer
+ *     and the zeroed bulge radii
  *   - test_mode3_bulge_radii: BulgeSizeOn 3: the remnant radius, from the two progenitors before
  *     the addition and the target's stored BulgeRadius, kept by a major merger and by a minor
  *     merger onto a spheroid-dominated target, discarded onto a disk-dominated one
@@ -329,11 +330,15 @@ int test_pass_selection(void) {
  * stamps TimeOfLastMajorMerger; anything else stamps TimeOfLastMinorMerger. The ratio rows sit at
  * one float either side of 1 / 4 (the satellite's 1 - 2^-24 or 1 + 2^-23 against 4), where the
  * float sums round to the same target state. The satellite's disk stars join the instability
- * bulge when the target's post-addition disk fraction exceeds one half, else the merger bulge,
- * whatever the carried pre-addition flag (MergerDiskDominated, disk mass above half the stars). A
- * positive satellite ICS is booked as accreted (0.25) with its accumulator (ICS_sum_mt 2 + 1).
- * Every merger moves the satellite's history bin 3 (0.25 + 0.5) into the target's bulge history,
- * clears the satellite's ICS history and zeroes the target's three bulge radii.
+ * bulge when the target was disk-dominated before the merger, SAGE26's (StellarMass - BulgeMass)
+ * > 0.5 * StellarMass of the target read before any addition, else the merger bulge: the same
+ * test as the carried flag (MergerDiskDominated). The central of 4 stars with 1.5 of bulge is
+ * disk-dominated (2.5 > 2), so the satellite's disk star joins its instability bulge, though once
+ * the satellite is added its disk fraction is 2.5 / 5, not above one half; with 2 of bulge it is
+ * not (2 > 2 fails), and the disk star joins the merger bulge. A positive satellite ICS is booked
+ * as accreted (0.25) with its accumulator (ICS_sum_mt 2 + 1). Every merger moves the satellite's
+ * history bin 3 (0.25 + 0.5) into the target's bulge history, clears the satellite's ICS history
+ * and zeroes the target's three bulge radii.
  */
 int test_merger_split_and_transfer(void) {
   const struct {
@@ -352,12 +357,15 @@ int test_merger_split_and_transfer(void) {
        0x1.000002p-2, 5.0f, 5.0f, 5.0f, 0.0f, 0.25f, 3.0f, EVENT_TIME, NEVER, 1},
       {"equal masses at threshold 1: minor", 1.0, CENTRAL(1.0f), BULGE_SAT(4.0f), 1.0, 8.0f, 5.0f,
        5.0f, 0.0f, 0.25f, 3.0f, NEVER, EVENT_TIME, 1},
-      {"post-addition disk fraction 0.6: satellite disk to the instability bulge", 0.3,
+      {"disk-dominated target (disk 3 of 4 stars): satellite disk to the instability bulge", 0.3,
        CENTRAL(1.0f), DISK_SAT(1.0f, 0.25f), 0.25, 5.0f, 2.0f, 1.0f, 1.0f, 0.25f, 3.0f, NEVER,
        EVENT_TIME, 1},
-      {"disk-dominated target, post-addition fraction exactly 0.5: merger bulge", 0.3,
-       CENTRAL(1.5f), DISK_SAT(1.0f, 0.25f), 0.25, 5.0f, 2.5f, 2.5f, 0.0f, 0.25f, 3.0f, NEVER,
+      {"disk-dominated target (disk 2.5 of 4), half disk once added: instability bulge", 0.3,
+       CENTRAL(1.5f), DISK_SAT(1.0f, 0.25f), 0.25, 5.0f, 2.5f, 1.5f, 1.0f, 0.25f, 3.0f, NEVER,
        EVENT_TIME, 1},
+      {"target disk exactly half its stars (2 of 4): satellite disk to the merger bulge", 0.3,
+       CENTRAL(2.0f), DISK_SAT(1.0f, 0.25f), 0.25, 5.0f, 3.0f, 3.0f, 0.0f, 0.25f, 3.0f, NEVER,
+       EVENT_TIME, 0},
       {"spheroid-dominated target: satellite disk to the merger bulge", 0.3, CENTRAL(3.0f),
        DISK_SAT(1.0f, 0.25f), 0.25, 5.0f, 4.0f, 4.0f, 0.0f, 0.25f, 3.0f, NEVER, EVENT_TIME, 0},
       {"satellite without ICS: no accretion booked", 0.3, CENTRAL(1.0f), DISK_SAT(1.0f, 0.0f), 0.25,
@@ -479,9 +487,9 @@ static double sage26_remnant_radius(const struct GalaxyData *g1, const struct Ga
  * BulgeRadius, which is deliberately stale (0.003 against its merger bulge's 0.004), so a
  * get_bulge_radius before the remnant radius would change it. The major row (4 + 1 cold against
  * 2) and the spheroid row (a central of 3 bulge stars) keep it in MergerBulgeRadius, and
- * BulgeRadius follows it (no instability bulge). Formed after the addition and the bulge-radius
- * synchronisation, from a target already holding the satellite, it would count the satellite
- * twice and differ here by about 20 per cent (major) and 2 per cent (spheroid). In the disk row the
+ * BulgeRadius follows it (no instability bulge). A radius formed from a target already holding
+ * the satellite, with its bulge radius synchronised, would count the satellite twice and differ
+ * here by about 20 per cent (major) and 2 per cent (spheroid). In the disk row the
  * satellite's disk star joins the instability bulge at 0.2 x 0.01 = 0.002 and the merger bulge
  * keeps 0.004, so BulgeRadius is (0.004 + 0.002) / 2. The radii are float stores of double
  * arithmetic, so they are compared to 1e-6 relative.

@@ -13,8 +13,8 @@ One run of the clock and recorder pipeline (file 0) serves the case.
 
 Test cases:
   - test_infall_recorded_at_joining: the pipeline runs without a memory leak and every output
-    value is finite; every satellite on the real trees holds the snapshot number it joined at as
-    TimeOfInfall, which only the clock writes. The MergerTimeFactor refusals are in
+    value is finite; every satellite and every orphan on the real trees holds the snapshot number
+    it left the central's role at as TimeOfInfall, which only the clock writes. The MergerTimeFactor refusals are in
     test_unit_sage26_parameter_refusals.c
 """
 
@@ -63,12 +63,14 @@ def _final_snapshot_galaxies(run):
 
 def test_infall_recorded_at_joining():
     """
-    The run is clean, and every satellite has the snapshot number it joined at as TimeOfInfall.
+    The run is clean, and every satellite and orphan holds the snapshot number at which it
+    stopped being a central as TimeOfInfall.
 
-    A galaxy is a Type 1 only after progenitor joining made it one from a Type 0, where the
-    clock records the descendant's snapshot number; without the clock the creation value -1
-    would reach the output instead. So each satellite on the real trees holds an integer
-    snapshot number from 1 to the last snapshot, where the recorder writes 0 for a Type 0.
+    A galaxy is created a Type 0, and becomes a Type 1 or a Type 2 only through progenitor
+    joining, where the clock records the descendant's snapshot number for a Type 0 that becomes
+    either (a Type 1 that becomes an orphan keeps its own); without the clock the creation value
+    -1 would reach the output instead. So each satellite and orphan on the real trees holds an
+    integer snapshot number from 1 to the last snapshot, where the recorder writes 0 for a Type 0.
     """
     run = _run("default", DEFAULT_RUN)
     assert run.returncode == 0, f"Mimic should execute successfully\nStderr: {run.stderr}"
@@ -77,8 +79,9 @@ def test_infall_recorded_at_joining():
     assert_no_nans(halos)
     assert_no_infs(halos)
 
-    satellites = halos[halos["Type"] == 1]
-    assert len(satellites) > 0, "the trees should hold satellites"
+    satellites = halos[(halos["Type"] == 1) | (halos["Type"] == 2)]
+    assert np.any(halos["Type"] == 1), "the trees should hold satellites"
+    assert np.any(halos["Type"] == 2), "the trees should hold orphans"
     infall_time = satellites["TimeOfInfall"]
     assert np.all(infall_time == np.round(infall_time)), "TimeOfInfall is a whole snapshot number"
     assert np.all(
