@@ -11,8 +11,8 @@
  *   3. is eligible if its float StellarMass + ColdGas is exactly zero, or positive with
  *      the interpolated Mvir - deltaMvir * (1 - (step + 1) / N), not floored, at most
  *      ThresholdSatDisruption times it;
- *   4. targets the FoF central (Type 1) or its subhalo's central (Type 2), redirected
- *      once through that target's central if it has merged (shared/central_link.h);
+ *   4. targets the FoF central (Type 1) or its subhalo's central (Type 2), or the FoF central
+ *      if that target was merged or disrupted earlier in the snapshot (shared/central_link.h);
  *   5. with a finite clock, at the event time Age - (step + 0.5) * (deltaT / N), is
  *      disrupted to the target's ICS while its clock is positive, else merges into the target.
  *
@@ -31,8 +31,9 @@
  *      any addition (shared/sage_merger_physics.h);
  *   4. add_galaxies_together: the satellite's H2gas and H1gas fitted with the target's into the
  *      merged hydrogen (SFprescription 1), its hot and CGM gas into the reservoir of the target's
- *      regime (CGMrecipeOn 1), and its disk stars credited to the instability channel updating
- *      the target's instability-bulge radius with BulgeSizeOn 3;
+ *      regime (CGMrecipeOn 1), and its disk stars credited to the instability channel (updating
+ *      the target's instability-bulge radius with BulgeSizeOn 3) onto a target that was
+ *      disk-dominated before the merger, else to the merger channel;
  *   5. the merger event, whose consumers run immediately in the phase's YAML order:
  *      sage26_quasar_mode's grow_black_hole, then sage26_starburst_feedback's burst into the
  *      channel the carried flag selects, with the satellite's substep dt in the event for the
@@ -253,8 +254,8 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
     return -1;
   }
 
-  /* SAGE parity: major is strictly above ThresholdMajorMerger, the burst's minor tests strictly
-   * below it, so a ratio equal to it is minor with no recheck and an all-escaping yield */
+  /* Major is strictly above ThresholdMajorMerger; the burst's minor tests are its complement, so
+   * a ratio equal to it is minor, rechecked and keeps its yield share */
   const int major_merger = mass_ratio > THRESHOLD_MAJOR_MERGER;
   if (BULGE_SIZE_ON == MIMIC_SAGE_BULGE_SIZE_TONINI) {
     // The target's bulge radius is synchronised after the addition and the burst
@@ -314,7 +315,7 @@ static void pass_record_reset(struct MimicSagePassRecord *record) {
   record->gate_zero_baryons = -1;
   record->gate_passed = -1;
   record->merger_centralgal = -1;
-  record->redirected = -1;
+  record->target_removed = -1;
   record->clock_finite = -1;
   record->event_time = NAN;
   record->step_bin = -1;
@@ -401,14 +402,14 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
       continue;
     }
 
-    /* SAGE parity: a merged target is redirected once, through its CentralHalo; a merged Type 1's
-     * is itself, so its orphans go into the merged galaxy, lost to the output */
-    int redirected = 0;
+    /* The satellite's target, or the FoF central when that target was removed earlier in the
+     * snapshot */
+    int target_removed = 0;
     const int target_idx =
-        mimic_resolve_immediate_target_index(halos, ngal, i, fof_central_idx, &redirected);
+        mimic_resolve_immediate_target_index(halos, ngal, i, fof_central_idx, &target_removed);
     if (record != NULL) {
       record->merger_centralgal = target_idx;
-      record->redirected = redirected;
+      record->target_removed = target_removed;
     }
     if (validate_immediate_target(halos, ngal, i, target_idx) != 0) {
       return -1;

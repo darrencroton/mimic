@@ -132,41 +132,42 @@ def burst_write_limit(param_file):
 def bulge_upper_bound(stellar_mass, bulge_mass, param_file):
     """The largest BulgeMass SAGE26's arithmetic allows a row of these pipelines
 
-    BulgeMass <= StellarMass + (3 * B + 1) * D, where B = burst_write_limit(param_file)
+    BulgeMass <= StellarMass + (2 * B + 1) * D, where B = burst_write_limit(param_file)
     and D = 2**-22 * max(StellarMass, BulgeMass) + 2**-148 (one float rounding of the
     larger reservoir, with room for the double roundings, and the subnormal spacing).
 
     Why it holds. These pipelines run sage26_disk_instability and this module's
     process_by_galaxy burst, with no disk star formation, no mergers and no stellar
     stripping, so a galaxy's StellarMass and BulgeMass start at 0 and change only through
-    its own bursts and instability transfers, and never decrease (stars, recycled_stars
-    and unstable_stars are non-negative). Let e = BulgeMass - StellarMass after b bursts.
-    By induction, -b * D <= e <= (3 * b + 1) * D:
+    its own bursts and instability transfers (stars, recycled_stars and unstable_stars are
+    non-negative). Let e = BulgeMass - StellarMass after b bursts. By induction,
+    -b * D <= e <= (2 * b + 1) * D:
 
     - a burst adds the rounded double recycled_stars = (1 - RecycleFraction) * stars to
       BulgeMass and the same product to StellarMass; each sum is rounded to double and then to
       float, so e moves by at most one float rounding of each reservoir plus the product's
-      double rounding, at most D in either direction;
+      double rounding, at most D in either direction; the burst then clamps BulgeMass to
+      StellarMass, so it ends with e <= 0 and lowers e by at most D;
     - the instability transfer adds unstable_stars to BulgeMass only when the star fraction is
       positive, i.e. when the float disk StellarMass - BulgeMass is positive, so only from
       e < 0, and it never lowers e. That disk is exactly -e (the two floats are within a factor
       of two). The float disk mass ColdGas + (-e) exceeds ColdGas only if -e is at least half a
       float spacing of ColdGas, so unstable_stars is at most -e plus one float spacing of the
       disk mass plus double roundings, at most 3 * (-e), and the transfer leaves
-      e <= 2 * (-e) + D <= 3 * b * D + D.
+      e <= 2 * (-e) + D <= 2 * b * D + D.
 
     The constants are generous (2**-22 for 2**-23 plus double terms, 3 for 2 plus 2**-25),
-    which also covers the double rounding of this bound's own evaluation. The bound is not
-    looser than SAGE26's arithmetic: the excess does grow with the number of bursts, as
-    test_unit_sage26_starburst_feedback.c::test_consecutive_bursts_bulge_excess_grows pins
-    with SAGE26's own bits (two floats above after three bursts), so no fixed number of
-    floats bounds it. These pipelines show no row above StellarMass at all.
+    which also covers the double rounding of this bound's own evaluation. The burst's clamp
+    (test_unit_sage26_starburst_feedback.c::test_burst_clamps_bulge_to_stellar) leaves no
+    excess after a burst, but the instability transfer, which is not clamped, can still lift
+    BulgeMass above StellarMass by an amount the bursts' negative roundings allow, so no fixed
+    number of floats bounds it. These pipelines show no row above StellarMass at all.
     """
     stellar = np.asarray(stellar_mass, dtype=np.float32).astype(np.float64)
     bulge = np.asarray(bulge_mass, dtype=np.float32).astype(np.float64)
     bursts = burst_write_limit(param_file)
     spacing = 2.0**-22 * np.maximum(stellar, bulge) + 2.0**-148
-    return stellar + (3 * bursts + 1) * spacing
+    return stellar + (2 * bursts + 1) * spacing
 
 
 def test_full_pipeline_burst():

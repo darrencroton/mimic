@@ -1,12 +1,13 @@
 module:
   name: sage26_resolve_mergers_and_disruption
   description: >-
-    SAGE26's per-substep merger and disruption pass (clock, gates, targets with the one-hop
-    redirect, event time) with its two transactions: deal_with_galaxy_merger (ratio, pre-transfer
-    morphology, with BulgeSizeOn 3 the remnant radius from the two progenitors, add_galaxies_together
-    with its hydrogen clamp and regime-aware hot-gas routing, the merger event to the black-hole and
-    burst consumers, the major-merger bulge, with BulgeSizeOn 3 the bulge-radius synchronisation
-    and the remnant radius's major/minor assignment, and the timestamps) and
+    SAGE26's per-substep merger and disruption pass (clock, gates, targets, the FoF central in place
+    of a target removed earlier in the snapshot, event time) with its two transactions:
+    deal_with_galaxy_merger (ratio, pre-transfer morphology, with BulgeSizeOn 3 the remnant radius
+    from the two progenitors, add_galaxies_together with its hydrogen clamp, regime-aware hot-gas
+    routing and the satellite's disk stars placed by that morphology, the merger event to the
+    black-hole and burst consumers, the major-merger bulge, with BulgeSizeOn 3 the bulge-radius
+    synchronisation and the remnant radius's major/minor assignment, and the timestamps) and
     disrupt_satellite_to_ICS
 
   supported_processing_modes: [process_full_halo]

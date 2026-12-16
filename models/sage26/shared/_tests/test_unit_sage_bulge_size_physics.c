@@ -22,7 +22,8 @@
  * Test cases:
  *   - test_get_bulge_radius_mode3: the weighted average, the zeroing of a channel with no mass,
  *     the Shen merger fallback, the 0.2 DiskScaleRadius and Shen instability fallbacks, the
- *     zeroing for a non-positive total, and a stale radius kept beside a negative channel mass
+ *     zeroing for a non-positive total, and the zeroing of a stale radius beside a negative
+ *     channel mass (SAGE26's M <= 0.0 test), in either channel
  *   - test_update_instability_bulge_radius_mode3: the first transfer, the eq. 15 average, an
  *     old mass without a radius, and a non-positive transfer that changes nothing
  *   - test_merger_remnant_radius: gas-rich and gas-free pairs, each zero-radius fallback, the
@@ -71,7 +72,9 @@ static int near_float(float actual, double expected) {
  * @brief   get_bulge_radius with BulgeSizeOn 3, branch by branch
  *
  * Hand check of the Shen row: 0.5 * 1e10 / 0.5 = 1e10, so log R_kpc = 0.56 * 10 - 5.54 = 0.06
- * and R = 10^0.06 * 1e-3 * 0.5 = 5.7407681e-4.
+ * and R = 10^0.06 * 1e-3 * 0.5 = 5.7407681e-4. A channel of negative mass has its radius zeroed
+ * (M <= 0.0) and, with no fallback for a non-positive mass, weighs into the average with radius 0:
+ * merger mass -0.5 beside instability 1 at 0.003 gives (-0.5 * 0 + 1 * 0.003) / 0.5 = 0.006.
  */
 int test_get_bulge_radius_mode3(void) {
   const float rm = 0.004f, ri = 0.003f, rd = 0.01f;
@@ -90,11 +93,15 @@ int test_get_bulge_radius_mode3(void) {
       {"instability mass without a radius or a disk: the Shen fallback", 1.0f, 0.5f, rm, 0.0f, 0.0f,
        rm, shen_radius(0.5), (rm + 0.5 * shen_radius(0.5)) / 1.5},
       {"no bulge mass: every radius zeroed", 0.0f, 0.0f, rm, ri, rd, 0.0, 0.0, 0.0},
-      {"negative merger mass: its stale radius kept", -0.5f, 1.0f, rm, ri, rd, rm, ri,
-       (-0.5 * rm + ri) / 0.5},
+      {"negative merger mass: its stale radius zeroed", -0.5f, 1.0f, rm, ri, rd, 0.0, ri,
+       (-0.5 * 0.0 + 1.0 * ri) / 0.5},
+      {"negative instability mass: its stale radius zeroed", 1.0f, -0.5f, rm, ri, rd, rm, 0.0,
+       (1.0 * rm - 0.5 * 0.0) / 0.5},
   };
   int ok = 1;
   TEST_ASSERT(near(shen_radius(0.5), 5.7407681e-4, 1e-8), "the Shen expression hand check");
+  TEST_ASSERT(near((-0.5 * 0.0 + 1.0 * ri) / 0.5, 0.006, 1e-7),
+              "the negative-channel expression hand check");
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     struct GalaxyData gal;
     memset(&gal, 0, sizeof(gal));

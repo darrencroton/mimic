@@ -39,10 +39,9 @@ static inline int mimic_find_fof_central_index(const struct Halo *halos, int nga
  * @brief SAGE26's merger and disruption target, as evolve_galaxies chooses merger_centralgal
  *
  * A Type 1 targets the FoF central, a Type 2 its subhalo's central (its CentralHalo). A
- * target that has merged or been disrupted in this snapshot (the package's Type 3,
- * SAGE26's mergeType > 0) is redirected once, through its own CentralHalo, without
- * recursion and without checking the redirected row: a Type 1's CentralHalo is itself,
- * so an orphan whose Type 1 has just merged is redirected onto that merged galaxy.
+ * target that has merged or been disrupted earlier in this snapshot (the package's Type 3,
+ * SAGE26's mergeType > 0) is no longer output, so the FoF central becomes the target: a merged
+ * Type 1's CentralHalo is itself, and the FoF's Type 0 never merges.
  *
  * There is no fallback to the FoF central for an invalid link: an index outside the
  * workspace returns -1, which the caller reports as an error instead of reading outside
@@ -53,14 +52,15 @@ static inline int mimic_find_fof_central_index(const struct Halo *halos, int nga
  * @param ngal               Number of halos in the workspace
  * @param satellite_index    The Type 1 or 2 satellite (SAGE26's p)
  * @param fof_central_index  The FoF's Type 0 row (SAGE26's centralgal)
- * @param redirected         Optional: 1 if the redirect was taken, else 0
+ * @param target_removed     Optional: 1 if the satellite's own target had been removed, so the FoF
+ *                           central is the target, else 0
  * @return The target index, or -1 if an index falls outside the workspace
  */
 static inline int mimic_resolve_immediate_target_index(const struct Halo *halos, int ngal,
                                                        int satellite_index, int fof_central_index,
-                                                       int *redirected) {
-  if (redirected != NULL) {
-    *redirected = 0;
+                                                       int *target_removed) {
+  if (target_removed != NULL) {
+    *target_removed = 0;
   }
   if (halos == NULL || satellite_index < 0 || satellite_index >= ngal) {
     return -1;
@@ -72,12 +72,11 @@ static inline int mimic_resolve_immediate_target_index(const struct Halo *halos,
     return -1;
   }
 
-  // SAGE parity: the target is redirected once and the new target is not checked, so an orphan
-  // whose Type 1 has just merged lands on that already merged galaxy
+  // A target removed earlier in this snapshot gives way to the FoF central
   if (halos[target_idx].Type == 3) {
-    target_idx = halos[target_idx].CentralHalo;
-    if (redirected != NULL) {
-      *redirected = 1;
+    target_idx = fof_central_index;
+    if (target_removed != NULL) {
+      *target_removed = 1;
     }
     if (target_idx < 0 || target_idx >= ngal) {
       return -1;

@@ -2,16 +2,18 @@
  * @file sage_hi_physics.h
  * @brief SAGE26's H I block: the ionisation-corrected atomic hydrogen of the cold disk
  *
- * Implements the H I block SAGE26 runs in both starformation_and_feedback (after the
- * star-formation law) and starformation_ffb (after it zeroes H2gas), together with its helpers
- * atomic_disk_radius and ionized_gas_fraction:
+ * Implements SAGE26's neutral_atomic_hydrogen, the H I of a galaxy's cold gas, together with its
+ * helpers atomic_disk_radius and ionized_gas_fraction:
  *
  *   atomicH = ColdGas * HYDROGEN_MASS_FRAC - H2gas, floored at 0
  *   f_ion   = ionized_gas_fraction(ColdGas, atomic_disk_radius(DiskScaleRadius), Hubble_h,
  *                                  SIGMA_HI_CRIT)
  *   H1gas   = (float)(atomicH * (1.0 - f_ion))
  *
- * Used by sage26_calculate_star_formation and sage26_ffb_star_formation.
+ * SAGE26 writes H1gas with it in starformation_and_feedback (after the star-formation law),
+ * starformation_ffb (after it zeroes H2gas) and the hydrogen refresh after a burst. Used by
+ * sage26_calculate_star_formation, sage26_ffb_star_formation and the burst transaction
+ * (shared/sage_starburst_physics.h).
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
@@ -69,26 +71,59 @@ static inline double mimic_sage_ionized_gas_fraction(const double coldgas_code,
 }
 
 /**
+ * @brief The locals of one neutral_atomic_hydrogen evaluation, for tests
+ */
+struct MimicSageNeutralHydrogenLocals {
+  double atomic_remainder; /**< ColdGas * HYDROGEN_MASS_FRAC - H2gas, before its floor */
+  int remainder_floored;   /**< 1 if atomic_remainder < 0.0: floored to 0 */
+  double f_ion;            /**< the ionised fraction of the cold disk */
+};
+
+/**
+ * @brief SAGE26's neutral_atomic_hydrogen: the H I mass of a galaxy's cold gas
+ *
+ * The atomic remainder of the cold hydrogen, ColdGas * HYDROGEN_MASS_FRAC - H2gas floored at 0,
+ * less the ionised fraction of the outer disk (ionized_gas_fraction at SIGMA_HI_CRIT): the cut
+ * applies to the atomic remainder only. Reads the galaxy's float ColdGas, H2gas and
+ * DiskScaleRadius as they stand; writes nothing.
+ *
+ * @param gal       The galaxy
+ * @param hubble_h  The run's Hubble_h
+ * @param locals    Optional (NULL in production): receives the remainder, its floor and f_ion
+ * @return The H I mass in double, before the caller's float store
+ */
+static inline double
+mimic_sage_neutral_atomic_hydrogen(const struct GalaxyData *gal, const double hubble_h,
+                                   struct MimicSageNeutralHydrogenLocals *locals) {
+  // SAGE parity: ColdGas * HYDROGEN_MASS_FRAC - H2gas is one fma, as SAGE26's build contracts it
+  const double atomic_remainder =
+      fma((double)gal->ColdGas, SAGE_HYDROGEN_MASS_FRAC, -(double)gal->H2gas);
+  const int remainder_floored = atomic_remainder < 0.0;
+  const double atomicH = remainder_floored ? 0.0 : atomic_remainder;
+  const double f_ion = mimic_sage_ionized_gas_fraction(
+      gal->ColdGas, mimic_sage_atomic_disk_radius(gal->DiskScaleRadius), hubble_h,
+      MIMIC_SAGE_SIGMA_HI_CRIT);
+  if (locals != NULL) {
+    locals->atomic_remainder = atomic_remainder;
+    locals->remainder_floored = remainder_floored;
+    locals->f_ion = f_ion;
+  }
+  return atomicH * (1.0 - f_ion);
+}
+
+/**
  * @brief SAGE26's H I block (starformation_and_feedback, starformation_ffb): writes H1gas
  *
- * Reads the galaxy's float ColdGas, H2gas and DiskScaleRadius as they stand at the call: on the
- * ordinary path after the star-formation law has written H2gas (SFprescription 1) or left it
- * (SFprescription 0), on the FFB path after H2gas has been set to 0. Writes only H1gas.
+ * H1gas = neutral_atomic_hydrogen, from the galaxy's float ColdGas, H2gas and DiskScaleRadius as
+ * they stand at the call: on the ordinary path after the star-formation law, which writes H2gas
+ * under SFprescription 1 and leaves it as it was under SFprescription 0, and on the FFB path after
+ * H2gas has been set to 0. Writes only H1gas.
  *
  * @param gal       Galaxy whose H1gas is written
  * @param hubble_h  The run's Hubble_h
  */
 static inline void mimic_sage_calculate_h1gas(struct GalaxyData *gal, const double hubble_h) {
-  // SAGE parity: ColdGas * HYDROGEN_MASS_FRAC - H2gas is one fma, as SAGE26's build contracts it
-  double atomicH = fma((double)gal->ColdGas, SAGE_HYDROGEN_MASS_FRAC, -(double)gal->H2gas);
-  if (atomicH < 0.0) {
-    atomicH = 0.0;
-  }
-  const double f_ion = mimic_sage_ionized_gas_fraction(
-      gal->ColdGas, mimic_sage_atomic_disk_radius(gal->DiskScaleRadius), hubble_h,
-      MIMIC_SAGE_SIGMA_HI_CRIT);
-  atomicH *= (1.0 - f_ion);
-  gal->H1gas = atomicH;
+  gal->H1gas = mimic_sage_neutral_atomic_hydrogen(gal, hubble_h, NULL);
 }
 
 #endif /* MIMIC_SHARED_SAGE_HI_PHYSICS_H */

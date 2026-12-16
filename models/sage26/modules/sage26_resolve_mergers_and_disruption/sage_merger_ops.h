@@ -102,7 +102,7 @@ struct MimicSagePassRecord {
   int gate_zero_baryons; /**< galaxyBaryons == 0.0 */
   int gate_passed;       /**< the disruption-threshold eligibility gate */
   int merger_centralgal; /**< the target row */
-  int redirected;        /**< the one-hop redirect was taken */
+  int target_removed;    /**< the target was removed earlier: the FoF central took its place */
   int clock_finite;      /**< isfinite(MergTime) */
   double event_time;     /**< the event time */
   int step_bin;          /**< the merger's history bin */
