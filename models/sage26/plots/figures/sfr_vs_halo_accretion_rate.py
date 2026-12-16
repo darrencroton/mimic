@@ -5,9 +5,10 @@ SAGE26 Star Formation Rate Against Gas Supply Rate Plot
 
 The star formation rate against the gas supply rate of central galaxies with both positive,
 coloured by stellar mass, with the line of star formation rate equal to supply rate. The supply rate
-is the quasi-static cooling rate plus the cold-stream rate of the last substep as applied, after
-the reservoir cap and the AGN suppression: gas that reached the galaxy's cold gas. A halo whose
-cooling is fully suppressed has no supply and is not drawn.
+is the quasi-static cooling rate plus the cold-stream rate of the last substep, as the hot recipe
+applied them after its reservoir cap and AGN suppression (the transfer that follows caps the hot
+mass again, to the hot gas the AGN left). A halo whose cooling is fully suppressed has no supply
+and is not drawn.
 
 Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass, Type
 

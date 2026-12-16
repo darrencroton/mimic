@@ -25,7 +25,7 @@ Cooling runs before the merger pass, and a Type 2 orphan cools from the last `Rv
 1. Only with `CGMrecipeOn 1`: `sage26_regime_aware_cooling` must be configured as `process_by_galaxy` in the same substep phase as this module — otherwise no galaxy would cool.
 2. Only with `CGMrecipeOn 1`: `sage26_determine_regime` must be configured in `pre_timestep` as `process_full_halo` — otherwise every `Regime` stays -1 and the regime-aware cooling sends every galaxy through the hot branch.
 
-`init()` also fails, naming the file, if a cooling table cannot be opened or read. When the run's `Omega` is within 0.01 of neither 0.3089 (Uchuu, Planck15) nor 0.25 (Millennium, WMAP1), `init()` logs one warning naming `Omega` and the Millennium (WMAP1) clustering-mass table the cold streams then read (`mimic_sage_clustering_omega_tabulated` in `shared/sage_cooling_physics.h`); it does not fail. It does not check this module's own phase or position, nor the presence of the radio and apply modules (`sage26_apply_cooling`'s own `init()` requires this module before it).
+`init()` also fails, naming the file, if a cooling table cannot be opened or read. When the run's `Omega` is within 0.01 of neither 0.3089 (Uchuu, Planck15) nor 0.25 (Millennium, WMAP1), `init()` logs one warning, whatever `CGMrecipeOn` is, naming `Omega` and saying that the Millennium (WMAP1) clustering-mass table is selected for the cold streams (`mimic_sage_clustering_omega_tabulated` in `shared/sage_cooling_physics.h`); it does not fail. It does not check this module's own phase or position, nor the presence of the radio and apply modules (`sage26_apply_cooling`'s own `init()` requires this module before it).
 
 ## Properties
 

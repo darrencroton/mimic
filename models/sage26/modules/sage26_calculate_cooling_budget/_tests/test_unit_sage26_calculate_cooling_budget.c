@@ -232,7 +232,8 @@ int test_module_initialization(void) {
  * @brief   init() warns once when Omega is within 0.01 of neither 0.3089 nor 0.25
  *
  * Expected: with Omega 0.27 (near neither table) the captured init log holds the warning exactly
- * once, naming the Omega and the Millennium (WMAP1) clustering-mass table, and init succeeds; with
+ * once, naming the Omega and the Millennium (WMAP1) clustering-mass table selected for the cold
+ * streams, and init succeeds (CGMrecipeOn 0: the warning is logged whatever CGMrecipeOn is); with
  * 0.25 and 0.3089 the log holds no warning.
  */
 int test_init_warns_for_untabulated_omega(void) {
@@ -265,7 +266,8 @@ int test_init_warns_for_untabulated_omega(void) {
     if (rows[k].warns) {
       TEST_ASSERT(first != NULL && strstr(first + strlen(marker), marker) == NULL, msg);
       TEST_ASSERT(strstr(log, "Omega = 0.27") != NULL &&
-                      strstr(log, "Millennium (WMAP1) clustering-mass table") != NULL,
+                      strstr(log, "Millennium (WMAP1) clustering-mass table is selected for the "
+                                  "cold streams") != NULL,
                   "the warning names the Omega and the table it selects");
     } else {
       TEST_ASSERT(first == NULL, msg);

@@ -548,7 +548,7 @@ int test_streams_none_without_halo_mass(void) {
  *
  * Expected: tcool = float(float(Rvir) / float(Vvir) * UnitTime_in_s / 3.155e16) and
  * tff = float(sqrt(2) * that time * UnitTime_in_s / 3.155e16), the Gyr/h conversion written inline
- * with SEC_PER_GIGAYEAR as a literal; a mass-rate factor (* 1e10 / Hubble_h * 3.155e16 /
+ * with SEC_PER_GIGAYEAR as a literal; CoolingRate's mass-rate factor (* 1e10 * 3.155e16 /
  * UnitTime_in_s) gives a different value. The budget's locals keep the code-unit tcool for the
  * physics.
  */
@@ -562,7 +562,7 @@ int test_hot_budget_times_in_gyr_per_h(void) {
   const double code_tcool = 0.1f / 200.0f;
   const float tcool_gyr_h = (float)(code_tcool * 3.08568e19 / 3.155e16);
   const float tff_gyr_h = (float)(sqrt(2.0) * code_tcool * 3.08568e19 / 3.155e16);
-  const float tcool_mass_rate = (float)(code_tcool * 1.0e10 / 0.73 * 3.155e16 / 3.08568e19);
+  const float tcool_mass_rate = (float)(code_tcool * 1.0e10 * 3.155e16 / 3.08568e19);
   TEST_ASSERT(tcool_gyr_h != tcool_mass_rate, "precondition: the two conversions differ");
 
   for (int cgm_recipe_on = 0; cgm_recipe_on <= 1; cgm_recipe_on++) {
