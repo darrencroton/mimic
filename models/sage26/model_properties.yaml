@@ -605,7 +605,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: Cooling-time diagnostic - h times the time in Gyr for the hot recipe's halo dynamical time Rvir/Vvir, h^2 times the time in Gyr for the CGM recipe's cooling time (CGMrecipeOn 1); 0 after the CGM reset; -1 until first set
-    notes: Internal, as no registry label fits a column whose hot-path and CGM-path values carry different powers of h. Both paths convert the code time with float(t * UnitTime_in_s/SEC_PER_GIGAYEAR). With CGMrecipeOn 0 sage26_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir and lambda guards, keeps its earlier value when that gas fails either guard and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
+    notes: Internal, as no registry label fits a column whose hot-path and CGM-path values carry different powers of h. Both paths convert the code time with float(t * UnitTime_in_s/SEC_PER_GIGAYEAR). With CGMrecipeOn 0 sage26_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir, Mvir, Rvir and lambda guards, keeps its earlier value when that gas fails any of them (as an orphan's always does, its Mvir being 0) and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
     output: true
     init_source: default
     init_value: -1.0
@@ -615,7 +615,7 @@ galaxy_properties:
     type: float
     units: Gyr/h
     description: Free-fall diagnostic in Gyr/h - the hot recipe's sqrt(2) float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's free-fall time with the same conversion, or -1 (reset, restored hot); -1 until first set
-    notes: Both paths store h times the free-fall time in Gyr, as the label says. With CGMrecipeOn 0 sage26_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails either CGM guard leaves it stale
+    notes: Both paths store h times the free-fall time in Gyr, as the label says. With CGMrecipeOn 0 sage26_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails any CGM guard (Vvir, Mvir, Rvir or lambda; an orphan's always fails) leaves it stale
     output: true
     init_source: default
     init_value: -1.0
@@ -624,8 +624,8 @@ galaxy_properties:
   - name: RcoolToRvir
     type: float
     units: dimensionless
-    description: Cooling radius over the float virial radius at the last hot cooling call that formed one (uncapped, can exceed 1); early returns and CGM cooling leave it; -1 if never evaluated or after the CGMrecipeOn 1 reset
-    notes: Written by the hot cooling recipe (rcool is uncapped, so the ratio can exceed 1); CGM cooling never writes it. With CGMrecipeOn 0 sage26_calculate_cooling_budget fills it; with CGMrecipeOn 1 sage26_regime_aware_cooling does, and resets it to -1 for a Regime 0 galaxy without CGM gas and for a hot-regime galaxy without CGM gas whose hot diagnostics are invalid. CGM gas that fails the CGM Vvir or lambda guard leaves it as it was
+    description: Cooling radius over the float virial radius at the last cooling call (uncapped, can exceed 1); -1 when that call formed no cooling radius (an early return of the hot recipe, no hot gas, or CGM cooling only) or before the first call
+    notes: Every cooling call sets it to -1 first, and the hot cooling recipe then writes rcool / Rvir once it forms a cooling radius (rcool is uncapped, so the ratio can exceed 1); CGM cooling never writes it. With CGMrecipeOn 0 sage26_calculate_cooling_budget's hot budget sets it, -1 at entry; with CGMrecipeOn 1 sage26_regime_aware_cooling sets -1 at the start of every call, so a Regime 0 galaxy and a hot-regime galaxy without hot gas or whose hot recipe returned early end at -1
     output: true
     init_source: default
     init_value: -1.0
@@ -634,8 +634,8 @@ galaxy_properties:
   - name: CoolingRate
     type: float
     units: Internal
-    description: Cooled mass over the substep times 1e10/Hubble_h * SEC_PER_GIGAYEAR/UnitTime_in_s (Msun/Gyr over h) - CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass
-    notes: Written by cooling on every call, so the last call wins; since code time already carries 1/h, the extra 1/Hubble_h makes the value the true Msun/Gyr rate divided by h, whatever SAGE26's label says (Internal, as the registry has no label for it). With CGMrecipeOn 0 sage26_apply_cooling writes it at the hot recipe's tail, which the early returns skip; with CGMrecipeOn 1 sage26_regime_aware_cooling's tail always overwrites it with the total CGM plus hot mass applied after both reservoir caps. SAGE26 gives it no creation value; the package's 0 stays until the first cooling call that reaches a tail
+    description: Cooling rate in Msun/Gyr - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s; CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass
+    notes: Written by cooling on every call, so the last call wins. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr, with no factor of h; SAGE26 v1.1.2 labels it Msun/Gyr (Internal here, as the registry has no Msun/Gyr label). With CGMrecipeOn 0 sage26_apply_cooling writes it at the hot recipe's tail, which the early returns skip; with CGMrecipeOn 1 sage26_regime_aware_cooling's tail always overwrites it with the total CGM plus hot mass applied after both reservoir caps. SAGE26 gives it no creation value; the package's 0 stays until the first cooling call that reaches a tail
     output: true
     init_source: default
     init_value: 0.0
@@ -643,8 +643,8 @@ galaxy_properties:
   - name: mdot_cool
     type: float
     units: Msun/yr
-    description: Hot-halo cooling rate of the hot regime's cold-stream recipe before the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
-    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label says 1.0e10 Msun/yr, but the written unit is Msun/yr. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, before the reservoir cap and AGN suppression, so this is neither the applied rate nor a snapshot average; with CGMrecipeOn 0 it holds 0
+    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
+    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0
     output: true
     init_source: default
     init_value: 0.0
@@ -652,8 +652,8 @@ galaxy_properties:
   - name: mdot_stream
     type: float
     units: Msun/yr
-    description: Cold-stream cooling rate of the hot regime's cold-stream recipe before the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
-    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label says 1.0e10 Msun/yr, but the written unit is Msun/yr. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, before the reservoir cap and AGN suppression, so this is neither the applied rate nor a snapshot average; with CGMrecipeOn 0 it holds 0
+    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
+    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0
     output: true
     init_source: default
     init_value: 0.0
@@ -661,8 +661,8 @@ galaxy_properties:
   - name: mdot_cool_raw
     type: float
     units: Internal
-    description: SAGE26's raw float mdot_cool, hot_halo_cooling / dt of the cold-stream recipe before the reservoir cap and AGN, as SAGE26 holds it
-    notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then hot_halo_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_cool. Never written to output
+    description: SAGE26's raw float mdot_cool, the float hot_halo_cooling / dt of the cold-stream recipe multiplied in double by the applied over the pre-cap cooling mass (after the reservoir cap and AGN) and narrowed to float, as SAGE26 holds it
+    notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied hot_halo_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_cool. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -670,8 +670,8 @@ galaxy_properties:
   - name: mdot_stream_raw
     type: float
     units: Internal
-    description: SAGE26's raw float mdot_stream, cold_stream_cooling / dt of the cold-stream recipe before the reservoir cap and AGN, as SAGE26 holds it
-    notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then cold_stream_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_stream. Never written to output
+    description: SAGE26's raw float mdot_stream, the float cold_stream_cooling / dt of the cold-stream recipe multiplied in double by the applied over the pre-cap cooling mass (after the reservoir cap and AGN) and narrowed to float, as SAGE26 holds it
+    notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied cold_stream_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_stream. Never written to output
     output: false
     init_source: default
     init_value: 0.0

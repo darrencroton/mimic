@@ -251,7 +251,7 @@ SAGE26_DERIVATIONS = [
     Derivation(
         "cooling_rate_vs_mvir",
         "cooling_rate_vs_mvir",
-        # The stored rate is Msun/Gyr over h, so each plotted rate is the stored one times h = 0.5.
+        # The stored rate is Msun/Gyr with no factor of h, so each plotted rate is the stored one.
         # Centrals 0 (regime 0), 1 (regime 1) and 2 (regime -1, coloured by 35.9 Vvir^2 = 359000 K)
         # are drawn; 3 has no cooling, 4 no Rvir and 5 no Mvir. Galaxy 6 (a satellite of regime 0),
         # galaxy 7 (an orphan of regime 1) and galaxy 8 (a satellite of regime -1) are not drawn:
@@ -268,9 +268,9 @@ SAGE26_DERIVATIONS = [
             "Type": [0, 0, 0, 0, 0, 0, 1, 2, 1],
         },
         {
-            "CGM regime": [(10.602060, 5e8)],
-            "Hot regime": [(10.903090, 1e9)],
-            "Unclassified": [(10.602060, 1.5e9, 359000.0)],
+            "CGM regime": [(10.602060, 1e9)],
+            "Hot regime": [(10.903090, 2e9)],
+            "Unclassified": [(10.602060, 3e9, 359000.0)],
         },
     ),
     Derivation(

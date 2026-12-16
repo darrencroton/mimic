@@ -81,6 +81,28 @@ static int validate_cgm_configuration(void) {
   return 0;
 }
 
+/**
+ * @brief Warn when the run's Omega belongs to neither tabulated cosmology
+ *
+ * The clustering-mass table the cold streams read is selected by Omega
+ * (mimic_sage_interpolate_clustering_mass): Uchuu (Planck15) within 0.01 of 0.3089, Millennium
+ * (WMAP1) otherwise. When Omega is within 0.01 of neither 0.3089 nor 0.25, the selected Millennium
+ * table belongs to a different cosmology from the run's, and one warning says so. Called from
+ * init(), so it warns once per run.
+ *
+ * @param omega  The run's Omega
+ * @return 1 when the warning was logged, 0 otherwise
+ */
+static int warn_untabulated_omega(const double omega) {
+  if (mimic_sage_clustering_omega_tabulated(omega)) {
+    return 0;
+  }
+  WARNING_LOG("%s: Omega = %g matches neither tabulated cosmology (Millennium, WMAP1, Omega = %g; "
+              "Uchuu, Planck15, Omega = %g); the Millennium (WMAP1) clustering-mass table is used",
+              MODULE_NAME, omega, MIMIC_SAGE_TABLE_OMEGA_WMAP1, MIMIC_SAGE_TABLE_OMEGA_PLANCK15);
+  return 1;
+}
+
 // ============================================================================
 // MODULE LIFECYCLE FUNCTIONS
 // ============================================================================
@@ -94,6 +116,7 @@ int sage26_calculate_cooling_budget_init(void) {
   if (validate_cgm_configuration() != 0) {
     return -1;
   }
+  (void)warn_untabulated_omega(MimicConfig.Omega);
 
   if (cooling_tables_init(MIMIC_COMPILED_MODEL_PATH
                           "/modules/sage26_calculate_cooling_budget/CoolFunctions") != 0) {

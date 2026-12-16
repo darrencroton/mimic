@@ -15,6 +15,7 @@
  * - test_clustering_table_between_and_clamps: the fused interpolation, the z clamps and the iz
  * clamp
  * - test_clustering_table_cosmology_boundary: the Uchuu table window edges, one double either side
+ * - test_clustering_omega_tabulated: the predicate is true near 0.25 or 0.3089 and false otherwise
  * - test_streams_sigmoid_from_current_snapshot: the cold streams at z = 3, read from the redshift
  *   of the snapshot being evolved to, not the galaxy's stored snapshot's
  * - test_streams_cutoff_equality: the cutoff fMstar >= M_shock && mass_ratio > 1 at its equalities
@@ -23,12 +24,18 @@
  *   by the helper and through the streams
  * - test_streams_none_without_halo_mass: a hot-regime galaxy with Mvir <= 0 gets no cold stream
  * - test_hot_budget_times_in_gyr_per_h: the hot budget stores tcool and tff in Gyr/h, both paths
+ * - test_hot_budget_rcool_ratio_reset_on_early_returns: RcoolToRvir is -1 after the outer guard
+ *   and the lambda <= 0 early return, and rcool / Rvir on the tail
  * - test_cgm_cooling_profile_and_times: the bulk CGM profile chain, diagnostics and uncapped mass
  * - test_cgm_cooling_guard_cap_and_floor: the lambda > 0 guard, the CGMgas cap and the zero floor
+ * - test_cgm_cooling_orphan_guard: a zero Mvir or Rvir fails the guard and keeps tcool and tff
  * - test_cgm_recipe_composition_tail: the composed CGM recipe's Cooling and CoolingRate, with the
  *   black hole, Heating and Rheat untouched
+ * - test_cooling_rate_in_msun_per_gyr: CoolingRate carries no factor of h
  * - test_hot_agn_rheat_ratchets_past_rvir: with rcool > Rvir the ratchet raises Rheat above Rvir
  * - test_hot_agn_radio_accretion_outputs: the accretion after and before the heating cap
+ * - test_hot_recipe_stream_rates_applied: capped, AGN-suppressed cold streams return the applied
+ *   mdot rates, and the CGMrecipeOn 0 rapid branch leaves them 0
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -158,6 +165,29 @@ int test_clustering_table_cosmology_boundary(void) {
               "0.3189 is Millennium");
   TEST_ASSERT(mimic_sage_interpolate_clustering_mass(0.0, high_in, NULL) == TEST_MSTAR_UCHUU[0],
               "one double below 0.3189 is Uchuu");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_clustering_omega_tabulated
+ * @brief   The predicate of the once-per-run warning: Omega within 0.01 of 0.3089 or of 0.25
+ *
+ * Expected: true at 0.25, 0.3089 and inside either window (0.245, 0.3); false near neither (0,
+ * 0.27, 0.29, 0.32), each row's value worked from SAGE26's two fabs(...) < 0.01 tests.
+ */
+int test_clustering_omega_tabulated(void) {
+  static const struct {
+    double omega;
+    int expected;
+  } rows[] = {{0.25, 1}, {0.3089, 1}, {0.245, 1}, {0.3, 1},
+              {0.0, 0},  {0.27, 0},   {0.29, 0},  {0.32, 0}};
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Omega %.4f: tabulated %d", rows[i].omega, rows[i].expected);
+    const int sage26 = (fabs(rows[i].omega - 0.3089) < 0.01) || (fabs(rows[i].omega - 0.25) < 0.01);
+    TEST_ASSERT(sage26 == rows[i].expected, "precondition: the row agrees with SAGE26's tests");
+    TEST_ASSERT(mimic_sage_clustering_omega_tabulated(rows[i].omega) == rows[i].expected, msg);
+  }
   return TEST_PASS;
 }
 
@@ -549,6 +579,52 @@ int test_hot_budget_times_in_gyr_per_h(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_hot_budget_rcool_ratio_reset_on_early_returns
+ * @brief   The hot budget sets RcoolToRvir to -1 at entry, as SAGE26's cooling_recipe_hot does
+ *
+ * Expected, on both CGMrecipeOn paths, from a stale RcoolToRvir of -33: HotGas 0 takes the outer
+ * guard and leaves -1 (tff untouched); unloaded cooling tables give lambda 0, the lambda <= 0 early
+ * return, and leave -1; the loaded tables reach the tail and write float(rcool / float(Rvir)).
+ */
+int test_hot_budget_rcool_ratio_reset_on_early_returns(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct MimicSageHotCoolingLocals l;
+  double cooling;
+
+  for (int cgm_recipe_on = 0; cgm_recipe_on <= 1; cgm_recipe_on++) {
+    setup_stream_galaxy(&halo, &gal, 3.0);
+    gal.HotGas = 0.0f;
+    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
+                "the outer guard returns 0");
+    TEST_ASSERT(l.path == SAGE_COOLING_PATH_OUTER_GUARD, "precondition: the outer guard");
+    TEST_ASSERT(gal.RcoolToRvir == -1.0f && gal.tff == -22.0f,
+                "the outer guard leaves RcoolToRvir -1 and tff as it was");
+
+    cooling_tables_cleanup(); /* unloaded tables return lambda 0 */
+    setup_stream_galaxy(&halo, &gal, 3.0);
+    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
+                "the lambda return returns 0");
+    TEST_ASSERT(l.path == SAGE_COOLING_PATH_LAMBDA && cooling == 0.0,
+                "precondition: the lambda <= 0 early return");
+    TEST_ASSERT(gal.RcoolToRvir == -1.0f, "the lambda <= 0 early return leaves RcoolToRvir -1");
+
+    TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+    setup_stream_galaxy(&halo, &gal, 3.0);
+    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
+                "the tail returns 0");
+    TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, "precondition: the tail");
+    TEST_ASSERT(gal.RcoolToRvir == (float)(l.rcool / 0.1f) && gal.RcoolToRvir > 0.0f,
+                "the tail writes rcool over the float Rvir");
+    cooling_tables_cleanup();
+  }
+  return TEST_PASS;
+}
+
 /** @brief A CGM-regime central for the CGM cooling tests */
 static void setup_cgm_galaxy(struct Halo *halo, struct GalaxyData *gal) {
   memset(halo, 0, sizeof(*halo));
@@ -672,6 +748,41 @@ int test_cgm_cooling_guard_cap_and_floor(void) {
 }
 
 /**
+ * @test    test_cgm_cooling_orphan_guard
+ * @brief   The CGM guard requires positive Mvir and Rvir: an orphan keeps its tcool and tff
+ *
+ * Expected: with CGM gas, Vvir 200 and Mvir 0 (an orphan), or Rvir 0, the recipe is not entered,
+ * cools nothing and leaves the stale tcool -11 and tff -22 it held; the composed recipe still
+ * writes CoolingRate 0 and leaves Cooling.
+ */
+int test_cgm_cooling_orphan_guard(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct MimicSageCgmCoolingLocals l;
+  TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+
+  for (int which = 0; which < 2; which++) {
+    setup_cgm_galaxy(&halo, &gal);
+    if (which == 0) {
+      halo.Mvir = 0.0;
+    } else {
+      halo.Rvir = 0.0;
+    }
+    gal.Cooling = 2.0;
+    gal.CoolingRate = -44.0f;
+    const char *what = (which == 0) ? "Mvir 0" : "Rvir 0";
+    TEST_ASSERT(mimic_sage_cooling_recipe_cgm(&halo, &MimicConfig, 1.0e-4, &l) == 0.0 &&
+                    l.entered == 0 && l.lambda_positive == -1,
+                what);
+    TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f, "tcool and tff keep their values");
+    TEST_ASSERT(gal.Cooling == 2.0 && gal.CoolingRate == 0.0f, "no Cooling; CoolingRate 0");
+  }
+
+  cooling_tables_cleanup();
+  return TEST_PASS;
+}
+
+/**
  * @test    test_cgm_recipe_composition_tail
  * @brief   mimic_sage_cooling_recipe_cgm: Cooling and CoolingRate, and no radio mode
  *
@@ -701,8 +812,7 @@ int test_cgm_recipe_composition_tail(void) {
   TEST_ASSERT(ret == m, "the composed recipe returns SAGE26's unsuppressed mass");
   const float vvir = 200.0f;
   TEST_ASSERT(m > 0.0 && gal.Cooling == 2.0 + 0.5 * m * vvir * vvir, "Cooling accumulates");
-  TEST_ASSERT(gal.CoolingRate == (float)((m / dt) * 1.0e10 / 0.73 * 3.155e16 / 3.08568e19),
-              "CoolingRate");
+  TEST_ASSERT(gal.CoolingRate == (float)((m / dt) * 1.0e10 * 3.155e16 / 3.08568e19), "CoolingRate");
   TEST_ASSERT(gal.BlackHoleMass == 0.5f && gal.Rheat == 0.05f && gal.Heating == 3.0,
               "no radio mode: the black hole, Rheat and Heating are untouched");
   TEST_ASSERT(gal.RadioModeBHaccretionMass == 1.0e-3f &&
@@ -721,6 +831,31 @@ int test_cgm_recipe_composition_tail(void) {
               "CoolingRate is written 0 even when lambda fails");
 
   cooling_tables_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_cooling_rate_in_msun_per_gyr
+ * @brief   CoolingRate is SAGE26's cooling_rate_msun_per_gyr: no factor of h
+ *
+ * Expected: float((m / dt) * 1e10 * 3.155e16 / UnitTime_in_s), the same at Hubble_h 0.73 and
+ * 0.6774, and not the expression with a further / Hubble_h; 0 for dt 0 and a negative dt.
+ */
+int test_cooling_rate_in_msun_per_gyr(void) {
+  struct MimicConfig params;
+  memset(&params, 0, sizeof(params));
+  params.UnitTime_in_s = 3.08568e19;
+  const double m = 0.0123, dt = 2.5e-4;
+  const float expected = (float)((m / dt) * 1.0e10 * 3.155e16 / 3.08568e19);
+  const float over_h = (float)((m / dt) * 1.0e10 / 0.73 * 3.155e16 / 3.08568e19);
+  TEST_ASSERT(expected != over_h, "precondition: a factor 1/h is visible");
+  params.Hubble_h = 0.73;
+  TEST_ASSERT(mimic_sage_cooling_rate(m, dt, &params) == expected, "Msun/Gyr at h 0.73");
+  params.Hubble_h = 0.6774;
+  TEST_ASSERT(mimic_sage_cooling_rate(m, dt, &params) == expected, "the same at h 0.6774");
+  TEST_ASSERT(mimic_sage_cooling_rate(m, 0.0, &params) == 0.0f &&
+                  mimic_sage_cooling_rate(m, -dt, &params) == 0.0f,
+              "0 for a non-positive dt");
   return TEST_PASS;
 }
 
@@ -851,6 +986,76 @@ int test_hot_agn_radio_accretion_outputs(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_hot_recipe_stream_rates_applied
+ * @brief   The cold-stream mdot rates are scaled to the applied rate after the cap and the AGN
+ *
+ * The stream galaxy at z = 3 with a substep long enough that the pre-cap mass, cold + hot_halo,
+ * exceeds HotGas 10, and Rheat half the recipe's rcool, so the AGN suppression keeps half the
+ * capped mass. SAGE26 v1.1.2 multiplies each float rate by coolingGas / uncapped_cooling, both in
+ * double, and stores the float.
+ *
+ * Expected: the returned mass (1 - Rheat / rcool) * HotGas; mdot_cool =
+ * float(float(hot_halo / dt) * applied) and mdot_stream = float(float(cold / dt) * applied), with
+ * applied = that mass / (cold + hot_halo), below their pre-cap floats. With CGMrecipeOn 0 and dense
+ * hot gas (rcool > Rvir, the rapid branch) both rates stay 0.
+ */
+int test_hot_recipe_stream_rates_applied(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct MimicSageHotCoolingLocals l;
+  struct MimicSageAgnLocals al;
+  double cooling;
+  TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+
+  /* The budget alone gives the stream components and rcool for a 1e-4 substep */
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4, 1,
+                                            6.0e11, &l, &cooling) == 0,
+              "the budget succeeds");
+  const double dt = 1.0e-4 * 2.0 * 10.0 / cooling; /* twice the substep that would empty HotGas */
+  const float rheat = (float)(0.5 * l.rcool);
+
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  MimicConfig.G = 43.007077856420629;
+  MimicConfig.UnitEnergy_in_cgs = 1.989e53;
+  gal.BlackHoleMass = 1.0e-6f;
+  gal.Rheat = rheat;
+  const struct MimicSageAgnConfig agn = {2, 0.08};
+  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, &agn, 1,
+                                            6.0e11, dt, &l, &al, &cooling) == 0,
+              "the recipe succeeds");
+  TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS && l.cap == MIMIC_SAGE_CAP_RESERVOIR &&
+                  al.suppressed == 1,
+              "precondition: the streams, the reservoir cap and the AGN suppression");
+  const double cold = l.stream.cold_stream_cooling, hot_halo = l.stream.hot_halo_cooling;
+  const double uncapped = cold + hot_halo;
+  const double applied_mass = (1.0 - rheat / l.rcool) * (double)10.0f;
+  TEST_ASSERT(uncapped > 10.0 && cooling == applied_mass, "the capped, suppressed mass");
+  const double applied = applied_mass / uncapped;
+  const float precap_cool = (float)(hot_halo / dt), precap_stream = (float)(cold / dt);
+  TEST_ASSERT(l.stream.mdot_cool == (float)(precap_cool * applied) &&
+                  l.stream.mdot_stream == (float)(precap_stream * applied),
+              "the mdot rates are SAGE26's applied rates");
+  TEST_ASSERT(l.stream.mdot_cool < precap_cool && l.stream.mdot_stream < precap_stream,
+              "the applied rates are below the pre-cap rates");
+
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  gal.HotGas = 1.0e4f;
+  gal.MetalsHotGas = 1.0e2f;
+  const struct MimicSageAgnConfig no_agn = {0, 0.0};
+  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, &no_agn, 0,
+                                            0.0, 1.0e-4, &l, &al, &cooling) == 0,
+              "the CGMrecipeOn 0 recipe succeeds");
+  TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_RAPID && cooling > 0.0,
+              "precondition: the rapid branch cools");
+  TEST_ASSERT(l.stream.mdot_cool == 0.0f && l.stream.mdot_stream == 0.0f,
+              "the rapid branch leaves both rates 0");
+
+  cooling_tables_cleanup();
+  return TEST_PASS;
+}
+
 /** @brief Main test runner: executes all sage_cooling_physics unit tests */
 int main(void) {
   printf("%s", BLUE);
@@ -862,17 +1067,22 @@ int main(void) {
   TEST_RUN(test_clustering_table_grid_points);
   TEST_RUN(test_clustering_table_between_and_clamps);
   TEST_RUN(test_clustering_table_cosmology_boundary);
+  TEST_RUN(test_clustering_omega_tabulated);
   TEST_RUN(test_streams_sigmoid_from_current_snapshot);
   TEST_RUN(test_streams_cutoff_equality);
   TEST_RUN(test_streams_exponent_clamps_and_nonpositive_ratio);
   TEST_RUN(test_streams_refuse_snapshot_outside_table);
   TEST_RUN(test_streams_none_without_halo_mass);
   TEST_RUN(test_hot_budget_times_in_gyr_per_h);
+  TEST_RUN(test_hot_budget_rcool_ratio_reset_on_early_returns);
   TEST_RUN(test_cgm_cooling_profile_and_times);
   TEST_RUN(test_cgm_cooling_guard_cap_and_floor);
+  TEST_RUN(test_cgm_cooling_orphan_guard);
   TEST_RUN(test_cgm_recipe_composition_tail);
+  TEST_RUN(test_cooling_rate_in_msun_per_gyr);
   TEST_RUN(test_hot_agn_rheat_ratchets_past_rvir);
   TEST_RUN(test_hot_agn_radio_accretion_outputs);
+  TEST_RUN(test_hot_recipe_stream_rates_applied);
 
   TEST_SUMMARY();
   return TEST_RESULT();
