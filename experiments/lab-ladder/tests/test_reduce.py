@@ -33,6 +33,7 @@ LADDER_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LADDER_DIR))
 sys.path.insert(0, str(LADDER_DIR / "tests"))
 
+import generate  # noqa: E402
 import ladder_tables as lt  # noqa: E402
 import reduce  # noqa: E402
 import test_ladder_tables as synthetic  # noqa: E402
@@ -747,6 +748,18 @@ class TestLadderFile(ReduceCase):
         self.assertEqual(self.call_all(), (0, ""))
         tables = self.product / "tables" / "mini-millennium" / EMPTY
         self.assertEqual({path.name for path in tables.iterdir()}, set(EVERY_RUNG))
+
+    def test_a_switch_packages_first_rung_without_entries_is_not_the_empty_rung(self):
+        def entries_of_nothing(ladder):
+            ladder["packages"]["sage26"]["rungs"][0]["entries"] = []
+
+        grid = reduce.grid_of(self.ladder(entries_of_nothing))
+        self.assertEqual(grid.empty_rung, SAGE16[0])
+        self.assertEqual(reduce.rung_tables(SAGE26[0], grid), tuple(EVERY_RUNG))
+
+    def test_the_empty_rung_is_the_generators(self):
+        ladder = self.ladder()
+        self.assertEqual(reduce.grid_of(ladder).empty_rung, generate.empty_rung(ladder))
 
     def test_a_ladder_of_one_package_has_no_join(self):
         def drop(ladder):

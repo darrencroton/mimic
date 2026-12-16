@@ -20,11 +20,14 @@ box that is not a rung of the ladder (a control run, say) is ignored. Only ``smf
 
 Nothing is computed here: a value is drawn as the table gives it, multiplied by the one constant
 that takes the table's unit to the axis's, and a bin is placed at the geometric mean of its edges.
-A value of zero or ``nan`` is not drawn and its line breaks there. A rung whose drawn values in a
-panel equal exactly those of an earlier rung lies on it, and is marked ``(= <earlier rung>)`` in the
-legend and listed in the caption under "Curves that coincide exactly with an earlier one, so not
-seen separately:". ``SCHEMA.md`` describes every table, and the plan of the figures' rules is in
-the constants below.
+A value of zero or ``nan`` is not drawn and its line breaks there. A rung whose
+curve in a panel is drawn exactly as an earlier rung's (the same points, with the same breaks
+between them) lies on it, and is marked ``(= <earlier rung>)`` in the legend and listed in the
+caption under "Curves that coincide exactly with an earlier one, so not seen separately:". In the
+budget figure a rung is a position of its own, so a rung whose densities equal an earlier rung's
+exactly is marked ``(= <earlier rung>)`` on its tick and listed under "Rungs whose densities equal
+an earlier rung's exactly:", and is not said to lie on it. ``SCHEMA.md`` describes every table, and
+the plan of the figures' rules is in the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
 an axis (a table that is missing is reported on standard error; a value outside an axis on standard
@@ -51,8 +54,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import generate  # noqa: E402
 import numpy as np  # noqa: E402
-import yaml  # noqa: E402
 from matplotlib import colormaps, rc_context  # noqa: E402
 from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
 from matplotlib.colors import to_hex  # noqa: E402
@@ -72,9 +75,6 @@ DPI = 200
 FIGURES = ("smf_ladder", "shmr_ladder", "sfrd_ladder", "budget_ladder")
 FORMATS = ("png", "pdf")
 CAPTIONS_FILE = "captions.md"
-
-EMPTY_RUNG = "sage16-00-empty"
-"""The one rung with ``baryon_hmf.csv``."""
 
 # ---------------------------------------------------------------------------------------------
 # The tables: SCHEMA.md's headers, and the units the script scales by
@@ -231,10 +231,11 @@ class TableAbsent(Exception):
 
 @dataclass(frozen=True)
 class Ladder:
-    """The boxes, and the rungs of each model package in ladder order."""
+    """The boxes, the rungs of each model package in ladder order, and the empty rung, if any."""
 
     boxes: tuple
     packages: dict
+    empty_rung: str | None = None
 
     @property
     def rungs(self):
@@ -253,21 +254,25 @@ def short_name(rung):
 
 
 def read_ladder(path=LADDER_FILE):
-    """Read the boxes and the rungs, by package, from ``ladder.yaml``."""
+    """Read the boxes, the rungs by package and the empty rung from ``ladder.yaml``.
+
+    The file is read, and its empty rung derived, by the generator's own functions.
+    """
     try:
-        document = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        document = generate.load_ladder(Path(path))
         boxes = tuple(document["boxes"])
         packages = {
             package: tuple(rung["name"] for rung in body["rungs"])
             for package, body in document["packages"].items()
         }
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as error:
+        empty = generate.empty_rung(document)
+    except (generate.LadderError, KeyError, TypeError, AttributeError) as error:
         raise PlotError(f"{path}: is not the ladder's definition: {error}") from error
     for package, rungs in packages.items():
         for rung in rungs:
             if package_of(rung) != package:
                 raise PlotError(f"{path}: rung {rung} is not of package {package}")
-    return Ladder(boxes=boxes, packages=packages)
+    return Ladder(boxes=boxes, packages=packages, empty_rung=empty)
 
 
 def rung_styles(ladder):
@@ -490,13 +495,19 @@ class Absent:
     path: str
     figures: tuple
     snapshot: int = None
+    reason: str = None
+    """Why there is no table to read, when the ladder has no file to name for it."""
 
     @property
     def caption_note(self):
         """The words after the path in a caption."""
+        if self.reason is not None:
+            return f": {self.reason}"
         return "" if self.snapshot is None else f": no table for snapshot {self.snapshot}"
 
     def __str__(self):
+        if self.reason is not None:
+            return f"{self.path}: {self.reason}"
         if self.snapshot is None:
             return f"{self.path}: no table"
         return f"{self.path}: no table for snapshot {self.snapshot}"
@@ -560,7 +571,11 @@ def read_box(product, ladder, box, emit=None):
     for rung in ladder.rungs:
         for name in ("smf.csv", "shmr.csv", "density.csv"):
             read(rung, name)
-    read(EMPTY_RUNG, "baryon_hmf.csv")
+    if ladder.empty_rung is None:
+        reason = "the ladder has no empty rung, so there is no such table"
+        absent.append(Absent("baryon_hmf.csv", TABLE_FIGURES["baryon_hmf.csv"], reason=reason))
+    else:
+        read(ladder.empty_rung, "baryon_hmf.csv")
     observed_path = base / "observed_smf.csv"
     try:
         observed = read_observed(observed_path, relative(observed_path))
@@ -716,29 +731,38 @@ def _state(table, values):
     return "" if np.any(_drawable(values)) else NOTHING
 
 
-def _same_series(first, second):
-    """Return whether two drawn ``(x, y)`` pairs are exactly equal, a ``nan`` equal to a ``nan``."""
-    return all(np.array_equal(a, b, equal_nan=True) for a, b in zip(first, second, strict=True))
+def _as_drawn(x, y):
+    """Return what a series shows: its drawn points and where its line breaks between them.
+
+    The result is ``(x, y, breaks)``: the coordinates of the drawn values (those of ``y`` that
+    are finite and above zero), and for each pair of neighbouring drawn values whether an undrawn
+    value lies between them. Values that are not drawn and are not between two drawn ones show
+    nothing, so they are not part of it.
+    """
+    drawn = np.flatnonzero(_drawable(y))
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    return x[drawn], y[drawn], np.diff(drawn) > 1
 
 
 def _coincidences(series):
     """Return ``{rung: earlier rung}`` for each rung whose drawn series equals an earlier one's.
 
-    ``series`` holds ``(rung, x, y)`` in ladder order, the values as drawn. Equal is exactly equal,
-    with no tolerance, and a rung is named for the earliest rung it equals, which is itself drawn
-    apart from every other. A series with nothing drawn equals none.
+    ``series`` holds ``(rung, x, y)`` in ladder order, the values as drawn. Equal is exactly equal
+    in what is drawn (:func:`_as_drawn`), with no tolerance, and a rung is named for the earliest
+    rung it equals, which is itself drawn apart from every other. A series with nothing drawn
+    equals none.
     """
     seen, found = [], {}
     for rung, x, y in series:
         if not np.any(_drawable(y)):
             continue
-        drawn = (np.asarray(x, dtype=float), _undrawn_to_nan(y))
+        shown = _as_drawn(x, y)
         for earlier, other in seen:
-            if _same_series(drawn, other):
+            if all(np.array_equal(a, b) for a, b in zip(shown, other, strict=True)):
                 found[rung] = earlier
                 break
         else:
-            seen.append((rung, drawn))
+            seen.append((rung, shown))
     return found
 
 
@@ -802,12 +826,12 @@ def _new_figure(rows, cols, size, suptitle):
 
 
 def _draw_baryon(ax, data, snapshot, result, package):
-    """Draw the baryon-scaled halo mass function of ``sage16-00-empty``; return its legend entry.
+    """Draw the baryon-scaled halo mass function of the empty rung; return its legend entry.
 
     It is drawn on the panel of ``package`` at ``snapshot``, and its values outside the axes are
     counted for that panel as a rung's are.
     """
-    table = data.usable(EMPTY_RUNG, "baryon_hmf.csv", snapshot)
+    table = data.usable(data.ladder.empty_rung, "baryon_hmf.csv", snapshot)
     values = [] if table is None else table.data[snapshot]["number_density"]
     if table is not None:
         x = _centres(table, snapshot)
@@ -1280,21 +1304,27 @@ def _density_snapshots(data):
 
 def _baryon_sentence(data):
     """Return the caption's sentence on the baryon line, whether or not its table was read."""
-    table = data.table(EMPTY_RUNG, "baryon_hmf.csv")
+    empty = data.ladder.empty_rung
+    if empty is None:
+        return (
+            "The ladder has no empty rung, so there is no `baryon_hmf.csv` and no dotted black "
+            "baryon line."
+        )
+    table = data.table(empty, "baryon_hmf.csv")
     if table is None or table.baryon_fraction is None:
         return (
-            "The dotted black line would be the halo mass function of `sage16-00-empty` with "
+            f"The dotted black line would be the halo mass function of `{empty}` with "
             "each halo placed at the baryon fraction times its `Mvir`; its `baryon_hmf.csv` is "
             "missing or has no chosen snapshot, so it is not drawn. The baryon line in both rows "
-            "is `sage16-00-empty`'s."
+            f"is `{empty}`'s."
         )
     width = _width(data, "baryon_hmf.csv")
     return (
-        "The dotted black line in every panel is the halo mass function of `sage16-00-empty`, "
+        f"The dotted black line in every panel is the halo mass function of `{empty}`, "
         "every `Type` 0 halo, with each halo placed at the baryon fraction "
         f"({table.baryon_fraction}, as `baryon_hmf.csv` gives it) times its `Mvir`: the fraction "
         f"scales the mass coordinate and not the density. Its bins are {width:g} dex wide in that "
-        "baryon mass. The baryon line in both rows is `sage16-00-empty`'s."
+        f"baryon mass. The baryon line in both rows is `{empty}`'s."
     )
 
 
@@ -1383,8 +1413,14 @@ def caption(name, data, result):
         lines += [f"- {item}" for item in result.nothing]
         lines.append("")
     if result.coincide:
-        lines.append("Curves that coincide exactly with an earlier one, so not seen separately:")
-        lines += [f"- {curve} lies on {earlier}" for curve, earlier in result.coincide]
+        if name == "budget_ladder":
+            lines.append("Rungs whose densities equal an earlier rung's exactly:")
+            lines += [f"- {curve} equals {earlier}" for curve, earlier in result.coincide]
+        else:
+            lines.append(
+                "Curves that coincide exactly with an earlier one, so not seen separately:"
+            )
+            lines += [f"- {curve} lies on {earlier}" for curve, earlier in result.coincide]
         lines.append("")
     if result.outside:
         lines.append("Values outside the axes, so not seen:")

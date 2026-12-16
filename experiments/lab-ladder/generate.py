@@ -353,6 +353,33 @@ def load_ladder(path: Path) -> dict[str, Value]:
     return ladder
 
 
+def empty_rungs(ladder: dict[str, Value]) -> list[str]:
+    """Return the empty rungs of a ladder read by `load_ladder`, in ladder order.
+
+    A rung is empty when it is the first of a package of cumulative groups (a package without
+    ``classic_switches``, as `build_runfiles` reads it) and lists no ``entries``: it configures no
+    module. A switch package's first rung is never empty, whatever it lists.
+    """
+    found: list[str] = []
+    for spec in ladder["packages"].values():
+        rungs = spec["rungs"]
+        if rungs and "classic_switches" not in spec and rungs[0].get("entries") == []:
+            found.append(rungs[0]["name"])
+    return found
+
+
+def empty_rung(ladder: dict[str, Value]) -> str | None:
+    """Return the ladder's one empty rung, or None when it has none.
+
+    Raises:
+        LadderError: The ladder has more than one empty rung.
+    """
+    found = empty_rungs(ladder)
+    if len(found) > 1:
+        raise LadderError(f"the ladder has more than one empty rung, {', '.join(found)}")
+    return found[0] if found else None
+
+
 def resolve_claims(
     package: str, rungs: list[Value], shipped: dict[str, Value], where: str
 ) -> list[list[Triple]]:

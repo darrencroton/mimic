@@ -42,8 +42,8 @@ static const char *compiler_field(const char *json, char *value, size_t size) {
  * @brief   The `compiler` field starts with the vendor that built this test, not a compatibility
  *          alias
  *
- * Expected: "clang " under Clang (never "gcc 4.2.1"), "gcc " under GCC
- * Validates: get_compiler_info() through create_version_metadata()
+ * Expected: "clang " and the compiler's version string under Clang (never "gcc 4.2.1"), "gcc X.Y.Z"
+ * under GCC Validates: get_compiler_info() through create_version_metadata()
  */
 int test_metadata_names_the_building_compiler(void) {
   /* ===== SETUP ===== */
@@ -65,7 +65,8 @@ int test_metadata_names_the_building_compiler(void) {
 
   char json[8192] = "";
   FILE *json_file = fopen(json_path, "r");
-  if (json_file != NULL) {
+  int json_was_written = (json_file != NULL);
+  if (json_was_written) {
     size_t n = fread(json, 1, sizeof(json) - 1, json_file);
     json[n] = '\0';
     fclose(json_file);
@@ -80,14 +81,17 @@ int test_metadata_names_the_building_compiler(void) {
 
   /* ===== VERIFY ===== */
   TEST_ASSERT(status == 0, "create_version_metadata must succeed");
-  TEST_ASSERT(json_file != NULL, "version_info.json must be written");
+  TEST_ASSERT(json_was_written, "version_info.json must be written");
   TEST_ASSERT(compiler != NULL, "version_info.json must carry a compiler field");
 #if defined(__clang__)
   TEST_ASSERT(strncmp(compiler, "clang ", 6) == 0, "a Clang build must record 'clang '");
   TEST_ASSERT(strstr(compiler, __clang_version__) != NULL,
               "a Clang build must record the compiler's own version string");
 #elif defined(__GNUC__)
-  TEST_ASSERT(strncmp(compiler, "gcc ", 4) == 0, "a GCC build must record 'gcc '");
+  char expected[64];
+  snprintf(expected, sizeof(expected), "gcc %d.%d.%d", __GNUC__, __GNUC_MINOR__,
+           __GNUC_PATCHLEVEL__);
+  TEST_ASSERT(strcmp(compiler, expected) == 0, "a GCC build must record 'gcc X.Y.Z'");
 #else
   TEST_ASSERT(strcmp(compiler, "unknown") == 0, "an unrecognised compiler must record 'unknown'");
 #endif

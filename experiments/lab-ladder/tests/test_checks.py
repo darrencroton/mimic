@@ -1710,6 +1710,20 @@ class SameContentTests(SameContentCase):
                 shutil.rmtree(self.a)
                 shutil.rmtree(self.b)
 
+    def test_galaxy_datasets_without_a_dataspace_are_not_tables(self) -> None:
+        def null_tables(handle: h5py.File) -> None:
+            for snapshot in ("Snap063", "Snap037"):
+                del handle[f"{snapshot}/Galaxies"]
+                handle[f"{snapshot}/Galaxies"] = h5py.Empty("f4")
+
+        for control in (False, True):
+            with self.subTest(control=control):
+                self.write_pair()
+                for out in (self.a, self.b):
+                    for name in HDF5_FILES[1:]:
+                        self.edit(name, null_tables, out)
+                self.errors(self.judge(control=control), "no Galaxies dataset in common")
+
     def test_outputs_with_no_galaxy_table_in_common_are_an_error(self) -> None:
         def without_tables(handle: h5py.File) -> None:
             for snapshot in ("Snap063", "Snap037"):

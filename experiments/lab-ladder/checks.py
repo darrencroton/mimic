@@ -1292,7 +1292,8 @@ class _Hdf5Comparison:
         self.found = found
         self.name = name
         self.block_rows = block_rows
-        # How many tables of galaxies, ``Galaxies`` datasets, both files hold and were compared.
+        # How many tables of galaxies, ``Galaxies`` datasets of one dimension (a table of no row is
+        # one; a null dataspace is not), both files hold and were compared.
         self.galaxy_tables = 0
         # For each file, the address of every object reached and the first path that reached it.
         self.first_paths: tuple[dict[int, str], dict[int, str]] = ({}, {})
@@ -1392,7 +1393,7 @@ class _Hdf5Comparison:
 
     def dataset(self, a: h5py.Dataset, b: h5py.Dataset, where: str) -> None:
         """Compare two datasets' types, shapes and stored bytes; not how they are chunked."""
-        if PurePosixPath(where).name == "Galaxies":
+        if PurePosixPath(where).name == "Galaxies" and all(len(d.shape or ()) == 1 for d in (a, b)):
             self.galaxy_tables += 1
         for item in (a, b):
             _refuse_indirect(item.dtype, f"{self.name}: {where}")
@@ -1693,8 +1694,8 @@ def same_content(
     in by design.
 
     There is nothing to compare, and the verdict is an error, when no ``Galaxies`` dataset (the
-    table of one snapshot's galaxies, which Mimic writes in every per-file output even for none)
-    was compared: neither output holds an HDF5 output with one, or only one of them does. A
+    table of one snapshot's galaxies, which Mimic writes in every per-file output even for none,
+    and which has one dimension) was compared: neither output holds an HDF5 output with one, or only one of them does. A
     table of no row is a table, and is compared.
 
     Args:

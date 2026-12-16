@@ -37,6 +37,7 @@ LADDER = plot.read_ladder()
 SAGE16, SAGE26 = LADDER.packages["sage16"], LADDER.packages["sage26"]
 RUNGS = LADDER.rungs
 LAST16, LAST26 = SAGE16[-1], SAGE26[-1]
+EMPTY = LADDER.empty_rung
 SMF_LO = (0.01, 0.01 * 10**0.1, 0.01 * 10**0.2)
 SMF_HI = (0.01 * 10**0.1, 0.01 * 10**0.2, 0.01 * 10**0.3)
 SHMR_LO = (0.1, 0.1 * 10**0.2, 0.1 * 10**0.4)
@@ -132,7 +133,7 @@ class Product:
             self.put(rung, "smf.csv", plot.SMF_COLUMNS, smf_rows(rung))
             self.put(rung, "shmr.csv", plot.SHMR_COLUMNS, shmr_rows(rung))
             self.put(rung, "density.csv", plot.DENSITY_COLUMNS, density_rows(rung))
-        self.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, baryon_rows())
+        self.put(EMPTY, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, baryon_rows())
         write(self.base / "observed_smf.csv", plot.OBSERVED_COLUMNS, observed_rows())
 
     def put(self, rung, name, columns, rows):
@@ -260,7 +261,7 @@ class TestTables(PlotTestCase):
         for rung in RUNGS:
             for name in ("smf.csv", "shmr.csv", "density.csv"):
                 self.product.remove(rung, name)
-        self.product.remove(plot.EMPTY_RUNG, "baryon_hmf.csv")
+        self.product.remove(EMPTY, "baryon_hmf.csv")
         with self.assertRaisesRegex(plot.PlotError, "no snapshot"):
             self.product.read()
 
@@ -488,7 +489,7 @@ class TestFigures(PlotTestCase):
 
     def test_a_missing_table_leaves_its_curve_out_and_is_named(self):
         self.product.remove(SAGE16[3], "smf.csv")
-        self.product.remove(plot.EMPTY_RUNG, "baryon_hmf.csv")
+        self.product.remove(EMPTY, "baryon_hmf.csv")
         self.product.remove(SAGE26[2], "density.csv")
         notes = []
         data = self.product.read(notes.append)
@@ -538,7 +539,7 @@ class TestFigures(PlotTestCase):
         rows = baryon_rows()
         for row in rows:
             row[2], row[3] = 1e5, 2e5
-        self.product.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, rows)
+        self.product.put(EMPTY, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, rows)
         status, err, figures = self.command()
         self.assertEqual(status, 0, err)
         label = plot.BARYON_LABEL
@@ -565,7 +566,7 @@ class TestFigures(PlotTestCase):
         # the two panels of that snapshot and in none of snapshot 32.
         rows = baryon_rows()
         rows[1][5] = 20.0
-        self.product.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, rows)
+        self.product.put(EMPTY, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, rows)
         result = self.draw("smf_ladder")
         self.assertEqual(
             result.outside,
@@ -703,7 +704,7 @@ class TestCommand(PlotTestCase):
         self.assertIn("0.1 dex", smf)
         self.assertIn("baryon fraction (0.17", smf)
         self.assertIn("baryon line in both rows is `sage16-00-empty`'s", smf)
-        self.assertIn(f"`tables/{BOX}/{plot.EMPTY_RUNG}/baryon_hmf.csv`", smf)
+        self.assertIn(f"`tables/{BOX}/{EMPTY}/baryon_hmf.csv`", smf)
         self.assertIn(f"`tables/{BOX}/observed_smf.csv`", smf)
         self.assertIn(f"`{plot.SCRIPT}`", smf)
         self.assertIn("0.2 dex", sections["shmr_ladder"])
@@ -820,7 +821,7 @@ class TestCorrections(PlotTestCase):
                 if name == "observed_smf.csv":
                     (product.base / name).unlink()
                 elif name == "baryon_hmf.csv":
-                    product.remove(plot.EMPTY_RUNG, name)
+                    product.remove(EMPTY, name)
                 else:
                     for rung in RUNGS:
                         product.remove(rung, name)
@@ -913,7 +914,7 @@ class TestCorrections(PlotTestCase):
             self.assertGreater(len(line.split()), 1, line)
 
     def test_a_header_only_baryon_table_has_no_snapshot(self):
-        self.product.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, [])
+        self.product.put(EMPTY, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, [])
         notes = []
         data = self.product.read(notes.append)
         self.assertEqual(sum("baryon_hmf.csv: no table for snapshot" in n for n in notes), 2)
@@ -928,7 +929,7 @@ class TestCorrections(PlotTestCase):
         only = Product(self.tmp / "only", rungs=())
         rows = smf_rows(SAGE16[0], {63: "nan"})[:1]
         only.put(SAGE16[0], "smf.csv", plot.SMF_COLUMNS, rows)
-        only.remove(plot.EMPTY_RUNG, "baryon_hmf.csv")
+        only.remove(EMPTY, "baryon_hmf.csv")
         with self.assertRaisesRegex(plot.PlotError, "redshift is 'nan'"):
             only.read()
         self.product = only
@@ -964,6 +965,88 @@ class TestCorrections(PlotTestCase):
         self.assertEqual((figures / "a.png").read_bytes(), b"1")
 
 
+class TestEmptyRung(PlotTestCase):
+    """The empty rung, which has the baryon line's table, is the ladder's, not a fixed name."""
+
+    def ladder_with(self, name, old, new):
+        """Write a copy of ``ladder.yaml`` with ``old`` replaced by ``new``; return its path."""
+        text = (LADDER_DIR / "ladder.yaml").read_text(encoding="utf-8")
+        assert text.count(old) == 1, old
+        path = self.tmp / name
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        return path
+
+    def test_the_ladders_empty_rung_is_the_first_of_the_package_of_groups(self):
+        self.assertEqual(EMPTY, SAGE16[0])
+        self.assertEqual(LADDER.empty_rung, SAGE16[0])
+
+    def test_a_renamed_empty_rung_has_its_baryon_line_drawn_and_named(self):
+        path = self.ladder_with("renamed.yaml", "sage16-00-empty", "sage16-00-halos")
+        read = plot.read_ladder
+        renamed = read(path)
+        self.assertEqual(renamed.empty_rung, "sage16-00-halos")
+        shutil.move(self.product.base / EMPTY, self.product.base / "sage16-00-halos")
+        with mock.patch.object(plot, "read_ladder", lambda: read(path)):
+            status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertNotIn("no table", err)
+        smf = self.captions_of(figures)["smf_ladder"]
+        self.assertIn("halo mass function of `sage16-00-halos`", smf)
+        self.assertIn("`tables/mini-millennium/sage16-00-halos/baryon_hmf.csv`", smf)
+        self.assertNotIn("sage16-00-empty", smf)
+        data = plot.read_box(self.product.root, renamed, BOX)
+        axes = plot.figure_smf(data).figure.axes
+        for ax in axes:
+            np.testing.assert_allclose(self.line(ax, "baryon").get_ydata(), [0.5, 1.0, 1.5])
+            self.assertFalse(any(label.endswith("(no table)") for label in self.legend_labels(ax)))
+
+    def test_a_ladder_without_an_empty_rung_draws_no_baryon_line_and_says_so(self):
+        path = self.ladder_with(
+            "full.yaml",
+            "entries: []",
+            "entries: [{phase: pre_timestep, module: sage_prepare_infall_budget}]",
+        )
+        ladder = plot.read_ladder(path)
+        self.assertIsNone(ladder.empty_rung)
+        notes = []
+        data = plot.read_box(self.product.root, ladder, BOX, notes.append)
+        self.assertIn(
+            f"{BOX}: baryon_hmf.csv: the ladder has no empty rung, so there is no such table", notes
+        )
+        result = plot.figure_smf(data)
+        for ax in result.figure.axes:
+            self.assertNotIn("baryon", [line.get_gid() for line in ax.get_lines()])
+            self.assertIn("(no table)", " ".join(self.legend_labels(ax)))
+        results = plot.draw_box(data)
+        text = plot.captions_text([(data, results)])
+        smf = text.split("### `smf_ladder`")[1].split("\n### ")[0]
+        self.assertIn("The ladder has no empty rung", smf)
+        self.assertIn("- `baryon_hmf.csv`: the ladder has no empty rung", smf)
+        self.assertEqual(results[0].outside, [])
+        with mock.patch.object(plot, "read_ladder", lambda: ladder):
+            status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertTrue((figures / f"smf_ladder_{BOX}.png").exists())
+
+    def test_a_switch_packages_first_rung_without_entries_is_not_empty(self):
+        # sage26 is a package of switches, whose rungs have no entries to list: not an empty rung.
+        path = self.ladder_with(
+            "switch.yaml",
+            "      - name: sage26-00-join\n",
+            "      - name: sage26-00-join\n        entries: []\n",
+        )
+        self.assertEqual(plot.read_ladder(path).empty_rung, SAGE16[0])
+
+    def test_a_ladder_with_two_empty_rungs_is_refused(self):
+        path = self.ladder_with(
+            "two.yaml",
+            "  sage26:\n",
+            "  sage27:\n    rungs:\n      - name: sage27-00-empty\n        entries: []\n\n  sage26:\n",
+        )
+        with self.assertRaisesRegex(plot.PlotError, "more than one empty rung"):
+            plot.read_ladder(path)
+
+
 class TestCoincidentCurves(PlotTestCase):
     """Rungs whose drawn series equal an earlier rung's exactly are marked and listed.
 
@@ -974,6 +1057,7 @@ class TestCoincidentCurves(PlotTestCase):
 
     EARLIER, COPY, ONE_OFF, LATER_COPY, SHIFTED = SAGE16[1:6]
     HEADER = "Curves that coincide exactly with an earlier one, so not seen separately:"
+    BUDGET_HEADER = "Rungs whose densities equal an earlier rung's exactly:"
 
     def copy_table(self, name, targets=(COPY, ONE_OFF, LATER_COPY)):
         for target in targets:
@@ -992,9 +1076,10 @@ class TestCoincidentCurves(PlotTestCase):
     def listed(self, figures, name):
         """Return the lines of the coincidence list of a figure's caption section."""
         section = self.captions_of(figures)[name]
-        if self.HEADER not in section:
+        header = self.BUDGET_HEADER if name == "budget_ladder" else self.HEADER
+        if header not in section:
             return []
-        return section.split(self.HEADER + "\n")[1].split("\n\n")[0].splitlines()
+        return section.split(header + "\n")[1].split("\n\n")[0].splitlines()
 
     def marked(self, rung, earlier=None):
         earlier = earlier or self.EARLIER
@@ -1096,10 +1181,13 @@ class TestCoincidentCurves(PlotTestCase):
         self.assertEqual(
             self.listed(figures, "budget_ladder"),
             [
-                f"- {self.COPY} (sage16) lies on {self.EARLIER}",
-                f"- {self.LATER_COPY} (sage16) lies on {self.EARLIER}",
+                f"- {self.COPY} (sage16) equals {self.EARLIER}",
+                f"- {self.LATER_COPY} (sage16) equals {self.EARLIER}",
             ],
         )
+        # Each rung is a place of its own on the axis, so the figure does not say they coincide.
+        self.assertNotIn(self.HEADER, self.captions_of(figures)["budget_ladder"])
+        self.assertNotIn("lies on", self.captions_of(figures)["budget_ladder"])
         ticks = [t.get_text() for t in self.draw("budget_ladder").figure.axes[0].get_xticklabels()]
         self.assertEqual(ticks[SAGE16.index(self.EARLIER)], plot.short_name(self.EARLIER))
         self.assertEqual(ticks[SAGE16.index(self.COPY)], self.marked(self.COPY))
@@ -1129,6 +1217,77 @@ class TestCoincidentCurves(PlotTestCase):
         self.assertEqual(
             labels[SAGE16.index(self.ONE_OFF)], f"{plot.short_name(self.ONE_OFF)} (no table)"
         )
+
+    def test_undrawn_values_do_not_tell_drawn_curves_apart(self):
+        # EARLIER's bin 1 is zero, and so is undrawn; LATER_COPY's is nan, with other bin edges.
+        # Both draw the same points of bins 0 and 2 with a break between them.
+        def hole(rows):
+            for row in rows[2::3]:
+                row[8] = "0.0"
+
+        def other_hole(rows):
+            for row in rows[2::3]:
+                row[2], row[3], row[8] = str(float(row[2]) * 1.5), str(float(row[3]) * 1.5), "nan"
+
+        self.copy_table("smf.csv", (self.LATER_COPY,))
+        self.edit(self.EARLIER, "smf.csv", hole)
+        self.edit(self.LATER_COPY, "smf.csv", other_hole)
+        self.assertEqual(
+            self.draw("smf_ladder").coincide,
+            [
+                (f"{self.LATER_COPY} (snapshot 63)", self.EARLIER),
+                (f"{self.LATER_COPY} (snapshot 32)", self.EARLIER),
+            ],
+        )
+
+    def test_an_undrawn_extra_bin_does_not_tell_drawn_curves_apart(self):
+        # COPY has a fourth bin above the others in each snapshot, its value zero: not drawn.
+        def add_tail(rows):
+            body = rows[1:]
+            del rows[1:]
+            for i, row in enumerate(body):
+                rows.append(row)
+                if i % 3 == 2:
+                    tail = [row[0], row[1], row[3], str(float(row[3]) * 10**0.1), *row[4:8], "0.0"]
+                    rows.append(tail)
+
+        self.copy_table("smf.csv", (self.COPY,))
+        self.edit(self.COPY, "smf.csv", add_tail)
+        self.assertEqual(
+            self.draw("smf_ladder").coincide,
+            [
+                (f"{self.COPY} (snapshot 63)", self.EARLIER),
+                (f"{self.COPY} (snapshot 32)", self.EARLIER),
+            ],
+        )
+
+    def test_a_break_in_another_place_is_not_a_coincidence(self):
+        # Both draw bins 0 and 2 with the same values. EARLIER's bin 1 is zero, so its line breaks
+        # between them; COPY has no bin 1 at all, so its line runs straight from bin 0 to bin 2.
+        # LATER_COPY is EARLIER's table again, and the only one that lies on it.
+        def hole(rows):
+            for row in rows[2::3]:
+                row[8] = "0.0"
+
+        def drop_middle(rows):
+            rows[:] = [row for i, row in enumerate(rows) if i == 0 or (i - 1) % 3 != 1]
+
+        self.copy_table("smf.csv", (self.COPY, self.LATER_COPY))
+        for rung in (self.EARLIER, self.COPY, self.LATER_COPY):
+            self.edit(rung, "smf.csv", hole)
+        self.edit(self.COPY, "smf.csv", drop_middle)
+        result = self.draw("smf_ladder")
+        self.assertEqual(
+            result.coincide,
+            [
+                (f"{self.LATER_COPY} (snapshot 63)", self.EARLIER),
+                (f"{self.LATER_COPY} (snapshot 32)", self.EARLIER),
+            ],
+        )
+        line = self.line(result.figure.axes[0], f"curve:{self.COPY}")
+        self.assertFalse(np.any(np.isnan(line.get_ydata())))
+        line = self.line(result.figure.axes[0], f"curve:{self.EARLIER}")
+        self.assertTrue(np.isnan(line.get_ydata()[1]))
 
     def test_the_list_precedes_the_values_outside_the_axes(self):
         self.copy_table("smf.csv", (self.COPY,))

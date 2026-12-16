@@ -6,7 +6,7 @@ Every command below is run from the repository root.
 
 ## What you need
 
-**A clean checkout of this repository**, with no modified tracked file outside `experiments/lab-ladder/`, the only files the build reads. A build records the commit it was made from; one made while such a file is modified is never kept by a later invocation, so commit first. One build at a time is made in a checkout: a second `ladder.py` or `drive.py build` waits for the first, and says so.
+**A clean checkout of this repository**, with no modified tracked file outside `experiments/lab-ladder/`, the only files the build reads. A build records the commit it was made from; one made while such a file is modified is never kept by a later invocation, so commit first. A checkout has one build tree and one work link, so every invocation in it shares the same builds and runs. One build at a time is made in a checkout: a second `ladder.py` or `drive.py build` waits for the first, says so, and then keeps the build the first made when that build can be kept (below) instead of making it again. Do not run two `ladder.py` commands on one work directory at once: each would plan and run the same runs.
 
 **What Mimic needs to build**: git, a C compiler, `make`, libyaml and HDF5. See [Prerequisites](../../docs/USER-GUIDE.md#prerequisites) in the User Guide.
 
@@ -74,7 +74,7 @@ python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" 
 
 `--box` takes one or more boxes. `--jobs N` sets how many runs, and later how many reductions, go side by side; each run is one process, and their memory adds up.
 
-The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while any directory under `runs/` is failed, running or unreadable ([Clearing a run](#clearing-a-run)). A complete one that this invocation does not make enters the tables and figures unchecked, and the command warns of it by name. If it is a run of a box you did not name, name that box too, or use another work directory. If no run file has its name, as after a rung is renamed, naming the box does not help: move the directory to `archive/`.
+The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while any directory under `runs/` is failed, running or unreadable ([Clearing a run](#clearing-a-run)). A complete one that this invocation does not make enters the tables and figures unchecked, and the command warns of it by name. If it is a run of a box you did not name, name that box too, or use another work directory. A directory under `runs/` that is no rung or no box of the ladder, as after a rung is renamed, makes the reducer refuse the whole product, so the command refuses it before the first step whatever its state: move it to `archive/`.
 
 The first step that fails stops the command, which names the step and exits with a non-zero status: a failed step's own status is passed on, so a status of 2 can come from a step that refused (the driver, say) as well as from the command's own refusal before the first step. Standard error tells them apart: a refusal before the first step is printed as `refused:` lines, and a step that stopped the command as `stopped at step N of 8, NAME:` and its reason. An interrupt (Ctrl-C, SIGTERM or SIGHUP) is passed on to the step that is running, and the driver then stops its runs and records them as failed.
 
@@ -95,7 +95,7 @@ To continue after either, clear the runs that did not finish ([Clearing a run](#
 
 Only the boxes listed under `shipped_controls` in `ladder.yaml` have shipped controls: runs of the shipped run files themselves, to compare the last rungs with.
 
-A build's source is every tracked file outside `experiments/lab-ladder/`. A build is kept when its record shows that it succeeded with no source file modified, the toolchain is the one it was made with, its executable is the one recorded, and no source file differs from the commit it was built from. The toolchain is the C compiler `make` uses and its version, the linker's version, the macOS SDK's version, and the environment variables that change what `make` builds (`CC`, `CFLAGS`, `EXTRA_CFLAGS`, `LDFLAGS`, `EXTRA_LDFLAGS`, `USE-HDF5`, `USE-MPI`, `TEST_BUILD`, `MIMIC_TEST_BUILD`, `PKG_CONFIG_PATH`, `MAKEFLAGS`); the plan says what differs, as in "the compiler is now ... and the build was made with ...". The record also names the libraries the executable links and the system, which are not compared. A build whose commit or modified state changed while `make` ran fails. **A source file that git does not track goes unseen**: after adding one, commit it.
+A build's source is every tracked file outside `experiments/lab-ladder/`. A build is kept when its record shows that it succeeded with no source file modified, the toolchain is the one it was made with, its executable is the one recorded, and no source file differs from the commit it was built from. The toolchain is the C compiler `make` resolves for the pair (asked of `make` itself, so a `CC` given through `MAKEFLAGS` counts) and its version, the version of the `ld` on `PATH`, the macOS SDK's version, and the environment variables that change what `make` builds (`CC`, `CFLAGS`, `EXTRA_CFLAGS`, `LDFLAGS`, `EXTRA_LDFLAGS`, `USE-HDF5`, `USE-MPI`, `TEST_BUILD`, `MIMIC_TEST_BUILD`, `PKG_CONFIG_PATH`, `CPATH`, `LIBRARY_PATH`, `MACOSX_DEPLOYMENT_TARGET`, `MAKEFLAGS`); a linker chosen through a flag such as `-fuse-ld=` is not probed, and shows only as that flag. The plan says what differs, as in "the compiler is now ... and the build was made with ...". The record also names the libraries the executable links and the system, which are not compared. A build whose commit, modified state or modified content changed while `make` ran fails, and so does a run whose executable was replaced while it ran. **A source file that git does not track goes unseen**: after adding one, commit it.
 
 ## Rerunning one step
 
@@ -123,7 +123,7 @@ python experiments/lab-ladder/generate.py --check
 python experiments/lab-ladder/drive.py run --box mini-millennium --rung sage16-05-supernova
 ```
 
-`drive.py build` always builds the pairs it is given, replacing their executables, and the driver refuses complete runs made by another executable. Move those runs away first, as below.
+`drive.py build` builds the pairs it is given, replacing their executables (one that had to wait for another build keeps a build that can be kept instead), and the driver refuses complete runs made by another executable. Move those runs away first, as below.
 
 For a run made again, `checks.py same-record RUN_DIR_A RUN_DIR_B` compares the two run records, provenance and measurements aside, and `checks.py same-content OUTPUT_A OUTPUT_B` the two runs' output.
 
@@ -135,7 +135,7 @@ Nothing here ever moves, overwrites or deletes a run directory. One that is fail
 python experiments/lab-ladder/drive.py status
 ```
 
-Read `run.log` and the `reason` in `run.json`. A run still marked `running` either is running or was killed with its driver, and `status` says which from `driver.json`, the file a driver keeps in each run directory while the run is in progress: `running` while its driver is alive on this machine, `running (its driver is gone)` once it is not, and `running (its driver is gone, and its Mimic is still running as pid N)` while a Mimic it started outlives it, which you stop yourself. Move a run only once neither its driver nor its Mimic is running; for a run started on another machine `status` names that machine, and there you check by hand. Then move the directory, under a name not used there yet:
+Read `run.log` and the `reason` in `run.json`. A run still marked `running` either is running or was killed with its driver, and `status` says which from `driver.json`, the file a driver keeps in each run directory while the run is in progress: `running` while its driver is alive on this machine, `running (its driver is gone)` once it is not, `running (its driver is gone, and its Mimic is still running as pid N)` while a Mimic it started outlives it, which you stop yourself, and `running (no driver is recorded)` for a run whose directory has no `driver.json`, which you judge by hand. Each process is named by its id and the time it started, so a process that took the id of a killed one after a restart is not taken for it (where `ps` can tell their start). Move a run only once neither its driver nor its Mimic is running; for a run started on another machine `status` names that machine, and there you check by hand. Then move the directory, under a name not used there yet:
 
 ```bash
 mkdir -p "$WORK/archive"

@@ -16,42 +16,49 @@ repository. Under it the driver keeps::
     runs/<box>/<run name>/output/, run.log, run.json, manifest.sha256
     probes/<box>/<run name>-<TAG>/       (a cost probe: a derived run file and the same files)
 
-``build`` always builds the pairs it is given, one at a time in a checkout: it holds a lock in
-the checkout's git directory while it cleans, makes, copies ``./mimic`` and writes the record, and
-a second invocation waits for it. ``build.json`` keeps the commit and ``tracked_files_modified``
-(whether a tracked file outside ``experiments/lab-ladder/``, the only files ``make`` reads,
-differs from that commit), both read before and after ``make``; the toolchain (the compiler and
-its version, the linker's version, the macOS SDK, the build's environment variables, the
-libraries the executable links, the system); the exit status and the reason of a failure; the
-executable's digest; and the start and end times. A build whose commit or modified state changed
-while it ran fails and leaves no executable. A build serves a run only while its record shows a
-good build of the pair, its executable has the recorded digest, and the compiler, linker, SDK and
-build environment are those it was made with; otherwise the run is not started.
+``build`` builds the pairs it is given, one at a time in a checkout: it holds a lock in the
+checkout's git directory while it cleans, makes, copies ``./mimic`` and writes the record, and
+``make`` holds the lock too, so it lasts as long as the build's processes. A second invocation
+waits for the lock, and once it has it keeps the build now there when that build is one the keep
+rule below accepts; a build that did not wait always builds. ``build.json`` keeps the commit and
+``tracked_files_modified`` (whether a tracked file outside ``experiments/lab-ladder/``, the only
+files ``make`` reads, differs from that commit); the toolchain (the C compiler ``make`` resolves
+for the pair and its version, the version of the ``ld`` on ``PATH``, the macOS SDK, the
+environment variables that change what make builds, through which a linker chosen by a flag
+would show, the libraries the executable links, the system); the exit status and the reason of a
+failure; the executable's digest; and the start and end times. A build whose commit, modified
+state or modified content changed while ``make`` ran fails and leaves no executable. A build
+serves a run only while its record shows a good build of the pair, its executable has the
+recorded digest, and the compiler, linker, SDK and build environment are those it was made with;
+otherwise the run is not started. The keep rule (:func:`why_rebuild`), which the one command and
+a build that waited apply, asks as well that the build was made from unmodified source and that
+the source is still that commit's.
 
 A run is started only after a check that every tree file in its range exists and is not empty
 and that its pair's build serves it. It is recorded ``complete`` only when Mimic exited 0 and
-wrote exactly the files the range calls for, and its output was hashed into ``manifest.sha256``.
-The driver never overwrites, moves or deletes a run directory: one that is not a complete run of
-the same run file and executable is refused, and the owner moves it to ``archive/`` by hand.
-While a run is in progress its directory holds ``driver.json``, naming the driver's process and
-host, which ``status`` reads to say whether a run recorded ``running`` still has its driver.
+wrote exactly the files the range calls for, its executable still has the digest it was checked
+with, and its output was hashed into ``manifest.sha256``. The driver never overwrites, moves or
+deletes a run directory: one that is not a complete run of the same run file and executable is
+refused, and the owner moves it to ``archive/`` by hand. While a run is in progress its
+directory holds ``driver.json``, naming the driver's and Mimic's processes by id and start, which
+``status`` reads to say whether a run recorded ``running`` still has its driver.
 
 Every run starts Mimic from the repository root with ``--compress``, serially (one process, no
 ``mpirun``), at most ``--jobs`` processes side by side, and sends its standard output and error
 unfiltered to ``run.log``. A driver that receives SIGINT, SIGTERM or SIGHUP (SIGHUP unless it
-was ignored at start) stops every child, SIGTERM then SIGKILL, and records each started run
-``failed`` with the reason ``interrupted``, or ``interrupted while its output was hashed``;
-``build`` likewise stops make's whole process group, starts no further pair, leaves no
-executable for the pair it was building and records that pair's build with a non-zero exit
-status.
+was ignored at start) stops every child's process group, SIGTERM then SIGKILL, and records each
+started run ``failed`` with the reason ``interrupted``, or ``interrupted while its output was
+hashed``, which a signal up to the publication of the manifest gives; ``build`` likewise stops
+make's whole process group, starts no further pair, leaves no executable for the pair it was
+building and records that pair's build with a non-zero exit status.
 
 ``run.json``'s ``run_file`` is the file Mimic read and ``run_file_sha256`` its digest. A probe's
 ``run_file`` is its derived ``runfile.yaml``, and its ``probe`` block names the source run file
 and that file's digest. ``concurrent_at_start`` and ``concurrent_max`` count the other runs of
 the work directory whose Mimic was running on this host, whichever driver started them: when
-this one started, and the most at any count while it ran (counted every few seconds and when
-Mimic ends). ``warnings`` holds Mimic's warning lines, and a line of the driver's own when the
-log gives no peak memory.
+this one started, and the most at any count while it ran (counted every few seconds, when Mimic
+ends, and whenever this driver starts another run). ``warnings`` holds Mimic's warning lines;
+when the log gives no peak memory, the driver says so in its own output.
 
 ``wall_seconds`` and ``finished`` are taken when the Mimic process ends, before its log is read
 or its output hashed; ``hash_seconds`` is the time ``manifest.sha256`` took, null when none was
@@ -115,7 +122,10 @@ PROBE_SECONDS = 30.0
 # The environment variables that decide what `make` builds: those the Makefile reads (CC, the
 # EXTRA_ flags, the HDF5, MPI and test-build switches; CFLAGS and LDFLAGS, which it sets itself
 # unless make is given -e), those it passes on to its tools (MIMIC_TEST_BUILD, read by the code
-# generators; PKG_CONFIG_PATH, read by pkg-config) and MAKEFLAGS, which can carry any of them.
+# generators; PKG_CONFIG_PATH, read by pkg-config; CPATH, LIBRARY_PATH and, on macOS,
+# MACOSX_DEPLOYMENT_TARGET, read by the compiler and linker) and MAKEFLAGS, which can carry any
+# of them. A linker chosen through a flag (-fuse-ld=...) shows here, in the flags, and is not
+# probed.
 BUILD_ENVIRONMENT = (
     "CC",
     "CFLAGS",
@@ -127,8 +137,15 @@ BUILD_ENVIRONMENT = (
     "TEST_BUILD",
     "MIMIC_TEST_BUILD",
     "PKG_CONFIG_PATH",
+    "CPATH",
+    "LIBRARY_PATH",
+    "MACOSX_DEPLOYMENT_TARGET",
     "MAKEFLAGS",
 )
+
+# A makefile read after the repository's, whose one rule prints the compiler make resolved.
+COMPILER_QUERY = "lab-ladder-compiler"
+COMPILER_MAKEFILE = f"{COMPILER_QUERY}:\n\t@echo 'LAB_LADDER_CC=$(CC)'\n"
 
 # The parts of a build record's toolchain that must be the same now for the build to be kept,
 # and how each is named in a reason.
@@ -149,7 +166,10 @@ DRIVER_MARKER = "driver.json"
 INTERRUPTED = "interrupted"
 INTERRUPTED_HASHING = "interrupted while its output was hashed"
 
-# The warning added to a run's record when Mimic's log gives no peak memory.
+# The reason of a run whose executable no longer had the digest it was checked with.
+REPLACED = "its executable was replaced while it ran"
+
+# What the driver says, beside a run's outcome, when Mimic's log gives no peak memory.
 NO_PEAK_MEMORY = "run.log has no 'Peak process RSS' line, so peak_memory_gb is null"
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -263,16 +283,15 @@ def git_text(root: Path, *arguments: str) -> str:
     return done.stdout.strip()
 
 
-def source_differs(root: Path, commit: str) -> int:
-    """Compare the source of the executable in the working tree with a commit.
+def _source_diff(root: Path, commit: str, *options: str) -> subprocess.CompletedProcess[bytes]:
+    """Run ``git diff`` between a commit and the executable's source in the working tree.
 
     The source is every tracked file outside ``experiments/lab-ladder/``, the only files ``make``
     reads; a file that git does not track is not seen. Staged and unstaged changes both count.
     ``git diff`` writes what it learns of the files' times into the index, so it is given a copy:
-    the comparison changes nothing.
-
-    Returns:
-        0 when they are the same, 1 when they differ, anything else when git cannot tell.
+    the comparison changes nothing. The copy keeps the index's own time, by which git knows to
+    read the content of a file changed in the second the index was written rather than trust its
+    times and size. A status of 128 stands for an index that cannot be copied.
     """
     index = subprocess.run(
         ["git", "rev-parse", "--git-path", "index"],
@@ -282,21 +301,33 @@ def source_differs(root: Path, commit: str) -> int:
         check=False,
     )
     if index.returncode != 0:
-        return index.returncode
+        return subprocess.CompletedProcess(index.args, index.returncode, b"", b"")
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / "index"
         try:
-            shutil.copyfile(root / index.stdout.rstrip("\n"), copy)
+            shutil.copy2(root / index.stdout.rstrip("\n"), copy)
         except OSError:
-            return 128
+            return subprocess.CompletedProcess(index.args, 128, b"", b"")
         return subprocess.run(
-            ["git", "diff", "--quiet", commit, "--", ".", f":!{EXPERIMENT_REL}"],
+            ["git", "diff", *options, commit, "--", ".", f":!{EXPERIMENT_REL}"],
             cwd=root,
             env={**os.environ, "GIT_INDEX_FILE": str(copy)},
-            stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
-        ).returncode
+        )
+
+
+def source_differs(root: Path, commit: str) -> int:
+    """Compare the source of the executable in the working tree with a commit.
+
+    See :func:`_source_diff` for what the source is.
+
+    Returns:
+        0 when they are the same, 1 when they differ, anything else when git cannot tell.
+    """
+    return _source_diff(root, commit, "--quiet").returncode
 
 
 def git_state(root: Path) -> tuple[str, bool]:
@@ -310,6 +341,19 @@ def git_state(root: Path) -> tuple[str, bool]:
     if status not in (0, 1):
         raise DriveError(f"git cannot compare {root} with its HEAD commit {commit}")
     return commit, status == 1
+
+
+def source_state(root: Path) -> tuple[str, bool, str]:
+    """Return :func:`git_state` and the SHA-256 of the source's difference from the commit.
+
+    Two states are equal only when the commit is the same and every modified source file has the
+    same content, so an edit made while the source was already modified is seen too.
+    """
+    commit, modified = git_state(root)
+    diff = _source_diff(root, commit, "--binary", "--no-ext-diff", "--no-color")
+    if diff.returncode != 0:
+        raise DriveError(f"git cannot list how {root} differs from its HEAD commit {commit}")
+    return commit, modified, hashlib.sha256(diff.stdout).hexdigest()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -342,9 +386,10 @@ def probe(command: Sequence[str]) -> str | None:
 
 
 def compiler_command(environ: dict[str, str]) -> list[str]:
-    """Return the C compiler ``make`` uses, as the Makefile chooses it, split into words.
+    """Return the C compiler the Makefile's rule names for an environment, split into words.
 
-    ``mpicc`` when ``USE-MPI`` is set; else ``CC`` from the environment; else ``cc``.
+    ``mpicc`` when ``USE-MPI`` is set; else ``CC`` from the environment; else ``cc``. This is the
+    fallback of :func:`make_compiler`, and does not see a ``CC`` given through ``MAKEFLAGS``.
     """
     if environ.get("USE-MPI"):
         return ["mpicc"]
@@ -355,20 +400,61 @@ def compiler_command(environ: dict[str, str]) -> list[str]:
     return words or ["cc"]
 
 
-def present_toolchain() -> dict[str, Any]:
-    """Describe the toolchain a build made now would use, by asking each tool.
+def make_compiler(root: Path, package: str, box: str) -> tuple[list[str], str]:
+    """Ask ``make`` which C compiler it uses to build a pair, as it would build it now.
 
-    The compiler is the one :func:`compiler_command` names, found on ``PATH``; the linker is the
-    ``ld`` on ``PATH`` (``ld -v`` on macOS, ``ld --version`` elsewhere); the SDK is macOS's
-    (``xcrun --show-sdk-version``). A tool that is missing or does not answer is null.
+    The repository's Makefile is read with the pair's ``MODEL`` and ``SIMULATION`` and the
+    present environment (``MAKEFLAGS`` included), followed by a makefile whose one rule prints
+    ``$(CC)``; nothing is built. When make cannot tell (it fails, or takes longer than
+    PROBE_SECONDS), the Makefile's rule is applied by :func:`compiler_command` instead.
+
+    Returns:
+        The compiler's command in words, and how it was resolved: ``make`` or ``driver``.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        query = Path(scratch) / "query.mk"
+        query.write_text(COMPILER_MAKEFILE, encoding="utf-8")
+        try:
+            done = subprocess.run(
+                ["make", "-s", "-f", "Makefile", "-f", str(query)]
+                + [f"MODEL={package}", f"SIMULATION={box}", COMPILER_QUERY],
+                cwd=root,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=PROBE_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            done = None
+    if done is not None and done.returncode == 0:
+        for line in done.stdout.splitlines():
+            if line.startswith("LAB_LADDER_CC="):
+                with contextlib.suppress(ValueError):
+                    words = shlex.split(line.removeprefix("LAB_LADDER_CC="))
+                    if words:
+                        return words, "make"
+    return compiler_command(dict(os.environ)), "driver"
+
+
+def present_toolchain(root: Path, package: str, box: str) -> dict[str, Any]:
+    """Describe the toolchain a build of a pair made now would use, by asking each tool.
+
+    The compiler is the one make resolves for the pair (:func:`make_compiler`), found on
+    ``PATH``; the linker is the ``ld`` on ``PATH`` (``ld -v`` on macOS, ``ld --version``
+    elsewhere), which is the one the compiler runs unless a flag in the recorded environment
+    names another; the SDK is macOS's (``xcrun --show-sdk-version``). A tool that is missing or
+    does not answer is null.
     """
     environ = dict(os.environ)
-    words = compiler_command(environ)
+    words, resolved_by = make_compiler(root, package, box)
     darwin = platform.system() == "Darwin"
     system = platform.uname()
     return {
         "compiler": {
             "command": shlex.join(words),
+            "resolved_by": resolved_by,
             "path": shutil.which(words[0]),
             "version": probe([*words, "--version"]),
         },
@@ -539,10 +625,11 @@ def run_to_end(
     control: Control,
     on_start: Callable[[subprocess.Popen[bytes]], None] | None = None,
     on_poll: Callable[[], None] | None = None,
+    pass_fds: Sequence[int] = (),
 ) -> tuple[int, bool]:
     """Run a command in its own process group, output to `log`, until it ends or must stop.
 
-    When `control` says stop, the group is stopped (SIGTERM, then SIGKILL); it is stopped too
+    When `control` says stop, the group is stopped (:func:`terminate_group`); it is stopped too
     when anything raises while it runs, so no child outlives this call.
 
     Args:
@@ -552,6 +639,7 @@ def run_to_end(
         control: The driver's stop flags.
         on_start: Called with the process as soon as it is started.
         on_poll: Called at each check of the running process.
+        pass_fds: Open file descriptors the process inherits.
 
     Returns:
         The exit status (negative for a signal, as ``Popen`` gives it) and whether the process was
@@ -564,6 +652,7 @@ def run_to_end(
         stdout=log,
         stderr=subprocess.STDOUT,
         start_new_session=True,
+        pass_fds=tuple(pass_fds),
     )
     try:
         if on_start is not None:
@@ -601,61 +690,128 @@ def _try_lock(handle: Any) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class Held:
+    """What :func:`build_lock` yields: whether the lock is held, whether it was waited for, and
+    the descriptor of the locked file, which the build's processes are given."""
+
+    held: bool
+    waited: bool
+    fd: int = -1
+
+
 @contextlib.contextmanager
-def build_lock(ctx: Context, pair: str, control: Control) -> Iterator[bool]:
+def build_lock(ctx: Context, pair: str, control: Control) -> Iterator[Held]:
     """Hold the checkout's build lock while the body runs; wait for it while another build has it.
 
     ``make clean``, ``make`` and the copy of ``./mimic`` all use the repository root, so two
     builds in one checkout must not overlap. A build that has to wait prints one line naming the
-    build that holds the lock, and waits until it is released or `control` says stop. The lock
-    file holds the pair, process and host of the build that has it, and is emptied on release.
+    build that holds the lock, and waits until it is released or `control` says stop; the stop
+    flag is read again once the lock is taken, before anything is touched. The lock file holds
+    the pair, process and host of the build that has it, and is emptied on release.
 
-    Yields:
-        True when the lock is held, False when the wait was ended by `control`.
+    The lock belongs to the open file, and ``make`` is given its descriptor
+    (:func:`build_pair`), so it is released only when this driver and every process of the build
+    have closed it: a ``make`` that outlives a killed driver keeps the lock until it ends.
     """
     path = lock_path(ctx.root)
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o644), "r+", encoding="utf-8") as handle:
         held = _try_lock(handle)
-        if not held:
+        waited = not held
+        if waited:
             holder = handle.read().strip() or "a build that did not say which"
             control.say(f"{pair}: waiting for the build lock {path}, held by {holder}")
             while not held and not control.stop.is_set():
                 time.sleep(POLL_SECONDS)
                 held = _try_lock(handle)
-        if not held:
-            yield False
+        if not held or control.stop.is_set():
+            yield Held(False, waited)
             return
         try:
             handle.seek(0)
             handle.truncate()
             handle.write(f"the build of {pair}, pid {os.getpid()} on {socket.gethostname()}\n")
             handle.flush()
-            yield True
+            yield Held(True, waited, handle.fileno())
         finally:
             handle.seek(0)
             handle.truncate()
             handle.flush()
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+COMMIT = re.compile(r"^[0-9a-f]+$")
+
+
+def why_rebuild(ctx: Context, package: str, box: str, toolchain: dict[str, Any]) -> str | None:
+    """Return why a pair's build cannot be kept, or None when it can.
+
+    A build is kept when its record shows that it succeeded with no source file modified
+    (:func:`git_state`), `toolchain`, the present one, is the one it was made with
+    (:func:`toolchain_changes`), its executable is the one recorded, and no source file has
+    changed since (:func:`source_differs`).
+    """
+    directory = ctx.build_dir(package, box)
+    record = read_record(directory / "build.json")
+    if record is None:
+        return "there is no readable build record"
+    if record.get("pair") != f"{package}:{box}":
+        return f"its build record is that of {record.get('pair')!r}"
+    if record.get("exit_status") != 0:
+        return f"its build record shows exit status {record.get('exit_status')}"
+    if record.get("tracked_files_modified") is not False:
+        return (
+            "its build record shows a modified tracked file, and such a build is never kept: "
+            "commit first"
+        )
+    changes = toolchain_changes(record.get("toolchain"), toolchain)
+    if changes:
+        return "; ".join(changes)
+    executable = directory / "mimic"
+    if not executable.is_file():
+        return "its executable is missing"
+    if sha256_file(executable) != record.get("executable_sha256"):
+        return "its executable does not have the SHA-256 its build record gives"
+    commit = str(record.get("source_commit"))
+    status = source_differs(ctx.root, commit) if COMMIT.fullmatch(commit) else None
+    if status == 0:
+        return None
+    if status == 1:
+        return f"the source has changed since it was built from {commit}"
+    return f"git cannot compare the source with the commit it was built from, {commit}"
+
+
+def _source_change(before: tuple[str, bool, str], after: tuple[str, bool, str]) -> str:
+    """Say how the source state after a build differs from the one before it."""
+    parts = []
+    if before[0] != after[0]:
+        parts.append(f"the commit was {before[0]} before make and {after[0]} after")
+    if before[1] != after[1]:
+        parts.append(f"tracked_files_modified was {before[1]} before make and {after[1]} after")
+    if not parts:
+        parts.append("a modified source file was changed again")
+    return "the source changed while it was built: " + "; ".join(parts)
 
 
 def build_pair(
     ctx: Context, package: str, box: str, jobs: int, control: Control | None = None
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
     """Build one pair from a clean build tree and write its build record.
 
-    Everything below happens while the checkout's build lock is held (:func:`build_lock`). The
-    old executable and record are removed first, so a failed or interrupted build leaves neither
-    executable nor a stale record. The same ``MODEL`` and ``SIMULATION`` are given to every make
-    invocation. The commit and ``tracked_files_modified`` (:func:`git_state`) are read before
-    ``make clean`` and again after ``make``; when they differ the build fails, since its source is
-    not known. When `control` is told to stop, make's process group is stopped and the record is
-    written with exit status 128 plus the signal number. The record's ``toolchain`` is
-    :func:`present_toolchain` as it was when make started, with the libraries the executable
-    links (:func:`linked_libraries`).
+    Everything below happens while the checkout's build lock is held (:func:`build_lock`), and
+    ``make`` holds it too. When the lock had to be waited for and the build now there is one
+    :func:`why_rebuild` keeps, it is kept and nothing is touched. Otherwise the old executable
+    and record are removed first, so a failed or interrupted build leaves neither executable nor
+    a stale record. The same ``MODEL`` and ``SIMULATION`` are given to every make invocation.
+    The source state (:func:`source_state`) is read before ``make clean`` and again after
+    ``make``; when it differs the build fails, since its source is not known. When `control` is
+    told to stop, make's process group is stopped, and the stop flag is read again just before
+    the executable is published; the record is then written with exit status 128 plus the
+    signal number and no executable. The record's ``toolchain`` is :func:`present_toolchain` as
+    it was when make started, with the libraries the executable links (:func:`linked_libraries`).
 
     Returns:
-        The build record as written; when `control` says stop while the lock is awaited, nothing
-        is touched and the record returned is not written.
+        The build record, and whether it is a kept one. When `control` says stop while the lock
+        is awaited, nothing is touched and the record returned is not written.
     """
     control = control or Control()
     pair = f"{package}:{box}"
@@ -678,58 +834,59 @@ def build_pair(
         "started": None,
         "built": None,
     }
-    with build_lock(ctx, pair, control) as held:
-        if not held:
+    with build_lock(ctx, pair, control) as lock:
+        if not lock.held:
             record.update(
                 exit_status=128 + control.signum,
                 reason=f"interrupted by signal {control.signum} while waiting for the build lock",
             )
-            return record
+            return record, False
         out = ctx.build_dir(package, box)
+        toolchain = present_toolchain(ctx.root, package, box)
+        if lock.waited and why_rebuild(ctx, package, box, toolchain) is None:
+            return read_record(out / "build.json") or {}, True
         out.mkdir(parents=True, exist_ok=True)
         for stale in ("mimic", "build.json"):
             with contextlib.suppress(FileNotFoundError):
                 (out / stale).unlink()
         record.update(started=now_iso())
-        commit, modified = git_state(ctx.root)
+        before = source_state(ctx.root)
         record.update(
-            source_commit=commit,
-            tracked_files_modified=modified,
-            toolchain={**present_toolchain(), "libraries": None},
+            source_commit=before[0],
+            tracked_files_modified=before[1],
+            toolchain={**toolchain, "libraries": None},
         )
-        status, reason = 0, None
+        status, reason, libraries = 0, None, None
         with (out / "build.log").open("w", encoding="utf-8") as log:
             for name, command in (("make clean", clean), ("make", build)):
                 log.write(f"$ {' '.join(command)}\n")
                 log.flush()
                 if control.stop.is_set():
                     break
-                status, _ = run_to_end(command, ctx.root, log, control)
+                status, _ = run_to_end(command, ctx.root, log, control, pass_fds=(lock.fd,))
                 if status != 0:
                     reason = f"{name} exited with status {status}"
                     break
-            if control.stop.is_set():
-                status = 128 + control.signum
-                reason = f"interrupted by signal {control.signum}"
-            elif status == 0:
-                after = git_state(ctx.root)
-                if after != (commit, modified):
-                    status = 1
-                    reason = (
-                        f"the source changed while it was built: before make, commit {commit} "
-                        f"with tracked_files_modified {modified}; after, commit {after[0]} with "
-                        f"tracked_files_modified {after[1]}"
-                    )
+            if status == 0 and not control.stop.is_set():
+                after = source_state(ctx.root)
+                if after != before:
+                    status, reason = 1, _source_change(before, after)
                 elif not (ctx.root / "mimic").is_file():
-                    status = 1
-                    reason = "make exited 0 but produced no ./mimic"
+                    status, reason = 1, "make exited 0 but produced no ./mimic"
+                else:
+                    libraries = linked_libraries(ctx.root / "mimic")
+            exe_sha = None
+            if status == 0 and not control.stop.is_set():
+                shutil.copy2(ctx.root / "mimic", out / "mimic")
+                exe_sha = sha256_file(out / "mimic")
+            if control.stop.is_set():  # read last just before the executable is published
+                with contextlib.suppress(FileNotFoundError):
+                    (out / "mimic").unlink()
+                status, exe_sha = 128 + control.signum, None
+                reason = f"interrupted by signal {control.signum}"
             if reason is not None:
                 log.write(f"{reason}\n")
-        exe_sha = None
-        if status == 0:
-            shutil.copy2(ctx.root / "mimic", out / "mimic")
-            exe_sha = sha256_file(out / "mimic")
-            record["toolchain"]["libraries"] = linked_libraries(out / "mimic")
+        record["toolchain"]["libraries"] = libraries if exe_sha else None
         record.update(
             exit_status=status,
             reason=reason,
@@ -738,7 +895,7 @@ def build_pair(
             built=now_iso(),
         )
         write_json_atomic(out / "build.json", record)
-    return record
+    return record, False
 
 
 # ---------------------------------------------------------------------------------------------
@@ -975,16 +1132,68 @@ def pid_alive(pid: Any) -> bool:
     return True
 
 
-def write_marker(run_dir: Path, phase: str, mimic_pid: int | None = None) -> None:
-    """Write the driver marker of a run in progress: this driver, its host, and the run's phase.
+def process_start(pid: Any) -> str | None:
+    """Return when a process started, as ``ps -o lstart=`` gives it; None when ps cannot tell.
 
-    The phase is ``running`` while Mimic may run and ``hashing`` while its output is hashed.
+    With the process id it identifies one process: an id that is used again after a kill or a
+    restart belongs to a process with another start.
+    """
+    if not pid_alive(pid):
+        return None
+    try:
+        done = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            env={**os.environ, "LC_ALL": "C"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PROBE_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    started = " ".join(done.stdout.split())
+    return started if done.returncode == 0 and started else None
+
+
+_OWN_START: dict[int, str | None] = {}
+
+
+def own_start() -> str | None:
+    """Return this process's start (:func:`process_start`), read once."""
+    pid = os.getpid()
+    if pid not in _OWN_START:
+        _OWN_START[pid] = process_start(pid)
+    return _OWN_START[pid]
+
+
+def process_is(pid: Any, started: Any) -> bool:
+    """Whether the process a marker names is alive: its id is in use, by a process with the start
+    the marker records. A marker without a start, or a start ps cannot read now, is judged by the
+    id alone."""
+    if not pid_alive(pid):
+        return False
+    if not isinstance(started, str):
+        return True
+    now = process_start(pid)
+    return now is None or now == started
+
+
+def write_marker(run_dir: Path, phase: str, mimic: subprocess.Popen[bytes] | None = None) -> None:
+    """Write the driver marker of a run in progress: this driver, its host, the run's phase and,
+    once it is started, Mimic's process, each process with its id and its start.
+
+    The phase is ``running`` while Mimic may run and ``finishing`` once Mimic has ended and the
+    driver reads its log, hashes its output and records it.
     """
     marker = {
         "pid": os.getpid(),
+        "pid_start": own_start(),
         "host": socket.gethostname(),
         "phase": phase,
-        "mimic_pid": mimic_pid,
+        "mimic_pid": None if mimic is None else mimic.pid,
+        "mimic_start": None if mimic is None else process_start(mimic.pid),
     }
     write_json_atomic(run_dir / DRIVER_MARKER, marker)
 
@@ -995,29 +1204,37 @@ def remove_marker(run_dir: Path) -> None:
         (run_dir / DRIVER_MARKER).unlink()
 
 
-def marker_is_live(marker: dict[str, Any] | None) -> bool:
-    """Whether a marker names a process of this host that is alive: its driver, or its Mimic."""
-    return (
-        marker is not None
-        and marker.get("host") == socket.gethostname()
-        and (pid_alive(marker.get("pid")) or pid_alive(marker.get("mimic_pid")))
-    )
+def driver_alive(marker: dict[str, Any]) -> bool:
+    """Whether the driver a marker names is alive (:func:`process_is`)."""
+    return process_is(marker.get("pid"), marker.get("pid_start"))
+
+
+def mimic_alive(marker: dict[str, Any]) -> bool:
+    """Whether the Mimic a marker names is alive (:func:`process_is`)."""
+    return process_is(marker.get("mimic_pid"), marker.get("mimic_start"))
 
 
 def runs_beside(work: Path, run_dir: Path) -> int:
     """Count the other runs of a work directory whose Mimic is running on this host.
 
-    A run counts while its marker is in the ``running`` phase and names a live process of this
-    host, whichever driver started it. A marker left by a driver that was killed names a process
-    that is gone, and does not count.
+    A run counts while its marker is in the ``running`` phase, names this host, and names a
+    driver or a Mimic that is alive, whichever driver started it. A marker left by a driver that
+    was killed names processes that are gone, and does not count; their ids being used again by
+    other processes is told apart by their start (:func:`process_is`).
     """
     count = 0
+    host = socket.gethostname()
     for kind in ("runs", "probes"):
         for directory in (work / kind).glob("*/*"):
             if directory == run_dir:
                 continue
             marker = read_record(directory / DRIVER_MARKER)
-            if marker_is_live(marker) and marker.get("phase") == "running":
+            if (
+                marker is not None
+                and marker.get("host") == host
+                and marker.get("phase") == "running"
+                and (driver_alive(marker) or mimic_alive(marker))
+            ):
                 count += 1
     return count
 
@@ -1029,16 +1246,24 @@ def driver_state(run_dir: Path) -> str:
         return "running (no driver is recorded)"
     if marker.get("host") != socket.gethostname():
         return f"running (its driver is on {marker.get('host')})"
-    if pid_alive(marker.get("pid")):
-        return "running (hashing its output)" if marker.get("phase") == "hashing" else "running"
-    mimic = marker.get("mimic_pid")
-    if pid_alive(mimic):
-        return f"running (its driver is gone, and its Mimic is still running as pid {mimic})"
+    if driver_alive(marker):
+        if marker.get("phase") == "finishing":
+            return "running (Mimic has ended, and its driver is recording it)"
+        return "running"
+    if mimic_alive(marker):
+        return (
+            "running (its driver is gone, and its Mimic is still running as pid "
+            f"{marker.get('mimic_pid')})"
+        )
     return "running (its driver is gone)"
 
 
 class Beside:
-    """The most other runs in progress during one run: counted at its start and then sampled."""
+    """The most other runs in progress during one run: counted at its start and then sampled.
+
+    A count that cannot be made (a directory that cannot be read, say) is skipped and the last
+    one kept: counting never ends a run.
+    """
 
     def __init__(self, work: Path, run_dir: Path, every: float) -> None:
         self.work = work
@@ -1047,9 +1272,14 @@ class Beside:
         self.most = 0
         self._last = time.monotonic()
 
+    def _count(self) -> int:
+        with contextlib.suppress(OSError):
+            return runs_beside(self.work, self.run_dir)
+        return self.most
+
     def start(self) -> int:
         """Count the others as the run starts; return the count."""
-        self.most = runs_beside(self.work, self.run_dir)
+        self.most = self._count()
         self._last = time.monotonic()
         return self.most
 
@@ -1057,7 +1287,32 @@ class Beside:
         """Count the others again when `every` seconds have passed since the last count."""
         if force or time.monotonic() - self._last >= self.every:
             self._last = time.monotonic()
-            self.most = max(self.most, runs_beside(self.work, self.run_dir))
+            self.most = max(self.most, self._count())
+
+
+class Tracker:
+    """The runs of one driver in progress, and the most of the others each has had beside it.
+
+    Every start raises the count of every run already in progress, so a neighbour that begins
+    and ends between two samples of :class:`Beside` is counted too.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._most: dict[object, int] = {}
+
+    def begin(self, key: object) -> None:
+        """Register a run."""
+        with self._lock:
+            self._most[key] = 0
+            others = len(self._most) - 1
+            for each in self._most:
+                self._most[each] = max(self._most[each], others)
+
+    def end(self, key: object) -> int:
+        """Deregister a run; return the most other runs of this driver in progress during it."""
+        with self._lock:
+            return self._most.pop(key, 0)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1078,7 +1333,10 @@ class Control:
     # Taken while a run writes its marker and counts the others, so that the runs one driver
     # starts together are counted one after another.
     marking: threading.Lock = field(default_factory=threading.Lock)
-    _toolchain: dict[str, Any] | None = field(default=None, init=False, repr=False)
+    tracker: Tracker = field(default_factory=Tracker)
+    _toolchains: dict[tuple[str, str], dict[str, Any]] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _toolchain_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def say(self, text: str) -> None:
@@ -1086,12 +1344,12 @@ class Control:
         with self.lock:
             print(text, flush=True)
 
-    def toolchain(self) -> dict[str, Any]:
-        """Return the present toolchain, probed once for the invocation."""
+    def toolchain(self, root: Path, package: str, box: str) -> dict[str, Any]:
+        """Return the present toolchain of a pair, probed once for the invocation."""
         with self._toolchain_lock:
-            if self._toolchain is None:
-                self._toolchain = present_toolchain()
-            return self._toolchain
+            if (package, box) not in self._toolchains:
+                self._toolchains[package, box] = present_toolchain(root, package, box)
+            return self._toolchains[package, box]
 
     def handle(self, signum: int, _frame: object) -> None:
         """Signal handler: the first signal asks every run to stop, a second makes it abrupt."""
@@ -1102,18 +1360,37 @@ class Control:
             self.stop.set()
 
 
+def group_alive(pgid: int) -> bool:
+    """Whether any process is left in a process group."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def terminate_group(proc: subprocess.Popen[bytes], control: Control) -> None:
-    """Stop a child and its process group: SIGTERM, then SIGKILL after the grace period."""
+    """Stop a child and every process of its group: SIGTERM, then SIGKILL after the grace period.
+
+    The group is waited for as a whole, so a descendant that outlives the child (a compiler under
+    ``make``, say) is stopped too before this returns.
+    """
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGTERM)
     deadline = time.monotonic() + control.term_grace
-    while proc.poll() is None and time.monotonic() < deadline and not control.force.is_set():
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=POLL_SECONDS)
-    if proc.poll() is None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
+    while time.monotonic() < deadline and not control.force.is_set():
+        if proc.poll() is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=POLL_SECONDS)
+        elif group_alive(proc.pid):
+            time.sleep(POLL_SECONDS)
+        else:
+            return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
 
 
 def log_facts(text: str) -> tuple[list[str], float | None]:
@@ -1172,7 +1449,8 @@ def write_manifest(job: Job, stop: threading.Event | None = None) -> None:
     place, flushed to disk and renamed over, so a reader never sees a part of one.
 
     Raises:
-        Stopped: `stop` was set between two blocks of the output; nothing is written.
+        Stopped: `stop` was set between two blocks of the output, or before the rename; no
+            manifest is left.
     """
     out = job.run_dir / "output"
     lines = [
@@ -1184,6 +1462,8 @@ def write_manifest(job: Job, stop: threading.Event | None = None) -> None:
             handle.write("".join(lines))
             handle.flush()
             os.fsync(handle.fileno())
+        if stop is not None and stop.is_set():  # read last just before the manifest is published
+            raise Stopped("stopped before the manifest was published")
         os.replace(tmp, job.run_dir / "manifest.sha256")
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -1199,8 +1479,14 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
 
     While the run is in progress its directory holds DRIVER_MARKER (:func:`write_marker`), from
     which this and every other driver on the host count the runs beside theirs: once when the
-    run starts and then every ``control.sample_seconds`` and when Mimic ends. The marker is
-    removed before the run is recorded finished.
+    run starts and then every ``control.sample_seconds`` and when Mimic ends. Each start of
+    another run of this driver counts too (:class:`Tracker`), and ``concurrent_max`` is the
+    larger of the two. The marker is removed once the run is recorded finished.
+
+    After Mimic ends, the executable is hashed again: a run whose executable no longer has the
+    digest it was checked with is ``failed`` (REPLACED). Anything that goes wrong while the run
+    is being finished is recorded as a reason, and the run as ``failed``, with what was
+    measured. When Mimic's log gives no peak memory, the message says so.
     """
     exe = ctx.build_dir(job.package, job.box) / "mimic"
     run_sha = sha256_text(job.text)
@@ -1211,7 +1497,7 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
             return "skipped", f"{job.label}: already complete with these digests"
         detail = "; ".join(faults)
         return "refused", f"{job.label}: {job.run_dir} is {detail}; move it to archive/ by hand"
-    problems, build = preflight(ctx, job, control.toolchain())
+    problems, build = preflight(ctx, job, control.toolchain(ctx.root, job.package, job.box))
     if problems or build is None:
         return "preflight", f"{job.label}: not started: " + "; ".join(problems)
     if control.stop.is_set():
@@ -1258,16 +1544,18 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
     reasons: list[str] = []
     exit_status: int | None = None
     proc: subprocess.Popen[bytes] | None = None
+    key = object()
 
     def launched(process: subprocess.Popen[bytes]) -> None:
         nonlocal proc
         proc = process
-        write_marker(job.run_dir, "running", process.pid)
+        write_marker(job.run_dir, "running", process)
 
     try:
         with control.marking:
             write_marker(job.run_dir, "running")
             at_start = beside.start()
+            control.tracker.begin(key)
         record.update(concurrent_at_start=at_start, concurrent_max=at_start)
         write_json_atomic(job.run_dir / "run.json", record)
         if control.stop.is_set():
@@ -1288,33 +1576,40 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
         finished = now_iso()
         wall_seconds = None if proc is None else round(time.monotonic() - clock, 3)
         hash_seconds = None
+        tracked = control.tracker.end(key)
         if proc is not None:
+            beside.sample(force=True)
             with contextlib.suppress(OSError):
-                beside.sample(force=True)
-        log_path = job.run_dir / "run.log"
-        log_text = (
-            log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
-        )
-        out = job.run_dir / "output"
-        if not reasons:
-            reasons = failure_reasons(job, exit_status, out, log_text)
-        warnings, peak = log_facts(log_text)
-        if peak is None and proc is not None:
-            warnings.append(NO_PEAK_MEMORY)
-        files = output_files(out)
-        if not reasons:
-            with contextlib.suppress(OSError):
-                write_marker(job.run_dir, "hashing")  # Mimic has ended
-            hash_clock = time.monotonic()
-            try:
-                write_manifest(job, control.stop)
-                hash_seconds = round(time.monotonic() - hash_clock, 3)
-            except Stopped:
-                reasons.append(INTERRUPTED_HASHING)
-            except Exception as err:  # a full disk, say: the run is not complete without it
-                reasons.append(f"manifest.sha256 could not be written: {err}")
-        with contextlib.suppress(OSError):
-            remove_marker(job.run_dir)
+                write_marker(job.run_dir, "finishing")
+        warnings: list[str] = []
+        peak = None
+        file_count = output_bytes = None
+        try:
+            log_path = job.run_dir / "run.log"
+            log_text = (
+                log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+            )
+            out = job.run_dir / "output"
+            if not reasons:
+                reasons = failure_reasons(job, exit_status, out, log_text)
+            warnings, peak = log_facts(log_text)
+            if proc is not None and (sha256_file(exe) if exe.is_file() else None) != build.get(
+                "executable_sha256"
+            ):
+                reasons.append(REPLACED)
+            files = output_files(out)
+            file_count, output_bytes = len(files), sum(p.stat().st_size for p in files)
+            if not reasons:
+                hash_clock = time.monotonic()
+                try:
+                    write_manifest(job, control.stop)
+                    hash_seconds = round(time.monotonic() - hash_clock, 3)
+                except Stopped:
+                    reasons.append(INTERRUPTED_HASHING)
+                except Exception as err:  # a full disk, say: the run is not complete without it
+                    reasons.append(f"manifest.sha256 could not be written: {err}")
+        except Exception as err:  # an unreadable log or output: the run cannot be complete
+            reasons.append(f"the run could not be finished: {err!r}")
         record.update(
             state="failed" if reasons else "complete",
             reason="; ".join(reasons) if reasons else None,
@@ -1323,17 +1618,23 @@ def execute(ctx: Context, job: Job, control: Control) -> tuple[str, str]:
             hash_seconds=hash_seconds,
             exit_status=exit_status,
             peak_memory_gb=peak,
-            concurrent_max=beside.most,
-            output_file_count=len(files),
-            output_bytes=sum(p.stat().st_size for p in files),
+            concurrent_max=max(beside.most, tracked),
+            output_file_count=file_count,
+            output_bytes=output_bytes,
             warnings=warnings,
         )
-        write_json_atomic(job.run_dir / "run.json", record)
+        try:
+            write_json_atomic(job.run_dir / "run.json", record)
+        finally:
+            with contextlib.suppress(OSError):
+                remove_marker(job.run_dir)
     stopped = reasons in ([INTERRUPTED], [INTERRUPTED_HASHING])
     outcome = "interrupted" if stopped else ("failed" if reasons else "complete")
     took = ", the run never started" if wall_seconds is None else f" in {wall_seconds} s"
-    summary = f"{job.label}: {outcome}{took}"
-    return outcome, summary + (f": {record['reason']}" if reasons else "")
+    summary = f"{job.label}: {outcome}{took}" + (f": {record['reason']}" if reasons else "")
+    if peak is None and proc is not None:
+        summary += f" (warning: {NO_PEAK_MEMORY})"
+    return outcome, summary
 
 
 @contextlib.contextmanager
@@ -1546,12 +1847,14 @@ def _dispatch(ctx: Context, args: argparse.Namespace, control: Control) -> int:
             for package, box in pairs:
                 if control.stop.is_set():
                     break
-                record = build_pair(ctx, package, box, max(1, os.cpu_count() or 1), control)
-                ok = record["exit_status"] == 0
+                jobs = max(1, os.cpu_count() or 1)
+                record, kept = build_pair(ctx, package, box, jobs, control)
+                ok = record.get("exit_status") == 0
                 failed += 0 if ok else 1
+                done = "kept the build made while this one waited" if kept else "built"
                 print(
-                    f"{package}:{box}: {'built' if ok else 'FAILED'} "
-                    f"(exit {record['exit_status']}, sha256 {record['executable_sha256']})",
+                    f"{package}:{box}: {done if ok else 'FAILED'} "
+                    f"(exit {record.get('exit_status')}, sha256 {record.get('executable_sha256')})",
                     flush=True,
                 )
         if control.stop.is_set():

@@ -421,6 +421,44 @@ class GeneratedOnce(unittest.TestCase):
         self.assertEqual(phases("sage16-07-mergers"), ["galaxy_physics", "satellite_mergers"])
 
 
+class EmptyRung(unittest.TestCase):
+    """The empty rung is the first rung of a package of cumulative groups that lists no entries."""
+
+    def ladder(self) -> dict:
+        return generate.load_ladder(LAB / "ladder.yaml")
+
+    def test_the_committed_ladder_has_the_one_empty_rung(self) -> None:
+        ladder = self.ladder()
+        self.assertEqual(generate.empty_rungs(ladder), ["sage16-00-empty"])
+        self.assertEqual(generate.empty_rung(ladder), "sage16-00-empty")
+
+    def test_a_first_rung_with_entries_is_not_empty(self) -> None:
+        ladder = self.ladder()
+        ladder["packages"]["sage16"]["rungs"][0]["entries"] = [{"phase": "p", "module": "m"}]
+        self.assertEqual(generate.empty_rungs(ladder), [])
+        self.assertIsNone(generate.empty_rung(ladder))
+
+    def test_only_a_first_rung_can_be_empty(self) -> None:
+        ladder = self.ladder()
+        ladder["packages"]["sage16"]["rungs"][1]["entries"] = []
+        self.assertEqual(generate.empty_rungs(ladder), ["sage16-00-empty"])
+
+    def test_a_switch_packages_first_rung_is_not_empty_whatever_it_lists(self) -> None:
+        ladder = self.ladder()
+        self.assertIn("classic_switches", ladder["packages"]["sage26"])
+        ladder["packages"]["sage26"]["rungs"][0]["entries"] = []
+        self.assertEqual(generate.empty_rungs(ladder), ["sage16-00-empty"])
+        ladder["packages"]["sage16"]["rungs"][0]["entries"] = [{"phase": "p", "module": "m"}]
+        self.assertEqual(generate.empty_rungs(ladder), [])
+
+    def test_two_empty_rungs_are_listed_and_refused_by_the_single_form(self) -> None:
+        ladder = self.ladder()
+        ladder["packages"]["sage27"] = {"rungs": [{"name": "sage27-00-empty", "entries": []}]}
+        self.assertEqual(generate.empty_rungs(ladder), ["sage16-00-empty", "sage27-00-empty"])
+        with self.assertRaisesRegex(generate.LadderError, "more than one empty rung"):
+            generate.empty_rung(ladder)
+
+
 class CheckMode(unittest.TestCase):
     """``--check`` writes nothing and names every file that differs, is missing or is extra."""
 

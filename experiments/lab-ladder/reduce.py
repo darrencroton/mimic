@@ -12,10 +12,10 @@ and the list of missing tables. ``SCHEMA.md`` beside this file describes every t
 
 The boxes and rungs are those of ``ladder.yaml`` beside this file, boxes in the file's order and
 rungs by package and then by rung. Two are derived from it. The empty rung, the only one with
-``baryon_hmf.csv``, is the first rung of a package of rung groups (one whose rungs list ``entries``)
-when it lists none, which is to say when it configures no module. The join compares the last rung
-of the first package with the first rung of the second, a ladder of exactly those two packages,
-``sage16`` and ``sage26``, having one. A ladder without an empty rung has no ``baryon_hmf.csv`` in
+``baryon_hmf.csv``, is ``generate.empty_rung``'s: the first rung of a package of cumulative groups
+when it lists no ``entries``, which is to say when it configures no module. The join compares the
+last rung of the first package with the first rung of the second, a ladder of exactly those two
+packages, ``sage16`` and ``sage26``, having one. A ladder without an empty rung has no ``baryon_hmf.csv`` in
 its grid and one of a single package has no join tables. The command refuses to start, before any
 run is reduced, for a ladder it cannot place: a package that ``ladder_tables.py`` has no reservoirs
 for, a rung whose name does not begin with its package's, a package without rungs, more than one
@@ -138,7 +138,6 @@ def grid_of(ladder):
     Raises :class:`Refusal` for a ladder whose runs this command cannot place.
     """
     packages = {}
-    empty = []
     for package, spec in ladder["packages"].items():
         if package not in lt.RESERVOIRS:
             raise Refusal(
@@ -151,10 +150,10 @@ def grid_of(ladder):
         for name in packages[package]:
             if package_of(name) != package:
                 raise Refusal(f"rung {name!r} does not begin with its package's name, {package!r}")
-        if spec["rungs"][0].get("entries") == []:
-            empty.append(packages[package][0])
-    if len(empty) > 1:
-        raise Refusal(f"the ladder has more than one empty rung, {', '.join(empty)}")
+    try:
+        empty = generate.empty_rung(ladder)
+    except generate.LadderError as error:
+        raise Refusal(str(error)) from error
     if len(packages) > 2 or (len(packages) == 2 and tuple(packages) != JOIN_PACKAGES):
         raise Refusal(
             f"the ladder's packages are {', '.join(packages)}; the join tables compare "
@@ -164,7 +163,7 @@ def grid_of(ladder):
     return Grid(
         boxes=tuple(ladder["boxes"]),
         rungs=tuple(name for names in packages.values() for name in names),
-        empty_rung=empty[0] if empty else None,
+        empty_rung=empty,
         join_rungs=(first[-1], later[0][0]) if later else None,
     )
 

@@ -45,7 +45,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -78,8 +77,6 @@ EXTRA = "extra: "
 
 # The exit status checks.py gives with each verdict.
 VERDICT_STATUS = {"pass": 0, "fail": 1, "error": 2}
-
-COMMIT = re.compile(r"^[0-9a-f]+$")
 
 Pair = tuple[str, str]
 
@@ -217,44 +214,6 @@ def snapshot_refusals(root: Path, boxes: Iterable[str]) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def why_build(ctx: WorkContext, pair: Pair, toolchain: dict[str, Any]) -> str | None:
-    """Return why a pair needs building, or None when its build can be kept.
-
-    A build is kept when its record shows that it succeeded with no tracked file outside the
-    experiment modified, the present toolchain (`toolchain`) is the one it was made with, its
-    executable is the one recorded, and no tracked file outside the experiment has changed since
-    (:func:`drive.source_differs`).
-    """
-    directory = ctx.build_dir(*pair)
-    record = drive.read_record(directory / "build.json")
-    if record is None:
-        return "there is no readable build record"
-    if record.get("pair") != ":".join(pair):
-        return f"its build record is that of {record.get('pair')!r}"
-    if record.get("exit_status") != 0:
-        return f"its build record shows exit status {record.get('exit_status')}"
-    if record.get("tracked_files_modified") is not False:
-        return (
-            "its build record shows a modified tracked file, and such a build is never kept: "
-            "commit first"
-        )
-    changes = drive.toolchain_changes(record.get("toolchain"), toolchain)
-    if changes:
-        return "; ".join(changes)
-    executable = directory / "mimic"
-    if not executable.is_file():
-        return "its executable is missing"
-    if drive.sha256_file(executable) != record.get("executable_sha256"):
-        return "its executable does not have the SHA-256 its build record gives"
-    commit = str(record.get("source_commit"))
-    status = drive.source_differs(ctx.root, commit) if COMMIT.fullmatch(commit) else None
-    if status == 0:
-        return None
-    if status == 1:
-        return f"the source has changed since it was built from {commit}"
-    return f"git cannot compare the source with the commit it was built from, {commit}"
-
-
 def free_space(work: Path) -> str:
     """Say how much space the work directory's file system has free, in GB of 1e9 bytes."""
     try:
@@ -325,25 +284,51 @@ def inspect_runs(
     return refusals, complete
 
 
-def inspect_other_runs(ctx: WorkContext, planned: Iterable[str]) -> tuple[list[str], list[str]]:
+def inspect_other_runs(
+    ctx: WorkContext, planned: Iterable[str], grid: Any
+) -> tuple[list[str], list[str]]:
     """Look at every run directory that this invocation would not make: the reducer gets it too.
 
-    Only their states count: which run file and which build made them is not judged.
+    The reducer refuses the whole product for a directory under ``runs/`` that is no box of the
+    ladder, or no rung of it (a control, ``shipped-*``, aside), whatever its state, and for a run
+    that is not complete; each is refused here. Of a complete run of a rung, which run file and
+    which build made it is not judged.
 
     Args:
         ctx: The driver's context for the work directory.
         planned: The run files of the boxes named, each ``<box>/<run name>``.
+        grid: The reducer's grid of the ladder (``reduce.grid_of``); None when it cannot be made,
+            and then only the states are judged.
 
     Returns:
-        The refusals, for the runs that are not complete, and the complete ones' labels.
+        The refusals, and the labels of the complete runs of rungs.
     """
     refusals = []
     complete = []
-    for directory in sorted((ctx.work() / "runs").glob("*/*")):
+    prefix = "shipped-"
+    runs = ctx.work() / "runs"
+    for box in sorted(runs.iterdir()) if runs.is_dir() and grid is not None else []:
+        if box.is_dir() and not box.name.startswith(prefix) and box.name not in grid.boxes:
+            refusals.append(
+                f"the directory {box} is no box of the ladder, and the reducer refuses the "
+                f"product: move it to archive/ by hand ({see(CLEAR_RUN)})"
+            )
+    for directory in sorted(runs.glob("*/*")):
         label = f"{directory.parent.name}/{directory.name}"
         if label in planned or not directory.is_dir():
             continue
+        if grid is not None and directory.parent.name not in grid.boxes:
+            continue  # refused with its box above
         state, _ = drive.inspect_dir(directory)
+        if grid is not None and not directory.name.startswith(prefix):
+            if directory.name not in grid.rungs:
+                refusals.append(
+                    refuse_run(
+                        directory,
+                        f"{state}, of no rung of the ladder, and the reducer refuses the product",
+                    )
+                )
+                continue
         if state == "complete":
             complete.append(label)
         else:
@@ -412,10 +397,10 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
     except generate.LadderError as err:
         plan.refusals.append(f"the run files cannot be worked out: {err}")
         return plan
-    empty_rung = None
+    grid = None
     if not MISSING:
         try:
-            empty_rung = reduce.grid_of(ladder).empty_rung
+            grid = reduce.grid_of(ladder)
         except reduce.Refusal as err:
             plan.refusals.append(f"the reducer cannot place the ladder's runs: {err}")
     unknown = [box for box in boxes if box not in ladder["boxes"]]
@@ -435,10 +420,11 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
     }
     ctx = WorkContext(root, places.work)
     pairs = [(package, box) for box in plan.boxes for package in ladder["packages"]]
-    toolchain = drive.present_toolchain()
-    builds = {pair: why_build(ctx, pair, toolchain) for pair in pairs}
+    builds = {
+        pair: drive.why_rebuild(ctx, *pair, drive.present_toolchain(root, *pair)) for pair in pairs
+    }
     refusals, complete = inspect_runs(ctx, texts, builds)
-    other_refusals, unchecked = inspect_other_runs(ctx, texts)
+    other_refusals, unchecked = inspect_other_runs(ctx, texts, grid)
     plan.refusals += refusals + other_refusals
     if unchecked:
         plan.warnings.append(
@@ -489,7 +475,9 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
             "check-runs",
             [
                 script("checks.py", *check)
-                for check in run_checks(ladder, plan.boxes, texts, empty_rung)
+                for check in run_checks(
+                    ladder, plan.boxes, texts, None if grid is None else grid.empty_rung
+                )
             ],
             is_check=True,
         ),

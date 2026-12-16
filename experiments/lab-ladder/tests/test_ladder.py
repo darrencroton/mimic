@@ -98,6 +98,9 @@ clean:
 \trm -f mimic
 """
 
+# No background maintenance: it repacks the stand-in repository while a test reads it.
+QUIET_GIT = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")
+
 IGNORE = "work\nsnapshots\nmimic\nmade\nmarks\ncalls\nsteps.json\nstandin.json\n__pycache__\n"
 
 
@@ -169,7 +172,7 @@ class Rig(unittest.TestCase):
     # ---- the stand-in repository ----------------------------------------------------------
 
     def git(self, *arguments: str) -> str:
-        identity = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.org", *QUIET_GIT]
         return subprocess.run(
             ["git", *identity, *arguments],
             cwd=self.root,
@@ -201,7 +204,7 @@ class Rig(unittest.TestCase):
             "tracked_files_modified": False,
             "exit_status": 0,
             "executable_sha256": drive.sha256_file(executable),
-            "toolchain": drive.present_toolchain(),
+            "toolchain": drive.present_toolchain(self.root, package, box),
             **changes,
         }
         drive.write_json_atomic(directory / "build.json", record)
@@ -654,42 +657,61 @@ class RefusalTests(RefusalRig):
 class ChangedLadderTests(RefusalRig):
     """What the command does when the ladder file of the repository it is given has been changed."""
 
-    NEW = "sage26-07-extra"
+    REAL = ("generate.py", "checks.py")
+    NEW = "sage26-02-bulge"
 
-    def add_rung(self) -> None:
-        """Add a last rung, which restores nothing, to the stand-in repository's ladder."""
+    def split_a_group(self) -> None:
+        """Split a switch group of the stand-in repository's ladder into two rungs of one switch."""
         path = self.lab / "ladder.yaml"
-        path.write_text(
-            path.read_text().rstrip("\n") + f"\n\n      - name: {self.NEW}\n        restore: []\n"
+        old = "      - name: sage26-02-structure\n        restore: [ConcentrationOn, BulgeSizeOn]\n"
+        new = (
+            "      - name: sage26-02-structure\n        restore: [ConcentrationOn]\n\n"
+            f"      - name: {self.NEW}\n        restore: [BulgeSizeOn]\n"
         )
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new))
 
-    def test_a_rung_added_to_the_ladder_is_planned_run_and_checked(self) -> None:
-        self.add_rung()
+    def test_a_rung_split_from_a_group_is_generated_checked_and_planned(self) -> None:
+        self.split_a_group()
         runs = f"{RUNS_REL}/{MINI}"
-        control = f"{runs}/{CONTROLS[1]}"
-        wanted = [
-            f"checks.py verify-run {runs}/{self.NEW}",
-            f"checks.py same-content {runs}/{self.NEW}/output {control}/output --control",
-        ]
         done = self.mini("--dry-run")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("refused", done.stderr)
-        printed = self.printed(done)
-        for call in wanted:
-            self.assertIn(call, printed)
-        self.assertNotIn(
-            f"checks.py same-content {runs}/{SAGE26[-1]}/output {control}/output --control",
-            printed,
-            "the last rung is the added one",
+        self.assertIn(f"checks.py verify-run {runs}/{self.NEW}", self.printed(done))
+        self.assertIn(
+            f"0 of {len(SAGE16) + len(SAGE26) + len(CONTROLS) + 1} on {MINI}", done.stdout
+        )
+
+        # The real generator and the real run-file verdicts; the steps after them are stand-ins,
+        # and the run checks then find no run to verify.
+        done = self.mini()
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("stopped at step 6 of 8, check-runs", done.stderr)
+        self.assertTrue((self.lab / "runfiles" / MINI / f"{self.NEW}.yaml").is_file())
+        verdicts = self.verdicts()
+        made = [(v["check"], v["subject"].get("arguments") or v["subject"]) for v in verdicts[:4]]
+        self.assertEqual([v["verdict"] for v in verdicts[:4]], ["pass"] * 4, made)
+        self.assertIn(
+            "one_group_apart", [v["check"] for v in verdicts[:4] if "sage26" in json.dumps(v)]
+        )
+        checked = [
+            Path(v["subject"]["run_dir"]).name for v in verdicts if v["check"] == "verify_run"
+        ]
+        self.assertIn(self.NEW, checked)
+
+    def test_a_rung_that_adds_nothing_fails_the_real_check(self) -> None:
+        path = self.lab / "ladder.yaml"
+        path.write_text(
+            path.read_text().rstrip("\n")
+            + "\n\n      - name: sage26-07-extra\n        restore: []\n"
         )
         done = self.mini()
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(
-            self.calls()[-1], f"plot.py --product {self.product} --figures {self.figures}"
-        )
-        for call in wanted:
-            self.assertIn(call, self.calls())
-        self.assertEqual(len(self.verdicts()), 4 + 23 + 1)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("stopped at step 2 of 8, check-runfiles", done.stderr)
+        failed = [v for v in self.verdicts() if v["verdict"] != "pass"]
+        self.assertEqual([v["check"] for v in failed], ["one_group_apart"], failed)
+        self.assertIn("sage26-07-extra", json.dumps(failed[0]))
 
     def test_a_package_the_reducer_does_not_know_is_refused_before_the_first_step(self) -> None:
         # A copy of sage26 under another name: the run files can be made, and no table can.
@@ -798,22 +820,38 @@ class ExistingRunTests(RefusalRig):
     def test_a_stray_directory_of_a_box_named_that_is_not_complete(self) -> None:
         stray = self.add_stray("failed")
         stderr = self.assert_refused(
-            f"the run directory {stray} is failed: move it to archive/", ladder.CLEAR_RUN
+            f"the run directory {stray} is failed, of no rung of the ladder, and the reducer "
+            "refuses the product: move it to archive/",
+            ladder.CLEAR_RUN,
         )
         self.assertEqual(stderr.count("refused: "), 1)
 
-    def test_a_stray_directory_of_a_box_named_that_is_complete(self) -> None:
+    def test_a_complete_directory_of_no_rung_is_refused_on_any_box(self) -> None:
         self.add_run(f"{MINI}/{SAGE16[5]}")
-        self.add_stray("complete")
-        done = self.mini("--dry-run")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        warnings = [line for line in done.stderr.splitlines() if line.startswith("warning: ")]
-        self.assertEqual(len(warnings), 1, done.stderr)
-        self.assertIn(f": {MINI}/sage16-99-stray. ", warnings[0])
-        self.assertIn("unchecked", warnings[0])
-        self.assertIn("archive/", warnings[0])
-        self.assertIn(ladder.CLEAR_RUN, warnings[0])
-        self.assertIn(f"1 of 20 on {MINI}", done.stdout, "a stray is not one of the box's runs")
+        strays = [self.add_stray("complete")]
+        other = self.work / "runs" / "millennium" / "sage16-99-renamed"
+        other.mkdir(parents=True)
+        drive.write_json_atomic(other / "run.json", {"state": "complete"})
+        strays.append(other)
+        stderr = self.assert_refused(
+            *(
+                f"the run directory {stray} is complete, of no rung of the ladder, and the reducer "
+                "refuses the product: move it to archive/"
+                for stray in strays
+            ),
+            ladder.CLEAR_RUN,
+        )
+        self.assertEqual(stderr.count("refused: "), 2)
+        self.assertNotIn("warning", stderr, "a refused directory is not also warned of")
+
+    def test_a_directory_of_no_box_is_refused(self) -> None:
+        nowhere = self.work / "runs" / "nowhere"
+        (nowhere / SAGE16[5]).mkdir(parents=True)
+        stderr = self.assert_refused(
+            f"the directory {nowhere} is no box of the ladder, and the reducer refuses the product",
+            ladder.CLEAR_RUN,
+        )
+        self.assertEqual(stderr.count("refused: "), 1)
 
     def test_runs_of_the_boxes_named_alone_bring_no_warning(self) -> None:
         self.add_run(f"{MINI}/{SAGE16[5]}")
@@ -968,7 +1006,7 @@ class BuildTests(Rig):
             ),
         ):
             with self.subTest(reason):
-                toolchain = drive.present_toolchain()
+                toolchain = drive.present_toolchain(self.root, "sage16", MINI)
                 change(toolchain)
                 self.install(self.PAIR, toolchain=toolchain)
                 self.assert_needed(reason)
