@@ -6,14 +6,14 @@ in Mimic's layout, rows in reference row order), alters the candidate side only,
 written with the same documented partition shuffle as G1. "The first n galaxies" always
 means by row order of the reference's ``Snap_<N>`` group. Every count read from the
 reference is recomputed from it and checked by ``require`` against its literal, the value
-the SAGE26 v1.0.1 T1 reference gives (the instrument README's Controls table), before the
+the SAGE26 v1.1.2 T1 reference gives (the instrument README's Controls table), before the
 control that uses it is written. The checks are not all made before any write: G1 is
 written by ``to_mimic_layout.py`` before this script starts, the pass-or-fail controls are
 written one by one, and the error controls (whose B9 count is checked first) after them,
 so a failing check leaves the controls built before it in place. The counts: the perturbed
-counts 7306 (B1), 62 (B2), 359 (B3), 4093 (B4) and 3348 (G2); N_ref 37203 at 37 and the
-pairs within there, 33110 (B4) and 33855 (G2); M = 3905 at 16 (B7); 34611 zero-``HotGas``
-galaxies at 63 (B10a to B10c), and B10c's M_sig 3918 and 34529 pairs within; N_ref 35882
+counts 7307 (B1), 62 (B2), 359 (B3), 4093 (B4) and 3348 (G2); N_ref 37203 at 37 and the
+pairs within there, 33110 (B4) and 33855 (G2); M = 3905 at 16 (B7); 34558 zero-``HotGas``
+galaxies at 63 (B10a to B10c), and B10c's M_sig 3976 and 34534 pairs within; N_ref 35882
 at 32 (B9's message). B10c's 2000 is chosen, not read, and is checked only against the
 zero-``HotGas`` galaxies available.
 
@@ -78,7 +78,7 @@ def nonzero_rows(ref, ds):
 
 def b1(fx):
     ref, cand, _ = fx[63]
-    n = require(ceil_fraction(ref["SnapNum"].size, 200), 7306, "20% of Snap_63, rounded up")
+    n = require(ceil_fraction(ref["SnapNum"].size, 200), 7307, "20% of Snap_63, rounded up")
     rows = nonzero_rows(ref, "StellarMass")[:n]
     scale_float32(cand, "StellarMass", rows, 1 + 1e-5)
     within = ref["SnapNum"].size - n
@@ -210,7 +210,7 @@ B10_FAIL = ("fail", ["Snap 63: float:HotGas:over_M_sig"])
 
 def b10a(fx):
     ref, cand, _ = fx[63]
-    zero = require(int((ref["HotGas"] == 0).sum()), 34611, "zero HotGas references at 63")
+    zero = require(int((ref["HotGas"] == 0).sum()), 34558, "zero HotGas references at 63")
     cand["HotGas"] = 0.0
     n_ref = ref["SnapNum"].size
     return (
@@ -222,7 +222,7 @@ def b10a(fx):
 
 def b10b(fx):
     ref, cand, _ = fx[63]
-    zero = require(int((ref["HotGas"] == 0).sum()), 34611, "zero HotGas references at 63")
+    zero = require(int((ref["HotGas"] == 0).sum()), 34558, "zero HotGas references at 63")
     cand["HotGas"] = np.float32(5e-11)
     n_ref = ref["SnapNum"].size
     return (
@@ -238,12 +238,12 @@ def b10c(fx):
     rows = np.nonzero(ref["HotGas"] == 0)[0][:2000]
     require(rows.size, 2000, "zero-reference HotGas galaxies at 63")
     cand["HotGas"][rows] = np.float32(1e-3)
-    zero = require(int((ref["HotGas"] == 0).sum()), 34611, "zero HotGas references at 63")
-    sig = require(n_ref - zero + 2000, 3918, "M_sig at 63")
+    zero = require(int((ref["HotGas"] == 0).sum()), 34558, "zero HotGas references at 63")
+    sig = require(n_ref - zero + 2000, 3976, "M_sig at 63")
     return (
         "HotGas set to 1e-3 in the first 2000 galaxies whose reference HotGas is zero, at 63",
         B10_FAIL,
-        _b10_facts(require(n_ref - 2000, 34529, "within at 63"), sig, sig - 2000, n_ref),
+        _b10_facts(require(n_ref - 2000, 34534, "within at 63"), sig, sig - 2000, n_ref),
     )
 
 
