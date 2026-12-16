@@ -8,7 +8,9 @@
 #
 # The script refuses (exit 2) when the worktree is not clean (any change to a
 # tracked file anywhere, or any untracked file that is not ignored), or when its
-# branch is `integration/sage26` or `main` (a detached HEAD is allowed). Before
+# branch is `integration/sage26`, `main`, `integration/sage26-v112`,
+# `landing/sage26-v112` or any `campaign/sage26-v112/` branch (a detached HEAD is
+# allowed). Before
 # applying anything it reads `series` and `series.sha256` (next to this script)
 # and refuses, naming the line or entry, unless every non-blank line of `series`
 # is a bare `NN-<slug>.patch`, every non-blank line of `series.sha256` is
@@ -124,7 +126,8 @@ ref_status=$?
 case "$ref_status" in
   0)
     case "$REF" in
-      refs/heads/integration/sage26 | refs/heads/main)
+      refs/heads/integration/sage26 | refs/heads/main | refs/heads/integration/sage26-v112 | \
+        refs/heads/landing/sage26-v112 | refs/heads/campaign/sage26-v112/*)
         die "refusing to run on branch '${REF#refs/heads/}'"
         ;;
     esac

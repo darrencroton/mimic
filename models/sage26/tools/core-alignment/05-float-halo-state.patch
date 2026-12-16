@@ -1,15 +1,17 @@
 core-alignment patch 05-float-halo-state (git apply ignores this header)
 
-Item 05: float storage of halo state.
+Item 05: float storage of halo state. R/ is SAGE26 v1.1.2 (tag v1.1.2, commit 5523e99d); Mimic
+lines are those of the preimage blob this patch's index line names. It depends on no other item;
+item 04 depends on it.
 
-SAGE26 v1.0.1 behaviour: struct GALAXY holds Mvir, deltaMvir, Rvir, Vvir and Vmax
-(R/src/core_allvars.h:132-136) and infallMvir, infallVvir and infallVmax (:221-223) as float
-members. They are stored at creation (init_galaxy, R/src/model_misc.c:100-105, :191-193), at the
+SAGE26 v1.1.2 behaviour: struct GALAXY holds Mvir, deltaMvir, Rvir, Vvir and Vmax
+(R/src/core_allvars.h:132-136) and infallMvir, infallVvir and infallVmax (:229-231) as float
+members. They are stored at creation (init_galaxy, R/src/model_misc.c:100-105, :197-199), at the
 first-occupied Type 0/1 update (R/src/core_build_model.c:264-273: Vmax; deltaMvir = new_Mvir -
 Mvir, the double new mass less the float stored one; Rvir and Vvir only when new_Mvir > Mvir; then
-Mvir = new_Mvir), at a central's infall into a satellite (:310-313, from the double copies of the
-float members at :250-252) and at the orphan transition (:328-329 deltaMvir = -Mvir, Mvir = 0;
-:335-337 infall values).
+Mvir = new_Mvir), at a central's infall into a satellite (:314-317, from the double copies of the
+float members at :250-252) and at the orphan transition (:332-333 deltaMvir = -Mvir, Mvir = 0;
+:342-348 the infall values, for a galaxy that was Type 0).
 
 Mimic behaviour replaced: the core declares the seven core values double
 (src/core/core_properties.yaml:126-229) and the simulation package Vmax float
@@ -21,8 +23,8 @@ What the patch changes: each of those stores is rounded through float, (double)(
 staying double: Mvir, deltaMvir, Rvir, Vvir and Vmax in apply_descendant_properties, deltaMvir and
 the three infall values in make_orphan, the three infall values on the Type 0 to 1 transition, and
 Mvir, Rvir, Vvir and Vmax after init_halo_from_payload in init_new_halo. The conditions are
-unchanged; the Rvir/Vvir test now compares the double new mass with the float-rounded stored mass,
-as SAGE26 does. Vmax is float already, so its rounding is a no-op, kept for completeness. No
+unchanged; with the patch the Rvir/Vvir test compares the double new mass with the float-rounded
+stored mass, as SAGE26 does. Vmax is float already, so its rounding is a no-op, kept for completeness. No
 declared type and no output dataset type changes.
 
 What it would change in other packages: sage16's output (every module reading the core halo values
@@ -30,17 +32,22 @@ reads the rounded ones, and Mvir, deltaMvir and the infall values are written as
 halos-only's (it writes Mvir, deltaMvir and the infall values as stored, and a Type 2 row's stored
 Rvir and Vvir), at the float-rounding level for the written values.
 
+History, against the patch written for SAGE26 v1.0.1: the code lines are the same, and the
+citations name SAGE26 v1.1.2's lines. SAGE26 v1.0.1 also set an orphan's infall values when its
+merger clock was unset (src/core_build_model.c:331-339 at v1.0.1); v1.1.2 sets them only for a
+galaxy that was Type 0, as make_orphan does.
+
 diff --git a/src/core/inheritance.c b/src/core/inheritance.c
-index b3ab75cb..0f40b718 100644
+index b3ab75cb..6798b40c 100644
 --- a/src/core/inheritance.c
 +++ b/src/core/inheritance.c
 @@ -20,6 +20,11 @@
  #include "error.h"
  #include "numeric.h"
 
-+/* core-alignment 05: SAGE26 holds Mvir, deltaMvir, Rvir, Vvir, Vmax and the three infall values in
-+ * float members of struct GALAXY (R/src/core_allvars.h:132-136, :221-223); each store below is
-+ * rounded through float, the field staying double */
++/* core-alignment 05: SAGE26 v1.1.2 holds Mvir, deltaMvir, Rvir, Vvir, Vmax and the three
++ * infall values in float members of struct GALAXY (R/src/core_allvars.h:132-136,
++ * :229-231); each store below is rounded through float, the field staying double */
 +static inline double alignment_float_store(double x) { return (double)(float)x; }
 +
  static void copy_progenitor_galaxy(struct GalaxyPool *pool, struct Halo *target,
@@ -101,7 +108,7 @@ index b3ab75cb..0f40b718 100644
  static void init_new_halo(struct GalaxyPool *pool, struct Halo *halo,
                            const struct InheritanceDescendant *descendant) {
    init_halo_from_payload(halo, &descendant->halo_payload);
-+  /* core-alignment 05: SAGE26's init_galaxy stores these into float members
++  /* core-alignment 05: SAGE26 v1.1.2's init_galaxy stores these into float members
 +   * (R/src/model_misc.c:100-103); deltaMvir 0 and the infall values -1 are exact in float */
 +  halo->Vmax = alignment_float_store(halo->Vmax);
 +  halo->Vvir = alignment_float_store(halo->Vvir);

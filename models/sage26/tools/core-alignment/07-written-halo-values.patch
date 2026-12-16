@@ -1,0 +1,66 @@
+core-alignment patch 07-written-halo-values (git apply ignores this header)
+
+Item 07: the written halo values. R/ is SAGE26 v1.1.2 (tag v1.1.2, commit 5523e99d); Mimic lines
+are those of the preimage blob this patch's index line names. It depends on no other item.
+
+SAGE26 v1.1.2 behaviour: the HDF5 writer takes, for every row, Len, Mvir and Vmax from the
+galaxy's stored members (R/src/io/save_gals_hdf5.c:1009, :1010, :1014), CentralMvir from
+get_virial_mass of the host's FoF first halo (:1011), and SimulationHaloIndex = llabs(MostBoundID),
+Spin, Rvir, Vvir and VelDisp from the current raw host halo halos[g->HaloNr] (:989, :1005-1007,
+:1012-1013, :1015), Rvir and Vvir through get_virial_radius and get_virial_velocity
+(R/src/model_halo_properties.c:40-50, :63-85).
+
+Mimic behaviour replaced: prepare_halo_for_output (src/io/output/util.c:113-118, the generated
+copy_to_output.inc) writes MostBoundID, Spin and VelDisp from the stored row, and Rvir and Vvir
+through output_rvir_conditional and output_vvir_conditional
+(src/module_system/output_helpers.h:65-83): recomputed from the host for Type 0 and 1, the stored
+value for Type 2. A Type 0 or 1 row's stored MostBoundID, Spin and VelDisp are its current host's
+(apply_descendant_properties, src/core/inheritance.c:47-57, and init_halo_from_payload), so the two
+writers differ only on a Type 2 row, whose stored values date from its last subhalo (make_orphan,
+src/core/inheritance.c:79-95, does not update them), and in the absolute value of a negative
+MostBoundID.
+
+What the patch changes: after the generated copy, the output record's MostBoundID is llabs of the
+host halo's raw value, Spin and VelDisp are the host halo's raw values, and Rvir and Vvir are
+get_virial_radius and get_virial_velocity of the host, for every row, read through the input view
+at g->HaloNr; generated/tree_property_accessors.h is included. Only the output record changes; the
+stored row, which the next snapshot inherits, is untouched.
+
+What it would change in other packages: any package that writes Type 2 rows (sage16, halos-only)
+would write the host's MostBoundID, Spin, VelDisp, Rvir and Vvir on them instead of their last
+subhalo's; their Type 0 and 1 rows would not change (except a negative MostBoundID, written as its
+absolute value).
+
+History, against the patch written for SAGE26 v1.0.1: that patch, 07-written-halo-values-stacked,
+added the same lines after item 03's dT lines in prepare_halo_for_output, so it applied only after
+03. Item 03 is retired, so this patch adds them directly after the generated copy on the core's own
+file. Its citations name SAGE26 v1.1.2's writer lines (v1.0.1's were save_gals_hdf5.c:931,
+:947-949, :954-955 and :957).
+
+diff --git a/src/io/output/util.c b/src/io/output/util.c
+index 45937fbc..ce6ea0e3 100644
+--- a/src/io/output/util.c
++++ b/src/io/output/util.c
+@@ -20,6 +20,7 @@
+ #include "output/hdf5.h"
+ #endif
+ #include "module_system/output_helpers.h"
++#include "generated/tree_property_accessors.h" /* core-alignment 07: the host halo's values */
+ #include "module_system/physical_constants.h" /* For SEC_PER_MEGAYEAR */
+ #include "vertical/reader.h" /* enum InputProcessingOrder only (the ProcessingOrder field), never the active reader pointer */
+
+@@ -115,4 +116,14 @@ void prepare_halo_for_output(struct HaloInputView view, const struct Halo *g,
+ /* AUTO-GENERATED: Copy all properties from struct Halo to struct HaloOutput */
+ /* Includes automatic unit conversion for dT (seconds → Myr) with sentinel preservation */
+ #include "../../include/generated/copy_to_output.inc"
++  /* core-alignment 07: SAGE26 v1.1.2 writes SimulationHaloIndex, Spin, Rvir, Vvir and VelDisp
++   * of every row from its current raw host halo (R/src/io/save_gals_hdf5.c:989, :1005-1007,
++   * :1012-1013, :1015), not from the galaxy's stored values; the stored state g is unchanged */
++  o->MostBoundID = llabs(mimic_tree_get_MostBoundID(view, g->HaloNr));
++  for (int j = 0; j < 3; j++) {
++    o->Spin[j] = mimic_tree_get_Spin_component(view, g->HaloNr, j);
++  }
++  o->Rvir = get_virial_radius(view, g->HaloNr);
++  o->Vvir = get_virial_velocity(view, g->HaloNr);
++  o->VelDisp = mimic_tree_get_VelDisp(view, g->HaloNr);
+ }
