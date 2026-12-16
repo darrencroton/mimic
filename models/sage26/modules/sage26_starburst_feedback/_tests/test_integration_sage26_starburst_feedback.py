@@ -146,8 +146,8 @@ def bulge_upper_bound(stellar_mass, bulge_mass, param_file):
     - a burst adds the rounded double recycled_stars = (1 - RecycleFraction) * stars to
       BulgeMass and the same product to StellarMass; each sum is rounded to double and then to
       float, so e moves by at most one float rounding of each reservoir plus the product's
-      double rounding, at most D in either direction; the burst then clamps BulgeMass to
-      StellarMass, so it ends with e <= 0 and lowers e by at most D;
+      double rounding, at most D in either direction; the clamp then sets any positive e to
+      0, so after a burst -b * D <= e <= 0;
     - the instability transfer adds unstable_stars to BulgeMass only when the star fraction is
       positive, i.e. when the float disk StellarMass - BulgeMass is positive, so only from
       e < 0, and it never lowers e. That disk is exactly -e (the two floats are within a factor

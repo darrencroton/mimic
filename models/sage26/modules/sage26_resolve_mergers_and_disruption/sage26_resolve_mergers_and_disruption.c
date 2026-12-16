@@ -255,7 +255,8 @@ int sage26_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struc
   }
 
   /* Major is strictly above ThresholdMajorMerger; the burst's minor tests are its complement, so
-   * a ratio equal to it is minor, rechecked and keeps its yield share */
+   * a ratio equal to it is minor: rechecked when sage26_disk_instability is configured (SAGE26's
+   * DiskInstabilityOn), and keeping its yield share when more than 1e-8 of cold gas is left */
   const int major_merger = mass_ratio > THRESHOLD_MAJOR_MERGER;
   if (BULGE_SIZE_ON == MIMIC_SAGE_BULGE_SIZE_TONINI) {
     // The target's bulge radius is synchronised after the addition and the burst
@@ -336,8 +337,9 @@ int sage26_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, struct
     pass_record_reset(records != NULL ? &records[i] : NULL);
   }
 
-  /* SAGE26's centralgal, the FoF's Type 0; only a Type 1's target reads it, so
-   * a workspace without one fails at the first eligible Type 1 */
+  /* SAGE26's centralgal, the FoF's Type 0, read as the target of a Type 1 and of a Type 2 whose
+   * own target was removed earlier in the snapshot; a workspace without one fails at the first
+   * such eligible satellite */
   const int fof_central_idx = mimic_find_fof_central_index(halos, ngal);
   const int step = ctx->substep_number;
   const int num_substeps = ctx->num_substeps;

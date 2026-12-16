@@ -28,9 +28,11 @@
  *     H1gas overwritten with neutral_atomic_hydrogen (sage_hi_physics.h), the atomic remainder
  *     floored at zero less its ionised fraction;
  *  8. for a minor merger burst (ratio at most ThresholdMajorMerger, the complement of the major
- *     test), the post-merger check_disk_instability on the host, whose stellar transfer moves its
- *     share of the disk histories to the bulge (sage_disk_instability_physics.h) and whose gas
- *     branch grows the black hole, at the merger's event time, and bursts again in mode 1;
+ *     test) with SAGE26's DiskInstabilityOn (the bundle's disk_instability_on, set when
+ *     sage26_disk_instability is configured), the post-merger check_disk_instability on the host,
+ *     whose stellar transfer moves its share of the disk histories to the bulge
+ *     (sage_disk_instability_physics.h) and whose gas branch grows the black hole, at the
+ *     merger's event time, and bursts again in mode 1;
  *  9. only then the burst's metal yield: partly retained in the host's cold gas for an instability
  *     burst or a minor merger burst whose host keeps more than 1e-8 of cold gas, otherwise all
  *     escaping to the FoF central's selected metals.
@@ -531,7 +533,8 @@ static inline int mimic_apply_collisional_starburst(
   }
 
   /* The disk keeps its share of the yield after an instability burst (whose ratio is its unstable
-   * gas fraction, not a merger ratio) or a minor merger, the complement of the major test */
+   * gas fraction, not a merger ratio) or a minor merger, the complement of the major test, when
+   * more than 1e-8 of cold gas is left */
   double frac_z_leave_disk_val = NAN;
   double yield_metals_to_hot;
   const int disk_survives = mode == 1 || mass_ratio <= p->threshold_major_merger;
