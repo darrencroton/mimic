@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Synthetic fixture controls S0-S6, S8, S10 and S12 for the T1 parity instrument.
+"""Synthetic fixture controls S0-S6, S8, S10, S12 and S13 for the T1 parity instrument.
 
 Writes a small SAGE26-layout reference and a Mimic-layout candidate built directly from
 the literal tables below, then one control directory per synthetic control (S0, S0e,
 S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2,
-S12a-S12i and S12l), each holding its inputs and an ``expect.json`` for
+S12a-S12i, S12l and S13a-S13e), each holding its inputs and an ``expect.json`` for
 ``run_control.py``. S7, S9, S11, S12j and S12k (an altered field map, an altered input or
 an altered comparator run beside S0's or S8a's files) are built by ``alter_map.py``.
 
@@ -41,11 +41,19 @@ element of a history array) outside tolerance. Each value is stored in the refer
 the float32 nearest the formula evaluated in float64 (not every formula value is a
 float32), and the candidate is derived from that stored value, so the Mimic float32 and
 float64 properties hold it exactly and the unperturbed fixture is bit-identical. Integer
-datasets take the literal per-galaxy rules in ``FIELDS``.
+datasets take the literal per-galaxy rules in ``FIELDS``, and ``TRANSFORMS`` names the one
+integer compared through the absolute value of its Mimic property.
 
 Each pass-or-fail control's expected outcome is computed by ``control_lib.evaluate`` from
 the control's own tables (the expected pairing is known by construction), and checked
-against the outcome the control is designed to give before anything is written. The error
+against the outcome the control is designed to give before anything is written. Some
+controls also state, from their construction alone, values ``evaluate`` does not compute:
+the rule 11 difference statistics at the values they plant (``STATISTICS``, merged into
+their expected tables), the outliers CSV's exact header and rows (``OUTLIER_CSV``, every
+row; ``OUTLIER_CSV_ROWS``, a few, by position), each from the value formulas and the
+planted change and checked against the reference written, the per-snapshot table printed
+before the verdict line (``PRINTED_TABLES``) and, for S13e, the uncompared reports as
+literals. The error
 controls (S0e, S8b-S8e, S12a-S12i) are built without ``evaluate``: each expects ``error``
 and a fragment of its message.
 """
@@ -211,7 +219,15 @@ FIELDS = (
     ("ICS_sum_mt", "float32", "ICS_sum_mt", None, "float32", 1, FLOAT),
 )
 
+#: The integer mappings compared through a transform: SAGE26 writes
+#: ``llabs(halos[g->HaloNr].MostBoundID)`` as ``SimulationHaloIndex``
+#: (``src/io/save_gals_hdf5.c:989``), so the absolute value of Mimic's ``MostBoundID`` is
+#: compared with it.
+TRANSFORMS = {"SimulationHaloIndex": "abs"}
+
 ORDER = [row[0] for row in FIELDS]
+#: Each dataset's row f in ``FIELDS``, the f of the value formula.
+ROW = {row[0]: f for f, row in enumerate(FIELDS)}
 MAPPINGS = [
     cl.Mapping(
         ds,
@@ -222,6 +238,7 @@ MAPPINGS = [
         mt,
         factor,
         shape=HISTORY if rule is HISTORY else None,
+        transform=TRANSFORMS.get(ds),
     )
     for ds, st, mimic, comp, mt, factor, rule in FIELDS
     if mimic is not None
@@ -310,10 +327,70 @@ def _scale(cand, prop, rows, factor):
     cand[prop][rows] = (cand[prop][rows].astype(np.float64) * factor).astype(cand.dtype[prop])
 
 
+def formula(ds, i, s, k=None):
+    """The stored float32 value of float dataset ``ds`` for galaxy i at snapshot s (element
+    k of a history array), from the formula in the module docstring."""
+    value = (ROW[ds] + 1) * (1000.0 + i) * (1 + s / 128.0)
+    if k is not None:
+        value = 0.0 if k > s else value * (1 + k / 64.0)
+    return np.float32(value)
+
+
+def simulation_halo_index(i, s):
+    """The fixture's ``SimulationHaloIndex`` of galaxy i at snapshot s (``FIELDS``)."""
+    return 10**12 + 10**4 * s + i
+
+
+def csv_row(s, i, ds, index, kind, r, m, halo_index=None):
+    """One outliers CSV row, from the construction: reference galaxy i at snapshot s (its
+    ``Type`` i mod 3, its formula position and its ``SimulationHaloIndex``, or
+    ``halo_index`` where the control changed it), the dataset, the history index (None for
+    a scalar), the kind, and r and m as the control planted them."""
+    if halo_index is None:
+        halo_index = simulation_halo_index(i, s)
+    return [
+        cl.csv_text(s),
+        cl.csv_text(i % 3),
+        cl.csv_text(formula("Posx", i, s)),
+        cl.csv_text(formula("Posy", i, s)),
+        cl.csv_text(formula("Posz", i, s)),
+        cl.csv_text(halo_index),
+        ds,
+        "" if index is None else cl.csv_text(index),
+        kind,
+        cl.csv_text(r),
+        cl.csv_text(m),
+    ]
+
+
+def scaled(value, factor):
+    """``value`` (a float32) multiplied by ``factor`` in float64 and stored as float32, as
+    ``_scale`` and ``_scale_elements`` plant it."""
+    return np.float32(np.float64(value) * factor)
+
+
+def approximately(value, tolerance):
+    """An expected value met by any number within ``tolerance`` of ``value``."""
+    return {"approximately": value, "tolerance": tolerance}
+
+
+def statistics(rel_pairs, rel_median, rel_p99, zero_pairs, nonfinite, zero_median, zero_p99):
+    """The rule 11 difference statistics of one property, as the JSON reports them."""
+    return {
+        "relative_difference": {"pairs": rel_pairs, "median": rel_median, "p99": rel_p99},
+        "abs_candidate_where_reference_zero": {
+            "pairs": zero_pairs,
+            "pairs_nonfinite_candidate": nonfinite,
+            "median": zero_median,
+            "p99": zero_p99,
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
-# The synthetic controls: each but S0 and S8a perturbs one snapshot of a fresh base
-# fixture, 63 or (the early history controls) 16, leaving the other seven as written, and
-# returns (description, designed verdict, designed failures, facts).
+# The synthetic controls: each but S0, S8a, S12l and S13e perturbs one snapshot of a
+# fresh base fixture, 63 or (the early history controls) 16, leaving the other seven as
+# written, and returns (description, designed verdict, designed failures, facts[, groups]).
 # ---------------------------------------------------------------------------
 
 
@@ -821,6 +898,200 @@ def s12l(fx):
     )
 
 
+# ---------------------------------------------------------------------------
+# The reported-value controls (S13): the abs transform of ``SimulationHaloIndex`` (rule 8
+# and the field map's ``transform``), the difference statistics of rule 11 and reading 1
+# at planted values, and the uncompared reports of rule 7 with planted non-creation and
+# non-finite values. Each acts on snapshot 63, except S13e, which also plants infinities
+# at 16.
+# ---------------------------------------------------------------------------
+
+#: The rows whose candidate ``MostBoundID`` S13a and S13b negate.
+NEGATED = slice(0, 100)
+
+#: The rows of those in which S13b gives the reference a different positive value.
+RENUMBERED = slice(0, 6)
+
+
+def _negate_ids(fx):
+    """Negate the candidate's ``MostBoundID`` on NEGATED: 100 of 1000 values negative."""
+    ref, cand, _ = fx[SNAP]
+    cand["MostBoundID"][NEGATED] = -ref["SimulationHaloIndex"][NEGATED]
+    if np.count_nonzero(cand["MostBoundID"] < 0) != 100:
+        raise AssertionError("S13a: the candidate must hold exactly 100 negative MostBoundID")
+
+
+def s13a(fx):
+    _negate_ids(fx)
+    return (
+        "abs transform: MostBoundID the negative of SimulationHaloIndex in 100 of 1000 galaxies "
+        "(900 equal without the transform)",
+        "pass",
+        [],
+        [
+            fact(
+                "SimulationHaloIndex exactly equal",
+                path_prop("SimulationHaloIndex", "exact_equal"),
+                N,
+                N,
+            ),
+            fact("int gate passed", path_threshold("int:SimulationHaloIndex"), True),
+        ],
+    )
+
+
+def s13b(fx):
+    _negate_ids(fx)
+    fx[SNAP][0]["SimulationHaloIndex"][RENUMBERED] += 1
+    return (
+        "abs transform: S13a with the reference SimulationHaloIndex one higher in 6 of the "
+        "negated galaxies (994 equal)",
+        "fail",
+        ["Snap 63: int:SimulationHaloIndex"],
+        [
+            fact(
+                "SimulationHaloIndex exactly equal",
+                path_prop("SimulationHaloIndex", "exact_equal"),
+                N - 6,
+                N,
+            ),
+            fact("int gate passed", path_threshold("int:SimulationHaloIndex"), False),
+        ],
+    )
+
+
+#: S13c's unit: the spacing of float32 values in [1, 2), so 1 + j * U is a float32 for an
+#: integer j < 2**23 and its difference from 1, j * U, is exact in float64.
+U = 2.0**-23
+
+#: S13c's relative differences: (galaxies, j), the candidate ``StellarMass`` 1 + j * U
+#: against a reference of 1. Sorted, the 1000 differences are U at positions 0-599, 2U at
+#: 600-984, 4U at 985-994 and 1000U at 995-999, so the median (positions 499 and 500) is U,
+#: the 99th percentile (989 and 990, linear interpolation) 4U, the 95th and 98th 2U, the
+#: maximum 1000U and the mean 6.41U. 1000U = 1.2e-4 is outside rule 6's 1e-6, so 995 pairs
+#: are within tolerance.
+RELATIVE_LEVELS = ((600, 1), (385, 2), (10, 4), (5, 1000))
+
+
+def s13c(fx):
+    ref, cand, _ = fx[SNAP]
+    ref["StellarMass"][:] = 1.0
+    js = np.repeat([j for _, j in RELATIVE_LEVELS], [n for n, _ in RELATIVE_LEVELS])
+    cand["StellarMass"] = (1.0 + js * U).astype(np.float32)
+    if not np.array_equal(cand["StellarMass"].astype(np.float64) - 1.0, js * U):
+        raise AssertionError("S13c: a candidate is not exactly 1 + j U")
+    return (
+        "relative-difference statistics: StellarMass reference 1, candidate 1 + j 2^-23 "
+        "with j = 1 (600), 2 (385), 4 (10) and 1000 (5)",
+        "pass",
+        [],
+        [
+            fact("StellarMass within", path_prop("StellarMass", "within_tolerance"), 995, N),
+            fact("StellarMass bit-identical", path_prop("StellarMass", "bit_identical"), 0, N),
+        ],
+    )
+
+
+#: S13d's unit: 2**-40 (9.1e-13), a float32, inside rule 6's 1e-10 band with its multiples
+#: below.
+V = 2.0**-40
+
+#: S13d's candidate ``HotGas`` against a reference of 0: (galaxies, value), in row order.
+#: The ten non-finite values are the pairs reading 1 counts as ``pairs_nonfinite_candidate``;
+#: the 990 finite ones have |m| = V (600, 500 of them negative), 2V (375), 4V (10) and 8V
+#: (5), so sorted their median (positions 494 and 495 of 990) is V, their 99th percentile
+#: (979 and 980) 4V, their 98th 2V and their mean 1.44V; without the absolute value the
+#: median would be -V.
+ZERO_LEVELS = (
+    (5, np.nan),
+    (3, np.inf),
+    (2, -np.inf),
+    (500, -V),
+    (100, V),
+    (375, 2 * V),
+    (10, 4 * V),
+    (5, 8 * V),
+)
+
+#: S13d's non-finite candidates, the first rows of ZERO_LEVELS.
+NONFINITE = 10
+
+
+def s13d(fx):
+    ref, cand, _ = fx[SNAP]
+    ref["HotGas"][:] = 0.0
+    cand["HotGas"] = np.repeat([v for _, v in ZERO_LEVELS], [n for n, _ in ZERO_LEVELS])
+    return (
+        "zero-reference statistics: HotGas reference 0, candidate NaN (5), +inf (3), -inf (2), "
+        "then -2^-40 (500), 2^-40 (100), 2^-39 (375), 2^-38 (10) and 2^-37 (5)",
+        "fail",
+        ["Snap 63: float:HotGas:over_M_sig"],
+        [
+            fact("HotGas within", path_prop("HotGas", "within_tolerance"), N - NONFINITE, N),
+            fact("HotGas M_sig (the non-finite pairs)", path_prop("HotGas", "M_sig"), NONFINITE),
+            fact(
+                "HotGas within over M_sig",
+                path_prop("HotGas", "within_tolerance_sig"),
+                0,
+                NONFINITE,
+            ),
+        ],
+    )
+
+
+def _uncompared_group(snap, expected):
+    """Literal rule 7 summaries of the uncompared datasets at one snapshot."""
+    items = [
+        {"path": ["snapshot_tables", "snap=%d" % snap, "uncompared", ds, key], "equals": value}
+        for ds, summary in expected.items()
+        for key, value in summary.items()
+    ]
+    return {"label": "uncompared reports at %d, as planted" % snap, "items": items}
+
+
+def s13e(fx):
+    ref = fx[SNAP][0]
+    ref["mergeType"][0:10] = 1
+    ref["mergeType"][10:13] = 3
+    ref["mergeIntoID"][0:7] = 42
+    ref["mergeIntoID"][7] = 0
+    ref["mergeIntoSnapNum"][0:5] = 37
+    ref["g_max"][0:4] = 2.5
+    ref["g_max"][4:6] = np.nan
+    early = fx[EARLY][0]
+    early["g_max"][0:2] = np.inf
+    early["g_max"][2] = -np.inf
+    early["g_max"][3] = 0.75
+    # Written from the plants above: reading 9 counts NaN as non-zero, NaN differs from
+    # the creation value 0, and the minimum and maximum of an array holding NaN are NaN.
+    at_63 = {
+        "mergeType": {"nonzero": 13, "min": 0, "max": 3, "creation_value": 0},
+        "mergeIntoID": {"nonzero": 999, "min": -1, "max": 42, "creation_value": -1},
+        "mergeIntoSnapNum": {"nonzero": 1000, "min": -1, "max": 37, "creation_value": -1},
+        "g_max": {"nonzero": 6, "min": "nan", "max": "nan", "creation_value": 0},
+    }
+    for ds, count in (("mergeType", 13), ("mergeIntoID", 8), ("mergeIntoSnapNum", 5), ("g_max", 6)):
+        at_63[ds]["differ_from_creation"] = count
+    at_16 = {
+        "mergeType": {"nonzero": 0, "differ_from_creation": 0},
+        "g_max": {
+            "nonzero": 4,
+            "min": "-inf",
+            "max": "inf",
+            "creation_value": 0,
+            "differ_from_creation": 4,
+        },
+    }
+    return (
+        "uncompared reports: mergeType, mergeIntoID, mergeIntoSnapNum and g_max given "
+        "non-creation values at 63, with NaN in g_max, and g_max +inf and -inf at 16",
+        "pass",
+        [],
+        [],
+        [_uncompared_group(SNAP, at_63), _uncompared_group(EARLY, at_16)],
+    )
+
+
 #: The outliers CSV rows of a few controls, known from their construction: none for the
 #: fixture as written, one per perturbed pair at snapshot 63 for S1b (101 StellarMass
 #: pairs scaled by 1 + 1e-3), S1d (6 Len values incremented) and S6 (6 MostBoundID values
@@ -833,6 +1104,9 @@ OUTLIER_ROWS = {
     "S1d": {"Snap 63: Len": 6},
     "S6": {"Snap 63: SimulationHaloIndex": 6},
     "S10c": {"Snap 16: SFHMassDisk": 2 * N},
+    "S13a": {},
+    "S13b": {"Snap 63: SimulationHaloIndex": 6},
+    "S13d": {"Snap 63: HotGas": NONFINITE},
 }
 
 #: The outliers CSV's ``index`` column for those rows, counted per value: empty for a
@@ -840,6 +1114,133 @@ OUTLIER_ROWS = {
 OUTLIER_INDICES = {
     "S1b": {"Snap 63: StellarMass": {"": 101}},
     "S10c": {"Snap 16: SFHMassDisk": {"15": N, "16": N}},
+}
+
+
+def outlier_csv_s1b(fx):
+    """S1b's CSV: one row per scaled galaxy i = 0 to 100 at 63, r its formula
+    ``StellarMass`` and m = float32(1.001 r), in reference row order."""
+    rows = []
+    for i in range(101):
+        r = formula("StellarMass", i, SNAP)
+        rows.append(csv_row(SNAP, i, "StellarMass", None, "float", r, scaled(r, 1 + 1e-3)))
+    return {"header": list(cl.OUTLIER_COLUMNS), "rows": rows}
+
+
+def outlier_csv_s13b(fx):
+    """S13b's CSV: the six renumbered galaxies at 63, r the reference's
+    ``SimulationHaloIndex`` (one higher) and m the absolute value of the negated
+    candidate."""
+    rows = []
+    for i in range(RENUMBERED.stop):
+        r = simulation_halo_index(i, SNAP) + 1
+        m = abs(-simulation_halo_index(i, SNAP))
+        rows.append(csv_row(SNAP, i, "SimulationHaloIndex", None, "int", r, m, halo_index=r))
+    return {"header": list(cl.OUTLIER_COLUMNS), "rows": rows}
+
+
+def outlier_csv_s13d(fx):
+    """S13d's CSV: the ten non-finite candidates at 63, r 0 and m NaN, +inf or -inf."""
+    values = [np.nan] * 5 + [np.inf] * 3 + [-np.inf] * 2
+    rows = [
+        csv_row(SNAP, i, "HotGas", None, "float", np.float32(0.0), values[i])
+        for i in range(NONFINITE)
+    ]
+    return {"header": list(cl.OUTLIER_COLUMNS), "rows": rows}
+
+
+def outlier_csv_rows_s10c(fx):
+    """Four of S10c's 2000 rows, ordered by reference row then index: galaxy 0's bins 15
+    and 16 (rows 1 and 2) and galaxy 999's (rows 1999 and 2000), r the formula element
+    and m = float32(1.01 r)."""
+    pins = []
+    for row, i, k in ((1, 0, 15), (2, 0, 16), (1999, 999, 15), (2000, 999, 16)):
+        r = formula("SFHMassDisk", i, EARLY, k)
+        cells = csv_row(EARLY, i, "SFHMassDisk", k, "float", r, scaled(r, 1.01))
+        pins.append({"row": row, "cells": cells})
+    return {"header": list(cl.OUTLIER_COLUMNS), "rows": pins}
+
+
+#: The controls whose outliers CSV is stated whole, header and every row in order.
+OUTLIER_CSV = {"S1b": outlier_csv_s1b, "S13b": outlier_csv_s13b, "S13d": outlier_csv_s13d}
+
+#: The controls whose CSV header and some rows are stated.
+OUTLIER_CSV_ROWS = {"S10c": outlier_csv_rows_s10c}
+
+
+def _check_rows(name, fx, csv):
+    """Each stated row's Type, position, ``SimulationHaloIndex`` and r, which ``csv_row``
+    takes from the formulas, are those of a reference galaxy the control writes."""
+    rows = csv["rows"]
+    rows = [pin["cells"] for pin in rows] if rows and isinstance(rows[0], dict) else rows
+    galaxies = {}
+    for cells in rows:
+        snap = int(cells[0])
+        if snap not in galaxies:
+            ref = fx[snap][0]
+            columns = (ref[ds] for ds in ("Type", "Posx", "Posy", "Posz", "SimulationHaloIndex"))
+            keys = zip(*columns, strict=True)
+            galaxies[snap] = {tuple(cl.csv_text(v) for v in key): i for i, key in enumerate(keys)}
+        i = galaxies[snap].get(tuple(cells[1:6]))
+        if i is None:
+            raise AssertionError("%s: a stated CSV row is no reference galaxy: %s" % (name, cells))
+        stored = fx[snap][0][cells[6]][i]
+        r = stored if cells[7] == "" else stored[int(cells[7])]
+        if cl.csv_text(r) != cells[9]:
+            raise AssertionError(
+                "%s: a stated CSV row's r is not the reference's: %s" % (name, cells)
+            )
+
+
+#: The rule 11 difference statistics of a few controls, stated from their planted values:
+#: ``{control: {snapshot: {dataset: statistics}}}``. A float32 rounding of the candidate
+#: moves a relative difference d by at most 2^-24 (1 + d), below the 6e-8 and 6.1e-8
+#: tolerances stated (S2a's d = 5e-7, S10c's d = 0.01); every other value is exact.
+STATISTICS = {
+    "S2a": {
+        SNAP: {
+            "StellarMass": statistics(
+                N, approximately(5e-7, 6e-8), approximately(5e-7, 6e-8), 0, 0, None, None
+            )
+        }
+    },
+    "S3a": {
+        SNAP: {
+            "HotGas": statistics(
+                0, None, None, N, 0, float(np.float32(5e-11)), float(np.float32(5e-11))
+            )
+        }
+    },
+    "S5a": {SNAP: {"ColdGas": statistics(N - 200, 0.0, 0.0, 0, 0, None, None)}},
+    "S5b": {SNAP: {"ColdGas": statistics(N - 110, 0.0, 0.0, 0, 0, None, None)}},
+    "S10c": {
+        EARLY: {
+            "SFHMassDisk": statistics(17 * N, 0.0, approximately(0.01, 6.1e-8), 47 * N, 0, 0.0, 0.0)
+        }
+    },
+    "S13c": {SNAP: {"StellarMass": statistics(N, U, 4 * U, 0, 0, None, None)}},
+    "S13d": {SNAP: {"HotGas": statistics(0, None, None, N - NONFINITE, NONFINITE, V, 4 * V)}},
+}
+
+
+def _printed(failed_at, n_cand=N, matched=N):
+    """The printed per-snapshot table: every snapshot N_ref = N; snapshot 63 with the
+    given N_cand, M and failed thresholds, every other N_cand = M = N and passed."""
+    rows = []
+    for s in cl.T1_SNAPSHOTS:
+        if s == SNAP and failed_at:
+            rows.append([s, N, n_cand, matched, "fail", list(failed_at)])
+        else:
+            rows.append([s, N, N, N, "pass", []])
+    return rows
+
+
+#: The table printed before the verdict line, for a pass control and three fail controls.
+PRINTED_TABLES = {
+    "S0": _printed(()),
+    "S1f": _printed(("count", "matching_vs_n_ref"), n_cand=998, matched=998),
+    "S1g": _printed(("matching_vs_n_cand",), n_cand=1001, matched=999),
+    "S13b": _printed(("int:SimulationHaloIndex",)),
 }
 
 CONTROLS = (
@@ -872,6 +1273,11 @@ CONTROLS = (
     ("S10f", s10f),
     ("S10g", s10g),
     ("S12l", s12l),
+    ("S13a", s13a),
+    ("S13b", s13b),
+    ("S13c", s13c),
+    ("S13d", s13d),
+    ("S13e", s13e),
 )
 
 #: The controls whose expectation also states that no threshold names a checked dataset
@@ -1066,6 +1472,9 @@ def build(out, comparator):
                 "%s: the control's own evaluation (%s, %s) is not its design (%s, %s)"
                 % (name, own["verdict"], own["failures"], verdict, failures)
             )
+        for snap, by_dataset in STATISTICS.get(name, {}).items():
+            for ds, stats in by_dataset.items():
+                own["tables"][str(snap)]["properties"][ds].update(stats)
         cdir = os.path.join(out, name)
         os.makedirs(cdir)
         ref_path = os.path.join(cdir, "reference.hdf5")
@@ -1092,6 +1501,12 @@ def build(out, comparator):
             expect["outlier_indices"] = OUTLIER_INDICES[name]
         if name in NEVER_GATED:
             expect["never_gated"] = CHECKED_DS
+        for key, builders in (("outlier_csv", OUTLIER_CSV), ("outlier_csv_rows", OUTLIER_CSV_ROWS)):
+            if name in builders:
+                expect[key] = builders[name](fx)
+                _check_rows(name, fx, expect[key])
+        if name in PRINTED_TABLES:
+            expect["printed_table"] = PRINTED_TABLES[name]
         doc = cl.expectation(
             name,
             description,

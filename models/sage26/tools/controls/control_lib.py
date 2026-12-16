@@ -7,15 +7,20 @@ expects. ``run_control.py`` then runs the comparator and checks its JSON against
 
 This module holds what they share:
 
-- ``Mapping``: one SAGE26 dataset paired with its Mimic property. The generators build
-  the pairing themselves (the synthetic fixture from literal tables, the
-  reference-derived controls from ``field_map.yaml``); nothing here reads the map.
-- ``evaluate``: the control's own computation of the expected per-snapshot counts and
-  verdict under the README's rules 5, 6 and 8 and its *History arrays* paragraph (a
-  history array judged element by element). It is written separately from the
+- ``Mapping``: one SAGE26 dataset paired with its Mimic property, with the map's
+  ``transform`` (``abs`` or none) for an integer. The generators build the pairing
+  themselves (the synthetic fixture from literal tables, the reference-derived controls
+  from ``field_map.yaml``); nothing here reads the map.
+- ``evaluate``: the control's own computation of the expected per-snapshot counts, their
+  fractions, each property's gate outcomes and the verdict under the README's rules 5, 6,
+  8 and 11 and its *History arrays* paragraph (a history array judged element by
+  element). It computes no median or percentile: a control states those itself, from
+  the values it plants. It is written separately from the
   comparator and does not match galaxies by key: each candidate row carries the
   reference row it was built from (its *origin*), or -1 when the control made it
   unmatched on purpose, so the expected pairing is known by construction.
+- ``csv_text``: a value as the outliers CSV writes it (README, *Outputs*), so that a
+  control can state the CSV's rows from its own construction.
 - Writers for a SAGE26-layout reference file (with the ``Header/snapshot_redshifts``
   whose length L is a history array's, and each history dataset's ``NumSnapshots``
   attribute, the checked datasets' included: a reference holds datasets no mapping
@@ -51,6 +56,22 @@ INT_GATE = Fraction(995, 1000)
 #: The fixed SAGE26 creation values of four uncompared datasets (rule 7).
 CREATION_VALUES = {"mergeType": 0, "g_max": 0, "mergeIntoID": -1, "mergeIntoSnapNum": -1}
 
+#: The outliers CSV's header: the README's reading 2 columns, ``index`` after ``property``
+#: and ``kind`` after ``index``.
+OUTLIER_COLUMNS = (
+    "snapshot",
+    "Type",
+    "Posx",
+    "Posy",
+    "Posz",
+    "SimulationHaloIndex",
+    "property",
+    "index",
+    "kind",
+    "r",
+    "m",
+)
+
 #: Seed of the documented shuffle that assigns candidate rows to partitions.
 PARTITION_SEED = 20261103
 
@@ -78,7 +99,20 @@ def import_comparator(path):
 class Mapping:
     """One compared SAGE26 dataset and the Mimic property it is compared with."""
 
-    def __init__(self, ds, kind, sage26_type, mimic, component, mimic_type, factor, shape=None):
+    def __init__(
+        self,
+        ds,
+        kind,
+        sage26_type,
+        mimic,
+        component,
+        mimic_type,
+        factor,
+        shape=None,
+        transform=None,
+    ):
+        if transform not in (None, "abs") or (transform is not None and kind != "int"):
+            raise ValueError("%s: the only transform is abs, on an int mapping" % ds)
         self.ds = ds
         self.kind = kind
         self.sage26_type = np.dtype(sage26_type)
@@ -87,6 +121,7 @@ class Mapping:
         self.mimic_type = np.dtype(mimic_type)
         self.factor = float(factor)
         self.shape = shape
+        self.transform = transform
 
     @property
     def history(self):
@@ -151,6 +186,11 @@ def candidate_column(cand, mp):
     return col[:, mp.component] if mp.component is not None else col
 
 
+def _fraction(count, denominator):
+    """A reported fraction: the count over its denominator, or None over an empty set."""
+    return None if denominator == 0 else count / denominator
+
+
 def _history_entry(r_stored, m_stored, mp):
     """Expected counts of one history array (the README's *History arrays* paragraph).
 
@@ -167,23 +207,49 @@ def _history_entry(r_stored, m_stored, mp):
     n_within = int(within.sum())
     n_sig = int(sig.sum())
     n_within_sig = int((within & sig).sum())
+    n_bits = int((_bits(r_stored, mp.sage26_type) == _bits(m, mp.sage26_type)).sum())
+    ok_elements = n_within * FLOAT_GATE.denominator >= FLOAT_GATE.numerator * elements
+    ok_sig = n_sig == 0 or n_within_sig * FLOAT_GATE.denominator >= FLOAT_GATE.numerator * n_sig
     entry = {
+        "length": int(r_stored.shape[1]),
         "elements": elements,
         "within_tolerance": n_within,
+        "within_tolerance_fraction": _fraction(n_within, elements),
         "M_sig": n_sig,
         "within_tolerance_sig": n_within_sig,
-        "bit_identical": int((_bits(r_stored, mp.sage26_type) == _bits(m, mp.sage26_type)).sum()),
+        "within_tolerance_sig_fraction": _fraction(n_within_sig, n_sig),
+        "bit_identical": n_bits,
+        "bit_identical_fraction": _fraction(n_bits, elements),
         "galaxies_within_tolerance": int(np.all(within, axis=1).sum()),
         "outside_tolerance_by_index": [int(v) for v in np.sum(~within, axis=0)],
+        "passed_over_elements": ok_elements,
+        "passed_over_elements_sig": ok_sig,
+        "passed": ok_elements and ok_sig,
     }
     if mp.wider:
-        entry["within_tolerance_unrounded"] = int(_within(r, m_unrounded).sum())
+        n_unrounded = int(_within(r, m_unrounded).sum())
+        entry["within_tolerance_unrounded"] = n_unrounded
+        entry["within_tolerance_unrounded_fraction"] = _fraction(n_unrounded, elements)
     failed = []
-    if n_within * FLOAT_GATE.denominator < FLOAT_GATE.numerator * elements:
+    if not ok_elements:
         failed.append("float:%s:over_elements" % mp.ds)
-    if n_sig and n_within_sig * FLOAT_GATE.denominator < FLOAT_GATE.numerator * n_sig:
+    if not ok_sig:
         failed.append("float:%s:over_elements_sig" % mp.ds)
     return entry, failed
+
+
+def csv_text(value):
+    """``value`` as the outliers CSV writes it (README, *Outputs*): an integer in decimal,
+    a float as the shortest decimal that round-trips its float64 value (Python's
+    ``repr``), and a non-finite float as ``nan``, ``inf`` or ``-inf``."""
+    if isinstance(value, (np.integer, int)) and not isinstance(value, bool):
+        return str(int(value))
+    value = float(value)
+    if np.isnan(value):
+        return "nan"
+    if np.isinf(value):
+        return "inf" if value > 0 else "-inf"
+    return repr(value)
 
 
 def _python_number(value):
@@ -228,9 +294,19 @@ def evaluate_snapshot(snap, ref, cand, origin, mappings, uncompared):
             failed.extend(gates)
             continue
         if mp.kind == "int":
-            equal = int((r_stored.astype(np.int64) == m_stored.astype(np.int64)).sum())
-            properties[mp.ds] = {"exact_equal": equal}
-            if equal * INT_GATE.denominator < INT_GATE.numerator * matched:
+            m_int = m_stored.astype(np.int64)
+            if mp.transform == "abs":
+                m_int = np.abs(m_int)
+            equal = int((r_stored.astype(np.int64) == m_int).sum())
+            ok = equal * INT_GATE.denominator >= INT_GATE.numerator * matched
+            properties[mp.ds] = {
+                "exact_equal": equal,
+                "exact_equal_fraction": _fraction(equal, matched),
+                "bit_identical": equal,
+                "bit_identical_fraction": _fraction(equal, matched),
+                "passed": ok,
+            }
+            if not ok:
                 failed.append("int:%s" % mp.ds)
             continue
         r = r_stored.astype(np.float64)
@@ -246,18 +322,28 @@ def evaluate_snapshot(snap, ref, cand, origin, mappings, uncompared):
         m_sig = int(sig.sum())
         n_within_sig = int((within & sig).sum())
         n_bits = int((_bits(r_stored, mp.sage26_type) == _bits(m, mp.sage26_type)).sum())
+        ok_m = n_within * FLOAT_GATE.denominator >= FLOAT_GATE.numerator * matched
+        ok_sig = m_sig == 0 or n_within_sig * FLOAT_GATE.denominator >= FLOAT_GATE.numerator * m_sig
         entry = {
             "within_tolerance": n_within,
+            "within_tolerance_fraction": _fraction(n_within, matched),
             "M_sig": m_sig,
             "within_tolerance_sig": n_within_sig,
+            "within_tolerance_sig_fraction": _fraction(n_within_sig, m_sig),
             "bit_identical": n_bits,
+            "bit_identical_fraction": _fraction(n_bits, matched),
+            "passed_over_M": ok_m,
+            "passed_over_M_sig": ok_sig,
+            "passed": ok_m and ok_sig,
         }
         if mp.wider:
-            entry["within_tolerance_unrounded"] = int(_within(r, m_unrounded).sum())
+            n_unrounded = int(_within(r, m_unrounded).sum())
+            entry["within_tolerance_unrounded"] = n_unrounded
+            entry["within_tolerance_unrounded_fraction"] = _fraction(n_unrounded, matched)
         properties[mp.ds] = entry
-        if n_within * FLOAT_GATE.denominator < FLOAT_GATE.numerator * matched:
+        if not ok_m:
             failed.append("float:%s:over_M" % mp.ds)
-        if m_sig and n_within_sig * FLOAT_GATE.denominator < FLOAT_GATE.numerator * m_sig:
+        if not ok_sig:
             failed.append("float:%s:over_M_sig" % mp.ds)
 
     summaries = {}

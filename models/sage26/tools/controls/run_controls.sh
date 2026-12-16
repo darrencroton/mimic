@@ -14,8 +14,8 @@
 # SAGE26 v1.1.2's model_0.hdf5 on mini-Millennium from input/millennium.par with only its
 # paths and SaveFullSFH 1, SaveFullMH 1, SaveFullICS 1 and NumOutputs -1, not in the
 # repository) named by the environment variable T1_REFERENCE; its SHA-256 is printed
-# before and after the run. With --synthetic it runs only the 57 synthetic controls
-# (S0-S12l), which need no reference.
+# before and after the run. With --synthetic it runs only the 62 synthetic controls
+# (S0-S13e), which need no reference.
 #
 # Exit status: 0 when every control meets its expectation and the reference digest is
 # unchanged; 1 when any control misses its expectation or the digest changed; 2 when the
@@ -41,6 +41,7 @@ CONTROLS="S0 S0e S1a S1b S1c S1d S1e S1f S1g S2a S2b S3a S3b S3c S4a S4b S5a S5b
 S7a S7b S7c S8a S8b S8c S8d S8e S9a S9b S9c S9d S9e S9f S9g
 S10a S10b S10c S10c2 S10d S10e S10f S10g S11a S11b
 S12a S12b S12c S12d S12e S12f S12g S12h S12i S12j S12k S12l
+S13a S13b S13c S13d S13e
 G1 G1s63 B1 B2 B3 B4 G2 B5 B6 B7 B8a B8b B8c B9 B10a B10b B10c"
 
 SYNTHETIC=0

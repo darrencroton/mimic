@@ -14,8 +14,11 @@ Expectation keys (all under ``expect``):
 - ``failures``: the exact list of failed thresholds (compared as a multiset).
 - ``error_contains``: a fragment of the JSON's ``error`` message. An ``error`` must also
   have no ``snapshot_tables`` or ``failures`` in its JSON and leave no outliers CSV.
-- ``tables``: the control's own expected per-snapshot counts (``control_lib.evaluate``):
-  every one must equal the comparator's, and the compared datasets must be the same.
+- ``tables``: the control's own expected per-snapshot values (``control_lib.evaluate``'s
+  counts, fractions and gate outcomes, and the difference statistics a control states
+  from the values it plants): every one must equal the comparator's, and the compared
+  datasets must be the same. A value that is an object is compared key by key; an object
+  ``{"approximately": x, "tolerance": t}`` is met by a number within t of x.
 - ``facts``: ``{label, path, equals | at_least, of?}``, printed one per line.
 - ``groups``: ``{label, items: [{path, equals}]}``, printed as one line each.
 - ``outlier_rows``: ``{"Snap <N>: <dataset>": rows}``, the exact number of rows the
@@ -23,6 +26,16 @@ Expectation keys (all under ``expect``):
 - ``outlier_indices``: ``{"Snap <N>: <dataset>": {"<index>": rows}}``, for each snapshot
   and dataset named, the exact number of the CSV's rows carrying each value of its
   ``index`` column (empty for a scalar property, the bin k for a history array).
+- ``outlier_csv``: ``{header, rows}``, the outliers CSV's exact contents: its header and
+  every row, in order, each a list of the cells' text. A difference is reported by its
+  row (counted from 1 after the header) and column.
+- ``outlier_csv_rows``: ``{header, rows: [{row, cells}]}``, the CSV's exact header and
+  the exact cells of the rows named (counted from 1 after the header).
+- ``printed_table``: ``[[snapshot, N_ref, N_cand, M, "pass" | "fail", [failed
+  thresholds]], ...]``, the per-snapshot table printed before the verdict line: a header
+  line naming N_ref, N_cand and M, then exactly one line per row, in order, whose
+  whitespace-separated fields are the row's first five values and whose remainder is its
+  failed thresholds separated by ", ".
 - ``never_gated``: datasets that no threshold may name and that no snapshot table may
   hold under ``properties`` (the checked datasets: never compared, never gated).
 - ``notes``: lines printed as they are.
@@ -68,6 +81,43 @@ def same(expected, actual):
     if isinstance(expected, bool) or isinstance(actual, bool):
         return isinstance(expected, bool) and isinstance(actual, bool) and expected == actual
     return expected == actual
+
+
+def is_approximate(expected):
+    """True for an expected value ``{"approximately": x, "tolerance": t}``."""
+    return isinstance(expected, dict) and set(expected) == {"approximately", "tolerance"}
+
+
+def agrees(expected, actual):
+    """``same``, except that an approximate expected value is met by a number within its
+    tolerance (never by a boolean, a string or null)."""
+    if is_approximate(expected):
+        number = isinstance(actual, (int, float)) and not isinstance(actual, bool)
+        return number and abs(actual - expected["approximately"]) <= expected["tolerance"]
+    return same(expected, actual)
+
+
+def flatten(label, expected, actual):
+    """``(label, expected, actual)`` for each leaf of ``expected``: an object (other than
+    an approximate value) is followed key by key, a key absent from ``actual`` being
+    ``<absent>``."""
+    if isinstance(expected, dict) and not is_approximate(expected):
+        out = []
+        for key, value in expected.items():
+            got = actual.get(key, "<absent>") if isinstance(actual, dict) else "<absent>"
+            out.extend(flatten("%s/%s" % (label, key), value, got))
+        return out
+    return [(label, expected, actual)]
+
+
+def read_csv(path):
+    """The CSV at ``path`` as ``(header, rows)`` of cell texts, or None if unreadable."""
+    try:
+        with open(path, newline="", encoding="utf-8") as fh:
+            lines = list(csv.reader(fh))
+    except OSError:
+        return None
+    return (lines[0] if lines else None), lines[1:]
 
 
 class Checker:
@@ -145,6 +195,90 @@ class Checker:
                 "outliers CSV index column, %s: expected %s, actual %s" % (key, want, dict(got)),
             )
 
+    def _row_differences(self, row_number, header, want, got):
+        """The cells of one CSV row that differ, by column name."""
+        if len(got) != len(want):
+            return ["row %d: %d cells, expected %d" % (row_number, len(got), len(want))]
+        return [
+            "row %d, column %s: expected %r, actual %r"
+            % (row_number, header[c] if c < len(header) else c, want[c], got[c])
+            for c in range(len(want))
+            if want[c] != got[c]
+        ]
+
+    def outlier_csv(self, path, expected):
+        """The outliers CSV equals ``expected``'s header and rows exactly, in order."""
+        read = read_csv(path)
+        if read is None:
+            self.line(False, "outliers CSV contents: cannot read %s" % path)
+            return
+        header, rows = read
+        want_header, want_rows = expected["header"], expected["rows"]
+        bad = []
+        if header != want_header:
+            bad.append("header: expected %s, actual %s" % (want_header, header))
+        if len(rows) != len(want_rows):
+            bad.append("%d rows, expected %d" % (len(rows), len(want_rows)))
+        # A row count that differs is reported above; the rows both hold are compared.
+        for n, (want, got) in enumerate(zip(want_rows, rows, strict=False), start=1):
+            bad.extend(self._row_differences(n, want_header, want, got))
+        self.line(
+            not bad,
+            "outliers CSV contents: header and %d rows, every cell as constructed (%d differences)"
+            % (len(want_rows), len(bad)),
+        )
+        for b in bad[:10]:
+            print("          " + b)
+
+    def outlier_csv_rows(self, path, expected):
+        """The outliers CSV's header and the named rows equal ``expected`` exactly."""
+        read = read_csv(path)
+        if read is None:
+            self.line(False, "outliers CSV pinned rows: cannot read %s" % path)
+            return
+        header, rows = read
+        want_header = expected["header"]
+        bad = []
+        if header != want_header:
+            bad.append("header: expected %s, actual %s" % (want_header, header))
+        for pin in expected["rows"]:
+            n = pin["row"]
+            if not 1 <= n <= len(rows):
+                bad.append("row %d: absent (the CSV has %d rows)" % (n, len(rows)))
+                continue
+            bad.extend(self._row_differences(n, want_header, pin["cells"], rows[n - 1]))
+        self.line(
+            not bad,
+            "outliers CSV pinned rows %s: header and cells as constructed (%d differences)"
+            % ([pin["row"] for pin in expected["rows"]], len(bad)),
+        )
+        for b in bad[:10]:
+            print("          " + b)
+
+    def printed_table(self, lines, expected):
+        """The per-snapshot table printed before the verdict line, line by line."""
+        table = lines[:-1]
+        bad = []
+        if not table or not {"N_ref", "N_cand", "M"} <= set(table[0].split()):
+            bad.append("no header line naming N_ref, N_cand and M before the rows")
+        body = table[1:]
+        if len(body) != len(expected):
+            bad.append("%d table lines, expected %d" % (len(body), len(expected)))
+        # A line count that differs is reported above; the lines both hold are compared.
+        for n, (want, line) in enumerate(zip(expected, body, strict=False), start=1):
+            fields = line.split(None, 5)
+            got = [int(f) if f.lstrip("-").isdigit() else f for f in fields[:5]]
+            got.append(fields[5].split(", ") if len(fields) > 5 else [])
+            if got != want:
+                bad.append("line %d: expected %s, actual %r" % (n, want, line))
+        self.line(
+            not bad,
+            "printed per-snapshot table: %d lines as constructed (%d differences)"
+            % (len(expected), len(bad)),
+        )
+        for b in bad[:10]:
+            print("          " + b)
+
     def never_gated(self, doc, datasets):
         """No threshold names any of ``datasets`` and no table compares one of them."""
         named = []
@@ -196,18 +330,14 @@ class Checker:
                     )
                 )
             for ds, counts in e["properties"].items():
-                for key, value in counts.items():
-                    actual = t["properties"].get(ds, {}).get(key, "<absent>")
-                    pairs.append(("%s %s" % (ds, key), value, actual))
+                pairs.extend(flatten(ds, counts, t["properties"].get(ds, {})))
             if set(t["uncompared"]) != set(e["uncompared"]):
                 layout.append("Snap %d uncompared datasets differ" % t["snapshot"])
             for ds, summary in e["uncompared"].items():
-                for key, value in summary.items():
-                    actual = t["uncompared"].get(ds, {}).get(key, "<absent>")
-                    pairs.append(("uncompared %s %s" % (ds, key), value, actual))
+                pairs.extend(flatten("uncompared " + ds, summary, t["uncompared"].get(ds, {})))
             for what, want_value, actual in pairs:
                 checked += 1
-                if not same(want_value, actual):
+                if not agrees(want_value, actual):
                     bad.append(
                         "Snap %d %s: expected %s, actual %s"
                         % (t["snapshot"], what, want_value, actual)
@@ -299,6 +429,12 @@ def run_control(control_dir):
         c.outlier_rows(paths["outliers.csv"], expect["outlier_rows"])
     if "outlier_indices" in expect:
         c.outlier_indices(paths["outliers.csv"], expect["outlier_indices"])
+    if "outlier_csv" in expect:
+        c.outlier_csv(paths["outliers.csv"], expect["outlier_csv"])
+    if "outlier_csv_rows" in expect:
+        c.outlier_csv_rows(paths["outliers.csv"], expect["outlier_csv_rows"])
+    if "printed_table" in expect:
+        c.printed_table(lines, expect["printed_table"])
     for f in expect.get("facts", []):
         c.fact(doc, f)
     for g in expect.get("groups", []):
