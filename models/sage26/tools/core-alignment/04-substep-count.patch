@@ -45,9 +45,12 @@ substep to one of its 10 history bins with SAGE26's (step * STEPS) / N
 What the patch does not change: a FoF group whose central has no previous snapshot (a group at the
 first snapshot of the simulation's list) has interval 0. SAGE26 v1.1.2 then adds the infall to the
 central once and runs no substep (R/src/core_build_model.c:501-504); Mimic, with or without this
-patch, runs its substeps (here 10) over the zero interval. The difference is known and no item of
-the set covers it; it does not arise on mini-Millennium, whose trees hold no halo before snapshot
-8, and does on micro-Uchuu.
+patch, runs its substeps (here 10) over the zero interval. The written dT of such a row differs
+too: SAGE26 v1.1.2 stores dT = 0 (R/src/core_build_model.c:439) and writes 0
+(R/src/io/save_gals_hdf5.c:995), while Mimic's row carries the -1 sentinel
+(src/core/build_model.c:367, src/core/inheritance.c:103), which the generated copy writes
+unconverted. Both differences are known and no item of the set covers them; they do not arise on
+mini-Millennium, whose trees hold no halo before snapshot 8, and do on micro-Uchuu.
 
 What it would change in other packages: sage16's output (its substep count would follow SAGE26's
 rule instead of its run file's timestep settings); halos-only has no substep physics, so its output

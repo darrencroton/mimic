@@ -10,20 +10,19 @@
 # tracked file anywhere, or any untracked file that is not ignored), or when its
 # branch is `integration/sage26`, `main`, `integration/sage26-v112`,
 # `landing/sage26-v112` or any `campaign/sage26-v112/` branch (a detached HEAD is
-# allowed). Before
-# applying anything it reads `series` and `series.sha256` (next to this script)
-# and refuses, naming the line or entry, unless every non-blank line of `series`
-# is a bare `NN-<slug>.patch`, every non-blank line of `series.sha256` is
-# `<64 lower-case hex>  NN-<slug>.patch`, the two files name the same patches in
-# the same order, and each patch file's SHA-256 equals its `series.sha256` line.
-# It then applies each patch, in order, with `git apply --index`. If any patch
-# fails, the worktree is restored to its starting commit and clean state with
-# `git reset --hard HEAD` (safe because the whole worktree was clean at the start,
-# so the reset discards only what this script staged) and the
-# script exits 2 naming the patch. Otherwise, provided the number applied equals
-# the number of series entries, it prints each applied patch's SHA-256 and exits
-# 0. An empty `series` with an empty `series.sha256` applies nothing, says so,
-# and exits 0. The script commits nothing.
+# allowed). Before applying anything it reads `series` and `series.sha256` (next
+# to this script) and refuses, naming the line or entry, unless every non-blank
+# line of `series` is a bare `NN-<slug>.patch`, every non-blank line of
+# `series.sha256` is `<64 lower-case hex>  NN-<slug>.patch`, the two files name
+# the same patches in the same order, and each patch file's SHA-256 equals its
+# `series.sha256` line. It then applies each patch, in order, with
+# `git apply --index`. If any patch fails, the worktree is restored to its
+# starting commit and clean state with `git reset --hard HEAD` (safe because the
+# whole worktree was clean at the start, so the reset discards only what this
+# script staged) and the script exits 2 naming the patch. Otherwise, provided the
+# number applied equals the number of series entries, it prints each applied
+# patch's SHA-256 and exits 0. An empty `series` with an empty `series.sha256`
+# applies nothing, says so, and exits 0. The script commits nothing.
 #
 # Both files are read by redirection from the files themselves, never through a
 # here-document: a here-document whose temporary file cannot be created would

@@ -24,8 +24,8 @@ staying double: Mvir, deltaMvir, Rvir, Vvir and Vmax in apply_descendant_propert
 the three infall values in make_orphan, the three infall values on the Type 0 to 1 transition, and
 Mvir, Rvir, Vvir and Vmax after init_halo_from_payload in init_new_halo. The conditions are
 unchanged; with the patch the Rvir/Vvir test compares the double new mass with the float-rounded
-stored mass, as SAGE26 does. Vmax is float already, so its rounding is a no-op, kept for completeness. No
-declared type and no output dataset type changes.
+stored mass, as SAGE26 does. Vmax is float already, so its rounding is a no-op, kept for
+completeness. No declared type and no output dataset type changes.
 
 What it would change in other packages: sage16's output (every module reading the core halo values
 reads the rounded ones, and Mvir, deltaMvir and the infall values are written as stored) and

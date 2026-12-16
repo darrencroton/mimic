@@ -7,8 +7,8 @@ SAGE26 v1.1.2 behaviour: the HDF5 writer takes, for every row, Len, Mvir and Vma
 galaxy's stored members (R/src/io/save_gals_hdf5.c:1009, :1010, :1014), CentralMvir from
 get_virial_mass of the host's FoF first halo (:1011), and SimulationHaloIndex = llabs(MostBoundID),
 Spin, Rvir, Vvir and VelDisp from the current raw host halo halos[g->HaloNr] (:989, :1005-1007,
-:1012-1013, :1015), Rvir and Vvir through get_virial_radius and get_virial_velocity
-(R/src/model_halo_properties.c:40-50, :63-85).
+:1012-1013, :1015), Rvir and Vvir through get_virial_radius (R/src/model_halo_properties.c:82-85,
+which calls virial_radius_from_mass at :63-74) and get_virial_velocity (:40-50).
 
 Mimic behaviour replaced: prepare_halo_for_output (src/io/output/util.c:113-118, the generated
 copy_to_output.inc) writes MostBoundID, Spin and VelDisp from the stored row, and Rvir and Vvir
