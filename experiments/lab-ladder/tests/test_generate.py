@@ -669,5 +669,23 @@ class Refusals(unittest.TestCase):
         self.assertIn("sage16_millennium.yaml", self.refused())
 
 
+class InputRange(unittest.TestCase):
+    """The tree-file range of a run file, which the driver's cost probes set too."""
+
+    def test_an_input_section_gets_the_range_and_keeps_its_place(self) -> None:
+        shipped = {"model": {}, "input": {"tree_type": "x", "last_file": "7"}, "output": {}}
+        derived = generate.with_input_range(shipped, "1", "2")
+        self.assertEqual(list(derived), ["model", "input", "output"])
+        self.assertEqual(derived["input"], {"tree_type": "x", "last_file": "2", "first_file": "1"})
+        self.assertEqual(shipped["input"], {"tree_type": "x", "last_file": "7"}, "a copy is made")
+
+    def test_a_file_without_one_gets_one_after_the_simulation(self) -> None:
+        derived = generate.with_input_range({"simulation": {}, "output": {}}, "0", "3")
+        self.assertEqual(list(derived), ["simulation", "input", "output"])
+        self.assertEqual(derived["input"], {"first_file": "0", "last_file": "3"})
+        with self.assertRaisesRegex(generate.LadderError, "no simulation section"):
+            generate.with_input_range({"output": {}}, "0", "3")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -426,10 +426,14 @@ def resolve_claims(
     return added
 
 
-def _with_input_range(shipped: dict[str, Value], first: str, last: str) -> dict[str, Value]:
-    """Return the top-level mapping's `input` section with the tree-file range set.
+def with_input_range(shipped: dict[str, Value], first: str, last: str) -> dict[str, Value]:
+    """Return a copy of a run file's top-level mapping with its tree-file range set.
 
-    A shipped file with no `input` section gets one, placed after `simulation`.
+    The `input` section's `first_file` and `last_file` become `first` and `last`; a file with no
+    `input` section gets one, placed after `simulation`. The mapping given is not changed.
+
+    Raises:
+        LadderError: The mapping has neither an `input` nor a `simulation` section.
     """
     result: dict[str, Value] = {}
     placed = False
@@ -481,7 +485,7 @@ def _assemble(
     timestep: dict[str, Value] | None,
 ) -> dict[str, Value]:
     """Build one rung's run file from the shipped one, changing only what a rung may change."""
-    doc = _with_input_range(shipped, first, last)
+    doc = with_input_range(shipped, first, last)
     output = dict(doc["output"])
     output["output_directory"] = _output_directory(box, run_name)
     if snapshots is not None:

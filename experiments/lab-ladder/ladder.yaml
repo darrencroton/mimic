@@ -5,6 +5,10 @@
 # simulations/<box>/simulation_info.yaml, when generate.py runs. The only values stated here
 # are the classic switch values and the join rung's TimestepScheme.
 
+# The reducer reads this file too. It takes the empty rung, the one that has `baryon_hmf.csv`, to
+# be the first rung of a package of groups when that rung lists no entries, and the join to
+# compare the last rung of the first package with the first rung of the second.
+
 # The boxes, and the snapshots each writes: the word `shipped` takes the shipped run file's
 # list; an explicit list replaces it.
 boxes:

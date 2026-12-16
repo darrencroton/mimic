@@ -317,6 +317,11 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _same_value(a: Any, b: Any) -> bool:
+    """Whether two parsed values have one type and one printed form, so 1, 1.0 and true differ."""
+    return type(a) is type(b) and repr(a) == repr(b)
+
+
 def _data_differences(
     a: Any, b: Any, path: tuple[Any, ...] = ()
 ) -> Iterator[tuple[str, tuple[Any, ...], Any, Any]]:
@@ -335,7 +340,7 @@ def _data_differences(
     elif isinstance(a, list) and isinstance(b, list):
         for index, (item_a, item_b) in enumerate(zip_longest(a, b, fillvalue=ABSENT)):
             yield from _data_differences(item_a, item_b, (*path, index))
-    elif type(a) is not type(b) or repr(a) != repr(b):
+    elif not _same_value(a, b):
         yield "value", path, a, b
 
 
@@ -415,6 +420,20 @@ def _module_rows(document: dict[str, Any], where: str) -> list[tuple[str, str, s
     ]
 
 
+def _as_range(stated: dict[str, Any], where: str) -> tuple[int, int]:
+    """Read ``first_file`` and ``last_file`` of an ``input`` block as a range of tree files."""
+    first, last = stated.get("first_file"), stated.get("last_file")
+    if not _is_int(first) or not _is_int(last) or not 0 <= first <= last:
+        raise CheckError(f"{where}: the tree-file range {first!r} to {last!r} is not a range")
+    return first, last
+
+
+def _box_range(root: Path, box: str) -> tuple[int, int]:
+    """Return the range of every tree file of a box, as its ``simulation_info.yaml`` gives it."""
+    path = root / "simulations" / box / SIMULATION_INFO
+    return _as_range(_mapping(_load_yaml(path).get("input"), f"{path}: input"), str(path))
+
+
 def _file_range(document: dict[str, Any], root: Path, box: str, where: str) -> tuple[int, int]:
     """Return the tree-file range a run file asks for: its own, else the simulation's."""
     stated = _mapping(document.get("input") or {}, f"{where}: input")
@@ -422,10 +441,7 @@ def _file_range(document: dict[str, Any], root: Path, box: str, where: str) -> t
         path = root / "simulations" / box / SIMULATION_INFO
         stated = {**_mapping(_load_yaml(path).get("input"), f"{path}: input"), **stated}
         where = f"{where} with {path}"
-    first, last = stated.get("first_file"), stated.get("last_file")
-    if not _is_int(first) or not _is_int(last) or not 0 <= first <= last:
-        raise CheckError(f"{where}: the tree-file range {first!r} to {last!r} is not a range")
-    return first, last
+    return _as_range(stated, where)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -722,11 +738,25 @@ def _check_manifest(result: Verdict, path: Path, files: dict[str, Path]) -> None
                 result.failures.append(f"{file} does not have the SHA-256 the manifest gives it")
 
 
+def _check_whole_box(result: Verdict, reference: _Reference, root: Path, box: str) -> None:
+    """Fail unless the reference run file reads every tree file of the box, and no other."""
+    whole = _box_range(root, box)
+    if (reference.first, reference.last) != whole:
+        info = root / "simulations" / box / SIMULATION_INFO
+        result.failures.append(
+            f"the run file reads tree files {reference.first} to {reference.last}, and the whole of "
+            f"{box} is {whole[0]} to {whole[1]} ({info})"
+        )
+
+
 def verify_run(run_dir: Path, root: Path = DEFAULT_ROOT) -> Verdict:
-    """Decide whether a run is complete and is the run its run file describes.
+    """Decide whether a run is complete and is the run its run file describes, over a whole box.
 
     The reference is ``runfiles/<box>/<run name>.yaml`` in the repository, `box` and the run name
-    being the last two parts of `run_dir`.
+    being the last two parts of `run_dir`. Its tree-file range, its own or else the
+    simulation's, must be the whole box's, ``input`` of ``simulations/<box>/simulation_info.yaml``;
+    a run of part of a box, a cost probe, is not one this verifies, and a probe's directory, which
+    carries a tag after the run name, has no reference run file to be found.
 
     Args:
         run_dir: The run's directory, which holds ``run.json``, ``run.log``, the manifest and
@@ -743,6 +773,7 @@ def verify_run(run_dir: Path, root: Path = DEFAULT_ROOT) -> Verdict:
     reference = None
     with result.step("the reference run file"):
         reference = _load_reference(root, box, name)
+        _check_whole_box(result, reference, root, box)
     with result.step("run.json"):
         _check_record(result, run_dir, reference)
     with result.step("run.log"):
@@ -954,7 +985,7 @@ def _expected_later(
             raise CheckError(f"the ladder gives switch {key} of {later['name']} no classic value")
         before = classic[key] if restored else ABSENT
         held = parameters.get(key, ABSENT)
-        if type(held) is not type(before) or repr(held) != repr(before):
+        if not _same_value(held, before):
             result.failures.append(
                 f"{name} has parameter {key} {_show(held)}, and the ladder has {_show(before)} "
                 f"until {later['name']}"
@@ -970,7 +1001,7 @@ def _expected_later(
         if key not in touched_before | touched_after:
             continue
         held, before = document.get(key, ABSENT), keys_before.get(key, ABSENT)
-        if type(held) is not type(before) or repr(held) != repr(before):
+        if not _same_value(held, before):
             result.failures.append(
                 f"{name} has {key} {_show(held)}, and the ladder gives it {_show(before)}"
             )
@@ -992,6 +1023,9 @@ def _without_output_directory(document: dict[str, Any]) -> dict[str, Any]:
 
 def one_group_apart(package: str, box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     """Decide whether each rung differs from the one before by what the ladder says, and no more.
+
+    A rung that the ladder's change leaves as the one before it was (an empty group, a restored
+    switch whose classic value is the shipped one) fails too, since it adds nothing.
 
     Args:
         package: A package of the ladder.
@@ -1019,9 +1053,21 @@ def one_group_apart(package: str, box: str, root: Path = DEFAULT_ROOT) -> Verdic
             if not all(name in documents for name in names):
                 continue  # the absent one is already an error
             with result.step(f"{names[0]} and {names[1]}"):
+                failed_before = len(result.failures)
                 expected = _expected_later(
                     result, documents[names[0]], spec, earlier, later, shipped
                 )
+                unchanged = not any(
+                    _data_differences(
+                        _without_output_directory(documents[names[0]]),
+                        _without_output_directory(expected),
+                    )
+                )
+                if unchanged and len(result.failures) == failed_before:
+                    result.failures.append(
+                        f"{names[1]} adds nothing to {names[0]}: the ladder's change between them "
+                        f"leaves {names[0]}'s run file as it is"
+                    )
                 for what, path, a, b in _data_differences(
                     _without_output_directory(documents[names[1]]),
                     _without_output_directory(expected),
@@ -1149,6 +1195,13 @@ class _Difference:
         return self.shown or (_show(self.a), _show(self.b))
 
 
+def _told_apart(text_a: str, text_b: str, bytes_a: bytes, bytes_b: bytes) -> tuple[str, str]:
+    """Return two texts, each with its bytes added when the two read alike."""
+    if text_a == text_b:
+        return f"{text_a} (bytes {bytes_a.hex()})", f"{text_b} (bytes {bytes_b.hex()})"
+    return text_a, text_b
+
+
 def _element_texts(raw_a: np.ndarray, raw_b: np.ndarray, dtype: np.dtype) -> tuple[str, str]:
     """Write two stored elements as text, with their bytes when the text does not tell them apart.
 
@@ -1156,9 +1209,7 @@ def _element_texts(raw_a: np.ndarray, raw_b: np.ndarray, dtype: np.dtype) -> tup
     """
     bytes_a, bytes_b = raw_a.tobytes(), raw_b.tobytes()
     text_a, text_b = (_text(np.frombuffer(item, dtype=dtype)[0]) for item in (bytes_a, bytes_b))
-    if text_a == text_b:
-        return f"{text_a} (bytes {bytes_a.hex()})", f"{text_b} (bytes {bytes_b.hex()})"
-    return text_a, text_b
+    return _told_apart(text_a, text_b, bytes_a, bytes_b)
 
 
 @dataclass
@@ -1241,6 +1292,8 @@ class _Hdf5Comparison:
         self.found = found
         self.name = name
         self.block_rows = block_rows
+        # How many tables of galaxies, ``Galaxies`` datasets, both files hold and were compared.
+        self.galaxy_tables = 0
         # For each file, the address of every object reached and the first path that reached it.
         self.first_paths: tuple[dict[int, str], dict[int, str]] = ({}, {})
 
@@ -1339,6 +1392,8 @@ class _Hdf5Comparison:
 
     def dataset(self, a: h5py.Dataset, b: h5py.Dataset, where: str) -> None:
         """Compare two datasets' types, shapes and stored bytes; not how they are chunked."""
+        if PurePosixPath(where).name == "Galaxies":
+            self.galaxy_tables += 1
         for item in (a, b):
             _refuse_indirect(item.dtype, f"{self.name}: {where}")
         if not self.same_form(a.id, b.id, where, "") or a.shape is None:
@@ -1377,9 +1432,7 @@ class _Hdf5Comparison:
         if raw[0] == raw[1]:
             return
         values = [_scalar_attribute(item.attrs, name) for item in (a, b)]
-        texts = _show(values[0]), _show(values[1])
-        if texts[0] == texts[1]:
-            texts = f"{texts[0]} (bytes {raw[0].hex()})", f"{texts[1]} (bytes {raw[1].hex()})"
+        texts = _told_apart(_show(values[0]), _show(values[1]), raw[0], raw[1])
         self.add(path, "attribute", *values, key=(where, name), shown=texts)
 
 
@@ -1564,19 +1617,25 @@ def _compare_file(
     name: str,
     paths: tuple[Path, Path],
     block_rows: int,
-) -> None:
-    """Add the differences between two files of one name to `found`, by what kind of file it is."""
+) -> int:
+    """Add the differences between two files of one name to `found`, by what kind of file it is.
+
+    Returns:
+        How many tables of galaxies were compared: those of an HDF5 file, none of any other.
+    """
     path_a, path_b = paths
     if name.endswith(".hdf5"):
         with _open_hdf5(path_a) as file_a, _open_hdf5(path_b) as file_b:
             comparison = _Hdf5Comparison(result, found, name, block_rows)
             comparison.compare(file_a, file_b)
-    elif name in (VERSION_INFO, OUTPUT_SCHEMA):
+        return comparison.galaxy_tables
+    if name in (VERSION_INFO, OUTPUT_SCHEMA):
         found += _compare_documents(name, _load_json(path_a), _load_json(path_b))
     else:
         offset = _first_byte_apart(path_a, path_b)
         if offset is not None:
             found.append(_byte_difference(name, path_a, path_b, offset))
+    return 0
 
 
 def _read_alone(name: str, path: Path) -> None:
@@ -1633,6 +1692,11 @@ def same_content(
     form passes and, with `control`, what a last rung's run file and its shipped control's differ
     in by design.
 
+    There is nothing to compare, and the verdict is an error, when no ``Galaxies`` dataset (the
+    table of one snapshot's galaxies, which Mimic writes in every per-file output even for none)
+    was compared: neither output holds an HDF5 output with one, or only one of them does. A
+    table of no row is a table, and is compared.
+
     Args:
         output_a: One run's ``output/`` directory.
         output_b: The other's.
@@ -1657,6 +1721,7 @@ def same_content(
     files_a, files_b = listings
 
     found: list[_Difference] = []
+    galaxy_tables = 0
     if len(copies) == 2:
         path_a, path_b = files_a.pop(copies[0]), files_b.pop(copies[1])
         if path_a.name != path_b.name:
@@ -1675,7 +1740,14 @@ def same_content(
                 _read_alone(name, path)
             continue
         with result.step(f"{files_a[name]} and {files_b[name]}"):
-            _compare_file(result, found, name, (files_a[name], files_b[name]), block_rows)
+            galaxy_tables += _compare_file(
+                result, found, name, (files_a[name], files_b[name]), block_rows
+            )
+    if galaxy_tables == 0 and not result.errors:
+        result.errors.append(
+            f"{output_a} and {output_b} have no Galaxies dataset in common, so there is nothing "
+            "to compare"
+        )
 
     allowed = None
     if control and len(copies) == 2:
@@ -1849,9 +1921,25 @@ def _record_faults(record: dict[str, Any]) -> dict[str, str]:
 def same_record(run_dir_a: Path, run_dir_b: Path) -> Verdict:
     """Decide whether two runs' records say the same, provenance and measurements aside.
 
-    Both must be of complete runs and hold every field of `RECORD_FIELDS`. What may differ must
-    have its form in both records, whether or not it differs. The order of the fields does not
-    count.
+    Both must be of complete runs and hold every field of `RECORD_FIELDS`, whose order does not
+    count. Each field is one of four kinds, and what may differ must have its form in both
+    records, whether or not it differs:
+
+    - Provenance, compared by form: ``executable_sha256`` (64 hexadecimal digits),
+      ``source_commit`` (40), ``started`` and ``finished`` (a UTC time as 2026-12-15T06:30:51Z).
+      The two records may hold any values of that form.
+    - The executable: ``executable`` must be ``builds/<package>-<box>/mimic`` of the record's own
+      package and box, and ``command`` a list of texts that starts with the record's own
+      ``executable``. Those two may differ between the records; the rest of the command, from its
+      second item on, must be equal.
+    - Measurements, not compared: ``wall_seconds``, ``hash_seconds``, ``peak_memory_gb``,
+      ``concurrent_at_start``, ``concurrent_max`` and ``output_bytes`` (the size of compressed
+      files, which moves with the provenance inside them). Each may hold any number or null, in
+      either record, and neither a boolean, a NaN nor an infinity is a number.
+    - Every other field must be equal in the two records, by type and printed form: ``name``,
+      ``box``, ``package``, ``kind``, ``probe``, ``state`` (which must also be ``complete`` in
+      each), ``reason``, ``run_file``, ``run_file_sha256``, ``snapshots_target``,
+      ``exit_status``, ``output_file_count`` and ``warnings``, and any field not named here.
 
     Args:
         run_dir_a: One run's directory, which holds ``run.json``.

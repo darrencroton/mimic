@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import yaml
+
 HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
 REPO = LAB.parent.parent
@@ -53,30 +55,12 @@ STEPS = (
     "draw",
 )
 
+# The ladder's own boxes and rungs, read from its file so that no list here can differ from it.
 MINI = "mini-millennium"
-BOXES = (MINI, "millennium", "mini-uchuu")
-SAGE16 = [
-    "sage16-00-empty",
-    "sage16-01-infall",
-    "sage16-02-cooling",
-    "sage16-03-star-formation",
-    "sage16-04-reionization",
-    "sage16-05-supernova",
-    "sage16-06-reincorporation",
-    "sage16-07-mergers",
-    "sage16-08-black-holes",
-    "sage16-09-disk-instability",
-    "sage16-10-radio-mode",
-]
-SAGE26 = [
-    "sage26-00-join",
-    "sage26-01-classic",
-    "sage26-02-structure",
-    "sage26-03-cgm",
-    "sage26-04-molecular",
-    "sage26-05-fire",
-    "sage26-06-bursts",
-]
+LADDER = yaml.safe_load((LAB / "ladder.yaml").read_text(encoding="utf-8"))
+BOXES = tuple(LADDER["boxes"])
+SAGE16 = [rung["name"] for rung in LADDER["packages"]["sage16"]["rungs"]]
+SAGE26 = [rung["name"] for rung in LADDER["packages"]["sage26"]["rungs"]]
 CONTROLS = ["shipped-sage16", "shipped-sage26"]
 
 # A stand-in for any step's command. ``steps.json`` maps a script's name, or a script's name and
@@ -217,6 +201,7 @@ class Rig(unittest.TestCase):
             "tracked_files_modified": False,
             "exit_status": 0,
             "executable_sha256": drive.sha256_file(executable),
+            "toolchain": drive.present_toolchain(),
             **changes,
         }
         drive.write_json_atomic(directory / "build.json", record)
@@ -392,6 +377,7 @@ class StepTests(Rig):
                 self.assertEqual(self.calls(), flat(expected, until=step))
                 number = STEPS.index(step) + 1
                 self.assertIn(f"stopped at step {number} of 8, {step}: ", done.stderr)
+                self.assertNotIn("refused:", done.stderr, "a step's own status 2 is no refusal")
 
     def test_a_box_whose_runs_fail_stops_the_next_box(self) -> None:
         self.set_steps({f"drive.py run --box {MINI}": {"exit": 1}})
@@ -474,17 +460,51 @@ class RealCheckTests(Rig):
 
 
 class EmptyRungTests(unittest.TestCase):
-    def test_an_empty_rung_is_known_by_its_modules(self) -> None:
-        for name, pipeline, empty in (
-            ("sage16-00-empty", "pre_timestep:\n  phases: {}\n  post_timestep:", True),
-            ("another-name", "pre_timestep:\n  phases: {}\n  post_timestep:", True),
-            ("empty phases", "pre_timestep: []\n  phases: {a: []}\n  post_timestep: []", True),
-            ("sage16-00-empty", "pre_timestep:\n  phases: {a: [m: p]}\n  post_timestep:", False),
-            ("pre", "pre_timestep: [m: p]\n  phases: {}\n  post_timestep:", False),
-            ("post", "pre_timestep:\n  phases: {}\n  post_timestep: [m: p]", False),
+    """The empty rung's check is planned for the ladder's empty rung, not by its run file."""
+
+    TEXT = "modules:\n  pre_timestep: {pre}\n  phases: {{}}\n  post_timestep: []\n"
+
+    def texts(self, **pre: str) -> dict[str, str]:
+        """Run files of every rung of the box, ``pre_timestep`` being as ``pre`` says or empty."""
+        return {
+            f"{MINI}/{name}": self.TEXT.format(pre=pre.get(name, "[]"))
+            for name in (*SAGE16, *SAGE26)
+        }
+
+    def scheduled(self, texts: dict[str, str], empty_rung: str | None, boxes=(MINI,)) -> list[str]:
+        checks = ladder.run_checks(LADDER, boxes, texts, empty_rung)
+        return [
+            check[1].removeprefix(f"{RUNS_REL}/")
+            for check in checks
+            if check[0] == "no-stellar-mass"
+        ]
+
+    def test_the_empty_rung_is_checked_whatever_its_run_file_holds(self) -> None:
+        # The first rung's run file gains a module; the second one still has none.
+        texts = self.texts(**{SAGE16[0]: "[{sage_apply_infall: process}]"})
+        for empty_rung, wanted in (
+            (SAGE16[0], [f"{MINI}/{SAGE16[0]}"]),
+            (SAGE16[1], [f"{MINI}/{SAGE16[1]}"]),
+            (None, []),
         ):
-            text = f"# {name}\nmodules:\n  {pipeline}\n  parameters: {{}}\n"
-            self.assertIs(ladder.configures_no_module(text), empty, text)
+            with self.subTest(empty_rung=empty_rung):
+                self.assertEqual(self.scheduled(texts, empty_rung), wanted)
+
+    def test_a_rung_that_configures_no_module_is_not_thereby_the_empty_rung(self) -> None:
+        self.assertEqual(self.scheduled(self.texts(), SAGE16[0]), [f"{MINI}/{SAGE16[0]}"])
+
+    def test_the_check_is_planned_on_every_box_named_and_follows_its_run_files(self) -> None:
+        texts = {
+            f"{box}/{name}": self.TEXT.format(pre="[]")
+            for box in BOXES
+            for name in (SAGE16[0], SAGE26[0])
+        }
+        for boxes, wanted in (
+            (BOXES, [f"{box}/{SAGE16[0]}" for box in BOXES]),
+            (BOXES[1:], [f"{box}/{SAGE16[0]}" for box in BOXES[1:]]),
+        ):
+            with self.subTest(boxes=boxes):
+                self.assertEqual(self.scheduled(texts, SAGE16[0], boxes), wanted)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -624,6 +644,67 @@ class RefusalTests(RefusalRig):
         expected = self.expected_calls(MINI)
         expected["build"] = []
         self.assertEqual(self.printed(done), flat(expected))
+
+
+# ---------------------------------------------------------------------------------------------
+# A ladder that is not the committed one
+# ---------------------------------------------------------------------------------------------
+
+
+class ChangedLadderTests(RefusalRig):
+    """What the command does when the ladder file of the repository it is given has been changed."""
+
+    NEW = "sage26-07-extra"
+
+    def add_rung(self) -> None:
+        """Add a last rung, which restores nothing, to the stand-in repository's ladder."""
+        path = self.lab / "ladder.yaml"
+        path.write_text(
+            path.read_text().rstrip("\n") + f"\n\n      - name: {self.NEW}\n        restore: []\n"
+        )
+
+    def test_a_rung_added_to_the_ladder_is_planned_run_and_checked(self) -> None:
+        self.add_rung()
+        runs = f"{RUNS_REL}/{MINI}"
+        control = f"{runs}/{CONTROLS[1]}"
+        wanted = [
+            f"checks.py verify-run {runs}/{self.NEW}",
+            f"checks.py same-content {runs}/{self.NEW}/output {control}/output --control",
+        ]
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("refused", done.stderr)
+        printed = self.printed(done)
+        for call in wanted:
+            self.assertIn(call, printed)
+        self.assertNotIn(
+            f"checks.py same-content {runs}/{SAGE26[-1]}/output {control}/output --control",
+            printed,
+            "the last rung is the added one",
+        )
+        done = self.mini()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            self.calls()[-1], f"plot.py --product {self.product} --figures {self.figures}"
+        )
+        for call in wanted:
+            self.assertIn(call, self.calls())
+        self.assertEqual(len(self.verdicts()), 4 + 23 + 1)
+
+    def test_a_package_the_reducer_does_not_know_is_refused_before_the_first_step(self) -> None:
+        # A copy of sage26 under another name: the run files can be made, and no table can.
+        path = self.lab / "ladder.yaml"
+        path.write_text(path.read_text().replace("sage26", "sage27"))
+        for box in BOXES:
+            source = self.root / "models" / "sage26" / "input" / f"sage26_{box}.yaml"
+            target = self.root / "models" / "sage27" / "input"
+            target.mkdir(parents=True, exist_ok=True)
+            (target / f"sage27_{box}.yaml").write_text(
+                source.read_text().replace("sage26", "sage27")
+            )
+        stderr = self.assert_refused("the reducer cannot place the ladder's runs", "sage27")
+        self.assertNotIn("the run files cannot be worked out", stderr)
+        self.assertEqual(self.calls(), [])
 
 
 # ---------------------------------------------------------------------------------------------
@@ -856,12 +937,54 @@ class BuildTests(Rig):
     def test_a_build_that_would_not_be_kept_is_warned_of(self) -> None:
         self.assertNotIn("warning", self.mini("--dry-run").stderr)
         (self.lab / "plot.py").write_text(STEP + "# changed\n")
+        self.assertNotIn("warning", self.mini("--dry-run").stderr, "the experiment is no source")
+        source = self.root / "source.c"
+        original = source.read_text()
+        source.write_text("int changed;\n")
         done = self.mini("--dry-run")
         self.assertEqual(done.returncode, 0)
-        self.assertIn("warning: a tracked file is modified", done.stderr)
+        self.assertIn(f"warning: a tracked file outside {LAB_REL}/ is modified", done.stderr)
         self.assertIn("commit first", done.stderr)
+        source.write_text(original)
         self.install_mini()
         self.assertNotIn("warning", self.mini("--dry-run").stderr, "nothing is to be built")
+
+    def test_a_build_made_with_another_toolchain_is_not_kept(self) -> None:
+        self.install_mini()
+        for reason, change in (
+            (
+                "EXTRA_CFLAGS in the environment is now ",
+                lambda toolchain: toolchain["environment"].update(EXTRA_CFLAGS="-O3 -recorded"),
+            ),
+            (
+                "the compiler is now ",
+                lambda toolchain: toolchain.update(
+                    compiler={"command": "cc", "path": "/old/cc", "version": "an older cc"}
+                ),
+            ),
+            (
+                "the SDK is now ",
+                lambda toolchain: toolchain.update(sdk_version="1.0-recorded"),
+            ),
+        ):
+            with self.subTest(reason):
+                toolchain = drive.present_toolchain()
+                change(toolchain)
+                self.install(self.PAIR, toolchain=toolchain)
+                self.assert_needed(reason)
+                self.assertIn("and the build was made with ", self.mini("--dry-run").stdout)
+
+    def test_a_record_without_a_toolchain_is_not_kept(self) -> None:
+        self.install_mini()
+        for toolchain in (None, "a text", []):
+            with self.subTest(toolchain=toolchain):
+                self.install(self.PAIR, toolchain=toolchain)
+                self.assert_needed("its build record names no toolchain")
+        directory = self.install(self.PAIR)
+        record = drive.read_record(directory / "build.json") or {}
+        del record["toolchain"]
+        drive.write_json_atomic(directory / "build.json", record)
+        self.assert_needed("its build record names no toolchain")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -884,6 +1007,12 @@ class DryRunTests(Rig):
         self.assertEqual(entries(self.base), before)
         self.assertIn(f"1 of 20 on {MINI}", done.stdout)
 
+    def test_it_says_how_much_space_the_work_directory_has(self) -> None:
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        (line,) = [line for line in done.stdout.splitlines() if ", run (" in line]
+        self.assertRegex(line, r"; \d+\.\d GB free in the work directory\)$")
+
     def test_the_link_is_made_only_when_absent(self) -> None:
         link = f"drive.py link --work {self.work}"
         self.assertIn(link, self.printed(self.mini("--dry-run")))
@@ -891,8 +1020,10 @@ class DryRunTests(Rig):
         self.assertNotIn(link, self.printed(self.mini("--dry-run")))
 
     def test_it_leaves_no_compiled_module_beside_the_scripts(self) -> None:
-        for name in ("ladder.py", "generate.py", "drive.py"):
+        for name in ("ladder.py", "generate.py", "drive.py", "reduce.py", "ladder_tables.py"):
             shutil.copy2(LAB / name, self.lab)
+        (self.root / "observations").mkdir()
+        shutil.copy2(REPO / "observations" / "mimic_observations.py", self.root / "observations")
         before = entries(self.lab)
         command = self.command("--box", MINI, "--dry-run")
         command[1:4] = [str(self.lab / "ladder.py")]

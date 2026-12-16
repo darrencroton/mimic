@@ -70,7 +70,9 @@ OBSERVED_MASS_H_POWER = -2
 OBSERVED_DENSITY_H_POWER = 3
 OBSERVED_DENSITIES = ("phi", "sigma_phi", "phi_min", "phi_max")
 """The observed table and its conversion, as the ``sage16`` stellar mass function figure applies it
-to a Chabrier run (``models/sage16/plots/figures/stellar_mass_function.py``, lines 161 to 178)."""
+to a Chabrier run (the ``plot`` function of
+``models/sage16/plots/figures/stellar_mass_function.py``: the block that reads
+``baldry2008_smf`` and sets ``baldry_xval``, ``baldry_yvalU`` and ``baldry_yvalL``)."""
 
 SMF_FIELDS = ("Type", "StellarMass")
 BARYON_HMF_FIELDS = ("Type", "Mvir")
@@ -340,10 +342,12 @@ def read_snapshot(output_dir, box, snapshot, fields):
     """Read ``fields`` of every galaxy of a whole-box run at one output snapshot.
 
     Returns a :class:`Galaxies`, its rows in increasing file number and stored order. Only the
-    named members of the galaxy record are read from disk. Raises :class:`ReductionError` for a run
-    that is not the whole of ``box`` (:func:`read_run`), a file whose output snapshots differ from
-    ``model.hdf5``'s, a field that is missing or not in its expected unit, and a bad value (a NaN,
-    an infinity, a negative mass, rate or identifier, or a ``Type`` other than 0, 1 or 2).
+    named members of the galaxy record are kept in memory: HDF5 reads whole compound records from
+    disk, so the I/O of a reduction is that of the snapshot's whole dataset. Raises
+    :class:`ReductionError` for a run that is not the whole of ``box`` (:func:`read_run`), a file
+    whose output snapshots differ from ``model.hdf5``'s, a field that is missing or not in its
+    expected unit, and a bad value (a NaN, an infinity, a negative mass, rate or identifier, or a
+    ``Type`` other than 0, 1 or 2).
     """
     run = read_run(output_dir, box)
     if snapshot not in run.snapshots:

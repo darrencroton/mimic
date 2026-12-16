@@ -231,7 +231,7 @@ The observed field stellar mass function of Baldry, Glazebrook & Driver (2008), 
 
 **h convention.** The published values assume H0 = 70 km/s/Mpc (h = 0.7). Stellar masses scale as h^-2 and number densities as h^3.
 
-**Conversion.** It is the one of the shipped stellar mass function figure, `models/sage16/plots/figures/stellar_mass_function.py:161-178`, by `convert_log_mass` and `convert_density` of `observations/mimic_observations.py`, in float64, followed by one step to the units of these tables:
+**Conversion.** It is the one of the shipped stellar mass function figure, the block of the `plot` function of `models/sage16/plots/figures/stellar_mass_function.py` that reads `baldry2008_smf` and sets `baldry_xval`, `baldry_yvalU` and `baldry_yvalL`, by `convert_log_mass` and `convert_density` of `observations/mimic_observations.py`, in float64, followed by one step to the units of these tables:
 
 ```text
 mass    = 10^log10_mass x (h / 0.7)^-2 Msun,           then x h / 1e10   for 1e10 Msun/h
@@ -240,7 +240,7 @@ density = published     x (h / 0.7)^3  Mpc^-3 dex^-1,  then / h^3        for (Mp
 
 The box's h cancels in the density, which is the published value / 0.343 in every box, to rounding in the last digit. In the mass it does not: `mass` is 10^log10_mass x 0.49 / h / 1e10.
 
-**IMF.** No shift is applied. The published masses are the mean of estimates with a Kroupa and with a Chabrier IMF. The ladder's run files set no `WhichIMF`, and the shipped figure then takes the model as Chabrier and shifts nothing (`models/sage16/plots/figures/stellar_mass_function.py:79-82` for the default and `:170-172` for the choice of shift).
+**IMF.** No shift is applied. The published masses are the mean of estimates with a Kroupa and with a Chabrier IMF. The ladder's run files set no `WhichIMF`, and the shipped figure then takes the model as Chabrier and shifts nothing (in the `plot` function of `models/sage16/plots/figures/stellar_mass_function.py`, `whichimf` defaults to 1, Chabrier, and `imf_shift_dex` is `BALDRY_SALPETER_SHIFT_DEX` only when it is 0, Salpeter).
 
 **Limits.** The first 15 rows, published at log10 mass below 8.5, are lower limits because the sample misses galaxies of low surface brightness. The two rows published at 11.75 and 11.85, the 48th and 49th, hold no galaxy: `n_gal` is `0` and `phi` is `0.0`. No error for cosmic variance is given.
 
@@ -262,7 +262,7 @@ What each run took, copied from its `run.json`. One row per ladder run found, wh
 | `box` | none | the box |
 | `run` | none | the run's name |
 | `wall_seconds` | s | elapsed time of the run |
-| `peak_memory_gb` | GB | peak memory of the run |
+| `peak_memory_gb` | GB | peak memory of the run; `nan` when the run's log did not give it |
 | `concurrent_at_start` | none | concurrency of the runs when this one started, as the run's driver recorded it |
 | `concurrent_max` | none | highest concurrency while this run was under way, as the run's driver recorded it |
 

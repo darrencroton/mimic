@@ -11,6 +11,7 @@ then damaged.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import io
@@ -100,12 +101,22 @@ FULL = "sage16-02-full"
 EMPTY = "sage16-00-empty"
 NO_RANGE = "shipped-sage16"
 DYNAMIC_RUN = "sage26-01-dynamic"
+PART = "sage16-03-part"  # tree file 0 of the demo box's 0 to 1
+WIDE = "sage16-03-wide"  # tree files 0 to 2 of it
 RUN_FILES = {
     FULL: HEAD.format(name=FULL, input=INPUT) + PIPELINE,
     EMPTY: HEAD.format(name=EMPTY, input=INPUT) + NO_PIPELINE,
     NO_RANGE: HEAD.format(name=NO_RANGE, input="") + PIPELINE,
     DYNAMIC_RUN: HEAD.format(name=DYNAMIC_RUN, input=INPUT) + DYNAMIC + PIPELINE,
 }
+# The run files above, and those that read other than the whole box, which only the tests of that
+# write, each with the number of tree files its run holds.
+RANGED_RUN_FILES = {
+    PART: HEAD.format(name=PART, input="input:\n  first_file: 0\n  last_file: 0\n") + PIPELINE,
+    WIDE: HEAD.format(name=WIDE, input="input:\n  first_file: 0\n  last_file: 2\n") + PIPELINE,
+}
+TREE_FILES = {PART: 1, WIDE: 3}
+ALL_RUN_FILES = {**RUN_FILES, **RANGED_RUN_FILES}
 
 # Build and run provenance of two builds of one thing, every kind of it different.
 BUILD_A = {
@@ -184,8 +195,9 @@ def write_output(
     chunks: int = 5,
     compression: str | None = "gzip",
     copy_text: str | None = None,
+    files: int = 2,
 ) -> None:
-    """Write an ``output/`` directory for tree files 0 and 1 and snapshots 63 and 37."""
+    """Write an ``output/`` directory for the first `files` tree files and snapshots 63 and 37."""
     (out / "metadata").mkdir(parents=True)
 
     def properties(handle: h5py.File) -> h5py.Group:
@@ -200,7 +212,7 @@ def write_output(
         group.attrs.create("UniqueGalaxyIDMultiplier", np.array([10**9], dtype="i8"))
         return group
 
-    for number in range(2):
+    for number in range(files):
         with h5py.File(out / f"model_{number:03d}.hdf5", "w") as handle:
             properties(handle)
             for snapshot in (63, 37):
@@ -223,7 +235,7 @@ def write_output(
             "MinDynamicSubsteps": least,
             "MaxDynamicSubsteps": most,
             "FirstFile": 0,
-            "LastFile": 1,
+            "LastFile": files - 1,
         }.items():
             group.attrs.create(key, np.array([value], dtype="i4"))
         for key, value in {
@@ -235,7 +247,7 @@ def write_output(
         }.items():
             text_attribute(group, key, value, 1024)
         for snapshot in (63, 37):
-            for number in range(2):
+            for number in range(files):
                 links = handle.create_group(f"Snap{snapshot:03d}/File{number:03d}")
                 for each in ("Galaxies", "TreeHalosPerSnap"):
                     links[each] = h5py.ExternalLink(
@@ -243,7 +255,7 @@ def write_output(
                     )
     (out / "example_plot.py").write_text("print('a first look')\n")
     meta = out / "metadata"
-    meta.joinpath(f"{name}.yaml").write_text(copy_text or RUN_FILES[name])
+    meta.joinpath(f"{name}.yaml").write_text(copy_text or ALL_RUN_FILES[name])
     meta.joinpath("simulation_info.yaml").write_text(SIMULATION_INFO)
     meta.joinpath("demo-box.a_list").write_text("0.1\n1.0\n")
     write_json(
@@ -356,11 +368,13 @@ class RunCase(Case):
             facts = {"modules": [], "parameters": [], "mass": 0.0}
         if name == DYNAMIC_RUN:
             facts["scheme"] = (10, "dynamic", 10, 30)
+        if name in TREE_FILES:
+            facts["files"] = TREE_FILES[name]
         run = self.base / "work" / "runs" / BOX / name
         shutil.rmtree(run, ignore_errors=True)
         write_output(run / "output", name, BUILD_A, **{**facts, **changes})
         (run / "run.log").write_text("Mimic completed successfully\n")
-        digest = hashlib.sha256(RUN_FILES[name].encode()).hexdigest()
+        digest = hashlib.sha256(ALL_RUN_FILES[name].encode()).hexdigest()
         record = {"state": "complete", "exit_status": 0, "run_file_sha256": digest}
         write_json(run / "run.json", record)
         self.seal(run)
@@ -411,10 +425,27 @@ class VerifyRunTests(RunCase):
         self.info.unlink()
         self.errors(self.verify(run), "simulation_info.yaml is absent")
 
-    def test_range_of_the_run_file_is_used_when_it_has_one(self) -> None:
+    def test_whole_box_range_is_needed_even_when_the_run_file_has_its_own(self) -> None:
         run = self.make_run()
-        self.info.unlink()
         self.passes(self.verify(run))
+        self.info.unlink()
+        self.errors(self.verify(run), "simulation_info.yaml is absent")
+
+    def test_run_file_that_does_not_read_the_whole_box_fails(self) -> None:
+        # Each run is faithful to its own run file, which is what makes the range the only fault.
+        for name, (first, last) in ((PART, (0, 0)), (WIDE, (0, 2))):
+            with self.subTest(name):
+                (self.runfiles / f"{name}.yaml").write_text(ALL_RUN_FILES[name])
+                run = self.make_run(name)
+                self.fails(
+                    self.verify(run),
+                    rf"the run file reads tree files {first} to {last}, and the whole of "
+                    rf"{BOX} is 0 to 1 \(.*simulation_info\.yaml\)",
+                    1,
+                )
+                self.info.write_text(SIMULATION_INFO.replace("last_file: 1", f"last_file: {last}"))
+                self.passes(self.verify(run))  # the same files, of a box that has them all
+                self.info.write_text(SIMULATION_INFO)
 
     def test_output_outside_the_range_fails(self) -> None:
         for extra in ("model_002.hdf5", "model_1.hdf5"):
@@ -1062,6 +1093,23 @@ class OneGroupTests(LadderCase):
                 replace_text(self.rung(name), old, new)
                 self.fails(self.judge("sage16"), pattern)
 
+    def test_rung_that_adds_nothing_fails(self) -> None:
+        """A rung whose run file is the one before it, as the ladder's change leaves it."""
+        for what, spec_after, change in (
+            ("an empty group", "", "        entries: []\n        parameters: []\n"),
+            (
+                "a switch restored to the shipped value",
+                "    classic_switches: {B: 2}\n",
+                "        restore: [B]\n",
+            ),
+        ):
+            with self.subTest(what):
+                self.use_small_ladder()
+                text = SMALL_LADDER.replace("  sage16:\n", f"  sage16:\n{spec_after}")
+                self.ladder.write_text(f"{text}      - name: four\n{change}")
+                self.rung("four").write_text(SMALL_RUNGS["three"].replace("/three", "/four"))
+                self.fails(self.judge("sage16"), "four adds nothing to three", 1)
+
     def test_second_group_added_fails(self) -> None:
         """A rung that holds the next rung's group too is two groups from the one before."""
         own, following = self.rung("sage16-03-star-formation"), self.rung("sage16-04-reionization")
@@ -1651,6 +1699,39 @@ class SameContentTests(SameContentCase):
         self.write_pair(modules=[MODULES[0], MODULES[2], MODULES[1], *MODULES[3:]])
         self.fails(self.judge(), "/RunProperties/EnabledModules field module_name", 3)
 
+    def test_outputs_of_galaxies_in_no_row_are_compared(self) -> None:
+        for control in (False, True):
+            with self.subTest(control=control):
+                self.write(self.a, count=0)
+                self.write(self.b, BUILD_B, count=0)
+                result = self.judge(control=control)
+                self.passes(result)
+                self.assertGreater(len(result.differences), 0)  # the provenance, listed as before
+                shutil.rmtree(self.a)
+                shutil.rmtree(self.b)
+
+    def test_outputs_with_no_galaxy_table_in_common_are_an_error(self) -> None:
+        def without_tables(handle: h5py.File) -> None:
+            for snapshot in ("Snap063", "Snap037"):
+                del handle[f"{snapshot}/Galaxies"]
+
+        for case, sides, lost, change in (
+            ("no HDF5 output", (self.a, self.b), HDF5_FILES, None),
+            ("the master alone", (self.a, self.b), HDF5_FILES[1:], None),
+            ("HDF5 outputs of one only", (self.b,), HDF5_FILES, None),
+            ("per-file outputs without a table", (self.a, self.b), (), without_tables),
+        ):
+            for control in (False, True):
+                with self.subTest(case=case, control=control):
+                    self.write_pair()
+                    for out in sides:
+                        for name in lost:
+                            (out / name).unlink()
+                        if change is not None:
+                            for name in HDF5_FILES[1:]:
+                                self.edit(name, change, out)
+                    self.errors(self.judge(control=control), "no Galaxies dataset in common")
+
     def test_lost_output_file_fails(self) -> None:
         for lost in ("model.hdf5", "model_001.hdf5", INFO, "metadata/demo-box.a_list"):
             for out in (self.a, self.b):
@@ -1838,6 +1919,13 @@ class ControlTests(SameContentCase):
         self.write_control()
         (self.b / "model.hdf5").unlink()
         self.fails(self.judge(control=True), "model.hdf5: file differs|input")
+
+    def test_control_of_outputs_without_galaxy_tables_is_an_error(self) -> None:
+        self.write_control()
+        for out in (self.a, self.b):
+            for name in HDF5_FILES:
+                (out / name).unlink()
+        self.errors(self.judge(control=True), "no Galaxies dataset in common")
 
     def test_nothing_under_a_snapshot_may_differ(self) -> None:
         self.write_control(mass=1.25)
@@ -2086,6 +2174,64 @@ class SameRecordTests(Case):
                 ((field, what, _, shown),) = self.refused(self.judge())
                 self.assertEqual((field, shown), (name, text))
                 self.assertEqual(what, "value" if name in RECORD_A else "field")
+
+    def test_every_field_that_must_be_equal_fails_when_it_is_not(self) -> None:
+        for name, value in (
+            ("name", "sage16-03-other"),
+            ("box", "other-box"),
+            ("package", "sage26"),
+            ("kind", "probe"),
+            ("probe", {"tag": "x", "first_file": 0, "last_file": 0}),
+            ("reason", "interrupted"),
+            ("run_file", "runfiles/demo-box/sage16-03-other.yaml"),
+            ("run_file_sha256", "0" * 64),
+            ("snapshots_target", "/data/other"),
+            ("exit_status", 1),
+            ("output_file_count", 14),
+            ("warnings", ["a tree was odd"]),
+        ):
+            changes = {name: value}
+            if name in ("box", "package"):
+                # The executable is the pair's, so it moves with the pair, and the pair is then
+                # the only fault.
+                pair = {"package": "sage16", "box": "demo-box", name: value}
+                executable = f"/two/builds/{pair['package']}-{pair['box']}/mimic"
+                changes |= {"executable": executable}
+                changes |= {"command": [executable, *RECORD_A["command"][1:]]}
+            with self.subTest(name):
+                self.write(**changes)
+                self.judge_both(f"^{name}: value differs: ", 1)
+
+    def test_every_field_the_driver_writes_is_classified(self) -> None:
+        """The record's fields are those the driver's ``execute`` writes, read from its source."""
+        tree = ast.parse((LAB / "drive.py").read_text())
+        (execute,) = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "execute"
+        ]
+        starts = [
+            node.value
+            for node in ast.walk(execute)
+            if isinstance(node, ast.Assign)
+            and [target.id for target in node.targets if isinstance(target, ast.Name)] == ["record"]
+            and isinstance(node.value, ast.Dict)
+        ]
+        self.assertEqual(len(starts), 1, "one dict literal starts the run's record")
+        written = {key.value for key in starts[0].keys if isinstance(key, ast.Constant)}
+        self.assertEqual(len(written), len(starts[0].keys), "every key is a literal text")
+        for node in ast.walk(execute):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "update"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "record"
+            ):
+                written |= {keyword.arg for keyword in node.keywords}
+        self.assertEqual(written, set(checks.RECORD_FIELDS))  # every one is required of a record
+        self.assertEqual(written, set(RECORD_A))  # and the records above have each of them
+        self.assertLessEqual(checks.RECORD_MAY_DIFFER, written)
 
     def test_values_that_read_alike_are_told_apart(self) -> None:
         self.write(exit_status="0")

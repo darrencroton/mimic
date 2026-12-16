@@ -167,6 +167,15 @@ class PlotTestCase(unittest.TestCase):
         return plot.BUILDERS[name](self.product.read())
 
     @staticmethod
+    def captions_of(figures):
+        """Return the sections of a written ``captions.md`` by figure name."""
+        text = (figures / "captions.md").read_text()
+        return {
+            m.group(1): m.group(2)
+            for m in re.finditer(r"### `(\w+)`, \S+\n(.*?)(?=\n### |\Z)", text, re.S)
+        }
+
+    @staticmethod
     def line(ax, gid):
         found = [line for line in ax.get_lines() if line.get_gid() == gid]
         assert len(found) == 1, (gid, [line.get_gid() for line in ax.get_lines()])
@@ -514,16 +523,57 @@ class TestFigures(PlotTestCase):
         self.assertIn(
             f"WARNING: {BOX}: smf_ladder: {SAGE16[6]} (snapshot 63): 2 value(s) outside", err
         )
-        self.assertNotIn("baryon", err.lower().replace("baryon_hmf", ""))
 
-    def test_baryon_line_past_the_limits_gives_no_warning(self):
+    def test_a_baryon_line_inside_the_limits_is_not_listed(self):
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertNotIn("Baryon fraction", err)
+        self.assertNotIn("Values outside the axes", self.captions_of(figures)["smf_ladder"])
+        self.assertEqual(self.draw("smf_ladder").outside, [])
+
+    def test_baryon_line_past_the_x_limit_is_counted_in_every_panel(self):
+        # Bins from 1e5 to 2e5 in 1e10 Msun/h are centred near 1.4e15 Msun/h, past the 1e14 limit,
+        # so each of the three bins is outside in each of the four panels (two packages by the
+        # snapshots 63 and 32); the densities 0.5, 1.0 and 1.5 are inside the vertical limits.
         rows = baryon_rows()
         for row in rows:
             row[2], row[3] = 1e5, 2e5
         self.product.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, rows)
-        status, err, _ = self.command()
-        self.assertEqual(status, 0)
-        self.assertNotIn("smf_ladder", err)
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        label = plot.BARYON_LABEL
+        expected = [
+            f"plot.py: WARNING: {BOX}: smf_ladder: {label}, {package}, snapshot {snapshot} panel: "
+            "3 value(s) outside the axis limits"
+            for package in ("sage16", "sage26")
+            for snapshot in (63, 32)
+        ]
+        self.assertEqual([line for line in err.splitlines() if "Baryon" in line], expected)
+        smf = self.captions_of(figures)["smf_ladder"]
+        block = smf.split("Values outside the axes, so not seen:\n")[1].split("\n\n")[0]
+        self.assertEqual(
+            block.splitlines(),
+            [
+                f"- {label}, {package}, snapshot {snapshot} panel: 3 value(s)"
+                for package in ("sage16", "sage26")
+                for snapshot in (63, 32)
+            ],
+        )
+
+    def test_baryon_values_above_the_y_limit_are_counted_only_in_their_snapshot(self):
+        # One bin of snapshot 63 holds a density of 20, above the limit of 10: it is outside in
+        # the two panels of that snapshot and in none of snapshot 32.
+        rows = baryon_rows()
+        rows[1][5] = 20.0
+        self.product.put(plot.EMPTY_RUNG, "baryon_hmf.csv", plot.BARYON_HMF_COLUMNS, rows)
+        result = self.draw("smf_ladder")
+        self.assertEqual(
+            result.outside,
+            [
+                (f"{plot.BARYON_LABEL}, sage16, snapshot 63 panel", 1),
+                (f"{plot.BARYON_LABEL}, sage26, snapshot 63 panel", 1),
+            ],
+        )
 
     def test_axis_limits_do_not_depend_on_the_data(self):
         spoilt = smf_rows(SAGE16[6], values=[5e-12, 7e-12, 1e-11])
@@ -646,7 +696,10 @@ class TestCommand(PlotTestCase):
         self.assertEqual(sorted(sections), sorted(plot.FIGURES))
         smf = sections["smf_ladder"]
         self.assertIn(BOX, smf)
-        self.assertIn("redshift 2.0700273232431767", smf)
+        self.assertIn("snapshot 63, redshift 0.00", smf)
+        self.assertIn("snapshot 32, redshift 2.07", smf)
+        self.assertNotIn("2.0700273232431767", text)
+        self.assertNotIn("7.272188076468106", text)
         self.assertIn("0.1 dex", smf)
         self.assertIn("baryon fraction (0.17", smf)
         self.assertIn("baryon line in both rows is `sage16-00-empty`'s", smf)
@@ -662,7 +715,8 @@ class TestCommand(PlotTestCase):
 
 
 class TestCorrections(PlotTestCase):
-    """Regression tests for the corrections after the first attempt."""
+    """Captions and warnings of values outside the axes, the drawing of broken lines and bars, and
+    the command's handling of absent tables and of its arguments."""
 
     def put_observed(self, rows):
         write(self.product.base / "observed_smf.csv", plot.OBSERVED_COLUMNS, rows)
@@ -718,8 +772,9 @@ class TestCorrections(PlotTestCase):
         ]
         self.assertEqual(order, sorted(order))
 
-    def test_a_mass_function_reaching_the_runs_of_record_gives_no_warning(self):
-        # 1.1 h^3 Mpc^-3 dex^-1, and a bin at 10^13.5 Msun/h (10^3.5 in the table's 1e10 Msun/h)
+    def test_a_mass_function_just_inside_the_limits_gives_no_warning(self):
+        # 1.1 h^3 Mpc^-3 dex^-1 is below the upper limit of 10, and a bin at 10^13.5 Msun/h
+        # (10^3.5 in the table's 1e10 Msun/h) is below the limit of 10^14
         rows = smf_rows(SAGE16[6], values=[1.1, 0.5, 1e-3])
         rows[2][2], rows[2][3] = 10**3.45, 10**3.55
         self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, rows)
@@ -730,7 +785,7 @@ class TestCorrections(PlotTestCase):
     def test_sfrd_caption_lists_every_snapshot_with_its_redshift(self):
         text, _, _ = self.captions()
         sfrd = self.section(text, "sfrd_ladder")
-        for snapshot, z in SNAPSHOTS.items():
+        for snapshot, z in {63: "0.00", 32: "2.07", 16: "7.27"}.items():
             self.assertIn(f"snapshot {snapshot}, redshift {z}", sfrd)
 
     def test_smf_caption_says_the_fraction_scales_the_mass(self):
@@ -907,6 +962,197 @@ class TestCorrections(PlotTestCase):
             plot.write_all(figures, {"c.png": b"3", "a.png": b"9"})
         self.assertEqual(sorted(p.name for p in figures.iterdir()), ["a.png", "b.pdf", "mine.txt"])
         self.assertEqual((figures / "a.png").read_bytes(), b"1")
+
+
+class TestCoincidentCurves(PlotTestCase):
+    """Rungs whose drawn series equal an earlier rung's exactly are marked and listed.
+
+    In the fixture every rung's tables differ from every other's, so a coincidence is made by
+    giving a rung a copy of an earlier rung's table. ``COPY`` and ``LATER_COPY`` are exact copies of
+    ``EARLIER``'s table, and ``ONE_OFF`` is a copy that differs in one value of snapshot 63.
+    """
+
+    EARLIER, COPY, ONE_OFF, LATER_COPY, SHIFTED = SAGE16[1:6]
+    HEADER = "Curves that coincide exactly with an earlier one, so not seen separately:"
+
+    def copy_table(self, name, targets=(COPY, ONE_OFF, LATER_COPY)):
+        for target in targets:
+            shutil.copyfile(
+                self.product.base / self.EARLIER / name, self.product.base / target / name
+            )
+
+    def edit(self, rung, name, change):
+        """Apply ``change`` to the rows of a table, header first, and write it back."""
+        path = self.product.base / rung / name
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = list(csv.reader(handle))
+        change(rows)
+        write(path, rows[0], rows[1:])
+
+    def listed(self, figures, name):
+        """Return the lines of the coincidence list of a figure's caption section."""
+        section = self.captions_of(figures)[name]
+        if self.HEADER not in section:
+            return []
+        return section.split(self.HEADER + "\n")[1].split("\n\n")[0].splitlines()
+
+    def marked(self, rung, earlier=None):
+        earlier = earlier or self.EARLIER
+        return f"{plot.short_name(rung)} (= {plot.short_name(earlier)})"
+
+    def test_mass_function_copies_are_marked_and_listed_per_panel(self):
+        self.copy_table("smf.csv", (self.COPY, self.ONE_OFF, self.LATER_COPY, self.SHIFTED))
+        # Row 2 is snapshot 63, bin 1 (column 8 is the number density): the next float above it,
+        # so that only an exact comparison tells the series apart.
+        self.edit(
+            self.ONE_OFF,
+            "smf.csv",
+            lambda rows: rows[2].__setitem__(8, repr(float(np.nextafter(float(rows[2][8]), 1.0)))),
+        )
+
+        def shift(rows):
+            for row in rows[1:]:
+                row[2], row[3] = str(float(row[2]) * 1.01), str(float(row[3]) * 1.01)
+
+        # The same densities in bins moved by 1 per cent are not the same series: x differs.
+        self.edit(self.SHIFTED, "smf.csv", shift)
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        earlier = self.EARLIER
+        self.assertEqual(
+            self.listed(figures, "smf_ladder"),
+            [
+                f"- {self.COPY} (snapshot 63) lies on {earlier}",
+                f"- {self.LATER_COPY} (snapshot 63) lies on {earlier}",
+                f"- {self.COPY} (snapshot 32) lies on {earlier}",
+                f"- {self.ONE_OFF} (snapshot 32) lies on {earlier}",
+                f"- {self.LATER_COPY} (snapshot 32) lies on {earlier}",
+            ],
+        )
+        axes = self.draw("smf_ladder").figure.axes
+        short = plot.short_name
+        z0 = self.legend_labels(axes[0])
+        self.assertEqual(z0[SAGE16.index(earlier)], short(earlier))
+        self.assertEqual(z0[SAGE16.index(self.COPY)], self.marked(self.COPY))
+        self.assertEqual(z0[SAGE16.index(self.ONE_OFF)], short(self.ONE_OFF))
+        self.assertEqual(z0[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
+        self.assertEqual(z0[SAGE16.index(self.SHIFTED)], short(self.SHIFTED))
+        z_high = self.legend_labels(axes[1])
+        self.assertEqual(z_high[SAGE16.index(self.ONE_OFF)], self.marked(self.ONE_OFF))
+        self.assertEqual(z_high[SAGE16.index(self.SHIFTED)], short(self.SHIFTED))
+        # The other package's panels have no coincidence.
+        for ax in axes[2:]:
+            self.assertEqual(self.legend_labels(ax)[: len(SAGE26)], [short(r) for r in SAGE26])
+
+    def test_stellar_to_halo_copies_are_marked_and_listed_per_panel(self):
+        self.copy_table("shmr.csv")
+        # Row 2 is snapshot 63, bin 1 (column 6 is the median).
+        self.edit(self.ONE_OFF, "shmr.csv", lambda rows: rows[2].__setitem__(6, "0.5"))
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        earlier = self.EARLIER
+        self.assertEqual(
+            self.listed(figures, "shmr_ladder"),
+            [
+                f"- {self.COPY} (snapshot 63) lies on {earlier}",
+                f"- {self.LATER_COPY} (snapshot 63) lies on {earlier}",
+                f"- {self.COPY} (snapshot 32) lies on {earlier}",
+                f"- {self.ONE_OFF} (snapshot 32) lies on {earlier}",
+                f"- {self.LATER_COPY} (snapshot 32) lies on {earlier}",
+            ],
+        )
+        axes = self.draw("shmr_ladder").figure.axes
+        z0 = self.legend_labels(axes[0])
+        self.assertEqual(z0[SAGE16.index(self.COPY)], self.marked(self.COPY))
+        self.assertEqual(z0[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
+        self.assertEqual(
+            self.legend_labels(axes[1])[SAGE16.index(self.ONE_OFF)], self.marked(self.ONE_OFF)
+        )
+
+    def test_star_formation_rate_density_copies_are_marked_and_listed(self):
+        self.copy_table("density.csv")
+        # Row 1 is snapshot 63's star formation rate, so the whole line of ONE_OFF differs.
+        self.edit(self.ONE_OFF, "density.csv", lambda rows: rows[1].__setitem__(4, "0.77"))
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.listed(figures, "sfrd_ladder"),
+            [
+                f"- {self.COPY} (sage16) lies on {self.EARLIER}",
+                f"- {self.LATER_COPY} (sage16) lies on {self.EARLIER}",
+            ],
+        )
+        labels = self.legend_labels(self.draw("sfrd_ladder").figure.axes[0])
+        self.assertEqual(labels[SAGE16.index(self.COPY)], self.marked(self.COPY))
+        self.assertEqual(labels[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
+        self.assertEqual(labels[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
+
+    def test_reservoir_density_copies_are_marked_on_the_rung_axis_and_listed(self):
+        self.copy_table("density.csv")
+        # Row 2 is snapshot 63's HotGas, so ONE_OFF's densities at z = 0 differ in one reservoir.
+        self.edit(self.ONE_OFF, "density.csv", lambda rows: rows[2].__setitem__(4, "0.77"))
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            self.listed(figures, "budget_ladder"),
+            [
+                f"- {self.COPY} (sage16) lies on {self.EARLIER}",
+                f"- {self.LATER_COPY} (sage16) lies on {self.EARLIER}",
+            ],
+        )
+        ticks = [t.get_text() for t in self.draw("budget_ladder").figure.axes[0].get_xticklabels()]
+        self.assertEqual(ticks[SAGE16.index(self.EARLIER)], plot.short_name(self.EARLIER))
+        self.assertEqual(ticks[SAGE16.index(self.COPY)], self.marked(self.COPY))
+        self.assertEqual(ticks[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
+        self.assertEqual(ticks[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
+
+    def test_a_curve_equal_to_another_packages_is_not_coincident(self):
+        # The panels are by package: a sage26 curve on top of a sage16 one is in another panel.
+        shutil.copyfile(
+            self.product.base / self.EARLIER / "smf.csv", self.product.base / SAGE26[0] / "smf.csv"
+        )
+        result = self.draw("smf_ladder")
+        self.assertEqual(result.coincide, [])
+        for ax in result.figure.axes:
+            self.assertFalse(any("(=" in label for label in self.legend_labels(ax)))
+
+    def test_rungs_with_nothing_to_draw_or_no_table_are_not_coincident(self):
+        zero = smf_rows(self.EARLIER, values=[0.0, 0.0, 0.0])
+        for rung in (self.EARLIER, self.COPY):
+            self.product.put(rung, "smf.csv", plot.SMF_COLUMNS, zero)
+        self.product.remove(self.ONE_OFF, "smf.csv")
+        self.product.remove(self.LATER_COPY, "smf.csv")
+        result = self.draw("smf_ladder")
+        self.assertEqual(result.coincide, [])
+        labels = self.legend_labels(result.figure.axes[0])
+        self.assertEqual(labels[SAGE16.index(self.COPY)], f"{plot.short_name(self.COPY)} (none)")
+        self.assertEqual(
+            labels[SAGE16.index(self.ONE_OFF)], f"{plot.short_name(self.ONE_OFF)} (no table)"
+        )
+
+    def test_the_list_precedes_the_values_outside_the_axes(self):
+        self.copy_table("smf.csv", (self.COPY,))
+        big = smf_rows(SAGE16[6], values=[20.0, 0.5, 1e-12])
+        self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, big)
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        smf = self.captions_of(figures)["smf_ladder"]
+        order = [
+            smf.index(self.HEADER),
+            smf.index("Values outside the axes, so not seen:"),
+            smf.index("Drawn from these tables"),
+        ]
+        self.assertEqual(order, sorted(order))
+
+    def test_a_product_without_coincidence_has_no_such_paragraph_or_mark(self):
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        for name in plot.FIGURES:
+            self.assertNotIn("coincide", self.captions_of(figures)[name])
+        for result in plot.draw_box(self.product.read()):
+            self.assertEqual(result.coincide, [])
+            for ax in result.figure.axes:
+                self.assertFalse(any("(=" in t for t in self.legend_labels(ax)))
 
 
 if __name__ == "__main__":

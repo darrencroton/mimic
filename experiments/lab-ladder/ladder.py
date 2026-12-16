@@ -26,13 +26,17 @@ directory.
 Before anything runs, everything that would stop the command later and can be seen now is looked
 for and reported: a missing directory, link or Python module, an output already there, a file that
 does not belong among the run files, a run or build in the work directory that the driver would
-refuse, and any other run there that the reducer would. Nothing is ever moved or deleted:
+refuse, any other run there that the reducer would, and a ladder whose boxes, packages or rungs the
+reducer cannot place. Nothing is ever moved or deleted:
 ``README.md``, beside this script, says what to do about each. ``--dry-run`` reports the same and
 prints the commands, and changes nothing.
 
 Exit status: 0 when every step passed (for ``--dry-run``, when nothing would stop the command); 2
-for a refusal before the first step; 1 when a check did not pass; a failed command's own status;
-128 plus the signal number after an interrupt, which is passed on to the command running.
+for a refusal before the first step; 1 when a check did not pass; a failed step's own status, which
+is 2 when the driver or the reducer itself refuses; 128 plus the signal number after an interrupt,
+which is passed on to the command running. A refusal before the first step prints ``refused:``
+lines, and a step that stops the command prints ``stopped at step N of 8, NAME:`` and the reason, so
+standard error tells the two apart.
 """
 
 from __future__ import annotations
@@ -46,7 +50,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from importlib.util import find_spec
@@ -87,6 +90,9 @@ if "yaml" not in MISSING:  # generate.py, and so drive.py, cannot be imported wi
     import drive
     import generate
     import yaml
+
+    if not MISSING:  # the reducer's grid needs numpy and h5py too
+        import reduce
 
     @dataclass(frozen=True)
     class WorkContext(drive.Context):
@@ -211,42 +217,13 @@ def snapshot_refusals(root: Path, boxes: Iterable[str]) -> list[str]:
 # ---------------------------------------------------------------------------------------------
 
 
-def git_diff_status(root: Path, commit: str, *pathspec: str) -> int:
-    """Compare the tracked files of the working tree with a commit.
-
-    ``git diff`` writes what it learns of the files' times into the index, so it is given a copy:
-    a dry run changes nothing.
-
-    Returns:
-        0 when they are the same, 1 when they differ, anything else when git cannot tell.
-    """
-    index = subprocess.run(
-        ["git", "rev-parse", "--git-path", "index"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if index.returncode != 0:
-        return index.returncode
-    with tempfile.TemporaryDirectory() as scratch:
-        copy = Path(scratch) / "index"
-        shutil.copyfile(root / index.stdout.rstrip("\n"), copy)
-        return subprocess.run(
-            ["git", "diff", "--quiet", commit, "--", *pathspec],
-            cwd=root,
-            env={**os.environ, "GIT_INDEX_FILE": str(copy)},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-
-
-def why_build(ctx: WorkContext, pair: Pair) -> str | None:
+def why_build(ctx: WorkContext, pair: Pair, toolchain: dict[str, Any]) -> str | None:
     """Return why a pair needs building, or None when its build can be kept.
 
-    A build is kept when its record shows that it succeeded from committed source, its executable
-    is the one recorded, and no tracked file outside the experiment has changed since.
+    A build is kept when its record shows that it succeeded with no tracked file outside the
+    experiment modified, the present toolchain (`toolchain`) is the one it was made with, its
+    executable is the one recorded, and no tracked file outside the experiment has changed since
+    (:func:`drive.source_differs`).
     """
     directory = ctx.build_dir(*pair)
     record = drive.read_record(directory / "build.json")
@@ -261,15 +238,16 @@ def why_build(ctx: WorkContext, pair: Pair) -> str | None:
             "its build record shows a modified tracked file, and such a build is never kept: "
             "commit first"
         )
+    changes = drive.toolchain_changes(record.get("toolchain"), toolchain)
+    if changes:
+        return "; ".join(changes)
     executable = directory / "mimic"
     if not executable.is_file():
         return "its executable is missing"
     if drive.sha256_file(executable) != record.get("executable_sha256"):
         return "its executable does not have the SHA-256 its build record gives"
     commit = str(record.get("source_commit"))
-    status = (
-        git_diff_status(ctx.root, commit, ".", f":!{LAB}") if COMMIT.fullmatch(commit) else None
-    )
+    status = drive.source_differs(ctx.root, commit) if COMMIT.fullmatch(commit) else None
     if status == 0:
         return None
     if status == 1:
@@ -277,20 +255,18 @@ def why_build(ctx: WorkContext, pair: Pair) -> str | None:
     return f"git cannot compare the source with the commit it was built from, {commit}"
 
 
+def free_space(work: Path) -> str:
+    """Say how much space the work directory's file system has free, in GB of 1e9 bytes."""
+    try:
+        free = shutil.disk_usage(work).free
+    except OSError:
+        return "the work directory's free space cannot be read"
+    return f"{free / 1e9:.1f} GB free in the work directory"
+
+
 def package_of(text: str) -> str:
     """Return the model package a run file's text names."""
     return str(yaml.safe_load(text)["model"]["name"])
-
-
-def configures_no_module(text: str) -> bool:
-    """Tell whether a run file is an empty rung: one whose ``modules`` runs nothing."""
-    modules = yaml.safe_load(text)["modules"]
-    phases = [
-        modules["pre_timestep"],
-        modules["post_timestep"],
-        *(modules["phases"] or {}).values(),
-    ]
-    return not any(phases)
 
 
 def refuse_run(directory: Path, fault: str) -> str:
@@ -304,6 +280,10 @@ def inspect_runs(
     ctx: WorkContext, texts: dict[str, str], builds: dict[Pair, str | None]
 ) -> tuple[list[str], dict[str, int]]:
     """Look at the run directory of every run file, before the driver does.
+
+    Each is judged by the driver's own rule (:func:`drive.existing_run_faults`), against the run
+    file generate.py would write now and the executable of its pair's build; the executable is
+    not judged when that build is to be made again, which is refused on its own.
 
     Args:
         ctx: The driver's context for the work directory.
@@ -322,19 +302,17 @@ def inspect_runs(
         directory = ctx.work() / "runs" / label
         if not os.path.lexists(directory):
             continue
-        state, record = drive.inspect_dir(directory)
-        if state != "complete" or record is None:
-            faults = [state]
-        else:
+        kept = builds[pair] is None
+        build = drive.read_record(ctx.build_dir(*pair) / "build.json") if kept else None
+        state, faults = drive.existing_run_faults(
+            directory,
+            drive.sha256_text(text),
+            (build or {}).get("executable_sha256"),
+            judge_executable=kept,
+        )
+        if state == "complete":
             complete[box] = complete.get(box, 0) + 1
             made_by[pair].append(str(directory))
-            faults = []
-            if record.get("run_file_sha256") != drive.sha256_text(text):
-                faults.append("complete, but of another run file than generate.py writes now")
-            if builds[pair] is None:
-                build = drive.read_record(ctx.build_dir(*pair) / "build.json") or {}
-                if record.get("executable_sha256") != build.get("executable_sha256"):
-                    faults.append("complete, but by another executable than its pair's build")
         if faults:
             refusals.append(refuse_run(directory, "; ".join(faults)))
     for pair, directories in made_by.items():
@@ -389,18 +367,23 @@ def runfile_checks(ladder: dict[str, Any], boxes: Iterable[str]) -> list[list[st
 
 
 def run_checks(
-    ladder: dict[str, Any], boxes: Iterable[str], texts: dict[str, str]
+    ladder: dict[str, Any], boxes: Iterable[str], texts: dict[str, str], empty_rung: str | None
 ) -> list[list[str]]:
-    """List the checks of the runs, as arguments to checks.py: every run file's, run or not."""
+    """List the checks of the runs, as arguments to checks.py: every run file's, run or not.
+
+    Args:
+        ladder: The ladder.
+        boxes: The boxes named.
+        texts: The run files, ``<box>/<run name>`` to text.
+        empty_rung: The ladder's empty rung, which is checked for stars on every box whatever its
+            run file holds; None when the ladder has none.
+    """
     checks = []
     for box in boxes:
         labels = [label for label in texts if label.startswith(f"{box}/")]
         checks += [["verify-run", f"{LAB}/work/runs/{label}"] for label in labels]
-        checks += [
-            ["no-stellar-mass", f"{LAB}/work/runs/{label}"]
-            for label in labels
-            if configures_no_module(texts[label])
-        ]
+        if f"{box}/{empty_rung}" in labels:
+            checks.append(["no-stellar-mass", f"{LAB}/work/runs/{box}/{empty_rung}"])
         for package, spec in ladder["packages"].items():
             control = f"{box}/shipped-{package}"
             if control in texts:
@@ -429,6 +412,12 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
     except generate.LadderError as err:
         plan.refusals.append(f"the run files cannot be worked out: {err}")
         return plan
+    empty_rung = None
+    if not MISSING:
+        try:
+            empty_rung = reduce.grid_of(ladder).empty_rung
+        except reduce.Refusal as err:
+            plan.refusals.append(f"the reducer cannot place the ladder's runs: {err}")
     unknown = [box for box in boxes if box not in ladder["boxes"]]
     if unknown:
         plan.refusals.append(f"no box named {unknown}; the boxes are {list(ladder['boxes'])}")
@@ -446,7 +435,8 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
     }
     ctx = WorkContext(root, places.work)
     pairs = [(package, box) for box in plan.boxes for package in ladder["packages"]]
-    builds = {pair: why_build(ctx, pair) for pair in pairs}
+    toolchain = drive.present_toolchain()
+    builds = {pair: why_build(ctx, pair, toolchain) for pair in pairs}
     refusals, complete = inspect_runs(ctx, texts, builds)
     other_refusals, unchecked = inspect_other_runs(ctx, texts)
     plan.refusals += refusals + other_refusals
@@ -458,12 +448,10 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
             f"run file has the name of to archive/ by hand ({see(CLEAR_RUN)})"
         )
     needed = [pair for pair in pairs if builds[pair] is not None]
-    rewrites = len(differences) > len(extras)
-    if needed and (rewrites or git_diff_status(root, "HEAD", ".") != 0):
+    if needed and drive.source_differs(root, "HEAD") != 0:
         plan.warnings.append(
-            "a tracked file is modified, or generate.py will modify one, so the builds made now "
-            "will not be kept by a later invocation, nor the runs made with them: commit first "
-            f"({see(NEEDS)})"
+            f"a tracked file outside {LAB}/ is modified, so the builds made now will not be kept "
+            f"by a later invocation, nor the runs made with them: commit first ({see(NEEDS)})"
         )
 
     def script(name: str, *arguments: str) -> list[str]:
@@ -495,11 +483,14 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
         Step(
             "run",
             [script("drive.py", "run", "--box", box, "--jobs", str(jobs)) for box in plan.boxes],
-            note=f"complete already, and skipped: {done}",
+            note=f"complete already, and skipped: {done}; {free_space(places.work)}",
         ),
         Step(
             "check-runs",
-            [script("checks.py", *check) for check in run_checks(ladder, plan.boxes, texts)],
+            [
+                script("checks.py", *check)
+                for check in run_checks(ladder, plan.boxes, texts, empty_rung)
+            ],
             is_check=True,
         ),
         Step(

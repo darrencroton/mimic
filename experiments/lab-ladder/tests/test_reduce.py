@@ -27,6 +27,7 @@ from pathlib import Path
 from unittest import mock
 
 import h5py
+import yaml
 
 LADDER_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LADDER_DIR))
@@ -36,30 +37,13 @@ import ladder_tables as lt  # noqa: E402
 import reduce  # noqa: E402
 import test_ladder_tables as synthetic  # noqa: E402
 
-BOXES = ("mini-millennium", "millennium", "mini-uchuu")
-SAGE16 = (
-    "sage16-00-empty",
-    "sage16-01-infall",
-    "sage16-02-cooling",
-    "sage16-03-star-formation",
-    "sage16-04-reionization",
-    "sage16-05-supernova",
-    "sage16-06-reincorporation",
-    "sage16-07-mergers",
-    "sage16-08-black-holes",
-    "sage16-09-disk-instability",
-    "sage16-10-radio-mode",
-)
-SAGE26 = (
-    "sage26-00-join",
-    "sage26-01-classic",
-    "sage26-02-structure",
-    "sage26-03-cgm",
-    "sage26-04-molecular",
-    "sage26-05-fire",
-    "sage26-06-bursts",
-)
-EMPTY, STARS, RADIO, JOIN = SAGE16[0], SAGE16[3], SAGE16[10], SAGE26[0]
+# The ladder's boxes and rungs, read from its file here so that no list in this module can differ
+# from it. The rungs the tests single out are those at these places in their packages.
+LADDER = yaml.safe_load((LADDER_DIR / "ladder.yaml").read_text(encoding="utf-8"))
+BOXES = tuple(LADDER["boxes"])
+SAGE16 = tuple(rung["name"] for rung in LADDER["packages"]["sage16"]["rungs"])
+SAGE26 = tuple(rung["name"] for rung in LADDER["packages"]["sage26"]["rungs"])
+EMPTY, STARS, RADIO, JOIN = SAGE16[0], SAGE16[3], SAGE16[-1], SAGE26[0]
 
 EVERY_RUNG = ["smf.csv", "shmr.csv", "reservoirs.csv", "density.csv", "counts.csv"]
 EMPTY_RUNG = ["smf.csv", "baryon_hmf.csv", "shmr.csv", "reservoirs.csv", "density.csv"]
@@ -465,9 +449,9 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_gaps(self):
         rows = [tuple(row.values()) for row in rows_of(self.tables / "gaps.csv")]
-        # The grid has 18 x 5 + 1 + 2 + 1 = 94 files a box, 282 in all, of which are here 3 x 5 +
-        # 1 + 2 + 1 = 19, 1 and 5 + 1 = 6.
-        self.assertEqual(len(rows), 282 - 26)
+        # Of the grid's files, which full_grid() lists, are here 3 x 5 + 1 + 2 + 1 = 19 on
+        # mini-Millennium, 1 on Millennium and 5 + 1 = 6 on mini-Uchuu.
+        self.assertEqual(len(rows), len(full_grid()) - 26)
         self.assertEqual(rows[0], ("mini-millennium", SAGE16[1], "smf.csv", "no run"))
         self.assertIn(("millennium", "join", "join_match.csv", "partner missing"), rows)
         self.assertEqual(rows[-1], ("mini-uchuu", "join", "join_match_bins.csv", "partner missing"))
@@ -542,6 +526,23 @@ class TestRefusals(ReduceCase):
         (self.runs / "mini-millennium").mkdir()
         (self.runs / "mini-millennium" / RADIO).symlink_to(self.tmp / "unmounted")
         self.assert_refused(self.call_all(), "link to no directory")
+
+    def test_a_run_without_a_recorded_peak_memory_is_reduced_and_its_cost_is_nan(self):
+        self.small_box()
+        self.add_run(STARS, peak_memory_gb=None)
+        status, errors = self.call_all()
+        self.assertEqual((status, errors), (0, ""))
+        (row,) = rows_of(self.product / "tables" / "run_costs.csv")
+        self.assertEqual(
+            (row["run"], row["peak_memory_gb"], row["wall_seconds"]), (STARS, "nan", "12.3")
+        )
+
+    def test_only_the_peak_memory_may_be_null(self):
+        directory = self.runs / "mini-millennium" / STARS
+        for key in ("wall_seconds", "concurrent_at_start", "concurrent_max"):
+            with self.subTest(key):
+                write_record(directory, run_record("mini-millennium", STARS, **{key: None}))
+                self.assert_refused(self.call_all(), f"{key} has the wrong type")
 
     def test_controls_and_plain_files_are_ignored(self):
         self.small_box()
@@ -620,6 +621,191 @@ class TestRefusals(ReduceCase):
             with self.subTest(arguments), self.assertRaises(SystemExit) as stop:
                 self.call(*arguments)
             self.assertEqual(stop.exception.code, 2)
+
+
+class TestLadderFile(ReduceCase):
+    """The boxes and rungs are those of the ladder file, and nothing else."""
+
+    NEW = "sage26-07-extra"
+
+    def setUp(self):
+        super().setUp()
+        self.small_box()
+        self.text = (LADDER_DIR / "ladder.yaml").read_text(encoding="utf-8")
+
+    def use(self, text):
+        """Make ``text`` the ladder file of the command."""
+        path = self.tmp / "ladder.yaml"
+        path.write_text(text, encoding="utf-8")
+        patch = mock.patch.object(reduce, "LADDER_FILE", path)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def with_added_rung(self):
+        """The committed ladder with one more, last rung."""
+        return self.text.rstrip("\n") + f"\n\n      - name: {self.NEW}\n        restore: []\n"
+
+    def ladder(self, change=None):
+        """The committed ladder as a mapping, after ``change`` has altered it."""
+        ladder = yaml.safe_load(self.text)
+        if change:
+            change(ladder)
+        return ladder
+
+    def test_a_rung_added_to_the_ladder_is_reduced(self):
+        self.use(self.with_added_rung())
+        self.add_run(RADIO)
+        self.add_run(self.NEW)
+        self.assertEqual(self.call_all(), (0, ""))
+        written = {
+            path.name for path in (self.product / "tables" / "mini-millennium" / self.NEW).iterdir()
+        }
+        self.assertEqual(written, set(EVERY_RUNG))
+        costs = [row["run"] for row in rows_of(self.product / "tables" / "run_costs.csv")]
+        self.assertEqual(costs, [RADIO, self.NEW], "the added rung comes last, as in the ladder")
+        missing = [row for row in self.gaps() if row[1] == self.NEW]
+        self.assertEqual(
+            missing,
+            [(box, self.NEW, name, "no run") for box in BOXES[1:] for name in EVERY_RUNG],
+        )
+
+    def test_the_run_of_an_added_rung_that_is_missing_is_a_gap_in_every_box(self):
+        self.use(self.with_added_rung())
+        self.add_run(RADIO)
+        self.assertEqual(self.call_all(), (0, ""))
+        rows = self.gaps()
+        self.assertEqual(
+            [row for row in rows if row[1] == self.NEW],
+            [(box, self.NEW, name, "no run") for box in BOXES for name in EVERY_RUNG],
+        )
+        last = [i for i, row in enumerate(rows) if row[:2] == ("mini-millennium", SAGE26[-1])]
+        first = [i for i, row in enumerate(rows) if row[:2] == ("mini-millennium", self.NEW)]
+        self.assertEqual(first[0], last[-1] + 1, "the added rung follows the last one in the grid")
+
+    def test_the_run_of_a_rung_the_ladder_does_not_name_is_refused(self):
+        self.use(self.with_added_rung())
+        directory = self.add_run("sage26-08-unnamed")
+        for status, errors in (self.call_all(), self.call_run(directory)):
+            self.assertEqual(status, 2)
+            self.assertIn("is not a ladder rung", errors)
+        self.assertFalse(self.product.exists())
+
+    def test_a_rung_is_refused_when_the_ladder_does_not_name_it(self):
+        directory = self.add_run(self.NEW)
+        for result in (self.call_all(), self.call_run(directory)):
+            self.assertEqual(result[0], 2)
+        self.assertFalse(self.product.exists())
+
+    def test_a_ladder_that_is_no_ladder_is_refused(self):
+        self.add_run(STARS)
+        for what, text in (
+            ("not YAML", ": : :"),
+            ("no packages", "boxes: {a: {snapshots: shipped}}"),
+        ):
+            self.use(text)
+            with self.subTest(what):
+                status, errors = self.call_all()
+                self.assertEqual(status, 2)
+                self.assertIn("is not the ladder's definition", errors)
+                self.assertFalse(self.product.exists())
+
+    def test_the_grid_is_read_from_the_ladder(self):
+        grid = reduce.grid_of(self.ladder())
+        self.assertEqual(grid.boxes, BOXES)
+        self.assertEqual(grid.rungs, (*SAGE16, *SAGE26))
+        self.assertEqual(grid.empty_rung, SAGE16[0])
+        self.assertEqual(grid.join_rungs, (SAGE16[-1], SAGE26[0]))
+
+    def test_boxes_and_rungs_keep_the_order_of_the_file(self):
+        def reorder(ladder):
+            ladder["boxes"] = dict(reversed(ladder["boxes"].items()))
+            ladder["packages"]["sage16"]["rungs"].reverse()
+
+        grid = reduce.grid_of(self.ladder(reorder))
+        self.assertEqual(grid.boxes, BOXES[::-1])
+        self.assertEqual(grid.rungs, (*SAGE16[::-1], *SAGE26))
+        self.assertIsNone(
+            grid.empty_rung, "a rung is the empty one only as the first of its package"
+        )
+        self.assertEqual(grid.join_rungs, (SAGE16[0], SAGE26[0]))
+
+    def test_a_ladder_without_an_empty_rung_has_no_baryon_table(self):
+        def give_entries(ladder):
+            ladder["packages"]["sage16"]["rungs"][0]["entries"] = [
+                {"phase": "pre_timestep", "module": "sage_prepare_infall_budget"}
+            ]
+
+        text = self.text.replace(
+            "entries: []", "entries: [{phase: pre_timestep, module: sage_prepare_infall_budget}]", 1
+        )
+        self.use(text)
+        grid = reduce.grid_of(self.ladder(give_entries))
+        self.assertIsNone(grid.empty_rung)
+        self.assertEqual(reduce.rung_tables(EMPTY, grid), tuple(EVERY_RUNG))
+        self.assertNotIn("baryon_hmf.csv", {row[2] for row in reduce.gap_rows(set(), set(), grid)})
+        self.add_run(EMPTY)
+        self.assertEqual(self.call_all(), (0, ""))
+        tables = self.product / "tables" / "mini-millennium" / EMPTY
+        self.assertEqual({path.name for path in tables.iterdir()}, set(EVERY_RUNG))
+
+    def test_a_ladder_of_one_package_has_no_join(self):
+        def drop(ladder):
+            del ladder["packages"]["sage26"]
+
+        grid = reduce.grid_of(self.ladder(drop))
+        self.assertEqual(grid.rungs, SAGE16)
+        self.assertIsNone(grid.join_rungs)
+        tables = {row[2] for row in reduce.gap_rows(set(), set(), grid)}
+        self.assertFalse(tables & set(JOIN_TABLES))
+        self.assertEqual({row[1] for row in reduce.gap_rows(set(), set(), grid)}, set(SAGE16))
+
+    def test_a_ladder_the_reducer_cannot_place_is_refused(self):
+        def unknown_package(ladder):
+            ladder["packages"]["sage99"] = ladder["packages"].pop("sage26")
+
+        def another_prefix(ladder):
+            ladder["packages"]["sage26"]["rungs"][1]["name"] = "sage16-99-misplaced"
+
+        def no_rungs(ladder):
+            ladder["packages"]["sage26"]["rungs"] = []
+
+        def reversed_packages(ladder):
+            ladder["packages"] = dict(reversed(ladder["packages"].items()))
+
+        def two_empty_rungs(ladder):
+            ladder["packages"]["sage27"] = {"rungs": [{"name": "sage27-00-empty", "entries": []}]}
+
+        def three_packages(ladder):
+            ladder["packages"]["sage27"] = {"rungs": [{"name": "sage27-00-a", "entries": [{}]}]}
+
+        # sage27 is made a package that ladder_tables.py knows, so that the cases using it are
+        # refused for what they are; sage99 stays unknown.
+        with mock.patch.dict(lt.RESERVOIRS, {"sage27": lt.RESERVOIRS["sage26"]}):
+            for what, change, message in (
+                (
+                    "an unknown package",
+                    unknown_package,
+                    "package 'sage99' of the ladder is not one",
+                ),
+                ("a rung named for another package", another_prefix, "does not begin with"),
+                ("a package without rungs", no_rungs, "has no rungs"),
+                ("packages the other way round", reversed_packages, "the join tables compare"),
+                ("two empty rungs", two_empty_rungs, "more than one empty rung"),
+                ("three packages", three_packages, "the join tables compare"),
+            ):
+                with self.subTest(what), self.assertRaisesRegex(reduce.Refusal, message):
+                    reduce.grid_of(self.ladder(change))
+
+    def test_a_package_ladder_tables_does_not_know_is_refused_before_a_run_is_reduced(self):
+        self.use(self.text.replace("sage26", "sage27"))
+        directory = self.add_run(RADIO)
+        reads = mock.patch.object(lt, "read_snapshot", side_effect=AssertionError("a run was read"))
+        with reads:
+            results = [self.call_all(), self.call_run(directory)]
+        for status, errors in results:
+            self.assertEqual(status, 2)
+            self.assertIn("package 'sage27' of the ladder is not one of sage16, sage26", errors)
+        self.assertFalse(self.product.exists())
 
 
 class TestFailures(ReduceCase):
@@ -985,8 +1171,8 @@ class TestMemory(ReduceCase):
 
     def test_the_join_reads_two_fields(self):
         pair = [
-            reduce.read_ladder_run(self.add_run(RADIO)),
-            reduce.read_ladder_run(self.add_run(JOIN)),
+            reduce.read_ladder_run(self.add_run(RADIO), reduce.read_grid()),
+            reduce.read_ladder_run(self.add_run(JOIN), reduce.read_grid()),
         ]
         (self.product / "tables").mkdir(parents=True)
         requested, spy = self.reads()

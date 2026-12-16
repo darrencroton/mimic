@@ -5,7 +5,8 @@ Run with ``python -m unittest discover -s experiments/lab-ladder/tests``.
 Mimic is never built here. A stand-in repository (run files, simulation info, tree files, a work
 directory) is made in a temporary directory, and the "executable" is a small Python script that
 reads the run file it is given and behaves as a ``standin.json`` file beside the repository
-says: write the output a good run writes, or fail in one chosen way, or hang. The driver is
+says: write the output a good run writes, or fail in one chosen way, or hang, or wait for a file
+that the test makes. The driver is
 exercised through its functions and, for interrupts, as a real subprocess that is sent signals.
 """
 
@@ -17,7 +18,10 @@ import hashlib
 import io
 import json
 import os
+import platform
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -68,6 +72,10 @@ sys.stdout.flush()
 sys.stderr.flush()
 deadline = time.time() + m.get("sleep", 0)
 while time.time() < deadline:
+    time.sleep(0.05)
+gate = m.get("wait_for")
+deadline = time.time() + 30
+while gate and not os.path.exists(os.path.join(root, gate)) and time.time() < deadline:
     time.sleep(0.05)
 os.makedirs(os.path.join(out, "metadata"), exist_ok=True)
 open(os.path.join(out, "metadata", "run.yaml"), "w").write(text)
@@ -121,6 +129,28 @@ def tree_digest(path: Path) -> dict[str, tuple[str, int]]:
             data = hashlib.sha256(item.read_bytes()).hexdigest()
             seen[item.relative_to(path).as_posix()] = (data, item.stat().st_mtime_ns)
     return seen
+
+
+def wait_until(test: unittest.TestCase, ready: Any, what: str, seconds: float = 20.0) -> None:
+    """Wait for `ready()` to be true, failing the test after `seconds`."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if ready():
+            return
+        time.sleep(0.05)
+    test.fail(f"{what} did not happen within {seconds} s")
+
+
+def text_of(path: Path) -> str:
+    """Return a file's text, or nothing when it is not there yet."""
+    return path.read_text() if path.exists() else ""
+
+
+def dead_pid() -> int:
+    """Return the id of a process that has ended."""
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+    return child.pid
 
 
 class Rig(unittest.TestCase):
@@ -186,6 +216,7 @@ class Rig(unittest.TestCase):
             "command": ["make"],
             "exit_status": 0,
             "executable_sha256": drive.sha256_file(exe),
+            "toolchain": drive.present_toolchain(),
         }
         data.update(record or {})
         drive.write_json_atomic(out / "build.json", data)
@@ -303,6 +334,11 @@ class BuildRig(Rig):
             ["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True
         ).stdout.strip()
 
+    def commit_all(self, message: str) -> None:
+        """Commit every change to a tracked file of the stand-in repository."""
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org"]
+        subprocess.run([*git, "commit", "-q", "-am", message], cwd=self.root, check=True)
+
 
 class BuildTests(BuildRig):
     def test_builds_every_pair_by_default_with_one_model_and_simulation_each(self) -> None:
@@ -360,6 +396,80 @@ class BuildTests(BuildRig):
         record = json.loads((directory / "build.json").read_text())
         self.assertNotEqual(record["exit_status"], 0)
         self.assertIsNone(record["executable_sha256"])
+
+    def test_the_record_names_the_toolchain_and_when_the_build_began(self) -> None:
+        with mock.patch.dict(os.environ, {"EXTRA_CFLAGS": "-O0 -g3"}):
+            status, out, _ = self.drive("build", "--pair", "sage16:millennium")
+            present = drive.present_toolchain()
+        self.assertEqual(status, 0, out)
+        record = json.loads((self.ctx.build_dir("sage16", "millennium") / "build.json").read_text())
+        toolchain = record["toolchain"]
+        self.assertEqual(
+            set(toolchain),
+            {"compiler", "linker", "sdk_version", "environment", "system", "libraries"},
+        )
+        for key in drive.KEPT_TOOLCHAIN:
+            self.assertEqual(toolchain[key], present[key], key)
+        self.assertEqual(toolchain["environment"]["EXTRA_CFLAGS"], "-O0 -g3")
+        self.assertEqual(list(toolchain["environment"]), list(drive.BUILD_ENVIRONMENT))
+        self.assertEqual(toolchain["system"]["system"], platform.system())
+        self.assertEqual(toolchain["system"]["machine"], platform.machine())
+        self.assertIsNone(toolchain["libraries"], "the stand-in executable is a script")
+        self.assertIsNone(record["reason"])
+        self.assertTrue(record["started"].endswith("Z"))
+        self.assertLessEqual(record["started"], record["built"])
+        self.assertEqual(drive.toolchain_changes(toolchain, present), [])
+
+    def test_a_commit_made_during_the_build_fails_it(self) -> None:
+        commit = "git -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m during"
+        (self.root / "Makefile").write_text(
+            MAKEFILE.replace("\tchmod +x mimic\n", f"\t{commit}\n\tchmod +x mimic\n")
+        )
+        self.commit_all("a recipe that commits")
+        status, out, _ = self.drive("build", "--pair", "sage16:millennium")
+        record = self.assert_changed_during_the_build(status, out, "commit")
+        self.assertIs(record["tracked_files_modified"], False)
+
+    def test_a_tracked_file_changed_during_the_build_fails_it(self) -> None:
+        (self.root / "Makefile").write_text(
+            MAKEFILE.replace("\tchmod +x mimic\n", "\tchmod +x mimic\n\techo two >> tracked.txt\n")
+        )
+        self.commit_all("a recipe that changes a tracked file")
+        status, out, _ = self.drive("build", "--pair", "sage16:millennium")
+        record = self.assert_changed_during_the_build(status, out, "tracked_files_modified")
+        self.assertIs(record["tracked_files_modified"], False, "the state before make is recorded")
+
+    def assert_changed_during_the_build(self, status: int, out: str, what: str) -> dict[str, Any]:
+        """Show that a build whose source changed while it ran failed and left no executable."""
+        self.assertEqual(status, 2, out)
+        self.assertIn("FAILED", out)
+        directory = self.ctx.build_dir("sage16", "millennium")
+        self.assertFalse((directory / "mimic").exists())
+        record = json.loads((directory / "build.json").read_text())
+        self.assertEqual(record["exit_status"], 1)
+        self.assertIsNone(record["executable_sha256"])
+        self.assertIn("the source changed while it was built", record["reason"])
+        self.assertIn(what, record["reason"])
+        self.assertIn(record["reason"], (directory / "build.log").read_text())
+        return record
+
+    def test_only_files_outside_the_experiment_are_the_source(self) -> None:
+        runfile = self.ctx.runfiles / "millennium" / "sage16-00-empty.yaml"
+        runfile.write_text(runfile.read_text() + "# changed\n")
+        self.assertEqual(drive.git_state(self.root), (self.commit, False))
+        (self.root / "Makefile").write_text(
+            MAKEFILE.replace(
+                "\tchmod +x mimic\n",
+                f"\tchmod +x mimic\n\techo '# again' >> {runfile.relative_to(self.root)}\n",
+            )
+        )
+        self.assertEqual(drive.git_state(self.root), (self.commit, True))
+        self.commit_all("a recipe that changes a file of the experiment")
+        status, out, _ = self.drive("build", "--pair", "sage16:millennium")
+        self.assertEqual(status, 0, out)
+        record = json.loads((self.ctx.build_dir("sage16", "millennium") / "build.json").read_text())
+        self.assertIs(record["tracked_files_modified"], False)
+        self.assertIn("# again", runfile.read_text(), "the recipe changed the experiment's file")
 
     def test_a_failed_build_blocks_the_run(self) -> None:
         (self.root / "Makefile").write_text(MAKEFILE.replace("$(FAIL_MODEL)", "sage16"))
@@ -419,14 +529,113 @@ class BuildInterruptTests(BuildRig):
         self.assertFalse(self.ctx.build_dir("sage26", "millennium").exists(), "a later pair began")
         return driver.returncode
 
-    def test_sigint(self) -> None:
-        self.assertEqual(self.interrupt_build(signal.SIGINT), 128 + signal.SIGINT)
+    def test_each_signal_stops_the_build(self) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=sig.name):
+                (self.root / "recipe.pid").unlink(missing_ok=True)  # the last build's recipe
+                self.assertEqual(self.interrupt_build(sig), 128 + sig)
 
-    def test_sigterm(self) -> None:
-        self.assertEqual(self.interrupt_build(signal.SIGTERM), 128 + signal.SIGTERM)
 
-    def test_sighup(self) -> None:
-        self.assertEqual(self.interrupt_build(signal.SIGHUP), 128 + signal.SIGHUP)
+# A recipe that writes down when it starts and ends, and in between waits (30 s at most) for `go`.
+TURNS_MAKEFILE = """mimic:
+\techo start $(MODEL) >> order
+\ti=0; while [ ! -e go ] && [ $$i -lt 300 ]; do sleep 0.1; i=$$((i+1)); done
+\techo end $(MODEL) >> order
+\tprintf '#!/bin/sh\\n' > mimic
+\tchmod +x mimic
+
+clean:
+\trm -f mimic
+"""
+
+
+class BuildLockTests(BuildRig):
+    """Two builds in one checkout, each a real driver process."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "Makefile").write_text(TURNS_MAKEFILE)
+
+    def start_build(self, pair: str, name: str) -> tuple[subprocess.Popen[str], Path]:
+        out = self.workdir.parent / f"{name}.out"
+        handle = out.open("w")
+        self.addCleanup(handle.close)
+        driver = subprocess.Popen(
+            [sys.executable, str(LAB / "drive.py"), "--root", str(self.root), "build"]
+            + ["--term-grace", "0.5", "--pair", pair],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(self.stop, driver)
+        return driver, out
+
+    @staticmethod
+    def stop(driver: subprocess.Popen[str]) -> None:
+        if driver.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(driver.pid, signal.SIGKILL)
+            driver.wait()
+
+    def order(self) -> list[str]:
+        return text_of(self.root / "order").splitlines()
+
+    def test_a_second_build_waits_for_the_first(self) -> None:
+        first, _ = self.start_build("sage16:millennium", "first")
+        wait_until(self, lambda: self.order() == ["start sage16"], "the first build")
+        second, out = self.start_build("sage26:millennium", "second")
+        wait_until(self, lambda: "waiting for the build lock" in text_of(out), "the wait")
+        self.assertIn("held by the build of sage16:millennium, pid", text_of(out))
+        self.assertEqual(self.order(), ["start sage16"])
+        (self.root / "go").touch()
+        self.assertEqual(first.wait(timeout=60), 0)
+        self.assertEqual(second.wait(timeout=60), 0, text_of(out))
+        self.assertEqual(self.order(), ["start sage16", "end sage16", "start sage26", "end sage26"])
+        for package in ("sage16", "sage26"):
+            self.assertTrue((self.ctx.build_dir(package, "millennium") / "mimic").is_file())
+
+    def test_a_waiting_build_stops_on_a_signal_and_touches_nothing(self) -> None:
+        first, _ = self.start_build("sage16:millennium", "first")
+        wait_until(self, lambda: self.order() == ["start sage16"], "the first build")
+        second, out = self.start_build("sage16:millennium", "second")
+        wait_until(self, lambda: "waiting for the build lock" in text_of(out), "the wait")
+        directory = self.ctx.build_dir("sage16", "millennium")
+        second.send_signal(signal.SIGTERM)
+        self.assertEqual(second.wait(timeout=20), 128 + signal.SIGTERM, text_of(out))
+        self.assertIn("interrupted by signal 15", text_of(out))
+        self.assertFalse((directory / "build.json").exists(), "the waiting build wrote a record")
+        self.assertEqual(self.order(), ["start sage16"])
+        (self.root / "go").touch()
+        self.assertEqual(first.wait(timeout=60), 0)
+        record = json.loads((directory / "build.json").read_text())
+        self.assertEqual(record["exit_status"], 0)
+        self.assertTrue((directory / "mimic").is_file())
+        self.assertEqual(self.order(), ["start sage16", "end sage16"])
+        log = (directory / "build.log").read_text()
+        self.assertEqual(log.count("$ make clean"), 1, "the waiting build began its own log")
+
+    def test_the_lock_is_in_the_git_directory_and_adds_nothing_to_the_tree(self) -> None:
+        (self.root / "go").touch()
+        self.assertEqual(self.drive("build", "--pair", "sage16:millennium")[0], 0)
+        git_dir = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(drive.lock_path(self.root), Path(git_dir) / drive.BUILD_LOCK)
+        self.assertTrue(drive.lock_path(self.root).is_file())
+        self.assertEqual(drive.lock_path(self.root).read_text(), "", "emptied on release")
+        untracked = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=all"],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        self.assertFalse([name for name in untracked if "lock" in name], untracked)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -527,6 +736,35 @@ class PreflightTests(Rig):
         status, _, _ = self.drive("run", "--rung", "shipped-sage16")
         self.assertEqual(status, 0)
         self.assertEqual(self.record("mini-millennium", "shipped-sage16")["state"], "complete")
+
+    def test_a_build_made_with_another_toolchain_serves_no_run(self) -> None:
+        toolchain = drive.present_toolchain()
+        toolchain["environment"]["EXTRA_CFLAGS"] = "-O3 -recorded"
+        toolchain["compiler"] = {"command": "cc", "path": "/old/cc", "version": "an older cc"}
+        self.install("sage16", "mini-millennium", record={"toolchain": toolchain})
+        status, out, _ = self.drive("run", "--rung", self.name)
+        self.assert_not_started(
+            status,
+            out,
+            "the build of sage16:mini-millennium cannot serve",
+            "EXTRA_CFLAGS in the environment is now ",
+            "and the build was made with '-O3 -recorded'",
+            "the compiler is now ",
+            "and the build was made with an older cc (/old/cc)",
+            "build the pair again",
+        )
+
+    def test_a_build_record_without_a_toolchain_serves_no_run(self) -> None:
+        directory = self.ctx.build_dir("sage16", "mini-millennium")
+        for absent in ("missing", None, "a text"):
+            with self.subTest(toolchain=absent):
+                record = json.loads((directory / "build.json").read_text())
+                record.pop("toolchain", None)
+                if absent != "missing":
+                    record["toolchain"] = absent
+                drive.write_json_atomic(directory / "build.json", record)
+                status, out, _ = self.drive("run", "--rung", self.name)
+                self.assert_not_started(status, out, "its build record names no toolchain")
 
     def test_unknown_rung_and_box_are_refused(self) -> None:
         self.assertEqual(self.drive("run", "--rung", "nothing")[0], 2)
@@ -718,6 +956,47 @@ class RunTests(Rig):
         self.assertIn("running", seen)
         self.assertEqual(json.loads(target.read_text())["state"], "complete")
 
+    def test_a_log_without_peak_memory_gives_a_complete_run_with_a_warning(self) -> None:
+        self.set_mode({"rss": "unavailable on this platform", "warn": ["WARNING: one"]})
+        self.assertEqual(self.drive("run")[0], 0)
+        rec = self.record("mini-millennium", self.name)
+        self.assertEqual(rec["state"], "complete")
+        self.assertIsNone(rec["peak_memory_gb"])
+        self.assertEqual(rec["warnings"], ["WARNING: one", drive.NO_PEAK_MEMORY])
+
+    def test_the_manifest_is_flushed_to_disk_before_it_is_renamed(self) -> None:
+        self.drive("run")
+        directory = self.run_dir("mini-millennium", self.name)
+        (directory / "manifest.sha256").unlink()
+        job = drive.make_job(
+            self.ctx,
+            self.ctx.runfiles / "mini-millennium" / f"{self.name}.yaml",
+            "mini-millennium",
+            None,
+        )
+        events: list[str] = []
+        fsync, replace = os.fsync, os.replace
+
+        def flushed(fd: int) -> None:
+            events.append("fsync")
+            fsync(fd)
+
+        def renamed(source: Any, target: Any) -> None:
+            events.append(f"replace {Path(target).name}")
+            replace(source, target)
+
+        with mock.patch.object(drive.os, "fsync", flushed), mock.patch.object(
+            drive.os, "replace", renamed
+        ):
+            drive.write_manifest(job)
+        self.assertEqual(events, ["fsync", "replace manifest.sha256"])
+
+    def test_no_driver_marker_is_left_or_listed(self) -> None:
+        self.assertEqual(self.drive("run")[0], 0)
+        directory = self.run_dir("mini-millennium", self.name)
+        self.assertFalse((directory / drive.DRIVER_MARKER).exists())
+        self.assertNotIn(drive.DRIVER_MARKER, (directory / "manifest.sha256").read_text())
+
     def test_second_invocation_skips_a_complete_run(self) -> None:
         self.drive("run")
         before = tree_digest(self.run_dir("mini-millennium", self.name))
@@ -726,11 +1005,6 @@ class RunTests(Rig):
         self.assertIn("already complete", out)
         self.assertEqual(len(self.invocations()), 1)
         self.assertEqual(tree_digest(self.run_dir("mini-millennium", self.name)), before)
-
-    def test_no_process_pool_is_used(self) -> None:
-        source = (LAB / "drive.py").read_text()
-        for word in ("multiprocessing", "ProcessPool", "Pool("):
-            self.assertNotIn(word, source)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -841,7 +1115,7 @@ class RefusalTests(Rig):
         self.finish_one_run()
         path = self.ctx.runfiles / "mini-millennium" / f"{self.name}.yaml"
         path.write_text(path.read_text() + "# corrected\n")
-        self.refused("complete, with another run-file or executable digest")
+        self.refused("complete, but of another run file")
 
     def test_complete_with_another_executable_digest(self) -> None:
         self.finish_one_run()
@@ -850,7 +1124,7 @@ class RefusalTests(Rig):
             "mini-millennium",
             script=STANDIN.replace("{python}", sys.executable) + "\n# new\n",
         )
-        self.refused("complete, with another run-file or executable digest")
+        self.refused("complete, but by another executable")
 
     def test_unreadable_run_json(self) -> None:
         self.finish_one_run()
@@ -871,6 +1145,29 @@ class RefusalTests(Rig):
         self.directory.mkdir(parents=True)
         self._starts = 0
         self.refused("unreadable")
+
+    def test_the_rule_for_a_directory_that_is_there(self) -> None:
+        self.finish_one_run()
+        rec = self.record("mini-millennium", self.name)
+        run, exe = rec["run_file_sha256"], rec["executable_sha256"]
+        judge = drive.existing_run_faults
+        self.assertEqual(judge(self.directory, run, exe), ("complete", []))
+        self.assertEqual(
+            judge(self.directory, "0" * 64, exe),
+            ("complete", ["complete, but of another run file"]),
+        )
+        self.assertEqual(
+            judge(self.directory, run, "0" * 64),
+            ("complete", ["complete, but by another executable"]),
+        )
+        self.assertEqual(
+            judge(self.directory, run, None),
+            ("complete", ["complete, but its pair has no executable now"]),
+        )
+        self.assertEqual(judge(self.directory, run, None, judge_executable=False), ("complete", []))
+        rec["state"] = "failed"
+        drive.write_json_atomic(self.directory / "run.json", rec)
+        self.assertEqual(judge(self.directory, run, exe), ("failed", ["failed"]))
 
     def test_a_file_where_a_directory_belongs(self) -> None:
         self.directory.parent.mkdir(parents=True)
@@ -962,7 +1259,7 @@ class ProbeTests(Rig):
             "p1",
         )
         self.assertEqual(status, 1)
-        self.assertIn("another run-file or executable digest", out)
+        self.assertIn("is complete, but of another run file", out)
 
     def test_options_come_together(self) -> None:
         for args in (
@@ -1092,9 +1389,9 @@ class WallTimeTests(Rig):
     def test_a_slow_manifest_is_in_hash_seconds_alone(self) -> None:
         write_manifest = drive.write_manifest
 
-        def slow(job: drive.Job) -> None:
+        def slow(job: drive.Job, stop: threading.Event | None = None) -> None:
             time.sleep(self.DELAY)
-            write_manifest(job)
+            write_manifest(job, stop)
 
         with mock.patch.object(drive, "write_manifest", slow):
             self.assertEqual(self.drive("run")[0], 0)
@@ -1157,9 +1454,11 @@ class WallTimeTests(Rig):
         self.assertEqual(self.drive("status")[0], 0)
 
     def test_a_process_that_cannot_be_started_leaves_no_wall_time(self) -> None:
+        control = drive.Control()
+        control.toolchain()  # probed now: no program can be started below
         with mock.patch.object(drive.subprocess, "Popen", side_effect=OSError("no more processes")):
             with self.assertRaisesRegex(OSError, "no more processes"):
-                drive.execute(self.ctx, self.job, drive.Control())
+                drive.execute(self.ctx, self.job, control)
         rec = self.record("mini-millennium", self.NAME)
         self.assertIn("no more processes", rec["reason"])
         self.assert_never_started(rec)
@@ -1172,6 +1471,29 @@ class WallTimeTests(Rig):
         self.assertEqual(rec["reason"], "manifest.sha256 could not be written: No space left")
         self.assertIsNone(rec["hash_seconds"])
         self.assertIsInstance(rec["wall_seconds"], float)
+
+    def test_an_interrupt_while_the_output_is_hashed_fails_the_run(self) -> None:
+        control = drive.Control(term_grace=0.5)
+        sha256_file = drive.sha256_file
+
+        def hashing(path: Path, stop: threading.Event | None = None) -> str:
+            if "output" in path.parts:  # a signal arrives as the first output file is hashed
+                control.signum = signal.SIGTERM
+                control.stop.set()
+            return sha256_file(path, stop)
+
+        with mock.patch.object(drive, "sha256_file", hashing):
+            outcome, message = drive.execute(self.ctx, self.job, control)
+        self.assertEqual(outcome, "interrupted")
+        self.assertIn(drive.INTERRUPTED_HASHING, message)
+        rec = self.record("mini-millennium", self.NAME)
+        self.assertEqual((rec["state"], rec["reason"]), ("failed", drive.INTERRUPTED_HASHING))
+        self.assertIsNone(rec["hash_seconds"])
+        self.assertIsInstance(rec["wall_seconds"], float)
+        directory = self.run_dir("mini-millennium", self.NAME)
+        self.assertEqual(
+            sorted(p.name for p in directory.iterdir()), ["output", "run.json", "run.log"]
+        )
 
     def test_a_record_without_hash_seconds_is_still_read_and_skipped(self) -> None:
         self.drive("run")
@@ -1232,6 +1554,133 @@ class ConcurrencyTests(Rig):
         counts = self.counts()
         self.assertEqual(max(c[1] for c in counts), 1)
         self.assertTrue(all(isinstance(v, int) for c in counts for v in c))
+
+
+class BesideTests(Rig):
+    """The runs counted beside a run are those of every driver of the work directory."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_box("mini-millennium", ("r1", "r2"))
+        self.install("sage16", "mini-millennium")
+        self.set_mode({"per": {name: {"wait_for": f"go.{name}"} for name in ("r1", "r2")}})
+
+    def counts(self, name: str) -> tuple[int, int]:
+        rec = self.record("mini-millennium", name)
+        self.assertEqual(rec["state"], "complete", rec["reason"])
+        return rec["concurrent_at_start"], rec["concurrent_max"]
+
+    def start_driver(self, name: str) -> subprocess.Popen[str]:
+        driver = subprocess.Popen(
+            [sys.executable, str(LAB / "drive.py"), "--root", str(self.root), "run"]
+            + ["--rung", name, "--term-grace", "0.5"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        self.addCleanup(BuildLockTests.stop, driver)
+        mark = self.root / "marks" / f"start.{name}"
+        wait_until(self, lambda: bool(text_of(mark)), f"the stand-in run {name}")
+        return driver
+
+    def other_run(self, name: str, **marker: Any) -> Path:
+        """Make a run directory recorded running, with a driver marker as given."""
+        directory = self.run_dir("mini-millennium", name)
+        directory.mkdir(parents=True)
+        drive.write_json_atomic(directory / "run.json", {"state": "running"})
+        if marker:
+            drive.write_json_atomic(directory / drive.DRIVER_MARKER, marker)
+        return directory
+
+    def test_two_drivers_count_each_other(self) -> None:
+        first = self.start_driver("r1")
+        second = self.start_driver("r2")
+        (self.root / "go.r1").touch()
+        out, _ = first.communicate(timeout=60)
+        self.assertEqual(first.returncode, 0, out)
+        (self.root / "go.r2").touch()
+        out, _ = second.communicate(timeout=60)
+        self.assertEqual(second.returncode, 0, out)
+        self.assertEqual(self.counts("r1"), (0, 1))
+        self.assertEqual(self.counts("r2"), (1, 1))
+
+    def test_the_count_is_taken_again_while_a_run_goes_on(self) -> None:
+        control = drive.Control(term_grace=0.5, sample_seconds=0.0)
+        job = drive.make_job(
+            self.ctx, self.ctx.runfiles / "mini-millennium" / "r1.yaml", "mini-millennium", None
+        )
+        runs_beside = drive.runs_beside
+        seen = threading.Event()
+
+        def counting(work: Path, run_dir: Path) -> int:
+            found = runs_beside(work, run_dir)
+            if found:
+                seen.set()
+            return found
+
+        results: list[tuple[str, str]] = []
+        with mock.patch.object(drive, "runs_beside", counting):
+            worker = threading.Thread(
+                target=lambda: results.append(drive.execute(self.ctx, job, control))
+            )
+            worker.start()
+            self.addCleanup(worker.join, 60)
+            wait_until(self, lambda: bool(text_of(self.root / "marks" / "start.r1")), "the run")
+            other = self.other_run(
+                "elsewhere", pid=os.getpid(), host=socket.gethostname(), phase="running"
+            )
+            self.assertTrue(seen.wait(20), "the other run was never counted")
+            (other / drive.DRIVER_MARKER).unlink()  # it ends before this one does
+            (self.root / "go.r1").touch()
+            worker.join(60)
+        self.assertEqual(results[0][0], "complete", results)
+        self.assertEqual(self.counts("r1"), (0, 1))
+
+    def test_markers_that_name_no_live_driver_of_this_host_are_not_counted(self) -> None:
+        here = socket.gethostname()
+        self.other_run("r2", pid=dead_pid(), host=here, phase="running", mimic_pid=None)
+        self.other_run("hashing", pid=os.getpid(), host=here, phase="hashing")
+        self.other_run("away", pid=os.getpid(), host=f"not-{here}", phase="running")
+        self.other_run("unmarked")
+        (self.root / "go.r1").touch()
+        status, out, _ = self.drive("run")
+        self.assertEqual(status, 1, out)
+        self.assertEqual(self.counts("r1"), (0, 0))
+        self.assertIn("mini-millennium/r2: ", out)
+        self.assertIn("is running; move it to archive/", out, "a run left by a killed driver")
+
+    def test_status_says_whether_the_driver_of_a_running_run_is_alive(self) -> None:
+        here = socket.gethostname()
+        gone = dead_pid()
+        cases = {
+            "alive": ({"pid": os.getpid(), "host": here, "phase": "running"}, "running"),
+            "hashing": (
+                {"pid": os.getpid(), "host": here, "phase": "hashing"},
+                "running (hashing its output)",
+            ),
+            "gone": (
+                {"pid": gone, "host": here, "phase": "running"},
+                "running (its driver is gone)",
+            ),
+            "orphan": (
+                {"pid": gone, "host": here, "phase": "running", "mimic_pid": os.getpid()},
+                f"running (its driver is gone, and its Mimic is still running as pid {os.getpid()})",
+            ),
+            "away": (
+                {"pid": os.getpid(), "host": "elsewhere", "phase": "running"},
+                "running (its driver is on elsewhere)",
+            ),
+            "unmarked": ({}, "running (no driver is recorded)"),
+        }
+        for name, (marker, _) in cases.items():
+            self.other_run(name, **marker)
+        status, out, _ = self.drive("status")
+        self.assertEqual(status, 0)
+        for name, (_, shown) in cases.items():
+            with self.subTest(name):
+                (line,) = [row for row in out.splitlines() if f"/{name} " in row]
+                self.assertIn(f" {shown}", line)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1314,18 +1763,15 @@ class InterruptTests(Rig):
             self.assertFalse((self.root / "marks" / f"start.{name}").exists())
         return driver.returncode, out
 
-    def test_sigint(self) -> None:
-        status, out = self.interrupt(signal.SIGINT, {"sleep": 60})
-        self.assertEqual(status, 128 + signal.SIGINT)
-        self.assertIn("2 queued run(s) not started", out)
-
-    def test_sigterm(self) -> None:
-        status, _ = self.interrupt(signal.SIGTERM, {"sleep": 60})
-        self.assertEqual(status, 128 + signal.SIGTERM)
-
-    def test_sighup(self) -> None:
-        status, _ = self.interrupt(signal.SIGHUP, {"sleep": 60})
-        self.assertEqual(status, 128 + signal.SIGHUP)
+    def test_each_signal_stops_every_run_and_records_it(self) -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=sig.name):
+                # The last signal's runs, which the driver refuses, and its stand-ins' marks.
+                shutil.rmtree(self.workdir / "runs", ignore_errors=True)
+                shutil.rmtree(self.root / "marks", ignore_errors=True)
+                status, out = self.interrupt(sig, {"sleep": 60})
+                self.assertEqual(status, 128 + sig)
+                self.assertIn("2 queued run(s) not started", out)
 
     def test_sighup_is_left_ignored_when_it_was_ignored_at_start(self) -> None:
         self.set_mode({"sleep": 1.5})

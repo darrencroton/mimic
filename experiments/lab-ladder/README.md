@@ -6,7 +6,7 @@ Every command below is run from the repository root.
 
 ## What you need
 
-**A clean checkout of this repository**, with no modified tracked file. A build records the commit it was made from; one made while a tracked file is modified is never kept by a later invocation, so commit first.
+**A clean checkout of this repository**, with no modified tracked file outside `experiments/lab-ladder/`, the only files the build reads. A build records the commit it was made from; one made while such a file is modified is never kept by a later invocation, so commit first. One build at a time is made in a checkout: a second `ladder.py` or `drive.py build` waits for the first, and says so.
 
 **What Mimic needs to build**: git, a C compiler, `make`, libyaml and HDF5. See [Prerequisites](../../docs/USER-GUIDE.md#prerequisites) in the User Guide.
 
@@ -41,7 +41,7 @@ The run files write through the link `experiments/lab-ladder/work`, which git ig
 python experiments/lab-ladder/drive.py link --work "$WORK" --replace
 ```
 
-**Enough disk and time.** What a whole-box ladder takes of each is in the campaign's records, not here. To measure it on your own machine, run one rung on one tree file first (the work link and that pair's build must be there); `drive.py status` then shows its time, memory and output size:
+**Enough disk and time.** To measure what a whole-box ladder takes of each on your own machine, run one rung on one tree file first (the work link and that pair's build must be there); `drive.py status` then shows its time, memory and output size, and `ladder.py` gives the work directory's free space in the heading of its `run` step:
 
 ```bash
 python experiments/lab-ladder/drive.py run --box millennium --rung sage26-06-bursts \
@@ -76,9 +76,9 @@ python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" 
 
 The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while any directory under `runs/` is failed, running or unreadable ([Clearing a run](#clearing-a-run)). A complete one that this invocation does not make enters the tables and figures unchecked, and the command warns of it by name. If it is a run of a box you did not name, name that box too, or use another work directory. If no run file has its name, as after a rung is renamed, naming the box does not help: move the directory to `archive/`.
 
-The first step that fails stops the command, which names the step and exits with a non-zero status. An interrupt (Ctrl-C, SIGTERM or SIGHUP) is passed on to the step that is running, and the driver then stops its runs and records them as failed.
+The first step that fails stops the command, which names the step and exits with a non-zero status: a failed step's own status is passed on, so a status of 2 can come from a step that refused (the driver, say) as well as from the command's own refusal before the first step. Standard error tells them apart: a refusal before the first step is printed as `refused:` lines, and a step that stopped the command as `stopped at step N of 8, NAME:` and its reason. An interrupt (Ctrl-C, SIGTERM or SIGHUP) is passed on to the step that is running, and the driver then stops its runs and records them as failed.
 
-To continue after either, clear the runs that did not finish ([Clearing a run](#clearing-a-run)) and give the same command again. Complete runs are skipped, and a build is kept while its source is unchanged.
+To continue after either, clear the runs that did not finish ([Clearing a run](#clearing-a-run)) and give the same command again. Complete runs are skipped, and a build is kept while its source and toolchain are unchanged.
 
 ## What each step writes
 
@@ -87,15 +87,15 @@ To continue after either, clear the runs that did not finish ([Clearing a run](#
 | `generate` | `generate.py` | The run files, `experiments/lab-ladder/runfiles/<box>/<run name>.yaml`. They are committed, so on a clean checkout nothing changes. |
 | `check-runfiles` | `checks.py` | `checks.json` in the work directory: that each last rung is the shipped run file, and that consecutive rungs differ by one group. |
 | `link` | `drive.py link --work DIR` | The link `experiments/lab-ladder/work`, when it is absent. |
-| `build` | `drive.py build` | `builds/<package>-<box>/` in the work directory: the executable, `build.json` and `build.log`. Only for the pairs whose build cannot be kept. |
+| `build` | `drive.py build` | `builds/<package>-<box>/` in the work directory: the executable, `build.log`, and `build.json` (the commit, whether a source file was modified, the toolchain, the exit status and the reason of a failure, the executable's digest, the start and end times). Only for the pairs whose build cannot be kept. |
 | `run` | `drive.py run` | `runs/<box>/<run name>/` in the work directory: Mimic's `output/`, `run.log`, `run.json` (state, times, memory, digests) and `manifest.sha256`. |
-| `check-runs` | `checks.py` | `checks.json` again, now with the verdicts on the runs after those on the run files: that each run is whole and is what its run file says, that an empty rung made no stars, and that each last rung has the content of its shipped control. |
+| `check-runs` | `checks.py` | `checks.json` again, now with the verdicts on the runs after those on the run files: that each run is whole and is what its run file says, that an empty rung made no stars, and that each last rung has the content of its shipped control. It reads and hashes every run's output again on every invocation, one run after another. |
 | `reduce` | `reduce.py` | `tables/` in the product directory. `tables/gaps.csv` lists every table of the full ladder that could not be made, such as those of a box that was not run. |
 | `draw` | `plot.py` | The figures, in the figures directory, from the tables alone. |
 
 Only the boxes listed under `shipped_controls` in `ladder.yaml` have shipped controls: runs of the shipped run files themselves, to compare the last rungs with.
 
-A build is kept when its record shows that it succeeded with no tracked file modified, its executable is the one recorded, and no tracked file outside `experiments/lab-ladder/` differs from the commit it was built from. **A source file that git does not track goes unseen**: after adding one, commit it.
+A build's source is every tracked file outside `experiments/lab-ladder/`. A build is kept when its record shows that it succeeded with no source file modified, the toolchain is the one it was made with, its executable is the one recorded, and no source file differs from the commit it was built from. The toolchain is the C compiler `make` uses and its version, the linker's version, the macOS SDK's version, and the environment variables that change what `make` builds (`CC`, `CFLAGS`, `EXTRA_CFLAGS`, `LDFLAGS`, `EXTRA_LDFLAGS`, `USE-HDF5`, `USE-MPI`, `TEST_BUILD`, `MIMIC_TEST_BUILD`, `PKG_CONFIG_PATH`, `MAKEFLAGS`); the plan says what differs, as in "the compiler is now ... and the build was made with ...". The record also names the libraries the executable links and the system, which are not compared. A build whose commit or modified state changed while `make` ran fails. **A source file that git does not track goes unseen**: after adding one, commit it.
 
 ## Rerunning one step
 
@@ -135,7 +135,7 @@ Nothing here ever moves, overwrites or deletes a run directory. One that is fail
 python experiments/lab-ladder/drive.py status
 ```
 
-Read `run.log` and the `reason` in `run.json`. A run still marked `running` either is running or was killed with its driver: make sure that no driver and no Mimic process is left before you touch it. Then move the directory, under a name not used there yet:
+Read `run.log` and the `reason` in `run.json`. A run still marked `running` either is running or was killed with its driver, and `status` says which from `driver.json`, the file a driver keeps in each run directory while the run is in progress: `running` while its driver is alive on this machine, `running (its driver is gone)` once it is not, and `running (its driver is gone, and its Mimic is still running as pid N)` while a Mimic it started outlives it, which you stop yourself. Move a run only once neither its driver nor its Mimic is running; for a run started on another machine `status` names that machine, and there you check by hand. Then move the directory, under a name not used there yet:
 
 ```bash
 mkdir -p "$WORK/archive"
@@ -153,13 +153,13 @@ mkdir -p "$WORK/archive"
 mv experiments/lab-ladder/runfiles/mini-millennium/mine.yaml "$WORK/archive/"
 ```
 
-A run file that is missing or out of date needs nothing from you: the `generate` step writes it again. To add a rung, add it to `ladder.yaml`.
+A run file that is missing or out of date needs nothing from you: the `generate` step writes it again. To add a rung, add it to `ladder.yaml`: its run file is then generated, and the rung is checked, built, run, reduced to tables (each listed in `gaps.csv` until it has run) and drawn like the others, the reducer and the plotter reading the same file. The reducer has the reservoirs of `sage16` and `sage26` only, so a rung of another package is refused before the first step.
 
 ## Continuing after a failed reduce or draw step
 
 A step that fails can leave files behind, and neither step writes over them. The runs are complete and checked by then, so run only what is left.
 
-When `reduce` failed, move its tables away, then reduce and draw:
+When `reduce` failed, move its tables away, then reduce and draw. `reduce.py run` and `reduce.py all` must not be run on the same product directory at the same time, since both write under `tables`:
 
 ```bash
 mkdir -p "$PRODUCT/archive"

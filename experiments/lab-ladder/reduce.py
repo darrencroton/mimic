@@ -10,6 +10,17 @@ Usage:
 a time and each in its own process, then writes each box's join and observed tables, the runs' costs
 and the list of missing tables. ``SCHEMA.md`` beside this file describes every table.
 
+The boxes and rungs are those of ``ladder.yaml`` beside this file, boxes in the file's order and
+rungs by package and then by rung. Two are derived from it. The empty rung, the only one with
+``baryon_hmf.csv``, is the first rung of a package of rung groups (one whose rungs list ``entries``)
+when it lists none, which is to say when it configures no module. The join compares the last rung
+of the first package with the first rung of the second, a ladder of exactly those two packages,
+``sage16`` and ``sage26``, having one. A ladder without an empty rung has no ``baryon_hmf.csv`` in
+its grid and one of a single package has no join tables. The command refuses to start, before any
+run is reduced, for a ladder it cannot place: a package that ``ladder_tables.py`` has no reservoirs
+for, a rung whose name does not begin with its package's, a package without rungs, more than one
+empty rung, or two packages other than ``sage16`` and ``sage26``, or three or more.
+
 Nothing is computed here: ``ladder_tables.py`` returns the rows and this command chooses the runs
 and writes them. A table is never overwritten. The tables of one run are written to a temporary
 directory beside ``tables`` and renamed into place together, so they are all there or none is.
@@ -32,38 +43,14 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
+import generate
 import ladder_tables as lt
 
-BOXES = ("mini-millennium", "millennium", "mini-uchuu")
-"""The boxes, in the order of every product-wide table; also Mimic's simulation packages."""
+LADDER_FILE = Path(__file__).resolve().with_name("ladder.yaml")
+"""The ladder's definition: the one place that names its boxes, packages and rungs."""
 
-RUNGS = (
-    "sage16-00-empty",
-    "sage16-01-infall",
-    "sage16-02-cooling",
-    "sage16-03-star-formation",
-    "sage16-04-reionization",
-    "sage16-05-supernova",
-    "sage16-06-reincorporation",
-    "sage16-07-mergers",
-    "sage16-08-black-holes",
-    "sage16-09-disk-instability",
-    "sage16-10-radio-mode",
-    "sage26-00-join",
-    "sage26-01-classic",
-    "sage26-02-structure",
-    "sage26-03-cgm",
-    "sage26-04-molecular",
-    "sage26-05-fire",
-    "sage26-06-bursts",
-)
-"""The ladder, in order. A name's prefix is the run's model package."""
-
-EMPTY_RUNG = "sage16-00-empty"
-"""The one rung with ``baryon_hmf.csv``."""
-
-JOIN_RUNGS = ("sage16-10-radio-mode", "sage26-00-join")
-"""The two rungs of a box that its join tables compare; ratios are the second over the first."""
+JOIN_PACKAGES = ("sage16", "sage26")
+"""The two packages whose rungs the join tables compare, in the order of the tables' columns."""
 
 CONTROL_PREFIX = "shipped-"
 """Directories with this prefix hold control runs, which are not rungs and are never reduced."""
@@ -98,11 +85,12 @@ RECORD_KEYS = {
     "package": str,
     "state": str,
     "wall_seconds": (int, float),
-    "peak_memory_gb": (int, float),
+    "peak_memory_gb": (int, float, type(None)),
     "concurrent_at_start": int,
     "concurrent_max": int,
 }
-"""The keys read from ``run.json``, with their types."""
+"""The keys read from ``run.json``, with their types. The driver records a null peak memory for a
+complete run whose log does not give one."""
 
 POLL_SECONDS = 0.1
 
@@ -112,6 +100,86 @@ REFUSED = 2
 
 class Refusal(Exception):
     """A reason not to start; the message names what is wrong."""
+
+
+# ---------------------------------------------------------------------------------------------
+# The ladder
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Grid:
+    """The boxes and rungs of a ladder, and the two rung roles derived from it.
+
+    Attributes:
+        boxes: The boxes, in the order of every product-wide table; also Mimic's simulation
+            packages.
+        rungs: Every rung, by package and then by rung, in the order of the ladder. A name's prefix
+            is the rung's model package.
+        empty_rung: The one rung that has ``baryon_hmf.csv``, or None when the ladder has none.
+        join_rungs: The two rungs that the join tables compare, the ratios being the second over
+            the first, or None when the ladder has no join.
+    """
+
+    boxes: tuple
+    rungs: tuple
+    empty_rung: str | None
+    join_rungs: tuple | None
+
+
+def package_of(rung):
+    """Return the model package a rung's name starts with."""
+    return rung.partition("-")[0]
+
+
+def grid_of(ladder):
+    """Return the :class:`Grid` of a ladder read by ``generate.load_ladder``.
+
+    Raises :class:`Refusal` for a ladder whose runs this command cannot place.
+    """
+    packages = {}
+    empty = []
+    for package, spec in ladder["packages"].items():
+        if package not in lt.RESERVOIRS:
+            raise Refusal(
+                f"package {package!r} of the ladder is not one of {', '.join(lt.RESERVOIRS)}, "
+                "the packages whose reservoirs ladder_tables.py knows"
+            )
+        if not spec["rungs"]:
+            raise Refusal(f"package {package!r} of the ladder has no rungs")
+        packages[package] = [rung["name"] for rung in spec["rungs"]]
+        for name in packages[package]:
+            if package_of(name) != package:
+                raise Refusal(f"rung {name!r} does not begin with its package's name, {package!r}")
+        if spec["rungs"][0].get("entries") == []:
+            empty.append(packages[package][0])
+    if len(empty) > 1:
+        raise Refusal(f"the ladder has more than one empty rung, {', '.join(empty)}")
+    if len(packages) > 2 or (len(packages) == 2 and tuple(packages) != JOIN_PACKAGES):
+        raise Refusal(
+            f"the ladder's packages are {', '.join(packages)}; the join tables compare "
+            f"{' then '.join(JOIN_PACKAGES)}, or the ladder has one package and no join"
+        )
+    first, *later = packages.values()
+    return Grid(
+        boxes=tuple(ladder["boxes"]),
+        rungs=tuple(name for names in packages.values() for name in names),
+        empty_rung=empty[0] if empty else None,
+        join_rungs=(first[-1], later[0][0]) if later else None,
+    )
+
+
+def read_grid(path=None):
+    """Read the :class:`Grid` from ``ladder.yaml`` (:data:`LADDER_FILE` unless ``path`` is given).
+
+    Raises :class:`Refusal` when the file is not a ladder or is one this command cannot place.
+    """
+    path = LADDER_FILE if path is None else path
+    try:
+        ladder = generate.load_ladder(Path(path))
+    except generate.LadderError as error:
+        raise Refusal(f"{path}: is not the ladder's definition: {error}") from error
+    return grid_of(ladder)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -139,11 +207,6 @@ class LadderRun:
         return self.directory / "output"
 
 
-def package_of(rung):
-    """Return the model package a rung's name starts with."""
-    return rung.partition("-")[0]
-
-
 def read_record(path):
     """Read a ``run.json``, refusing one that is not the sound record of a complete run."""
     try:
@@ -167,11 +230,11 @@ def read_record(path):
     return record
 
 
-def read_ladder_run(directory):
-    """Return the :class:`LadderRun` in ``directory``, refusing anything else."""
+def read_ladder_run(directory, grid):
+    """Return the :class:`LadderRun` in ``directory``, refusing anything not a rung of ``grid``."""
     directory = Path(os.path.abspath(directory))
     name, box = directory.name, directory.parent.name
-    if name not in RUNGS or box not in BOXES:
+    if name not in grid.rungs or box not in grid.boxes:
         raise Refusal(f"{directory}: {box}/{name} is not a ladder rung on one of the boxes")
     path = directory / "run.json"
     record = read_record(path)
@@ -198,21 +261,24 @@ def _subdirectories(directory):
     return found
 
 
-def find_runs(runs_dir):
+def find_runs(runs_dir, grid):
     """Return every :class:`LadderRun` under ``runs_dir`` by (box, name), in grid order.
 
-    Refuses a directory that is neither a control nor a ladder rung on one of the boxes.
+    Refuses a directory that is neither a control nor a rung of ``grid`` on one of its boxes.
     """
     if not os.path.isdir(runs_dir):
         raise Refusal(f"{runs_dir}: no such directory, or it cannot be reached")
     found = {}
     for box in _subdirectories(runs_dir):
-        if box.name not in BOXES:
+        if box.name not in grid.boxes:
             raise Refusal(f"{box}: is not one of the boxes")
         for directory in _subdirectories(box):
-            found[box.name, directory.name] = read_ladder_run(directory)
+            found[box.name, directory.name] = read_ladder_run(directory, grid)
     return {
-        place: found[place] for box in BOXES for rung in RUNGS if (place := (box, rung)) in found
+        place: found[place]
+        for box in grid.boxes
+        for rung in grid.rungs
+        if (place := (box, rung)) in found
     }
 
 
@@ -264,8 +330,8 @@ def place_run(product, run, rows):
         # A directory of its own, because the temporary one is readable by its owner only.
         directory = partial / run.name
         directory.mkdir()
-        for name in rung_tables(run.name):
-            lt.write_table(directory / name, RUN_TABLES[name], rows[name])
+        for name, table_rows in rows.items():
+            lt.write_table(directory / name, RUN_TABLES[name], table_rows)
         target.parent.mkdir(parents=True, exist_ok=True)
         directory.rename(target)
 
@@ -275,17 +341,17 @@ def place_run(product, run, rows):
 # ---------------------------------------------------------------------------------------------
 
 
-def rung_tables(rung):
+def rung_tables(rung, grid):
     """Return the file names of a rung's tables, in order."""
-    return tuple(name for name in RUN_TABLES if name != "baryon_hmf.csv" or rung == EMPTY_RUNG)
+    return tuple(name for name in RUN_TABLES if name != "baryon_hmf.csv" or rung == grid.empty_rung)
 
 
-def run_fields(rung):
+def run_fields(rung, grid):
     """Return every galaxy field that the tables of ``rung`` use, each once."""
     package = package_of(rung)
     fields = (
         *lt.SMF_FIELDS,
-        *(lt.BARYON_HMF_FIELDS if rung == EMPTY_RUNG else ()),
+        *(lt.BARYON_HMF_FIELDS if rung == grid.empty_rung else ()),
         *lt.SHMR_FIELDS,
         *lt.reservoir_fields(package),
         *lt.density_fields(package),
@@ -302,12 +368,12 @@ def _output_snapshots(run, box):
     return snapshots
 
 
-def _run_snapshot(run, box, snapshot, baryon_fraction):
+def _run_snapshot(run, box, snapshot, fields, baryon_fraction):
     """Return the rows of a run's tables at one snapshot, by file name.
 
     A function of its own so that one snapshot's galaxies are freed before the next are read.
     """
-    galaxies = lt.read_snapshot(run.output, box, snapshot, run_fields(run.name))
+    galaxies = lt.read_snapshot(run.output, box, snapshot, fields)
     rows = {
         "smf.csv": lt.stellar_mass_function(galaxies),
         "shmr.csv": lt.stellar_to_halo_relation(galaxies),
@@ -320,13 +386,14 @@ def _run_snapshot(run, box, snapshot, baryon_fraction):
     return rows
 
 
-def reduce_run(run, product):
+def reduce_run(run, product, grid):
     """Reduce one run and place its tables."""
     box = lt.read_box(run.box)
-    baryon_fraction = lt.read_baryon_fraction(run.box) if run.name == EMPTY_RUNG else None
-    rows = {name: [] for name in rung_tables(run.name)}
+    baryon_fraction = lt.read_baryon_fraction(run.box) if run.name == grid.empty_rung else None
+    fields = run_fields(run.name, grid)
+    rows = {name: [] for name in rung_tables(run.name, grid)}
     for snapshot in _output_snapshots(run, box):
-        for name, more in _run_snapshot(run, box, snapshot, baryon_fraction).items():
+        for name, more in _run_snapshot(run, box, snapshot, fields, baryon_fraction).items():
             rows[name].extend(more)
     place_run(product, run, rows)
 
@@ -428,22 +495,28 @@ def reduce_side_by_side(runs, product, jobs):
 
 
 def cost_rows(runs):
-    """Return the ``run_costs.csv`` rows: what each run's ``run.json`` says it took."""
-    return [
-        (run.box, run.name, *(run.record[key] for key in RUN_COSTS_COLUMNS[2:])) for run in runs
-    ]
+    """Return the ``run_costs.csv`` rows: what each run's ``run.json`` says it took.
+
+    A peak memory the driver could not record is ``nan``, as every undefined value is.
+    """
+    rows = []
+    for run in runs:
+        costs = [run.record[key] for key in RUN_COSTS_COLUMNS[2:]]
+        rows.append((run.box, run.name, *(math.nan if cost is None else cost for cost in costs)))
+    return rows
 
 
-def gap_rows(runs, failed):
+def gap_rows(runs, failed, grid):
     """Return the ``gaps.csv`` rows: every missing table of the full grid, with the reason.
 
     ``runs`` and ``failed`` hold the (box, name) of the runs found and of the reductions that
     failed, a box's join and observed tables being named ``join`` and ``observed``.
     """
     rows = []
-    for box in BOXES:
-        groups = [(rung, rung_tables(rung), (rung,), "no run") for rung in RUNGS]
-        groups.append(("join", JOIN_TABLES, JOIN_RUNGS, "partner missing"))
+    for box in grid.boxes:
+        groups = [(rung, rung_tables(rung, grid), (rung,), "no run") for rung in grid.rungs]
+        if grid.join_rungs:
+            groups.append(("join", JOIN_TABLES, grid.join_rungs, "partner missing"))
         groups.append(("observed", OBSERVED_TABLES, (), ""))
         for name, tables, needed, absent in groups:
             if any((box, rung) not in runs for rung in needed):
@@ -463,18 +536,20 @@ def gap_rows(runs, failed):
 
 def command_run(run_dir, product):
     """Write the tables of one run; return the exit status."""
-    run = read_ladder_run(run_dir)
+    grid = read_grid()
+    run = read_ladder_run(run_dir, grid)
     target = product / "tables" / run.box / run.name
     if os.path.lexists(target):
         raise Refusal(f"{target}: already exists")
     _make_product(product)
-    succeeded = _succeeds(reduce_run, f"{run.box}/{run.name}: reduction failed", run, product)
+    succeeded = _succeeds(reduce_run, f"{run.box}/{run.name}: reduction failed", run, product, grid)
     return 0 if succeeded else REDUCTION_FAILED
 
 
 def command_all(runs_dir, product, jobs):
     """Write every table that the runs under ``runs_dir`` allow; return the exit status."""
-    runs = find_runs(runs_dir)
+    grid = read_grid()
+    runs = find_runs(runs_dir, grid)
     if os.path.lexists(product / "tables"):
         raise Refusal(f"{product / 'tables'}: already exists")
     _make_product(product)
@@ -484,16 +559,16 @@ def command_all(runs_dir, product, jobs):
         raise Refusal(f"{product / 'tables'}: cannot be made: {error}") from error
 
     failed = reduce_side_by_side(runs.values(), product, jobs)
-    for box in BOXES:
+    for box in grid.boxes:
         failure = f"{box}/join: reduction failed"
-        pair = [runs[box, rung] for rung in JOIN_RUNGS if (box, rung) in runs]
+        pair = [runs[box, rung] for rung in grid.join_rungs or () if (box, rung) in runs]
         if len(pair) == 2 and not _succeeds(reduce_join, failure, pair, product):
             failed.add((box, "join"))
         failure = f"{box}/observed: reduction failed"
         if not _succeeds(reduce_observed, failure, box, product):
             failed.add((box, "observed"))
 
-    gaps = gap_rows(runs, failed)
+    gaps = gap_rows(runs, failed, grid)
     written = [
         _succeeds(place_files, f"{name}: not written", product, None, {name: columns}, {name: rows})
         for name, columns, rows in (

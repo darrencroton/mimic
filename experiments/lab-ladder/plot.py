@@ -20,8 +20,11 @@ box that is not a rung of the ladder (a control run, say) is ignored. Only ``smf
 
 Nothing is computed here: a value is drawn as the table gives it, multiplied by the one constant
 that takes the table's unit to the axis's, and a bin is placed at the geometric mean of its edges.
-A value of zero or ``nan`` is not drawn and its line breaks there. ``SCHEMA.md`` describes every
-table, and the plan of the figures' rules is in the constants below.
+A value of zero or ``nan`` is not drawn and its line breaks there. A rung whose drawn values in a
+panel equal exactly those of an earlier rung lies on it, and is marked ``(= <earlier rung>)`` in the
+legend and listed in the caption under "Curves that coincide exactly with an earlier one, so not
+seen separately:". ``SCHEMA.md`` describes every table, and the plan of the figures' rules is in
+the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
 an axis (a table that is missing is reported on standard error; a value outside an axis on standard
@@ -149,13 +152,14 @@ SHMR_YLIM = (1e6, 1e13)
 SFRD_XLIM = (-0.2, 8.0)
 SFRD_YLIM = (1e-3, 1e1)
 BUDGET_YLIM = (1e4, 1e11)
-"""The axis limits, the same for every box. The mass function's hold every curve of the runs of
-record, which reach 1.10 h^3 Mpc^-3 dex^-1 (mini-Uchuu, ``sage16-03-star-formation``, z = 0) and
-10^13.5 Msun/h (Millennium, ``sage16-04-reionization``), with room above each. The last two are the
-real mini-Millennium tables' range (0.015 to 0.82 Msun/yr h^3 Mpc^-3 and 2.8e5 to 4.0e9
-h^2 Msun Mpc^-3 at z = 0, each over every rung) with a decade of room each side; the highest output
-redshift of the Millennium trees is about 7.3. The stellar-to-halo figure leaves medians far below
-its lower limit outside by choice; the captions list what lies outside any axes."""
+"""The axis limits, the same for every box and every package, so that figures of different boxes
+compare by eye. The mass function's limits frame the stellar masses and number densities of
+galaxies, and the baryon masses of halos. The stellar-to-halo limits frame halo masses and the
+median stellar masses of their centrals; medians below the lower limit are left outside by choice.
+The redshift axis runs from just below zero to 8, and the density limits span several decades about
+the cosmic star formation rate density and the reservoirs' densities. A limit is never set from the
+data it frames: a value outside an axis is not drawn, is reported on standard error and is listed
+in the figure's caption under "Values outside the axes, so not seen:"."""
 
 HIGH_REDSHIFT_TARGET = 2.0
 
@@ -214,10 +218,6 @@ RC = {
 
 class PlotError(Exception):
     """A reason the figures cannot be drawn (exit status 1); the message names what is wrong."""
-
-
-class Refusal(Exception):
-    """A reason not to start (exit status 2); the message names what is wrong."""
 
 
 class TableAbsent(Exception):
@@ -615,6 +615,8 @@ class FigureResult:
     nothing: list = field(default_factory=list)
     outside: list = field(default_factory=list)
     """``(curve, count)`` of each warning of values outside the limits, in the warnings' order."""
+    coincide: list = field(default_factory=list)
+    """``(curve, earlier rung)`` of each rung whose drawn series equals an earlier rung's."""
     xlim: tuple = (0.0, 0.0)
     ylim: tuple = (0.0, 0.0)
 
@@ -714,6 +716,44 @@ def _state(table, values):
     return "" if np.any(_drawable(values)) else NOTHING
 
 
+def _same_series(first, second):
+    """Return whether two drawn ``(x, y)`` pairs are exactly equal, a ``nan`` equal to a ``nan``."""
+    return all(np.array_equal(a, b, equal_nan=True) for a, b in zip(first, second, strict=True))
+
+
+def _coincidences(series):
+    """Return ``{rung: earlier rung}`` for each rung whose drawn series equals an earlier one's.
+
+    ``series`` holds ``(rung, x, y)`` in ladder order, the values as drawn. Equal is exactly equal,
+    with no tolerance, and a rung is named for the earliest rung it equals, which is itself drawn
+    apart from every other. A series with nothing drawn equals none.
+    """
+    seen, found = [], {}
+    for rung, x, y in series:
+        if not np.any(_drawable(y)):
+            continue
+        drawn = (np.asarray(x, dtype=float), _undrawn_to_nan(y))
+        for earlier, other in seen:
+            if _same_series(drawn, other):
+                found[rung] = earlier
+                break
+        else:
+            seen.append((rung, drawn))
+    return found
+
+
+def _note_coincident(result, rungs, labels, series, panel):
+    """Mark each rung that lies on an earlier one in ``labels`` (one per rung) and list it.
+
+    ``panel`` names the panel after the rung in the caption's list, as the warnings name it.
+    """
+    found = _coincidences(series)
+    for place, rung in enumerate(rungs):
+        if rung in found:
+            labels[place] = _mark(labels[place], f"(= {short_name(found[rung])})")
+            result.coincide.append((f"{rung} ({panel})", found[rung]))
+
+
 def _legend(ax, handles, labels):
     """Place a legend outside the axes, at their right, so that it covers no curve."""
     ax.legend(
@@ -761,20 +801,32 @@ def _new_figure(rows, cols, size, suptitle):
     return figure, axes
 
 
-def _draw_baryon(ax, data, snapshot, result):
-    """Draw the baryon-scaled halo mass function of ``sage16-00-empty``; return its legend entry."""
+def _draw_baryon(ax, data, snapshot, result, package):
+    """Draw the baryon-scaled halo mass function of ``sage16-00-empty``; return its legend entry.
+
+    It is drawn on the panel of ``package`` at ``snapshot``, and its values outside the axes are
+    counted for that panel as a rung's are.
+    """
     table = data.usable(EMPTY_RUNG, "baryon_hmf.csv", snapshot)
     values = [] if table is None else table.data[snapshot]["number_density"]
     if table is not None:
+        x = _centres(table, snapshot)
+        y = np.asarray(values) * NUMBER_DENSITY_FACTOR
         _line(
             ax,
             "baryon",
-            _centres(table, snapshot),
-            np.asarray(values) * NUMBER_DENSITY_FACTOR,
+            x,
+            y,
             BARYON_COLOR,
             BARYON_LINESTYLE,
             width=BARYON_LINEWIDTH,
             zorder=2,
+        )
+        _warn(
+            result,
+            data.box,
+            f"{BARYON_LABEL}, {package}, snapshot {snapshot} panel",
+            _outside(x, y, SMF_XLIM, SMF_YLIM),
         )
         result.sources.append(table.path)
     state = _state(table, values)
@@ -913,8 +965,8 @@ def figure_smf(data):
     for row, (package, rungs) in enumerate(data.ladder.packages.items()):
         for column, snapshot in enumerate(snapshots):
             ax = axes[row][column]
-            handles, labels = [], []
-            baryon = _draw_baryon(ax, data, snapshot, result)
+            handles, labels, series = [], [], []
+            baryon = _draw_baryon(ax, data, snapshot, result, package)
             for rung in rungs:
                 colour, style = styles[rung]
                 table = data.usable(rung, "smf.csv", snapshot)
@@ -930,11 +982,13 @@ def figure_smf(data):
                         _outside(x, y, SMF_XLIM, SMF_YLIM),
                     )
                     result.sources.append(table.path)
+                    series.append((rung, x, y))
                 state = _state(table, values)
                 if state == NOTHING:
                     result.nothing.append(f"{rung}, snapshot {snapshot}")
                 handles.append(_rung_handle(colour, style))
                 labels.append(_mark(short_name(rung), state))
+            _note_coincident(result, rungs, labels, series, f"snapshot {snapshot}")
             handles.append(baryon[0])
             labels.append(baryon[1])
             if column == 0:
@@ -963,7 +1017,7 @@ def figure_shmr(data):
     for row, (package, rungs) in enumerate(data.ladder.packages.items()):
         for column, snapshot in enumerate(snapshots):
             ax = axes[row][column]
-            handles, labels = [], []
+            handles, labels, series = [], [], []
             for rung in rungs:
                 colour, style = styles[rung]
                 table = data.usable(rung, "shmr.csv", snapshot)
@@ -979,11 +1033,13 @@ def figure_shmr(data):
                         _outside(x, y, SHMR_XLIM, SHMR_YLIM),
                     )
                     result.sources.append(table.path)
+                    series.append((rung, x, y))
                 state = _state(table, values)
                 if state == NOTHING:
                     result.nothing.append(f"{rung}, snapshot {snapshot}")
                 handles.append(_rung_handle(colour, style))
                 labels.append(_mark(short_name(rung), state))
+            _note_coincident(result, rungs, labels, series, f"snapshot {snapshot}")
             last = rungs[-1]
             colour = styles[last][0]
             table = data.usable(last, "shmr.csv", snapshot)
@@ -1042,7 +1098,7 @@ def figure_sfrd(data):
     result.xlim, result.ylim = SFRD_XLIM, SFRD_YLIM
     for column, (package, rungs) in enumerate(data.ladder.packages.items()):
         ax = axes[0][column]
-        handles, labels = [], []
+        handles, labels, series = [], [], []
         for rung in rungs:
             colour, style = styles[rung]
             table = data.table(rung, "density.csv")
@@ -1055,6 +1111,7 @@ def figure_sfrd(data):
                 _line(ax, f"curve:{rung}", x, y, colour, style, marker="o")
                 _warn(result, data.box, f"{rung} ({package})", _outside(x, y, SFRD_XLIM, SFRD_YLIM))
                 result.sources.append(table.path)
+                series.append((rung, x, y))
             state = _state(table, values)
             if state == NOTHING:
                 result.nothing.append(rung)
@@ -1070,6 +1127,7 @@ def figure_sfrd(data):
                 )
             )
             labels.append(_mark(short_name(rung), state))
+        _note_coincident(result, rungs, labels, series, package)
         _finish_axes(ax, package, SFRD_X_LABEL, SFRD_Y_LABEL, SFRD_XLIM, SFRD_YLIM, xscale="linear")
         _legend(ax, handles, labels)
     figure.subplots_adjust(left=0.07, right=0.99, top=0.88, bottom=0.12, wspace=0.62)
@@ -1093,13 +1151,14 @@ def figure_budget(data):
         for table in tables:
             if table is not None:
                 result.sources.append(table.path)
-        handles, labels = [], []
+        handles, labels, drawn = [], [], {}
         for quantity in RESERVOIRS[package]:
             values = [
                 math.nan if table is None else table.data[data.z0].get(quantity, math.nan)
                 for table in tables
             ]
             y = np.asarray(values) * MASS_DENSITY_FACTOR
+            drawn[quantity] = y
             colour = RESERVOIR_COLORS[quantity]
             _line(ax, f"reservoir:{quantity}", places, y, colour, "-", marker="o", zorder=3)
             _warn(result, data.box, f"{quantity} ({package})", _outside(None, y, None, BUDGET_YLIM))
@@ -1127,12 +1186,20 @@ def figure_budget(data):
             BUDGET_YLIM,
             xscale="linear",
         )
+        ticks = [
+            _mark(short_name(rung), NO_TABLE if table is None else "")
+            for rung, table in zip(rungs, tables, strict=True)
+        ]
+        # A rung's series is its reservoirs' densities, in the package's order.
+        series = [
+            (rung, np.arange(len(drawn)), np.array([y[place] for y in drawn.values()]))
+            for place, (rung, table) in enumerate(zip(rungs, tables, strict=True))
+            if table is not None
+        ]
+        _note_coincident(result, rungs, ticks, series, package)
         ax.set_xticks(places)
         ax.set_xticklabels(
-            [
-                _mark(short_name(rung), NO_TABLE if table is None else "")
-                for rung, table in zip(rungs, tables, strict=True)
-            ],
+            ticks,
             rotation=45,
             ha="right",
             fontsize=8.5,
@@ -1199,16 +1266,16 @@ def _bins(width, table):
 
 
 def _redshift_text(data, snapshot):
-    return f"snapshot {snapshot}, redshift {data.redshift_of(snapshot)[1]}"
+    return f"snapshot {snapshot}, redshift {data.redshift_of(snapshot)[0]:.2f}"
 
 
 def _density_snapshots(data):
-    """Return the snapshots of the ``density.csv`` tables read, each with its redshift text."""
+    """Return the snapshots of the ``density.csv`` tables read, each with its redshift."""
     found = {}
     for (_, name), table in data.tables.items():
         if name == "density.csv":
-            found.update({snapshot: text for snapshot, (_, text) in table.redshift.items()})
-    return [f"snapshot {s}, redshift {found[s]}" for s in sorted(found)]
+            found.update({snapshot: value for snapshot, (value, _) in table.redshift.items()})
+    return [f"snapshot {s}, redshift {found[s]:.2f}" for s in sorted(found)]
 
 
 def _baryon_sentence(data):
@@ -1314,6 +1381,10 @@ def caption(name, data, result):
     if result.nothing:
         lines.append("Nothing to draw, so the curve is marked `(none)`:")
         lines += [f"- {item}" for item in result.nothing]
+        lines.append("")
+    if result.coincide:
+        lines.append("Curves that coincide exactly with an earlier one, so not seen separately:")
+        lines += [f"- {curve} lies on {earlier}" for curve, earlier in result.coincide]
         lines.append("")
     if result.outside:
         lines.append("Values outside the axes, so not seen:")
