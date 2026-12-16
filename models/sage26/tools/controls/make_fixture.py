@@ -31,8 +31,9 @@ s, ``float32((f + 1) * (1000 + i) * (1 + s / 128))``. Element (i, k) of a histor
 or checked dataset f at snapshot s is 0 for k > s and ``float32((f + 1) * (1000 + i) *
 (1 + s / 128) * (1 + k / 64))`` otherwise, so at snapshot 16 each history has 17
 non-empty bins (k = 0 to 16) and 47 empty ones, and at snapshot 63 all 64 are non-empty.
-The table's 92 rows are numbered f = 0 to 91, so two different rows of the same galaxy
-differ by the ratio of their (f + 1), at least 1/92 relative (rows 90 and 91), far
+The table's 92 rows are numbered f = 0 to 91, so the formula values of two different
+rows of the same galaxy differ by the ratio of their (f + 1), at least 1/92 relative
+(rows 90 and 91), and the stored float32 values by 1/92 to within float32 rounding, far
 outside the 1e-6 tolerance; so do the three components of ``Pos``, ``Vel`` and ``Spin``
 and the non-empty bins of two history arrays. A swapped field, a swapped component or a
 wrong factor in the field map therefore moves every affected pair (every non-empty

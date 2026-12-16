@@ -5,12 +5,12 @@ The reference is one SAGE26 worker file (``model_0.hdf5``: groups ``Snap_<N>`` o
 one-dimensional datasets and of the two-dimensional history arrays, galaxies by L, where L
 is the length of ``Header/snapshot_redshifts``; four of those arrays are *checked*, required
 present and well formed but never compared, because the package writes no counterpart).
-The candidate is a Mimic HDF5 run
-directory holding K partition files ``<basename>_<NNN>.hdf5``, each with
-``Snap<NNN>/Galaxies`` compound tables, in which a history array is a member of shape
-(L,). Galaxies are matched one to one per snapshot by their position and type, every
-mapped property (every element of a history array) is compared under the rules stated in
-this directory's README.md, and the run ends with a numerical verdict:
+The candidate is a Mimic HDF5 run directory holding K partition files
+``<basename>_<NNN>.hdf5``, each with ``Snap<NNN>/Galaxies`` compound tables, in which a
+history array is a member of shape (L,). Galaxies are matched one to one per snapshot by
+their position and type, every mapped property (every element of a history array) is
+compared under the rules stated in this directory's README.md, and the run ends with a
+numerical verdict:
 
     pass   every threshold holds at every compared snapshot       exit status 0
     fail   at least one threshold does not hold                   exit status 1

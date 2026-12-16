@@ -22,7 +22,8 @@ not merely "not pass", so a map the comparator rejects on structure before compa
 (an ``error`` of another kind) misses its expectation:
 
 - S7a: ``fail``, failing exactly both float gates of ``ColdGas`` and ``StellarMass`` at
-  every snapshot (the fixture's 92 table rows differ by at least 1/92 relative).
+  every snapshot (the formula values of the fixture's 92 table rows differ by at least
+  1/92 relative, the stored float32 values by 1/92 to within float32 rounding).
 - S7b: ``error``, ``no galaxy matched (M = 0)``: the swapped components are the
   matching key, so no candidate key equals a reference key.
 - S7c: ``fail``, failing exactly both float gates of ``Mvir`` at every snapshot.

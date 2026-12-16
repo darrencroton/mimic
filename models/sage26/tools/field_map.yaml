@@ -69,9 +69,9 @@ fields:
   CentralGalaxyIndex:
     uncompared: "SAGE26 identity encodings; Mimic's `UniqueGalaxyID` and `UniqueCentralGalaxyID` encode identity differently by design, and matching uses the physical key of rule 4"
   SAGEHaloIndex:
-    uncompared: "SAGE26's forest-local halo and tree numbering, which Mimic's core does not reproduce"
+    uncompared: "SAGE26's forest-local halo numbering, which Mimic's core does not reproduce"
   SAGETreeIndex:
-    uncompared: "SAGE26's forest-local halo and tree numbering, which Mimic's core does not reproduce"
+    uncompared: "SAGE26's number of the galaxy's tree within its original input tree file (original_treenr, file-local), which Mimic does not write"
   SimulationHaloIndex:
     kind: int
     mimic: MostBoundID
@@ -641,13 +641,13 @@ fields:
     mimic_type: float32
     factor: 1
   SFHMassICSDisrupt:
-    checked: "written by SAGE26 with SaveFullICS; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
+    checked: "written by SAGE26 with SaveFullSFH and SaveFullICS; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
   SFHMassICSAccrete:
-    checked: "written by SAGE26 with SaveFullICS; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
+    checked: "written by SAGE26 with SaveFullSFH and SaveFullICS; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
   MHMetalsICSDisrupt:
-    checked: "written by SAGE26 with SaveFullICS and SaveFullMH; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
+    checked: "written by SAGE26 with SaveFullSFH, SaveFullICS and SaveFullMH; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
   MHMetalsICSAccrete:
-    checked: "written by SAGE26 with SaveFullICS and SaveFullMH; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
+    checked: "written by SAGE26 with SaveFullSFH, SaveFullICS and SaveFullMH; the sage26 package has no counterpart, so it is required present and well formed but its values are never compared"
   ICS_disrupt:
     kind: float
     mimic: ICS_disrupt
