@@ -115,6 +115,8 @@ Deleting one line from `modules.phases:` is only safe for a self-contained modul
 
 Rule: to disable a physics process, remove the whole coupled chain, and check each module's `module_info.yaml` `dependencies:` block first. Some modules also enforce ordering at init and will FATAL if their partner is missing or misordered — that failure is your friend; do not work around it. Missing parameters for enabled modules fail during module `init()`; an entry in `modules.parameters:` that no configured module reads is refused at startup, so disabling a module also means removing the keys only it read (`scripts/lint_parameter_usage.py` is a different check: it compares C parameter loads against `module_info.yaml`).
 
+A pipeline without the merger-resolution module (`sage_resolve_mergers_and_disruption`, `sage26_resolve_mergers_and_disruption`) keeps every orphan: the core turns a galaxy whose halo is no longer on a main branch into `Type` 2 and only a module removes it (by setting `Type` 3), so such a run writes many more galaxies and any count or all-galaxy statistic includes the orphans. Nothing warns of it.
+
 ## Horizontal runs
 
 `input.processing_order: horizontal` selects the second live driver, `run_horizontal_driver()` (`src/core/horizontal_driver.c`), reached through the same `./mimic <run.yaml>` invocation as any other run. `micro-uchuu-ascii-horizontal` is the shipped example package, with its own run files:

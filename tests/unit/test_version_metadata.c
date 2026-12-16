@@ -1,0 +1,114 @@
+/**
+ * @file    test_version_metadata.c
+ * @brief   Unit tests for the run's version metadata file
+ *
+ * Validates: create_version_metadata() writes metadata/version_info.json and its `compiler` field
+ * names the compiler that built the executable: "clang " followed by the compiler's own version
+ * string under Clang (which also defines __GNUC__), "gcc " followed by the version under GCC.
+ */
+
+#include "../framework/test_framework.h"
+#include "../../src/util/error.h"
+#include "../../src/util/version.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+/* Test statistics (required for TEST_RUN macro) */
+static int passed = 0;
+static int failed = 0;
+
+/* The field's value from the JSON text, or NULL when the field is absent. */
+static const char *compiler_field(const char *json, char *value, size_t size) {
+  static const char key[] = "\"compiler\": \"";
+  const char *start = strstr(json, key);
+  if (start == NULL) {
+    return NULL;
+  }
+  start += sizeof(key) - 1;
+  const char *end = strchr(start, '"');
+  if (end == NULL || (size_t)(end - start) >= size) {
+    return NULL;
+  }
+  memcpy(value, start, (size_t)(end - start));
+  value[end - start] = '\0';
+  return value;
+}
+
+/**
+ * @test    test_metadata_names_the_building_compiler
+ * @brief   The `compiler` field starts with the vendor that built this test, not a compatibility
+ *          alias
+ *
+ * Expected: "clang " under Clang (never "gcc 4.2.1"), "gcc " under GCC
+ * Validates: get_compiler_info() through create_version_metadata()
+ */
+int test_metadata_names_the_building_compiler(void) {
+  /* ===== SETUP ===== */
+  char dir[] = "/tmp/mimic_version_metadata_XXXXXX";
+  TEST_ASSERT(mkdtemp(dir) != NULL, "temporary directory must be created");
+  char param_path[256];
+  char json_path[256];
+  char metadata_dir[256];
+  snprintf(param_path, sizeof(param_path), "%s/run.yaml", dir);
+  snprintf(metadata_dir, sizeof(metadata_dir), "%s/metadata", dir);
+  snprintf(json_path, sizeof(json_path), "%s/version_info.json", metadata_dir);
+  FILE *param_file = fopen(param_path, "w");
+  TEST_ASSERT(param_file != NULL, "parameter file must be created");
+  fputs("model:\n  name: test\n", param_file);
+  fclose(param_file);
+
+  /* ===== EXECUTE ===== */
+  int status = create_version_metadata(dir, param_path);
+
+  char json[8192] = "";
+  FILE *json_file = fopen(json_path, "r");
+  if (json_file != NULL) {
+    size_t n = fread(json, 1, sizeof(json) - 1, json_file);
+    json[n] = '\0';
+    fclose(json_file);
+  }
+  char value[512] = "";
+  const char *compiler = compiler_field(json, value, sizeof(value));
+
+  unlink(json_path);
+  rmdir(metadata_dir);
+  unlink(param_path);
+  rmdir(dir);
+
+  /* ===== VERIFY ===== */
+  TEST_ASSERT(status == 0, "create_version_metadata must succeed");
+  TEST_ASSERT(json_file != NULL, "version_info.json must be written");
+  TEST_ASSERT(compiler != NULL, "version_info.json must carry a compiler field");
+#if defined(__clang__)
+  TEST_ASSERT(strncmp(compiler, "clang ", 6) == 0, "a Clang build must record 'clang '");
+  TEST_ASSERT(strstr(compiler, __clang_version__) != NULL,
+              "a Clang build must record the compiler's own version string");
+#elif defined(__GNUC__)
+  TEST_ASSERT(strncmp(compiler, "gcc ", 4) == 0, "a GCC build must record 'gcc '");
+#else
+  TEST_ASSERT(strcmp(compiler, "unknown") == 0, "an unrecognised compiler must record 'unknown'");
+#endif
+
+  return TEST_PASS;
+}
+
+/**
+ * @brief   Main test runner
+ */
+int main(void) {
+  printf("%s", BLUE);
+  printf("============================================================\n");
+  printf("Test Suite: Version Metadata\n");
+  printf("============================================================\n");
+  printf("%s\n", NC);
+
+  initialize_error_handling(LOG_LEVEL_DEBUG, NULL);
+
+  TEST_RUN(test_metadata_names_the_building_compiler);
+
+  TEST_SUMMARY();
+  return TEST_RESULT();
+}

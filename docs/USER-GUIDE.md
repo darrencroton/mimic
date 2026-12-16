@@ -112,7 +112,7 @@ You now have, under `output/sage16-mini-millennium/`:
 
 - `model_000.hdf5` … — per-tree-file galaxy catalogues
 - `model.hdf5` — a master file linking them together, so you can analyse the run as one dataset
-- `metadata/` — the run's output schema and provenance (`version_info.json` names the build's release version, commit and branch)
+- `metadata/` — the run's output schema and provenance (`version_info.json` names the build's release version, commit and branch, and the compiler that built it)
 - `example_Mvir_Len_plot.py` — a ready-to-run Python script, pre-configured for this run's format, filename, snapshots, and cosmology
 
 The example script is the fastest way to take a first look:
@@ -418,7 +418,7 @@ make MODEL=sham SIMULATION=micro-uchuu-horizontal
 
 It writes one output epoch (snapshot 49) while accumulating peak history over every processed snapshot, and runs under the horizontal driver only. Select the sample with `ShamGhost == 0`. The result is a recovery of the target by construction, not an observational parity claim; see the [sham README](../models/sham/README.md).
 
-**Disable a module** by removing or commenting its line, and remove from `modules.parameters` the keys that only it read: Mimic refuses a parameter that no configured module reads ([Troubleshooting](#runtime-issues)). Check the surrounding modules before doing this: many SAGE modules pass transport properties to later modules in the same phase (e.g. `sage_calculate_supernova_feedback` computes masses that `sage_apply_star_formation_supernova` commits).
+**Disable a module** by removing or commenting its line, and remove from `modules.parameters` the keys that only it read: Mimic refuses a parameter that no configured module reads ([Troubleshooting](#runtime-issues)). Check the surrounding modules before doing this: many SAGE modules pass transport properties to later modules in the same phase (e.g. `sage_calculate_supernova_feedback` computes masses that `sage_apply_star_formation_supernova` commits). A pipeline that omits the module that resolves mergers also keeps galaxies the core would otherwise have lost: when the halo a galaxy lived in is not the main progenitor of any descendant halo, the core turns the galaxy into an orphan (`Type` 2) and carries it forward, and only a module can remove it, by marking it merged or disrupted (`Type` 3; in `sage16` and `sage26`, `sage_resolve_mergers_and_disruption` and `sage26_resolve_mergers_and_disruption`). Without such a module every orphan stays in the output, so galaxy counts and any statistic taken over all galaxies include them.
 
 ```yaml
 modules:
