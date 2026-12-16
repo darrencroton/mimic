@@ -1,0 +1,75 @@
+core-alignment patch 11-float-dt-physics (git apply ignores this header)
+
+Item 11: the float dT the physics reads. Owns the rounding of the interval the physics uses (the
+substep dt, the event times and the per-snapshot rates); item 03 rounds the written dT and item 04
+the interval of the substep count. It applies after 04 and 07.
+
+SAGE26 v1.0.1 behaviour: dT is a float member (R/src/core_allvars.h:126), set for every galaxy of
+the FoF to the double Age[galaxy SnapNum] - halo_age at the start of evolve_galaxies
+(R/src/core_build_model.c:421-424), so every later read sees the float: the substep interval and
+time of each galaxy (:504-505) and the dt passed to reincorporation, cooling and star formation
+(:515, :529, :532, :559), the merger clock decrement (:572-573), the merger and disruption event
+time and dt (:591, :600), and the per-snapshot rates Cooling, Heating and OutflowRate, divided by
+dT (:630-634).
+
+Mimic behaviour replaced: dT is a double (src/core/core_properties.yaml:99-101), set at inheritance
+(src/core/inheritance.c:168, :103), and the package's physics reads that double: the substep dt
+(models/sage26/shared/time_parity.h:63-64), the event times
+(models/sage26/modules/sage26_resolve_mergers_and_disruption/sage26_resolve_mergers_and_disruption.c:371,
+:435; models/sage26/modules/sage26_quasar_mode/sage26_quasar_mode.c:199) and the per-snapshot rates
+(models/sage26/modules/sage26_finalize_cooling_heating/sage26_finalize_cooling_heating.c:132;
+models/sage26/modules/sage26_apply_star_formation_supernova/sage26_apply_star_formation_supernova.c:236).
+
+What the patch changes: in process_halo_evolution (src/core/halo_evolution.c:210-252), after
+setup_module_context (:244, so item 04 reads the unrounded interval and rounds it itself) and
+before the module pipeline (:251), every workspace row's dT is saved and replaced by
+(double)(float)dT; after the pipeline each row's double dT is restored, so the written dT is still
+item 03's to round. memory.h is included for the scratch array (mymalloc and myfree).
+Rows created inside the pipeline by module_create_record, appended at [base_count, count)
+(src/core/fof_workspace.h:37-40), are neither rounded nor restored; no sage26 module creates
+records, so the case does not arise for this package, and such a row's written dT would still be
+item 03's to round.
+
+What it would change in other packages: sage16's output (every dt-scaled quantity would use the
+float-rounded interval); halos-only has no physics reading dT, so its output would not change.
+
+diff --git a/src/core/halo_evolution.c b/src/core/halo_evolution.c
+index 4b3f9ea6..891923b0 100644
+--- a/src/core/halo_evolution.c
++++ b/src/core/halo_evolution.c
+@@ -26,6 +26,7 @@
+ #include "galaxy_id.h"
+ #include "globals.h"
+ #include "inheritance.h"
++#include "memory.h"
+ #include "module_registry.h"
+ #include "numeric.h"
+ #include "output_buffer.h"
+@@ -262,10 +263,27 @@ void process_halo_evolution(struct HaloInputView view, struct FoFWorkspace *ws,
+   /* Setup module execution context */
+   setup_module_context(&ctx, view, workspace, halonr, centralgal);
+
++  /* core-alignment 11: SAGE26 stores each galaxy's interval in its float dT
++   * (R/src/core_allvars.h:126) at R/src/core_build_model.c:421-424, and the physics reads that
++   * float: the substep dt and event times (:504-505, :515, :529-532, :559, :572-573, :591, :600)
++   * and the per-snapshot rates (:630-634). Every row's dT is rounded through float for the
++   * pipeline and restored afterwards, so the written dT is still item 03's to round. */
++  double *alignment_double_dT = mymalloc((size_t)(ngal > 0 ? ngal : 1) * sizeof(double));
++  for (i = 0; i < ngal; i++) {
++    alignment_double_dT[i] = workspace[i].dT;
++    workspace[i].dT = (double)(float)workspace[i].dT;
++  }
++
+   /* Every row from here on is a record created by the pipeline; the marshaller
+    * places each one after its host's subhalo slice (output_buffer.c). */
+   ws->base_count = ws->count;
+
+   /* Run the configured module lifecycle over this FoF workspace */
+   execute_module_pipeline(&ctx, ws);
++
++  /* core-alignment 11: the workspace may have been reallocated by record creation */
++  for (i = 0; i < ngal; i++) {
++    ws->halos[i].dT = alignment_double_dT[i];
++  }
++  myfree(alignment_double_dT);
+ }
