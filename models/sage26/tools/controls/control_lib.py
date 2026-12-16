@@ -18,8 +18,9 @@ This module holds what they share:
   unmatched on purpose, so the expected pairing is known by construction.
 - Writers for a SAGE26-layout reference file (with the ``Header/snapshot_redshifts``
   whose length L is a history array's, and each history dataset's ``NumSnapshots``
-  attribute) and a Mimic-layout candidate directory (a history array as a compound member
-  of shape (L,)).
+  attribute, the checked datasets' included: a reference holds datasets no mapping
+  names, the uncompared and the checked ones) and a Mimic-layout candidate directory (a
+  history array as a compound member of shape (L,)).
 
 Every array a control builds is in *reference row order* (candidate row j was built
 from reference row ``origin[j]``); ``write_candidate`` alone shuffles rows into
@@ -322,13 +323,14 @@ def write_reference(path, snapshots, order, history=(), redshifts=True, num_snap
     """Write a SAGE26-layout worker file: ``Snap_<N>`` groups of datasets.
 
     ``snapshots`` maps a snapshot number to ``{dataset: array}``; ``order`` is the
-    dataset order to write. The file holds ``Header/snapshot_redshifts`` (length
-    HISTORY_LENGTH) and every dataset named in ``history`` carries a ``NumSnapshots``
-    attribute equal to HISTORY_LENGTH, as SAGE26 writes them. Options build the
-    rule 3 error controls: ``redshifts=False`` leaves out ``Header/snapshot_redshifts``,
-    and ``num_snapshots = {dataset: value}`` writes that ``NumSnapshots`` instead. Each
-    array is written with the shape it has, so a history dataset given as a 1-D array is
-    written one-dimensional.
+    dataset order to write, and may name datasets no mapping pairs (uncompared, checked or
+    unknown ones). The file holds ``Header/snapshot_redshifts`` (length HISTORY_LENGTH)
+    and every dataset named in ``history`` carries a ``NumSnapshots`` attribute equal to
+    HISTORY_LENGTH, as SAGE26 writes them. Options build the rule 3 error controls:
+    ``redshifts=False`` leaves out ``Header/snapshot_redshifts``, and ``num_snapshots =
+    {dataset: value}`` writes that ``NumSnapshots`` instead, or none for a value of None.
+    Each array is written with the shape and storage type it has, so a history dataset
+    given as a 1-D array is written one-dimensional.
     """
     num_snapshots = num_snapshots or {}
     with h5py.File(path, "w") as f:
@@ -340,7 +342,8 @@ def write_reference(path, snapshots, order, history=(), redshifts=True, num_snap
                 dataset = group.create_dataset(ds, data=data[ds])
                 if ds in history:
                     value = num_snapshots.get(ds, HISTORY_LENGTH)
-                    dataset.attrs.create("NumSnapshots", value, dtype=np.int32)
+                    if value is not None:
+                        dataset.attrs.create("NumSnapshots", value, dtype=np.int32)
 
 
 def partition_rows(n, partitions, snap):

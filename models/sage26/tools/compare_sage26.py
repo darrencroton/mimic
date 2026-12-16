@@ -3,7 +3,9 @@
 
 The reference is one SAGE26 worker file (``model_0.hdf5``: groups ``Snap_<N>`` of
 one-dimensional datasets and of the two-dimensional history arrays, galaxies by L, where L
-is the length of ``Header/snapshot_redshifts``). The candidate is a Mimic HDF5 run
+is the length of ``Header/snapshot_redshifts``; four of those arrays are *checked*, required
+present and well formed but never compared, because the package writes no counterpart).
+The candidate is a Mimic HDF5 run
 directory holding K partition files ``<basename>_<NNN>.hdf5``, each with
 ``Snap<NNN>/Galaxies`` compound tables, in which a history array is a member of shape
 (L,). Galaxies are matched one to one per snapshot by their position and type, every
@@ -47,9 +49,10 @@ else:
 # Constants fixed by the comparison rules
 # ---------------------------------------------------------------------------
 
-#: SHA-256 of the T1 reference worker file (rule 10): SAGE26 v1.0.1 (``d71022d``) in its
-#: default configuration on mini-Millennium.
-T1_REFERENCE_SHA256 = "b1d96f4518a42846e2b26331482fd8cd447678a174a37915b54aec8f6a0a728b"
+#: SHA-256 of the T1 reference worker file (rule 10), the reference of record: SAGE26
+#: v1.1.2 (``5523e99``) on mini-Millennium, from ``input/millennium.par`` with only its
+#: paths and ``SaveFullSFH 1``, ``SaveFullMH 1``, ``SaveFullICS 1`` and ``NumOutputs -1``.
+T1_REFERENCE_SHA256 = "b767692e90ac041bdfb801626c0c1760ed6f4af1f39541fbe531003810a73b31"
 
 #: T1's eight snapshots, the default ``--snapshots`` (rule 10).
 T1_SNAPSHOTS = (63, 37, 32, 27, 23, 20, 18, 16)
@@ -80,6 +83,19 @@ UNCOMPARED_DATASETS = (
     "g_max",
 )
 CREATION_VALUES = {"mergeType": 0, "g_max": 0, "mergeIntoID": -1, "mergeIntoSnapNum": -1}
+
+#: The four checked SAGE26 datasets (rule 7): each must be present in every compared
+#: ``Snap_<N>`` as an (n, L) float32 dataset with a ``NumSnapshots`` attribute equal to L;
+#: their values are never compared and no threshold is computed for them.
+CHECKED_DATASETS = (
+    "SFHMassICSDisrupt",
+    "SFHMassICSAccrete",
+    "MHMetalsICSDisrupt",
+    "MHMetalsICSAccrete",
+)
+
+#: The storage type a checked dataset must have (rules 3 and 7).
+CHECKED_TYPE = "float32"
 
 #: The datasets the matching key and the snapshot check need (rules 3 and 4).
 KEY_POSITION_DATASETS = ("Posx", "Posy", "Posz")
@@ -206,9 +222,9 @@ def parse_field_map_text(text, name="field_map.yaml"):
 def validate_field_map(raw):
     """Check the parsed map against rules 3, 4, 6 and 7 and return typed entries.
 
-    Each returned entry is a dict: ``{"uncompared": reason}`` or ``{"kind", "mimic",
-    "component" (int or None), "source", "sage26_type", "mimic_type", "factor"
-    (float), "transform" (str or None), "shape" ("history" or None)}``.
+    Each returned entry is a dict: ``{"uncompared": reason}``, ``{"checked": reason}`` or
+    ``{"kind", "mimic", "component" (int or None), "source", "sage26_type", "mimic_type",
+    "factor" (float), "transform" (str or None), "shape" ("history" or None)}``.
     """
     entries = {}
     for ds, e in raw.items():
@@ -216,6 +232,11 @@ def validate_field_map(raw):
             if set(e) != {"uncompared"}:
                 raise InstrumentError("field map %s: an uncompared entry takes no other key" % ds)
             entries[ds] = {"uncompared": e["uncompared"]}
+            continue
+        if "checked" in e:
+            if set(e) != {"checked"}:
+                raise InstrumentError("field map %s: a checked entry takes no other key" % ds)
+            entries[ds] = {"checked": e["checked"]}
             continue
         unknown = set(e) - _MAPPING_KEYS
         missing = _REQUIRED_MAPPING_KEYS - set(e)
@@ -306,6 +327,16 @@ def validate_field_map(raw):
             "field map: the uncompared entries must be exactly %s (got %s)"
             % (list(UNCOMPARED_DATASETS), sorted(uncompared))
         )
+    checked = {ds for ds, e in entries.items() if "checked" in e}
+    if checked != set(CHECKED_DATASETS):
+        raise InstrumentError(
+            "field map: the checked entries must be exactly %s (missing %s, unexpected %s)"
+            % (
+                list(CHECKED_DATASETS),
+                sorted(set(CHECKED_DATASETS) - checked),
+                sorted(checked - set(CHECKED_DATASETS)),
+            )
+        )
     for ds, kind in (("SnapNum", "int"), ("Type", "int")):
         if ds not in entries or entries[ds].get("kind") != kind:
             raise InstrumentError("field map: %s must be mapped as an %s property" % (ds, kind))
@@ -317,6 +348,11 @@ def validate_field_map(raw):
                 "field map: %s must be mapped as a float property with sage26_type float32" % ds
             )
     return entries
+
+
+def is_compared(entry):
+    """True for a mapping: an entry neither uncompared nor checked (rule 7)."""
+    return "uncompared" not in entry and "checked" not in entry
 
 
 def load_field_map(path=FIELD_MAP_PATH):
@@ -413,13 +449,44 @@ def _check_num_snapshots(obj, where, length):
         )
 
 
-def read_reference_snapshot(ref, snap, fmap):
-    """Read and check ``Snap_<N>`` (rules 3, 7 and 9); return ``{dataset: array}``.
+def _check_checked(obj, where, n, length):
+    """Rules 3 and 7: a checked dataset is (n, L), float32, with ``NumSnapshots`` = L.
 
-    A one-dimensional dataset is returned as an array of length n, a history array (a
-    mapping the field map declares ``shape: history``) as a float array of shape (n, L),
-    L being the length of the reference's ``Header/snapshot_redshifts``; every array is in
-    native byte order.
+    Returns what rule 11 reports for it: its row count, width and storage type. Its
+    values are not read.
+    """
+    if obj.ndim != 2 or obj.shape[1] != length:
+        raise InstrumentError(
+            "reference %s has shape %s; the field map declares it a checked dataset, of shape "
+            "(n, L) with L = %d (rules 3 and 7)" % (where, obj.shape, length)
+        )
+    if obj.shape[0] != n:
+        raise InstrumentError(
+            "reference %s, a checked dataset, has %d rows, not the group's galaxy count "
+            "n = %d (rule 3)" % (where, obj.shape[0], n)
+        )
+    if not _type_matches(obj.dtype, CHECKED_TYPE):
+        raise InstrumentError(
+            "reference %s, a checked dataset, is stored as %s, not %s (rules 3 and 7)"
+            % (where, obj.dtype, CHECKED_TYPE)
+        )
+    _check_num_snapshots(obj, where, length)
+    return {
+        "rows": int(obj.shape[0]),
+        "width": int(obj.shape[1]),
+        "storage_type": obj.dtype.newbyteorder("=").name,
+    }
+
+
+def read_reference_snapshot(ref, snap, fmap):
+    """Read and check ``Snap_<N>`` (rules 3, 7 and 9); return ``(data, checked)``.
+
+    ``data`` maps every mapped and uncompared dataset to its array: a one-dimensional
+    dataset as an array of length n, a history array (a mapping the field map declares
+    ``shape: history``) as a float array of shape (n, L), L being the length of the
+    reference's ``Header/snapshot_redshifts``; every array is in native byte order.
+    ``checked`` maps every checked dataset to its row count, width and storage type
+    (rule 11); a checked dataset's values are never read.
     """
     group_name = "Snap_%d" % snap
     if group_name not in ref:
@@ -440,6 +507,7 @@ def read_reference_snapshot(ref, snap, fmap):
             "field-map datasets absent from reference %s: %s" % (group_name, absent)
         )
     data = {}
+    checked_objects = {}
     length = None
     for name in names:
         obj = group[name]
@@ -447,6 +515,10 @@ def read_reference_snapshot(ref, snap, fmap):
         if not isinstance(obj, h5py.Dataset):
             raise InstrumentError("reference %s is not a dataset" % where)
         e = fmap[name]
+        if "checked" in e:
+            # Checked against n below, once every other dataset has fixed n.
+            checked_objects[name] = (obj, where)
+            continue
         if e.get("shape") == HISTORY:
             if obj.ndim != 2 or obj.shape[1] != history_len:
                 raise InstrumentError(
@@ -469,14 +541,20 @@ def read_reference_snapshot(ref, snap, fmap):
             raise InstrumentError(
                 "reference %s/%s has non-numeric type %s" % (group_name, name, obj.dtype)
             )
-        if "uncompared" not in e and not _type_matches(obj.dtype, e["sage26_type"]):
+        if is_compared(e) and not _type_matches(obj.dtype, e["sage26_type"]):
             raise InstrumentError(
                 "reference %s/%s is stored as %s, the field map declares %s"
                 % (group_name, name, obj.dtype, e["sage26_type"])
             )
         arr = obj[()]
         data[name] = arr.astype(arr.dtype.newbyteorder("="))
-    return data
+    if length is None:
+        raise InstrumentError("reference %s holds no dataset but checked ones" % group_name)
+    checked = {
+        name: _check_checked(obj, where, length, history_len)
+        for name, (obj, where) in checked_objects.items()
+    }
+    return data, checked
 
 
 def read_candidate_snapshot(handles, snap, fmap):
@@ -519,7 +597,7 @@ def read_candidate_snapshot(handles, snap, fmap):
 
     needed = {}
     for ds, e in fmap.items():
-        if "uncompared" in e:
+        if not is_compared(e):
             continue
         prop = e["mimic"]
         if prop not in tables[0].dtype.names:
@@ -814,10 +892,12 @@ def _compare_history(ds, e, r_stored, m, m_unrounded, threshold):
     return prop, (rows, columns, r[rows, columns], m[rows, columns])
 
 
-def compare_snapshot(snap, ref, cand, fmap):
+def compare_snapshot(snap, ref, cand, fmap, checked):
     """Compare one snapshot (rules 3 to 8, 11 and the *History arrays* paragraph).
 
-    Returns ``(table, outlier_blocks)``; each outlier block is ``(dataset, kind,
+    ``checked`` is the reference reader's report of the checked datasets, which the table
+    carries as it is (rule 11): they are never compared and no threshold is computed for
+    them. Returns ``(table, outlier_blocks)``; each outlier block is ``(dataset, kind,
     reference rows, indices, r, m)``, with ``indices`` the history index k of each row, or
     None for a scalar property.
     """
@@ -866,7 +946,7 @@ def compare_snapshot(snap, ref, cand, fmap):
     properties = {}
     outliers = []
     for ds, e in fmap.items():
-        if "uncompared" in e:
+        if not is_compared(e):
             continue
         r_stored = ref[ds][ri]
         m_all, m_unrounded_all = candidate_values(cand, e)
@@ -957,6 +1037,7 @@ def compare_snapshot(snap, ref, cand, fmap):
         "passed": all(t["passed"] for t in thresholds),
         "properties": properties,
         "uncompared": uncompared,
+        "checked": {ds: dict(checked[ds]) for ds in CHECKED_DATASETS},
     }
     return table, outliers
 
@@ -1108,7 +1189,8 @@ def build_parser():
             "Exit status: 0 = pass (every threshold holds at every compared snapshot); "
             "1 = fail (at least one threshold does not hold); 2 = error (the instrument "
             "cannot measure: wrong reference digest, incomplete candidate, type or shape "
-            "mismatch (a history array's length included), unmapped or absent field, "
+            "mismatch (a history array's length and a checked dataset's shape, type and "
+            "NumSnapshots included), unmapped or absent field, "
             "snapshot mix-up, M = 0, unreadable file, or a usage error). An error writes "
             "the JSON with the verdict, message and input identities but no per-snapshot "
             "tables, and no outliers CSV. A pass whose "
@@ -1220,9 +1302,9 @@ def run(args, document, outliers_file):
             except OSError as exc:
                 raise InstrumentError("cannot open candidate partition %s: %s" % (p, exc)) from exc
         for snap in args.snapshots:
-            ref = read_reference_snapshot(ref_file, snap, fmap)
+            ref, checked = read_reference_snapshot(ref_file, snap, fmap)
             cand = read_candidate_snapshot(handles, snap, fmap)
-            table, outliers = compare_snapshot(snap, ref, cand, fmap)
+            table, outliers = compare_snapshot(snap, ref, cand, fmap, checked)
             tables.append(table)
             write_outlier_rows(writer, snap, ref, outliers)
             del ref, cand, outliers  # hold one snapshot's arrays at a time

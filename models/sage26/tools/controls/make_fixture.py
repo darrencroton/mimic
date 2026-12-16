@@ -1,47 +1,52 @@
 #!/usr/bin/env python3
-"""Synthetic fixture controls S0-S6, S8 and S10 for the T1 parity instrument.
+"""Synthetic fixture controls S0-S6, S8, S10 and S12 for the T1 parity instrument.
 
 Writes a small SAGE26-layout reference and a Mimic-layout candidate built directly from
 the literal tables below, then one control directory per synthetic control (S0, S0e,
-S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2), each
-holding its inputs and an ``expect.json`` for ``run_control.py``. S7, S9 and S11 (an
-altered field map, an altered input or an altered comparator run beside S0's or S8a's
-files) are built by ``alter_map.py``.
+S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2,
+S12a-S12i and S12l), each holding its inputs and an ``expect.json`` for
+``run_control.py``. S7, S9, S11, S12j and S12k (an altered field map, an altered input or
+an altered comparator run beside S0's or S8a's files) are built by ``alter_map.py``.
 
 Independence from ``field_map.yaml``: this file never reads the map (it imports the
 comparator only for its ``T1_REFERENCE_SHA256``, which S0e passes). ``FIELDS`` pairs
 each SAGE26 dataset with its Mimic property, component, storage types and unit factor,
-written from SAGE26's writer field list (``src/io/save_gals_hdf5_fields.h``, the
-``GALAXY_OUTPUT_FIELDS(X)`` list that ``src/io/save_gals_hdf5.c`` expands, and the four
-history arrays that ``src/io/save_gals_hdf5.c:328-349`` writes after them, in the staged
-SAGE26 v1.0.1 source) and from Mimic's metadata (``models/sage26/model_properties.yaml``,
-``src/core/core_properties.yaml``, ``simulations/mini-millennium/halo_properties.yaml``,
-as written in a ``sage26`` run's ``Galaxies`` table). Every factor is 1: each SAGE26
-unit in the field list equals the Mimic output unit of the paired property. A history
-array (``HISTORY`` in the table) is a float32 dataset of shape (n, L) in the reference
-and a float32 compound member of shape (L,) in the candidate, with L = 64, the
-reference's.
+written from SAGE26's writer field list in the staged SAGE26 v1.1.2 source (the 81
+entries of ``GALAXY_OUTPUT_FIELDS(X)`` at ``src/io/save_gals_hdf5_fields.h:70-313``, which
+``src/io/save_gals_hdf5.c`` expands; the eight history arrays that
+``src/io/save_gals_hdf5.c:343-421`` creates after them; and the three ICS channels of
+``ICS_CHANNEL_OUTPUT_FIELDS`` at ``src/io/save_gals_hdf5_fields.h:65-68``, which
+``src/io/save_gals_hdf5.c:424-428`` creates last) and from Mimic's metadata
+(``models/sage26/model_properties.yaml``, ``src/core/core_properties.yaml``,
+``simulations/mini-millennium/halo_properties.yaml``, as written in a ``sage26`` run's
+``Galaxies`` table). Every factor is 1: each SAGE26 unit in the field list equals the
+Mimic output unit of the paired property. A history array (``HISTORY`` in the table) is a
+float32 dataset of shape (n, L) in the reference and a float32 compound member of shape
+(L,) in the candidate, with L = 64, the reference's. A checked dataset (``CHECKED``: the
+last four history arrays, which the package does not write) is a float32 dataset of
+shape (n, L) with a ``NumSnapshots`` attribute in the reference alone.
 
 Values: every float dataset f (its row in ``FIELDS``) holds, for galaxy i at snapshot
 s, ``float32((f + 1) * (1000 + i) * (1 + s / 128))``. Element (i, k) of a history array
-f at snapshot s is 0 for k > s and ``float32((f + 1) * (1000 + i) * (1 + s / 128) *
-(1 + k / 64))`` otherwise, so at snapshot 16 each history has 17 non-empty bins (k = 0 to
-16) and 47 empty ones, and at snapshot 63 all 64 are non-empty. Two different fields of
-the same galaxy differ by the ratio of their (f + 1), at least 1/88 relative, far
-outside the 1e-6 tolerance, and so do the three components of ``Pos``, ``Vel`` and
-``Spin`` and the non-empty bins of two history arrays; a swapped field, a swapped
-component or a wrong factor in the field map therefore moves every affected pair (every
-non-empty element of a history array) outside tolerance. Each value is stored in the
-reference as the float32 nearest the formula evaluated in float64 (not every formula
-value is a float32), and the candidate is derived from that stored value, so
-the Mimic float32 and float64 properties hold it exactly and the unperturbed fixture is
-bit-identical. Integer datasets take the literal per-galaxy rules in ``FIELDS``.
+or checked dataset f at snapshot s is 0 for k > s and ``float32((f + 1) * (1000 + i) *
+(1 + s / 128) * (1 + k / 64))`` otherwise, so at snapshot 16 each history has 17
+non-empty bins (k = 0 to 16) and 47 empty ones, and at snapshot 63 all 64 are non-empty.
+The table's 92 rows are numbered f = 0 to 91, so two different rows of the same galaxy
+differ by the ratio of their (f + 1), at least 1/92 relative (rows 90 and 91), far
+outside the 1e-6 tolerance; so do the three components of ``Pos``, ``Vel`` and ``Spin``
+and the non-empty bins of two history arrays. A swapped field, a swapped component or a
+wrong factor in the field map therefore moves every affected pair (every non-empty
+element of a history array) outside tolerance. Each value is stored in the reference as
+the float32 nearest the formula evaluated in float64 (not every formula value is a
+float32), and the candidate is derived from that stored value, so the Mimic float32 and
+float64 properties hold it exactly and the unperturbed fixture is bit-identical. Integer
+datasets take the literal per-galaxy rules in ``FIELDS``.
 
 Each pass-or-fail control's expected outcome is computed by ``control_lib.evaluate`` from
 the control's own tables (the expected pairing is known by construction), and checked
 against the outcome the control is designed to give before anything is written. The error
-controls (S0e, S8b-S8e) are built without ``evaluate``: each expects ``error`` and a
-fragment of its message.
+controls (S0e, S8b-S8e, S12a-S12i) are built without ``evaluate``: each expects ``error``
+and a fragment of its message.
 """
 
 import argparse
@@ -60,6 +65,7 @@ PARTITIONS = 2
 
 FLOAT = None  # marks a float dataset: its values follow the formula in the docstring
 HISTORY = cl.HISTORY  # marks a history array: its values follow the formula in the docstring
+CHECKED = "checked"  # marks a checked dataset: a history formula array, reference only
 
 #: L, the history arrays' second dimension.
 L = cl.HISTORY_LENGTH
@@ -70,10 +76,13 @@ def _i(_s):
 
 
 #: The pairing table: (SAGE26 dataset, SAGE26 storage type, Mimic property or None for
-#: an uncompared dataset, component, Mimic storage type, factor, integer value rule).
-#: SAGE26 order and types: save_gals_hdf5_fields.h lines 62-314 (int32_t and
-#: H5T_NATIVE_INT are int32, long long is int64, float is float32, double is float64),
-#: then the four history arrays of save_gals_hdf5.c:328-349 (H5T_NATIVE_FLOAT, float32).
+#: an uncompared or checked dataset, component, Mimic storage type, factor, integer value
+#: rule or marker). SAGE26 v1.1.2 order and types: save_gals_hdf5_fields.h lines 70-313
+#: (int32_t and H5T_NATIVE_INT are int32, long long is int64, float is float32, double is
+#: float64), then the eight history arrays of save_gals_hdf5.c:343-421 (H5T_NATIVE_FLOAT
+#: at :391, float32; the last four checked), then the three ICS channels of
+#: save_gals_hdf5_fields.h:65-68, created at save_gals_hdf5.c:424-428 (H5T_NATIVE_FLOAT at
+#: :1496, float32).
 FIELDS = (
     ("SnapNum", "int32", "SnapNum", None, "int32", 1, lambda s: np.full(N, s)),
     ("Type", "int32", "Type", None, "int32", 1, lambda s: _i(s) % 3),
@@ -185,9 +194,6 @@ FIELDS = (
     ("Concentration", "float32", "Concentration", None, "float32", 1, FLOAT),
     ("mdot_cool", "float32", "mdot_cool", None, "float32", 1, FLOAT),
     ("mdot_stream", "float32", "mdot_stream", None, "float32", 1, FLOAT),
-    ("ICS_disrupt", "float32", "ICS_disrupt", None, "float32", 1, FLOAT),
-    ("ICS_accrete", "float32", "ICS_accrete", None, "float32", 1, FLOAT),
-    ("ICS_sum_mt", "float32", "ICS_sum_mt", None, "float32", 1, FLOAT),
     ("g_max", "float64", None, None, None, None, lambda s: np.zeros(N)),
     ("r_heat", "float32", "Rheat", None, "float32", 1, FLOAT),
     ("CoolingRate", "float32", "CoolingRate", None, "float32", 1, FLOAT),
@@ -195,6 +201,13 @@ FIELDS = (
     ("SFHMassBulge", "float32", "SFHMassBulge", None, "float32", 1, HISTORY),
     ("MHMetalsDisk", "float32", "MHMetalsDisk", None, "float32", 1, HISTORY),
     ("MHMetalsBulge", "float32", "MHMetalsBulge", None, "float32", 1, HISTORY),
+    ("SFHMassICSDisrupt", "float32", None, None, None, None, CHECKED),
+    ("SFHMassICSAccrete", "float32", None, None, None, None, CHECKED),
+    ("MHMetalsICSDisrupt", "float32", None, None, None, None, CHECKED),
+    ("MHMetalsICSAccrete", "float32", None, None, None, None, CHECKED),
+    ("ICS_disrupt", "float32", "ICS_disrupt", None, "float32", 1, FLOAT),
+    ("ICS_accrete", "float32", "ICS_accrete", None, "float32", 1, FLOAT),
+    ("ICS_sum_mt", "float32", "ICS_sum_mt", None, "float32", 1, FLOAT),
 )
 
 ORDER = [row[0] for row in FIELDS]
@@ -213,7 +226,10 @@ MAPPINGS = [
     if mimic is not None
 ]
 HISTORIES = [mp.ds for mp in MAPPINGS if mp.history]
-UNCOMPARED = [row[0] for row in FIELDS if row[2] is None]
+CHECKED_DS = [row[0] for row in FIELDS if row[6] is CHECKED]
+UNCOMPARED = [row[0] for row in FIELDS if row[2] is None and row[6] is not CHECKED]
+#: Every reference dataset that carries a ``NumSnapshots`` attribute.
+REFERENCE_HISTORIES = HISTORIES + CHECKED_DS
 BY_DS = {mp.ds: mp for mp in MAPPINGS}
 MIMIC_DTYPE = cl.mimic_dtype(MAPPINGS)
 SNAP = 63  # the snapshot most controls perturb; the early history controls use EARLY = 16
@@ -227,7 +243,7 @@ def reference_snapshot(s):
     for f, (ds, st, _, _, _, _, rule) in enumerate(FIELDS):
         if rule is FLOAT:
             values = (f + 1) * (1000 + galaxy) * (1 + s / 128.0)
-        elif rule is HISTORY:
+        elif rule is HISTORY or rule is CHECKED:
             values = np.outer((f + 1) * (1000 + galaxy) * (1 + s / 128.0), 1 + bins / 64.0)
             values[:, bins > s] = 0.0
         else:
@@ -266,6 +282,21 @@ def path_threshold(name, snap=SNAP):
     return ["snapshot_tables", "snap=%d" % snap, "thresholds", "threshold=%s" % name, "passed"]
 
 
+def checked_group():
+    """The checked datasets' rule 11 rows at every snapshot: N rows, width L, float32."""
+    items = [
+        {"path": ["snapshot_tables", "snap=%d" % s, "checked", ds, key], "equals": value}
+        for s in cl.T1_SNAPSHOTS
+        for ds in CHECKED_DS
+        for key, value in (("rows", N), ("width", L), ("storage_type", "float32"))
+    ]
+    return {
+        "label": "every checked dataset reported with %d rows, width %d, float32 "
+        "(%d datasets x 8 snapshots)" % (N, L, len(CHECKED_DS)),
+        "items": items,
+    }
+
+
 def fact(label, path, equals, of=None):
     out = {"label": label, "path": path, "equals": equals}
     if of is not None:
@@ -296,7 +327,7 @@ def s0(fx):
         % len(MAPPINGS),
         "items": facts,
     }
-    return ("the fixture as written", "pass", [], [], [group])
+    return ("the fixture as written", "pass", [], [], [group, checked_group()])
 
 
 def s1a(fx):
@@ -663,7 +694,7 @@ def s8a(fx):
         % len(HISTORIES),
         "items": items,
     }
-    return ("history arrays: the arrays as written", "pass", [], [], [group])
+    return ("history arrays: the arrays as written", "pass", [], [], [group, checked_group()])
 
 
 def s10a(fx):
@@ -763,6 +794,32 @@ def s10g(fx):
     )
 
 
+# ---------------------------------------------------------------------------
+# The checked datasets' pass control (rule 7): S12l gives the four reference arrays
+# arbitrary values at every snapshot; they are never compared or gated, so the verdict is
+# S0's.
+# ---------------------------------------------------------------------------
+
+
+def s12l(fx):
+    rng = np.random.default_rng(12)
+    for s in cl.T1_SNAPSHOTS:
+        for ds in CHECKED_DS:
+            values = (rng.standard_normal((N, L)) * 1e3).astype(np.float32)
+            values[::7, ::5] = np.nan
+            values[1::11, 3] = np.inf
+            values[2::13, 7] = -np.inf
+            fx[s][0][ds] = values
+    return (
+        "checked datasets with arbitrary values: the four reference arrays random, with NaN "
+        "and infinities, at every snapshot",
+        "pass",
+        [],
+        [],
+        [checked_group()],
+    )
+
+
 #: The outliers CSV rows of a few controls, known from their construction: none for the
 #: fixture as written, one per perturbed pair at snapshot 63 for S1b (101 StellarMass
 #: pairs scaled by 1 + 1e-3), S1d (6 Len values incremented) and S6 (6 MostBoundID values
@@ -770,6 +827,7 @@ def s10g(fx):
 #: (bins 15 and 16 of 1000 galaxies' SFHMassDisk).
 OUTLIER_ROWS = {
     "S0": {},
+    "S12l": {},
     "S1b": {"Snap 63: StellarMass": 101},
     "S1d": {"Snap 63: Len": 6},
     "S6": {"Snap 63: SimulationHaloIndex": 6},
@@ -812,7 +870,12 @@ CONTROLS = (
     ("S10e", s10e),
     ("S10f", s10f),
     ("S10g", s10g),
+    ("S12l", s12l),
 )
+
+#: The controls whose expectation also states that no threshold names a checked dataset
+#: and no snapshot table compares one (``run_control.py``'s ``never_gated``).
+NEVER_GATED = ("S0", "S8a", "S12l")
 
 
 # ---------------------------------------------------------------------------
@@ -870,11 +933,122 @@ def s8e(fx):
     )
 
 
+# ---------------------------------------------------------------------------
+# The checked-dataset error controls (rules 3 and 7): each writes the reference's
+# SFHMassICSDisrupt, at every snapshot, broken in one way, or adds an unknown dataset,
+# and returns (description, error message fragment, write_reference options; an
+# ``order`` or ``history`` option replaces the fixture's dataset order or its list of
+# datasets given a NumSnapshots attribute).
+# ---------------------------------------------------------------------------
+
+#: The checked dataset the S12 error controls break.
+BROKEN = "SFHMassICSDisrupt"
+
+#: The unknown two-dimensional dataset S12i adds to the reference.
+UNKNOWN = "SFHMassICSMerger"
+
+
+def _break_checked(fx, change):
+    """Replace the reference's BROKEN dataset with ``change(array)`` at every snapshot."""
+    for s in cl.T1_SNAPSHOTS:
+        fx[s][0][BROKEN] = change(fx[s][0][BROKEN])
+
+
+def s12a(fx):
+    return (
+        "checked dataset absent: the reference without SFHMassICSDisrupt",
+        "field-map datasets absent from reference Snap_63: ['%s']" % BROKEN,
+        {"order": [ds for ds in ORDER if ds != BROKEN]},
+    )
+
+
+def s12b(fx):
+    _break_checked(fx, lambda a: a[:, : L - 1].copy())
+    return (
+        "checked dataset width: the reference's SFHMassICSDisrupt of shape (n, L - 1)",
+        "Snap_63/%s has shape (%d, %d); the field map declares it a checked dataset"
+        % (BROKEN, N, L - 1),
+        {},
+    )
+
+
+def s12c(fx):
+    _break_checked(fx, lambda a: a[: N - 1].copy())
+    return (
+        "checked dataset rows: the reference's SFHMassICSDisrupt with n - 1 rows",
+        "Snap_63/%s, a checked dataset, has %d rows, not the group's galaxy count n = %d"
+        % (BROKEN, N - 1, N),
+        {},
+    )
+
+
+def s12d(fx):
+    _break_checked(fx, lambda a: a.astype(np.float64))
+    return (
+        "checked dataset type: the reference's SFHMassICSDisrupt stored as float64",
+        "Snap_63/%s, a checked dataset, is stored as float64, not float32" % BROKEN,
+        {},
+    )
+
+
+def s12e(fx):
+    _break_checked(fx, lambda a: a.astype(np.int32))
+    return (
+        "checked dataset type: the reference's SFHMassICSDisrupt stored as int32",
+        "Snap_63/%s, a checked dataset, is stored as int32, not float32" % BROKEN,
+        {},
+    )
+
+
+def s12f(fx):
+    _break_checked(fx, lambda a: a[:, 0].copy())
+    return (
+        "checked dataset rank: the reference's SFHMassICSDisrupt written one-dimensional",
+        "Snap_63/%s has shape (%d,); the field map declares it a checked dataset" % (BROKEN, N),
+        {},
+    )
+
+
+def s12g(fx):
+    return (
+        "checked dataset attribute: the reference's SFHMassICSDisrupt without NumSnapshots",
+        "Snap_63/%s has no NumSnapshots attribute" % BROKEN,
+        {"num_snapshots": {BROKEN: None}},
+    )
+
+
+def s12h(fx):
+    return (
+        "checked dataset attribute: the reference's SFHMassICSDisrupt NumSnapshots 63",
+        "Snap_63/%s has NumSnapshots attribute %d, not L = %d" % (BROKEN, L - 1, L),
+        {"num_snapshots": {BROKEN: L - 1}},
+    )
+
+
+def s12i(fx):
+    for s in cl.T1_SNAPSHOTS:
+        fx[s][0][UNKNOWN] = fx[s][0][BROKEN].copy()
+    return (
+        "unknown dataset: the reference with an extra (n, L) float32 dataset SFHMassICSMerger",
+        "datasets with no field-map entry: ['%s']" % UNKNOWN,
+        {"order": ORDER + [UNKNOWN], "history": REFERENCE_HISTORIES + [UNKNOWN]},
+    )
+
+
 ERROR_CONTROLS = (
     ("S8b", s8b),
     ("S8c", s8c),
     ("S8d", s8d),
     ("S8e", s8e),
+    ("S12a", s12a),
+    ("S12b", s12b),
+    ("S12c", s12c),
+    ("S12d", s12d),
+    ("S12e", s12e),
+    ("S12f", s12f),
+    ("S12g", s12g),
+    ("S12h", s12h),
+    ("S12i", s12i),
 )
 
 
@@ -895,7 +1069,7 @@ def build(out, comparator):
         os.makedirs(cdir)
         ref_path = os.path.join(cdir, "reference.hdf5")
         cl.write_reference(
-            ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER, history=HISTORIES
+            ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER, history=REFERENCE_HISTORIES
         )
         cl.write_candidate(
             os.path.join(cdir, "candidate"), {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS
@@ -915,6 +1089,8 @@ def build(out, comparator):
             expect["outlier_rows"] = OUTLIER_ROWS[name]
         if name in OUTLIER_INDICES:
             expect["outlier_indices"] = OUTLIER_INDICES[name]
+        if name in NEVER_GATED:
+            expect["never_gated"] = CHECKED_DS
         doc = cl.expectation(
             name,
             description,
@@ -937,11 +1113,13 @@ def build_error_control(out, comparator, name, make):
     """Build one rule 3 error control: the fixture as altered by ``make``."""
     fx = base()
     description, error_contains, ref_options = make(fx)
+    order = ref_options.pop("order", ORDER)
+    history = ref_options.pop("history", REFERENCE_HISTORIES)
     cdir = os.path.join(out, name)
     os.makedirs(cdir)
     ref_path = os.path.join(cdir, "reference.hdf5")
     cl.write_reference(
-        ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER, history=HISTORIES, **ref_options
+        ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, order, history=history, **ref_options
     )
     candidate = os.path.join(cdir, "candidate")
     cl.write_candidate(candidate, {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS)

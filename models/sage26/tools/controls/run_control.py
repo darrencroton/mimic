@@ -23,6 +23,8 @@ Expectation keys (all under ``expect``):
 - ``outlier_indices``: ``{"Snap <N>: <dataset>": {"<index>": rows}}``, for each snapshot
   and dataset named, the exact number of the CSV's rows carrying each value of its
   ``index`` column (empty for a scalar property, the bin k for a history array).
+- ``never_gated``: datasets that no threshold may name and that no snapshot table may
+  hold under ``properties`` (the checked datasets: never compared, never gated).
 - ``notes``: lines printed as they are.
 
 A ``path`` is a list of JSON keys; ``snap=<N>`` selects the snapshot table of snapshot N
@@ -142,6 +144,22 @@ class Checker:
                 got == Counter(want),
                 "outliers CSV index column, %s: expected %s, actual %s" % (key, want, dict(got)),
             )
+
+    def never_gated(self, doc, datasets):
+        """No threshold names any of ``datasets`` and no table compares one of them."""
+        named = []
+        for t in doc.get("snapshot_tables", []):
+            for threshold in t.get("thresholds", []):
+                if set(threshold["name"].split(":")) & set(datasets):
+                    named.append("Snap %d threshold %s" % (t["snapshot"], threshold["name"]))
+            for ds in sorted(set(t.get("properties", {})) & set(datasets)):
+                named.append("Snap %d property %s" % (t["snapshot"], ds))
+        tables = len(doc.get("snapshot_tables", []))
+        self.line(
+            tables > 0 and not named,
+            "never compared or gated: %s, over %d snapshot tables%s"
+            % (", ".join(datasets), tables, (" (named: %s)" % named[:10]) if named else ""),
+        )
 
     def tables(self, doc, expected):
         tables = doc.get("snapshot_tables", [])
@@ -285,6 +303,8 @@ def run_control(control_dir):
         c.fact(doc, f)
     for g in expect.get("groups", []):
         c.group(doc, g)
+    if "never_gated" in expect:
+        c.never_gated(doc, expect["never_gated"])
     if "tables" in expect:
         c.tables(doc, expect["tables"])
     for note in expect.get("notes", []):

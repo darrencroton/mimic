@@ -10,10 +10,12 @@
 # output/instrument-controls; nothing outside it is written, and nothing is deleted), runs
 # compare_sage26.py on each with the mimic_venv Python, and prints each control's
 # expected and actual verdict, exit status and the facts its criterion names. With no
-# argument it runs every control, which needs the T1 reference (SAGE26's model_0.hdf5 in
-# its default configuration, not in the repository) named by the environment variable
-# T1_REFERENCE; its SHA-256 is printed before and after the run. With --synthetic it runs
-# only the 45 synthetic controls (S0-S11b), which need no reference.
+# argument it runs every control, which needs the T1 reference (the reference of record,
+# SAGE26 v1.1.2's model_0.hdf5 on mini-Millennium from input/millennium.par with only its
+# paths and SaveFullSFH 1, SaveFullMH 1, SaveFullICS 1 and NumOutputs -1, not in the
+# repository) named by the environment variable T1_REFERENCE; its SHA-256 is printed
+# before and after the run. With --synthetic it runs only the 57 synthetic controls
+# (S0-S12l), which need no reference.
 #
 # Exit status: 0 when every control meets its expectation and the reference digest is
 # unchanged; 1 when any control misses its expectation or the digest changed; 2 when the
@@ -28,16 +30,17 @@ INSTRUMENT=$(dirname "$HERE")
 COMPARATOR=$INSTRUMENT/compare_sage26.py
 PY=./mimic_venv/bin/python
 T1_REFERENCE=${T1_REFERENCE:-}
-# The digest of the reference the reference-derived controls (G1 to B10c) are built for,
-# the SAGE26 v1.0.1 (d71022d) reference: the comparator's T1_REFERENCE_SHA256, repeated
-# here because this is shell. to_mimic_layout.py takes it from here (--reference-sha256
-# below); perturb.py reads T1_REFERENCE_SHA256 from compare_sage26.py itself.
-T1_SHA256=b1d96f4518a42846e2b26331482fd8cd447678a174a37915b54aec8f6a0a728b
+# The digest of the T1 reference, the SAGE26 v1.1.2 (5523e99) reference of record: the
+# comparator's T1_REFERENCE_SHA256, repeated here because this is shell.
+# to_mimic_layout.py takes it from here (--reference-sha256 below); perturb.py reads
+# T1_REFERENCE_SHA256 from compare_sage26.py itself.
+T1_SHA256=b767692e90ac041bdfb801626c0c1760ed6f4af1f39541fbe531003810a73b31
 OUT_BASE=${CONTROLS_OUT_BASE:-output/instrument-controls}
 
 CONTROLS="S0 S0e S1a S1b S1c S1d S1e S1f S1g S2a S2b S3a S3b S3c S4a S4b S5a S5b S5c S6
 S7a S7b S7c S8a S8b S8c S8d S8e S9a S9b S9c S9d S9e S9f S9g
 S10a S10b S10c S10c2 S10d S10e S10f S10g S11a S11b
+S12a S12b S12c S12d S12e S12f S12g S12h S12i S12j S12k S12l
 G1 G1s63 B1 B2 B3 B4 G2 B5 B6 B7 B8a B8b B8c B9 B10a B10b B10c"
 
 SYNTHETIC=0

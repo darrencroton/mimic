@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Known-good control G1: the T1 reference rewritten in Mimic's layout.
 
-Reads T1's eight snapshots from the SAGE26 v1.0.1 reference and writes them as a
-Mimic-layout candidate using ``field_map.yaml`` (88 entries): each mapped dataset goes to
+Reads T1's eight snapshots from the SAGE26 v1.1.2 reference and writes them as a
+Mimic-layout candidate using ``field_map.yaml`` (92 entries, 80 of them mappings; the
+uncompared and the four checked datasets have no Mimic counterpart and are left out of
+the candidate): each mapped dataset goes to
 its Mimic property with the map's Mimic storage type, divided by the map's factor (the
 factor inverted); ``Pos``, ``Vel`` and ``Spin`` become 3-element float32 arrays, and each
 of the four history arrays (``shape: history``, (n, L) in the reference) becomes a
@@ -38,7 +40,8 @@ def load_pairing(comparator):
     """The pairing from the ``field_map.yaml`` beside ``comparator``.
 
     The map is read with the comparator's own parser, so the copy is built from exactly
-    the entries the comparator will use. Returns ``(mappings, uncompared)``.
+    the entries the comparator will use. Returns ``(mappings, uncompared)``; a checked
+    entry is in neither, since it pairs with no Mimic property.
     """
     compare_sage26 = cl.import_comparator(comparator)
     entries, _ = compare_sage26.load_field_map(
@@ -48,6 +51,8 @@ def load_pairing(comparator):
     for ds, e in entries.items():
         if "uncompared" in e:
             uncompared.append(ds)
+            continue
+        if "checked" in e:
             continue
         mappings.append(
             cl.Mapping(

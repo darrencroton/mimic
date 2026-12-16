@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Altered-map, altered-input and altered-comparator controls S7, S9 and S11 for the T1
-parity instrument.
+"""Altered-map, altered-input and altered-comparator controls S7, S9, S11, S12j and S12k
+for the T1 parity instrument.
 
 Each control runs beside the fixture that ``make_fixture.py`` built from its own literal
-pairing, on S0's files (S7, S11) or on S8a's (S9), the fixture as written. A map
+pairing, on S0's files (S7, S11) or on S8a's (S9, S12j, S12k), the fixture as written. A map
 control is a copy of ``compare_sage26.py`` beside an altered copy of ``field_map.yaml``
 (the comparator always reads the map beside itself); an input control runs the
 comparator as given on an altered copy of one input; a comparator control is a copy of
@@ -22,7 +22,7 @@ not merely "not pass", so a map the comparator rejects on structure before compa
 (an ``error`` of another kind) misses its expectation:
 
 - S7a: ``fail``, failing exactly both float gates of ``ColdGas`` and ``StellarMass`` at
-  every snapshot (the fixture's fields differ by at least 1/88 relative).
+  every snapshot (the fixture's 92 table rows differ by at least 1/92 relative).
 - S7b: ``error``, ``no galaxy matched (M = 0)``: the swapped components are the
   matching key, so no candidate key equals a reference key.
 - S7c: ``fail``, failing exactly both float gates of ``Mvir`` at every snapshot.
@@ -30,7 +30,7 @@ not merely "not pass", so a map the comparator rejects on structure before compa
 S9, the history arrays' entries and inputs altered (the README's rules 3 and 7 and its
 *History arrays* paragraph), each pinned to its outcome in the same way:
 
-- S9a: the map with its four history entries in reverse order: the same result as S8a
+- S9a: the map with its four compared history entries in reverse order: the same result as S8a
   (S8a's whole expectation, on S8a's files).
 - S9b: the map without its ``SFHMassDisk`` entry: ``error``, a reference dataset with no
   map entry.
@@ -46,6 +46,15 @@ S9, the history arrays' entries and inputs altered (the README's rules 3 and 7 a
   factor other than 1).
 - S9g: the map without ``shape: history`` on ``SFHMassDisk``: ``error``, a
   two-dimensional reference dataset mapped as one-dimensional (rules 3 and 7).
+
+S12j and S12k, the checked set altered (rule 7), on S8a's files, whose reference holds
+the four checked datasets:
+
+- S12j: the map without its ``MHMetalsICSAccrete`` entry, so its checked set names three
+  of the four and one checked dataset has no map entry: ``error``, the checked set,
+  naming ``MHMetalsICSAccrete`` as missing.
+- S12k: the map with a fifth checked entry, ``SFHMassICSMerger``, a dataset the reference
+  does not have: ``error``, the checked set, naming ``SFHMassICSMerger`` as unexpected.
 
 S11, T1 eligibility (rule 10), on a comparator copy whose ``T1_REFERENCE_SHA256`` is the
 digest of S0's reference:
@@ -94,8 +103,11 @@ ALTERATIONS = (
     ),
 )
 
-#: The four history arrays, in the field map's order.
+#: The four compared history arrays, in the field map's order.
 HISTORIES = ("SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge")
+
+#: The four checked datasets, in the field map's order (rule 7).
+CHECKED = ("SFHMassICSDisrupt", "SFHMassICSAccrete", "MHMetalsICSDisrupt", "MHMetalsICSAccrete")
 
 
 def gate_failures(*datasets, gates=("over_M", "over_M_sig")):
@@ -169,6 +181,18 @@ def replace_block(ds, new_lines):
     return apply
 
 
+def insert_after(ds, new_lines):
+    """A map alteration inserting ``new_lines`` directly after ``ds``'s entry."""
+
+    def apply(text):
+        lines = text.split("\n")
+        _, end = block_bounds(lines, ds)
+        lines[end:end] = new_lines
+        return "\n".join(lines)
+
+    return apply
+
+
 def edit_lines(*edits):
     """A map alteration applying ``alter``'s line edits."""
     return lambda text: alter(text, edits)
@@ -224,6 +248,27 @@ MAP_CONTROLS = (
         "field_map.yaml without shape: history on SFHMassDisk",
         remove_line("SFHMassDisk", "    shape: history"),
         error_expectation("the field map does not declare it a history array"),
+    ),
+    (
+        "S12j",
+        "field_map.yaml without its MHMetalsICSAccrete entry (three checked entries)",
+        replace_block("MHMetalsICSAccrete", []),
+        error_expectation(
+            "the checked entries must be exactly %s (missing ['MHMetalsICSAccrete'], "
+            "unexpected [])" % list(CHECKED)
+        ),
+    ),
+    (
+        "S12k",
+        "field_map.yaml with a fifth checked entry, SFHMassICSMerger, absent from the reference",
+        insert_after(
+            "MHMetalsICSAccrete",
+            ["  SFHMassICSMerger:", '    checked: "control S12k: a dataset the reference lacks"'],
+        ),
+        error_expectation(
+            "the checked entries must be exactly %s (missing [], unexpected "
+            "['SFHMassICSMerger'])" % list(CHECKED)
+        ),
     ),
 )
 

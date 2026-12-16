@@ -3,7 +3,7 @@
 Self-test for the sage26 T1 parity comparator (models/sage26/tools/compare_sage26.py).
 
 Validates: the T1 comparator meets every synthetic control's expectation (the instrument
-           README's Controls table, S0-S11b): each control's verdict, exit status, printed
+           README's Controls table, S0-S12l): each control's verdict, exit status, printed
            verdict line, failed thresholds, per-snapshot counts and facts, as the control's own
            expect.json states them, checked by the instrument's own run_control.py
 Tolerance: none; every expectation is exact (verdict, exit status, printed verdict line, failed
@@ -34,7 +34,7 @@ case always checks the tracked directory, whatever the variable names.
 
 Test cases:
   - test_control_set: make_fixture.py and alter_map.py each exit 0, and the control directories
-    they build are exactly the 45 synthetic controls listed in SYNTHETIC_CONTROLS, which also
+    they build are exactly the 57 synthetic controls listed in SYNTHETIC_CONTROLS, which also
     equal the S-prefixed names of run_controls.sh's CONTROLS (so a synthetic control added to
     the instrument without this test fails here)
   - test_control_<name>, one per synthetic control (for example test_control_S3b):
@@ -71,13 +71,14 @@ TRACKED_INSTRUMENT = REPO_ROOT / "models" / "sage26" / "tools"
 #: The environment variable naming a disposable instrument copy (mutation table only).
 INSTRUMENT_ENV = "SAGE26_INSTRUMENT_DIR"
 
-#: The 45 synthetic controls: make_fixture.py builds S0-S6, S0e, S8a-S8e and S10a-S10g
-#: (with S10c2), alter_map.py S7a-S7c, S9a-S9g, S11a and S11b (alter_map.py needs S0 and
-#: S8a).
+#: The 57 synthetic controls: make_fixture.py builds S0-S6, S0e, S8a-S8e, S10a-S10g
+#: (with S10c2), S12a-S12i and S12l, alter_map.py S7a-S7c, S9a-S9g, S11a, S11b, S12j and
+#: S12k (alter_map.py needs S0 and S8a).
 SYNTHETIC_CONTROLS = (
     "S0 S0e S1a S1b S1c S1d S1e S1f S1g S2a S2b S3a S3b S3c S4a S4b S5a S5b S5c S6 S7a S7b S7c "
     "S8a S8b S8c S8d S8e S9a S9b S9c S9d S9e S9f S9g "
-    "S10a S10b S10c S10c2 S10d S10e S10f S10g S11a S11b"
+    "S10a S10b S10c S10c2 S10d S10e S10f S10g S11a S11b "
+    "S12a S12b S12c S12d S12e S12f S12g S12h S12i S12j S12k S12l"
 ).split()
 
 #: Environment of every child process: no bytecode caches beside the instrument's sources.
