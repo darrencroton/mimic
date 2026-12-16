@@ -40,7 +40,7 @@ static inline int mimic_find_fof_central_index(const struct Halo *halos, int nga
  *
  * A Type 1 targets the FoF central, a Type 2 its subhalo's central (its CentralHalo). A
  * target that has merged or been disrupted earlier in this snapshot (the package's Type 3,
- * SAGE26's mergeType > 0) is no longer output, so the FoF central becomes the target: a merged
+ * SAGE26's mergeType > 0) is not output, so the FoF central becomes the target: a merged
  * Type 1's CentralHalo is itself, and the FoF's Type 0 never merges.
  *
  * There is no fallback to the FoF central for an invalid link: an index outside the

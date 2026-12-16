@@ -32,7 +32,7 @@
  *     hole only with the quasar consumer configured, AGNrecipe 2 and a ratio at most
  *     ThresholdMajorMerger (equality included)
  *   - test_merger_burst_yield_at_threshold: a merger burst at a ratio equal to
- *     ThresholdMajorMerger keeps its yield share in the cold gas; one float above it sends the
+ *     ThresholdMajorMerger keeps its yield share in the cold gas; one double above it sends the
  *     whole yield to the central
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
@@ -877,7 +877,7 @@ int test_merger_burst_bulge_channel(void) {
 /**
  * @test    test_merger_burst_yield_at_threshold
  * @brief   A merger burst whose ratio equals ThresholdMajorMerger keeps its yield share in the
- *          cold gas; a ratio one float above it sends the whole yield to the central
+ *          cold gas; a ratio one double above it sends the whole yield to the central
  *
  * SAGE26's yield test is ColdGas > 1e-8 && (mode == 1 || mass_ratio <= ThreshMajorMerger), the
  * complement of the major test mass_ratio > ThreshMajorMerger. The target holds ColdGas 10 with
@@ -1577,16 +1577,19 @@ int test_post_merger_recheck_samples_with_event_dt(void) {
  * @test    test_burst_clamps_bulge_to_stellar
  * @brief   A burst that leaves BulgeMass above StellarMass by rounding clamps it to StellarMass
  *
- * A burst adds the rounded double recycled_stars to BulgeMass while StellarMass takes the same
- * product through a differently rounded update, so the float sum can end one float above
- * StellarMass. SAGE26 then applies BulgeMass += recycled_stars; if (BulgeMass > StellarMass)
- * BulgeMass = StellarMass. With SAGE26's default parameters, ColdGas 1, StellarMass = BulgeMass =
- * 0x3f800001 and three mode-1 bursts, each fed the previous output, StellarMass goes 0x3f800001,
- * 0x3f800002, 0x3f800002 (its bits depend only on ColdGas, the ratios, FeedbackReheatingEpsilon
- * and RecycleFraction), and the unclamped float sum (float)(BulgeMass + recycled_stars) lies above
- * it after at least one burst. Each burst's expected BulgeMass is that expression evaluated in the
- * test on the burst's input BulgeMass and its recycled_stars, clamped to the new StellarMass, and
- * is compared bit for bit; BulgeMass never ends above StellarMass.
+ * SAGE26 adds the rounded double recycled_stars = (1 - RecycleFraction) * stars to the float
+ * BulgeMass, then clamps: if (BulgeMass > StellarMass) BulgeMass = StellarMass. StellarMass takes
+ * the same product through a fused multiply-add, so the two can round differently. With SAGE26's
+ * default parameters, ColdGas 1, StellarMass = BulgeMass = 0x3f800001 and three mode-1 bursts of
+ * the ratios below, each fed the previous output (stars = ratio * ColdGas, no renormalisation,
+ * ColdGas then losing the locked stars by a fused multiply-add and the reheated 2.9 * stars), the
+ * bits worked from those expressions outside the module are:
+ *   - StellarMass 0x3f800001, 0x3f800002, 0x3f800002;
+ *   - the unclamped float sum 0x3f800002, 0x3f800002, 0x3f800002, so the first burst's sum lies
+ *     one float above StellarMass and is clamped (flags 1, 0, 0);
+ *   - BulgeMass 0x3f800001, 0x3f800002, 0x3f800002.
+ * The StellarMass and BulgeMass bits are compared exactly, and BulgeMass never ends above
+ * StellarMass.
  */
 int test_burst_clamps_bulge_to_stellar(void) {
   struct GalaxyData gal;
@@ -1631,10 +1634,10 @@ int test_burst_clamps_bulge_to_stellar(void) {
 
   const double ratios[3] = {0x1.c11f7039d3166p-24, 0x1.c11f7ace98f2cp-23, 0x1.c11f8fdc142f7p-24};
   const uint32_t expected_stellar[3] = {0x3f800001u, 0x3f800002u, 0x3f800002u};
+  const uint32_t expected_bulge[3] = {0x3f800001u, 0x3f800002u, 0x3f800002u};
+  const int expected_clamp[3] = {1, 0, 0};
 
-  int clamps = 0;
   for (int k = 0; k < 3; k++) {
-    const float bulge_before = gal.BulgeMass;
     struct MimicSageStarburstLocals b;
     mimic_apply_collisional_starburst(ratios[k], &halo, &halo, 1, 0, (double)gal.DiskScaleRadius,
                                       0.0, 0, 0.01, NAN, &ctx, &params, &b);
@@ -1643,17 +1646,13 @@ int test_burst_clamps_bulge_to_stellar(void) {
     TEST_ASSERT(stellar_bits == expected_stellar[k],
                 "StellarMass must match SAGE26's own routine bit for bit");
 
-    float unclamped = bulge_before;
-    unclamped += b.recycled_stars;
-    const float expected_bulge = unclamped > gal.StellarMass ? gal.StellarMass : unclamped;
-    TEST_ASSERT(memcmp(&gal.BulgeMass, &expected_bulge, sizeof(float)) == 0,
-                "BulgeMass must be the clamped sum, bit for bit");
-    TEST_ASSERT(b.bulge_clamp_binds == (unclamped > gal.StellarMass),
-                "the clamp flag must record whether the sum exceeded StellarMass");
+    uint32_t bulge_bits;
+    memcpy(&bulge_bits, &gal.BulgeMass, sizeof(bulge_bits));
+    TEST_ASSERT(bulge_bits == expected_bulge[k], "BulgeMass must be the clamped sum, bit for bit");
+    TEST_ASSERT(b.bulge_clamp_binds == expected_clamp[k],
+                "the clamp must bind exactly where the sum exceeds StellarMass");
     TEST_ASSERT(gal.BulgeMass <= gal.StellarMass, "BulgeMass never ends above StellarMass");
-    clamps += b.bulge_clamp_binds;
   }
-  TEST_ASSERT(clamps >= 1, "the unclamped sum must exceed StellarMass in at least one burst");
   return TEST_PASS;
 }
 

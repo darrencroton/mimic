@@ -33,7 +33,7 @@ SAGE26's per-substep merger and disruption pass with its two transactions, `deal
 
 All five are required with no default; a missing key or a value outside the accepted range fails initialisation naming the parameter.
 
-- `ThresholdMajorMerger` (in [0, 1]): a mass ratio strictly above it is a major merger; a ratio at or below it is minor, and its burst (`sage26_starburst_feedback`) rechecks the target's disk and keeps its yield share.
+- `ThresholdMajorMerger` (in [0, 1]): a mass ratio strictly above it is a major merger; a ratio at or below it is minor: its burst (`sage26_starburst_feedback`) rechecks the target's disk when `sage26_disk_instability` is configured (SAGE26's `DiskInstabilityOn`), and keeps its yield share in the target's cold gas when more than 1e-8 of it is left.
 - `ThresholdSatDisruption` (in (0, 1000]): the halo-to-baryon mass ratio at or below which a satellite is eligible to merge or disrupt.
 - `BulgeSizeOn` (0 or 3): 3 (the shipped value and SAGE26's default) computes the Tonini et al. (2016) bulge sizes, also reading the core's `Hubble_h`; 0 computes none. SAGE26's modes 1 and 2 are not supported; refused at initialisation.
 - `CGMrecipeOn` (0 or 1): 1 (the shipped value) deposits a disrupted or merging satellite's hot-phase gas in the reservoir the target's `Regime` selects (a disrupted satellite's cold gas too); 0 deposits a disrupted satellite's gas in the target's hot gas and adds a merging satellite's hot gas to the target's hot gas and its CGM to the target's CGM.
