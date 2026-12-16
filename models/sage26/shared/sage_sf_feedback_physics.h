@@ -13,13 +13,14 @@
  * Supported: SupernovaRecipeOn 1 with CGMrecipeOn 0 or 1 and SFprescription 0 or 1. With
  * CGMrecipeOn 1 update_from_feedback routes the reheated gas and the ejection through the FoF
  * central's CGM pair (CGMgas, MetalsCGMgas) when the central is in the CGM regime (Regime 0), and
- * through its hot pair otherwise; with CGMrecipeOn 0 always through its hot pair. Under
- * SFprescription 1, which tracks H2, each routine then fits H2gas and H1gas into the float
- * hydrogen of the cold gas it leaves with mimic_sage_clamp_phases_to_hydrogen: H2gas capped at
- * that hydrogen, H1gas at what is left of it, so their sum stays within it. Under SFprescription 0
- * neither routine writes H1gas or H2gas. The same clamp serves the black-hole accretion
+ * through its hot pair otherwise; with CGMrecipeOn 0 always through its hot pair. Under every
+ * SFprescription each routine then fits H2gas and H1gas into the float hydrogen of the cold gas
+ * it leaves with mimic_sage_clamp_phases_to_hydrogen: H2gas capped at that hydrogen, H1gas at
+ * what is left of it, so their sum stays within it. Under SFprescription 0 H2gas is not formed,
+ * but the star-formation step sets H1gas from the cold gas before the stars deplete it, so the
+ * clamp still fits H1gas into what is left. The same clamp serves the black-hole accretion
  * (sage_agn_physics.h) and the merger's addition of the two galaxies' phases
- * (sage_merger_physics.h).
+ * (sage_merger_physics.h), each run only for a prescription that tracks H2.
  *
  * SAGE parity: reservoirs are floats and masses and metallicities doubles, so each update widens,
  * operates in double and narrows; each explicit fma is one SAGE26's build contracts.
@@ -39,7 +40,6 @@
 #include "shared/metallicity.h"
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_constants.h"
-#include "shared/sage_h2_physics.h"
 #include "module_system/physical_constants.h"
 
 /**
@@ -162,13 +162,14 @@ static inline int mimic_sage_validate_feedback_ejection_efficiency(const char *m
  *
  * One record per cap site: update_from_star_formation's, update_from_feedback's, grow_black_hole's
  * (sage_agn_physics.h) and add_galaxies_together's (sage_merger_physics.h), each of which applies
- * mimic_sage_clamp_phases_to_hydrogen. max_h is NAN, and the two flags -1, where the guard is
- * false.
+ * mimic_sage_clamp_phases_to_hydrogen. The two commits clamp under every prescription; the
+ * black-hole accretion and the merger clamp only for a prescription that tracks H2. max_h is NAN,
+ * and the two flags -1, where the guard is false.
  */
 struct MimicSageHydrogenCapLocals {
-  int tracks_h2;    /**< the site's guard as SAGE26 writes it: sf_prescription_tracks_h2 at the
-                         commits and the merger, SFprescription != 0 && != 2 at the black-hole
-                         accretion */
+  int tracks_h2;    /**< whether the site clamps: 1 at the two commits, which have no guard;
+                         sf_prescription_tracks_h2 at the merger; SFprescription != 0 && != 2 at
+                         the black-hole accretion */
   float max_h;      /**< (ColdGas > 0.0f) ? ColdGas * 0.74 : 0.0f, narrowed to float */
   int h2_cap_binds; /**< 1 if H2gas > max_h: H2gas set to max_h */
   int h1_cap_binds; /**< 1 if H1gas > max_h - H2gas (the hydrogen left after the capped H2gas):
@@ -181,8 +182,8 @@ struct MimicSageHydrogenCapLocals {
  * After cold gas has been removed, H2gas is capped at the float hydrogen max_h = 0.74 * ColdGas
  * (0 for no cold gas) and H1gas at the float remainder max_h - H2gas, floored at 0, so that their
  * sum does not exceed max_h beyond the rounding of that remainder. A phase that fits is
- * unchanged. The caller applies it only for a
- * prescription that tracks H2 and sets `caps->tracks_h2` itself.
+ * unchanged. The two commits apply it under every prescription; the black-hole accretion and the
+ * merger only for a prescription that tracks H2. The caller sets `caps->tracks_h2` itself.
  *
  * @param gal   Galaxy whose H2gas and H1gas are fitted to its ColdGas
  * @param caps  Receives max_h and the two flags (required)
@@ -207,21 +208,19 @@ static inline void mimic_sage_clamp_phases_to_hydrogen(struct GalaxyData *gal,
  * @brief Commit one star-formation event: SAGE26's update_from_star_formation
  *
  * Locks (1 - RecycleFraction) * stars of cold gas into stars, with the cold gas's
- * metallicity. The recycled fraction stays in the cold gas. Then, for a prescription
- * that tracks H2, H2gas and H1gas are fitted into the hydrogen of the remaining cold gas
+ * metallicity. The recycled fraction stays in the cold gas. Then, under every prescription,
+ * H2gas and H1gas are fitted into the hydrogen of the remaining cold gas
  * (mimic_sage_clamp_phases_to_hydrogen).
  *
  * @param gal               Galaxy forming the stars
  * @param stars             Stellar mass formed, 1e10 Msun/h (double, as SAGE26's argument)
  * @param metallicity       Cold-gas metallicity at the call (get_metallicity of the cold gas)
  * @param recycle_fraction  RecycleFraction
- * @param sf_prescription   SFprescription (0 or 1), which selects the hydrogen cap
  * @param caps              Optional, may be NULL: receives the cap's locals
  */
 static inline void mimic_sage_update_from_star_formation(struct GalaxyData *gal, const double stars,
                                                          const double metallicity,
                                                          const double recycle_fraction,
-                                                         const int sf_prescription,
                                                          struct MimicSageHydrogenCapLocals *caps) {
   const double locked_fraction = 1.0 - recycle_fraction;
   const double metals_fraction = metallicity * locked_fraction;
@@ -231,12 +230,10 @@ static inline void mimic_sage_update_from_star_formation(struct GalaxyData *gal,
   gal->MetalsColdGas = (float)fma(-metals_fraction, stars, (double)gal->MetalsColdGas);
   gal->MetalsStellarMass = (float)fma(metals_fraction, stars, (double)gal->MetalsStellarMass);
 
-  /* H2gas and H1gas predate the depletion: fit them into the hydrogen of the cold gas now left */
-  struct MimicSageHydrogenCapLocals cap = {0, NAN, -1, -1};
-  cap.tracks_h2 = mimic_sage_sf_prescription_tracks_h2(sf_prescription);
-  if (cap.tracks_h2) {
-    mimic_sage_clamp_phases_to_hydrogen(gal, &cap);
-  }
+  /* H2gas and H1gas predate the depletion: fit them into the hydrogen of the cold gas left, under
+   * every prescription */
+  struct MimicSageHydrogenCapLocals cap = {1, NAN, -1, -1};
+  mimic_sage_clamp_phases_to_hydrogen(gal, &cap);
   if (caps != NULL) {
     *caps = cap;
   }
@@ -276,8 +273,8 @@ struct MimicSageFeedbackLocals {
  * read. In order:
  *
  * - the reheated mass is clamped to the forming galaxy's ColdGas;
- * - the forming galaxy's cold gas and metals are debited, and a prescription that tracks H2 fits
- *   its H2gas and H1gas into the hydrogen of its remaining cold gas
+ * - the forming galaxy's cold gas and metals are debited, and its H2gas and H1gas are fitted into
+ *   the hydrogen of its remaining cold gas under every prescription
  *   (mimic_sage_clamp_phases_to_hydrogen), before the reheated gas reaches the central;
  * - the selected pair is credited with the reheated gas and metals;
  * - the ejected mass is capped to the selected gas AFTER the reheating, the selected pair's new
@@ -298,15 +295,13 @@ struct MimicSageFeedbackLocals {
  * @param reheated_mass  Reheated mass, 1e10 Msun/h (double)
  * @param ejected_mass   Ejected mass, 1e10 Msun/h (double)
  * @param metallicity    Cold-gas metallicity of gal at the call (get_metallicity)
- * @param sf_prescription SFprescription (0 or 1), which selects the hydrogen cap
  * @param cgm_recipe_on  CGMrecipeOn (0 or 1), which with the central's Regime selects the pair
  * @param locals         Optional, may be NULL: receives the call's locals
  */
 static inline void
 mimic_sage_update_from_feedback(struct GalaxyData *gal, struct GalaxyData *central_gal,
                                 double reheated_mass, double ejected_mass, const double metallicity,
-                                const int sf_prescription, const int cgm_recipe_on,
-                                struct MimicSageFeedbackLocals *locals) {
+                                const int cgm_recipe_on, struct MimicSageFeedbackLocals *locals) {
   // The clamp to the remaining cold gas, for floating-point overshoot
   const int reheat_clamp_binds = reheated_mass > gal->ColdGas;
   if (reheat_clamp_binds) {
@@ -317,13 +312,10 @@ mimic_sage_update_from_feedback(struct GalaxyData *gal, struct GalaxyData *centr
   gal->ColdGas -= reheated_mass;
   gal->MetalsColdGas = (float)fma(-metallicity, reheated_mass, (double)gal->MetalsColdGas);
 
-  /* Before the central's credit, H2gas and H1gas are fitted into the hydrogen of the cold gas now
-   * left */
-  struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
-  hydrogen_caps.tracks_h2 = mimic_sage_sf_prescription_tracks_h2(sf_prescription);
-  if (hydrogen_caps.tracks_h2) {
-    mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
-  }
+  /* Before the central's credit, H2gas and H1gas are fitted into the hydrogen of the cold gas
+   * left, under every prescription */
+  struct MimicSageHydrogenCapLocals hydrogen_caps = {1, NAN, -1, -1};
+  mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
 
   /* The FoF CENTRAL's regime selects the pair, CGM for CGMrecipeOn 1 and Regime 0, hot
    * otherwise; SAGE26's three branches are the same statements, written once on that pair */

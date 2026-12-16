@@ -12,9 +12,10 @@
  *
  * It also applies SAGE26's output rule for the two package infall values: a Type 0 row is
  * written with infallStellarMass and TimeOfInfall 0, any other row with the values the galaxy
- * holds. SAGE26 keeps the members of a central (the non-main-branch transition to Type 2 keeps an
- * earlier TimeOfInfall), so the package keeps them in the private infallStellarMassState and
- * TimeOfInfallState and sets the output properties from them here, once the final Type is known:
+ * holds. SAGE26 keeps the members of a central (a central that later becomes a satellite or an
+ * orphan records new ones then), so the package keeps them in the private infallStellarMassState
+ * and TimeOfInfallState and sets the output properties from them here, once the final Type is
+ * known:
  *
  *   PreviousType      = Type
  *   infallStellarMass = Type != 0 ? infallStellarMassState : 0

@@ -432,7 +432,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Stellar mass when the galaxy last became a satellite, as SAGE26 holds it in memory (-1 = never)
-    notes: Package-private state behind the output infallStellarMass. sage26_initialise_merger_clock sets it from StellarMass at progenitor joining when a Type 0 becomes a Type 1 and when a galaxy loses its subhalo as a Type 0 or with a clock above 999. Kept for centrals, as SAGE26 keeps the member; only the output zeroes Type 0 rows. Never written to output
+    notes: Package-private state behind the output infallStellarMass. sage26_initialise_merger_clock sets it from StellarMass at progenitor joining when a Type 0 becomes a Type 1 or a Type 2 (an orphan); a Type 1 that becomes an orphan keeps the value of its own infall. Kept for centrals, as SAGE26 keeps the member; only the output zeroes Type 0 rows. Never written to output
     output: false
     init_source: default
     init_value: -1.0
@@ -441,8 +441,8 @@ galaxy_properties:
   - name: TimeOfInfallState
     type: float
     units: index
-    description: Snapshot number at which the galaxy last became a satellite with a subhalo, as SAGE26 holds it in memory (-1 = never)
-    notes: Package-private state behind the output TimeOfInfall. sage26_initialise_merger_clock sets it to the descendant halo's snapshot number, stored as a float, when a Type 0 becomes a Type 1 at progenitor joining; the transition to Type 2 does not write it, so an orphan keeps any earlier value. Kept for centrals; only the output zeroes Type 0 rows. Never written to output
+    description: Snapshot number at which the galaxy last became a satellite or an orphan from a central, as SAGE26 holds it in memory (-1 = never)
+    notes: Package-private state behind the output TimeOfInfall. sage26_initialise_merger_clock sets it to the descendant halo's snapshot number, stored as a float, when a Type 0 becomes a Type 1 or a Type 2 (an orphan) at progenitor joining; a Type 1 that becomes an orphan keeps the value of its own infall. Kept for centrals; only the output zeroes Type 0 rows. Never written to output
     output: false
     init_source: default
     init_value: -1.0
@@ -549,7 +549,7 @@ galaxy_properties:
     type: int
     units: dimensionless
     description: Feedback-free-burst regime of the halo - 0 = normal halo, 1 = FFB halo
-    notes: With EnhancedStarFormationOn 1 (SAGE26's default and the run files' value) sage26_determine_ffb_regime writes it once per FoF in pre_timestep; with EnhancedStarFormationOn 0 it writes nothing and every row keeps 0. Every row but Type 3 gets 1 when the galaxy's own FFBDraw falls below the FFB fraction, the Li et al. (2024) sigmoid 0.15 dex wide about the threshold mass, evaluated at the row's float Mvir and the current redshift. Persists between snapshots (no init_repeat), as SAGE26's member does.
+    notes: With EnhancedStarFormationOn 1 (SAGE26's default and the run files' value) sage26_determine_ffb_regime writes it once per FoF in pre_timestep; with EnhancedStarFormationOn 0 it writes nothing and every row keeps 0. Only Type 0 rows are classified, as for the CGM regime, and a satellite or orphan keeps the value of its last snapshot as a central. A central gets 1 when the galaxy's own FFBDraw falls below the FFB fraction, the Li et al. (2024) sigmoid 0.15 dex wide about the threshold mass, evaluated at the row's float Mvir and the current redshift. Persists between snapshots (no init_repeat), as SAGE26's member does.
     output: true
     init_source: default
     init_value: 0
@@ -684,7 +684,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of molecular hydrogen (H2) in the cold gas reservoir
-    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit, the reheating, black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and only a quasar wind can leave it briefly above that bound until the burst that follows. A merger adds the satellite's to the target's and, under SFprescription 1, caps the sum at the hydrogen of the merged cold gas. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26_ffb_star_formation sets it to 0; with SFprescription 0 nothing else writes it. Inherited between snapshots, as in SAGE26.
+    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit and the reheating, under every SFprescription, and black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and only a quasar wind can leave it briefly above that bound until the burst that follows. A merger adds the satellite's to the target's and, under SFprescription 1, caps the sum at the hydrogen of the merged cold gas. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26_ffb_star_formation sets it to 0; with SFprescription 0 nothing else raises it, and the commits' cap only lowers it. Inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0
@@ -694,11 +694,11 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of atomic hydrogen (HI) in the cold gas reservoir
-    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. A merger adds the satellite's to the target's. Under SFprescription 1 (the run files' value) the merger's addition, the star-formation commit, the reheating and black-hole accretion each cap it at what is left, after H2gas, of the hydrogen of the cold gas they leave (H2gas is capped at that hydrogen first, so the two together fit within it), and every burst overwrites it the same way as the star-formation step, (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), from the cold gas, H2gas and disk radius the burst leaves (shared/sage_hi_physics.h). Under SFprescription 0 it is not resynchronised after the star formation and feedback that follow (SAGE26's behaviour), so it can exceed the hydrogen left in ColdGas; inherited between snapshots, as in SAGE26.
+    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. A merger adds the satellite's to the target's. Under every SFprescription the star-formation commit and the reheating, of the disk path, the feedback-free burst and every burst, each cap it at what is left, after H2gas, of the hydrogen of the cold gas they leave (H2gas is capped at that hydrogen first, so the two together fit within it); under SFprescription 0, where it is formed from the cold gas before star formation, this fits it into the hydrogen left. Under SFprescription 1 (the run files' value) the merger's addition and black-hole accretion cap it the same way, and every burst then overwrites it the same way as the star-formation step, (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), from the cold gas, H2gas and disk radius the burst leaves (shared/sage_hi_physics.h); under SFprescription 0 the merger's addition and black-hole accretion do not cap it and no burst overwrites it, so black-hole accretion can leave it above the hydrogen of the cold gas left until the next commit. Inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0
-    range: [0.0, 100000.0]  # Below ColdGas; can exceed its hydrogen with SFprescription 0
+    range: [0.0, 100000.0]  # Below ColdGas; SFprescription 0 accretion can leave it above its hydrogen
 
   - name: H2DepletionTime_Gyr
     type: float
@@ -1371,7 +1371,7 @@ galaxy_properties:
     type: float
     units: dimensionless
     description: Supernova mass-loading factor eta, the ratio of reheated gas mass to stars formed in the current star formation episode
-    notes: With FIREmodeOn 1 (the run files' value) sage26_calculate_supernova_feedback writes the capped reheating loading, before the cold-gas renormalisation, on the disk path of every row that is not FFBRegime 1, also when no stars form; with EnhancedStarFormationOn 1 sage26_ffb_star_formation writes it on an FFBRegime 1 row with a FoF central only when the FIRE scaling is valid (Vvir > 0 and a non-negative redshift), and otherwise leaves it stale. Neither writes a row in the first-snapshot boundary state (SnapNum < 0 and dT <= 0, shared/time_parity.h), no burst writes it, and with FIREmodeOn 0 it keeps its creation value 0. Inherited, not a snapshot accumulator
+    notes: With FIREmodeOn 1 (the run files' value) sage26_calculate_supernova_feedback writes the capped reheating loading, before the cold-gas renormalisation, on the disk path of every row that is not FFBRegime 1, also when no stars form; with EnhancedStarFormationOn 1 sage26_ffb_star_formation writes it on an FFBRegime 1 row with a FoF central, the capped loading when the FIRE scaling is valid (Vvir > 0 and a non-negative redshift) and 0 otherwise. Neither writes a row in the first-snapshot boundary state (SnapNum < 0 and dT <= 0, shared/time_parity.h), no burst writes it, and with FIREmodeOn 0 it keeps its creation value 0. Inherited, not a snapshot accumulator
     output: true
     init_source: default
     init_value: 0.0

@@ -13,9 +13,8 @@
  *   mimic_sage_fire_snapshot_redshift) and the galaxy's own Vvir; the scaling is valid only when
  *   Vvir > 0 and z >= 0, and then is the Muratov et al. (2015) scaling of
  *   shared/sage_fire_feedback_physics.h;
- * - only with a valid scaling, the loading capped by capped_eta_reheat, written to MassLoading as
- *   a float, and reheated = eta * stars. An invalid scaling leaves MassLoading unwritten (stale)
- *   and the reheated mass 0, a quirk SAGE26's own comment states;
+ * - with a valid scaling, the loading capped by capped_eta_reheat, written to MassLoading as a
+ *   float, and reheated = eta * stars; with an invalid one, MassLoading 0 and the reheated mass 0;
  * - the stars capped at the cold gas the caller passes (the cold gas before the star-formation
  *   commit), with no balance of stars plus reheated mass against it: the burst is feedback-free,
  *   so the reheated mass does not limit the stars, and the caller clamps the reheated mass to the
@@ -30,7 +29,7 @@
  * that the reheated mass is not negative guards a state it does not produce and is not mirrored.
  *
  * Every local is a double; Vvir and ColdGas are SAGE26's floats, widened at each read; only
- * MassLoading is a float store.
+ * MassLoading is a float store, made on every call.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
@@ -54,7 +53,6 @@
 struct MimicSageFfbFeedbackLocals {
   struct MimicSageFireLocals fire; /**< the FIRE locals: z, validity, scaling, eta, E_FB, E_lift */
   double stars_in;                 /**< the stars formed, as passed */
-  int mass_loading_written;        /**< 1 if MassLoading was written (valid scaling) */
   int stars_cap_binds;             /**< stars > ColdGas: the stars set to ColdGas */
   double stars_out;                /**< the stars after the cap */
   double reheated_out;             /**< eta * the stars passed, 0 with an invalid scaling */
@@ -79,7 +77,8 @@ struct MimicSageFfbFeedbackLocals {
  * @param stars_inout                   In: the stars formed; out: the stars capped at cold_gas
  * @param reheated_out                  Out: the reheated mass
  * @param ejected_out                   Out: the ejected mass
- * @param mass_loading                  The galaxy's MassLoading, written only with a valid scaling
+ * @param mass_loading                  The galaxy's MassLoading: the capped loading with a valid
+ *                                      scaling, 0 without one
  * @param locals                        Optional, may be NULL: receives the call's locals
  */
 static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double redshift,
@@ -92,7 +91,6 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
                                               struct MimicSageFfbFeedbackLocals *locals) {
   struct MimicSageFfbFeedbackLocals l;
   mimic_sage_fire_locals_init(&l.fire);
-  l.mass_loading_written = 0;
   l.stars_cap_binds = 0;
   l.ejection_evaluated = 0;
   l.ejected_pre_floor = NAN;
@@ -116,18 +114,19 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
   l.fire.scaling_valid = fire_scaling_valid;
   l.fire.scaling = fire_scaling;
 
+  /* A valid scaling writes the capped loading and reheats eta * stars; an invalid one writes a
+   * zero loading and reheats nothing */
   if (fire_scaling_valid) {
-    /* SAGE parity: an invalid FIRE scaling leaves MassLoading as it was and reheats nothing,
-     * where the disk path writes a zero loading */
     const double eta_reheat = mimic_sage_capped_eta_reheat(
         feedback_reheating_epsilon * fire_scaling, vvir, eta_sn_code, energy_sn_code, &l.fire);
     *mass_loading = (float)eta_reheat;
     reheated_mass = eta_reheat * stars;
-    l.mass_loading_written = 1;
+  } else {
+    *mass_loading = 0.0f;
   }
 
-  /* SAGE parity: the reheated mass is formed from the stars before their cap at the cold gas, so
-   * a capped burst reheats for stars it does not form; nothing balances the two */
+  /* SAGE parity: stars plus reheated mass is not rebalanced against the cold gas, and the
+   * ejection below is formed from the unclamped reheated mass (the caller clamps it later) */
   l.stars_cap_binds = stars > cold_gas;
   if (stars > cold_gas) {
     stars = cold_gas;

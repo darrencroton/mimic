@@ -107,9 +107,9 @@ static double POST_MERGER_QUASAR_MODE_EFFICIENCY;
  * radius update and of the recheck's */
 static int BULGE_SIZE_ON;
 
-/* SAGE26's SFprescription: 0 or 1 (BR06), which the burst's star-formation and feedback commits
- * test for their hydrogen caps, the burst for its hydrogen refresh and the recheck's black-hole
- * growth for its accretion cap */
+/* SAGE26's SFprescription: 0 or 1 (BR06), which the burst tests for its hydrogen refresh and the
+ * recheck's black-hole growth for its accretion cap; the burst's star-formation and feedback
+ * commits clamp the hydrogen under both */
 static int SF_PRESCRIPTION;
 
 /* SAGE26's StarburstColdGasOn: 1, every burst uses the cold gas; 0, the H2 burst fuel, is not

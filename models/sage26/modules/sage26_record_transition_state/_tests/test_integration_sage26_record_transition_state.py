@@ -7,8 +7,9 @@ module hands to sage26_initialise_merger_clock and the infall outputs it writes.
 placement refusals are asserted, with their diagnostics, by the unit tests.
 
 SAGE26 decides a galaxy's infall values from its Type before progenitor joining: a Type 0
-that becomes a Type 1 records its previous Mvir, Vvir and Vmax, its StellarMass and the
-descendant's snapshot number as TimeOfInfall; a Type 1 that stays one keeps them. SAGE26's
+that becomes a Type 1 or a Type 2 records its previous Mvir, Vvir and Vmax, its StellarMass
+and the descendant's snapshot number as TimeOfInfall; a Type 1 that stays one, or becomes a
+Type 2, keeps them. SAGE26's
 writer stores infallMvir, infallVvir, infallVmax, infallStellarMass and TimeOfInfall for
 Type != 0 and 0 for a Type 0.
 
@@ -24,8 +25,8 @@ Test cases:
     on mini-Millennium);
     each written transition carries SAGE26's infall values, every Type 0 row 0
   - test_orphan_transitions_without_merger_pass: the pipeline without its merger pass
-    (every snapshot, 0 to 63 on mini-Millennium); the orphan transitions too, with TimeOfInfall's
-    rule
+    (every snapshot, 0 to 63 on mini-Millennium); the orphan transitions too, a 0 -> 2 row
+    recording the snapshot as TimeOfInfall
 """
 
 import sys
@@ -104,39 +105,24 @@ def _check_transitions(snapshots, first, last):
 
     Every Type 0 row is written with the five infall values 0. For a galaxy followed
     from snapshot s to s + 1 (by UniqueGalaxyID):
-      0 -> 1: TimeOfInfall = s + 1; infallStellarMass, infallMvir and infallVmax are
-              the previous StellarMass, Mvir and Vmax as written; infallVvir is the
+      0 -> 1, 0 -> 2: TimeOfInfall = s + 1; infallStellarMass, infallMvir and infallVmax
+              are the previous StellarMass, Mvir and Vmax as written; infallVvir is the
               previous Vvir where the previous halo grew (deltaMvir > 0), since the
               core stores Vvir only when a halo grows, as
               SAGE26 does, while it writes the current halo's Vvir for a Type 0 or 1 row
       1 -> 1, 1 -> 2, 2 -> 2: all five kept
-      0 -> 2: infallStellarMass, infallMvir and infallVmax as for 0 -> 1 (infallVvir
-              where the halo grew), and TimeOfInfall kept from the galaxy's last
-              earlier infall, or -1 if it never had one
-              (SAGE26 writes no TimeOfInfall there); checked only when the run writes every
-              snapshot from 0, so that each galaxy's whole history is known
       1 -> 0: all five written as 0
 
     Returns the count of each transition and of the rows behind each conditional check.
     """
     counts = {}
-    checked = {"0->1 infallVvir": 0, "0->2 infallVvir": 0, "0->2 earlier TimeOfInfall": 0}
-    full_history = first == 0
-    last_infall = {}  # UniqueGalaxyID -> TimeOfInfall of its latest Type != 0 row
-
-    def note_history(gals):
-        sats = gals[gals["Type"] != 0]
-        for gid, infall_time in zip(
-            sats["UniqueGalaxyID"].tolist(), sats["TimeOfInfall"].tolist(), strict=True
-        ):
-            last_infall[gid] = infall_time
+    checked = {"0->1 infallVvir": 0, "0->2 infallVvir": 0, "0->2 TimeOfInfall": 0}
 
     for snap in range(first, last + 1):
         centrals = snapshots[snap][snapshots[snap]["Type"] == 0]
         for field in INFALL_FIELDS:
             assert np.all(centrals[field] == 0), f"Snap {snap}: Type 0 rows write {field} = 0"
 
-    note_history(snapshots[first])
     for snap in range(first, last):
         before, after = snapshots[snap], snapshots[snap + 1]
         _, i0, i1 = np.intersect1d(
@@ -170,19 +156,11 @@ def _check_transitions(snapshots, first, last):
                 n["infallVvir"][grew], p["Vvir"][grew]
             ), f"{case} {at}: infallVvir should be the previous Vvir where the halo grew"
             checked[f"{case} infallVvir"] += int(np.sum(grew))
-            if new_type == 1:
-                assert np.all(
-                    n["TimeOfInfall"] == np.float32(snap + 1)
-                ), f"0->1 {at}: TimeOfInfall should be the snapshot number"
-            elif full_history:
-                expected = np.array(
-                    [last_infall.get(gid, -1.0) for gid in n["UniqueGalaxyID"].tolist()],
-                    dtype=n["TimeOfInfall"].dtype,
-                )
-                assert np.array_equal(
-                    n["TimeOfInfall"], expected
-                ), f"0->2 {at}: TimeOfInfall should be kept from the last earlier infall"
-                checked["0->2 earlier TimeOfInfall"] += int(np.sum(expected >= 0))
+            assert np.all(
+                n["TimeOfInfall"] == np.float32(snap + 1)
+            ), f"{case} {at}: TimeOfInfall should be the snapshot number"
+            if new_type == 2:
+                checked["0->2 TimeOfInfall"] += len(n)
 
         for case, (old_type, new_type) in {"1->1": (1, 1), "1->2": (1, 2), "2->2": (2, 2)}.items():
             kept = (prev["Type"] == old_type) & (new["Type"] == new_type)
@@ -194,8 +172,6 @@ def _check_transitions(snapshots, first, last):
         promoted = (prev["Type"] == 1) & (new["Type"] == 0)
         for field in INFALL_FIELDS:
             assert np.all(new[promoted][field] == 0), f"1->0 {at}: {field} should be written 0"
-
-        note_history(after)
     return counts, checked
 
 
@@ -249,8 +225,8 @@ def test_orphan_transitions_without_merger_pass():
     disruption pass and its event consumers; no other module requires them) writes
     every snapshot from 0 to the last. Orphans are then never consumed, so the written rows
     hold 0 -> 2 (non-main branch), 1 -> 2 and 2 -> 2 as well, checked as
-    _check_transitions describes, TimeOfInfall's rule included: kept on 0 -> 2 from
-    an earlier infall, 0 on Type 0 rows.
+    _check_transitions describes, TimeOfInfall's rule included: the snapshot number on
+    0 -> 2, 0 on Type 0 rows.
     """
     print("Testing orphan transitions without the merger pass...")
 
@@ -269,9 +245,7 @@ def test_orphan_transitions_without_merger_pass():
     for case in ("0->1", "1->1", "1->0", "0->2", "1->2", "2->2"):
         assert counts[case] > 0, f"the run should contain the transition {case}"
     assert counts["2->0"] == 0 and counts["2->1"] == 0, "an orphan never regains a subhalo"
-    assert (
-        checked["0->2 earlier TimeOfInfall"] > 0
-    ), "some 0->2 galaxy should carry an earlier infall's TimeOfInfall"
+    assert checked["0->2 TimeOfInfall"] > 0, "some 0->2 galaxy should record its TimeOfInfall"
     written_type2 = sum(int(np.sum(g["Type"] == 2)) for g in snapshots.values())
     print(f"  transitions followed: {counts}; Type 2 rows written: {written_type2}")
     print(f"  conditional checks applied to: {checked}")

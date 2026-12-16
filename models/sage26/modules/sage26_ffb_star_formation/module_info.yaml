@@ -34,7 +34,7 @@ module:
       - MetalsEjectedGas
       - H1gas
       - H2gas           # written 0, then capped by the commits
-      - MassLoading     # written only with a valid FIRE scaling
+      - MassLoading     # the capped loading, or 0 with an invalid FIRE scaling
       - StarFormationRate
       - SupernovaOutflowRate
       - SfrDiskBin0

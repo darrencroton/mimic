@@ -37,12 +37,9 @@ static double REINCORPORATION_FACTOR;
  * checked at init */
 static int CGM_RECIPE_ON;
 
-/* SN ejecta leave the disk at ~501 km/s; a halo retains them when its escape velocity
- * sqrt(2) * Vvir exceeds that, i.e. when Vvir > 501 / sqrt(2) = 354.26 km/s, scaled by
- * ReIncorporationFactor. */
-
-// SAGE parity: the constant is SAGE26's 354.53, not 501 / sqrt(2) = 354.26, so every halo's
-// threshold is 0.08% high.
+/* SN ejecta leave the disk at V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s (eta_SN = 5e-3 per Msun,
+ * E_SN = 1e51 erg); a halo retains them when its escape velocity sqrt(2) * Vvir exceeds V_SN,
+ * i.e. when Vvir > V_SN / sqrt(2) = 354.53 km/s, scaled by ReIncorporationFactor. */
 static const double REINC_VCRIT_KMS = 354.53;
 
 // ============================================================================

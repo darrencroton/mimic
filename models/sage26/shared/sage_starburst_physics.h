@@ -17,13 +17,13 @@
  *  4. the ejected mass from the burst host's own Vvir (fixed-epsilon or, with FIREmodeOn 1,
  *     energy-based), zero for a non-positive Vvir, floored at zero;
  *  5. the bulge star-formation history sampled before any gas is consumed;
- *  6. update_from_star_formation, then the stars and their locked metals into the bulge bins of the
- *     per-snapshot histories (SFHMassBulge, MHMetalsBulge) at the snapshot being evolved to, then
- *     the locked stars into the bulge, BulgeMass clamped to StellarMass, and into the channel the
- *     caller selects (MergerBulgeMass or InstabilityBulgeMass, the latter followed by its radius
- *     update);
- *  7. update_from_feedback, the reheated and ejected gas going to the FoF central's pair selected
- *     by its Regime (sage_cgm_routing.h);
+ *  6. update_from_star_formation, with its hydrogen clamp under every prescription, then the
+ *     stars and their locked metals into the bulge bins of the per-snapshot histories
+ *     (SFHMassBulge, MHMetalsBulge) at the snapshot being evolved to, then the locked stars into
+ *     the bulge, BulgeMass clamped to StellarMass, and into the channel the caller selects
+ *     (MergerBulgeMass or InstabilityBulgeMass, the latter followed by its radius update);
+ *  7. update_from_feedback (its hydrogen clamp under every prescription), the reheated and ejected
+ *     gas going to the FoF central's pair selected by its Regime (sage_cgm_routing.h);
  *  7b. for a prescription that tracks H2, the hydrogen refresh: H2gas capped at ColdGas * 0.74 and
  *     H1gas overwritten with neutral_atomic_hydrogen (sage_hi_physics.h), the atomic remainder
  *     floored at zero less its ionised fraction;
@@ -64,6 +64,7 @@
 #include "shared/sage_constants.h"
 #include "shared/sage_disk_instability_physics.h"
 #include "shared/sage_fire_feedback_physics.h"
+#include "shared/sage_h2_physics.h"
 #include "shared/sage_hi_physics.h"
 #include "shared/sage_sf_feedback_physics.h"
 #include "shared/sage_sfr_history.h"
@@ -79,7 +80,8 @@
  * Five members drive the post-minor-merger instability recheck (step 8 above): SAGE26 runs
  * it when DiskInstabilityOn is set, and grows the black hole in its gas branch when
  * AGNrecipeOn is positive. bulge_size carries BulgeSizeOn and Hubble_h for the radius updates;
- * sf_prescription the hydrogen caps and refresh; fire_mode_on and redshift_config the FIRE
+ * sf_prescription the hydrogen refresh and the recheck's black-hole hydrogen cap (the two commits
+ * clamp under every prescription); fire_mode_on and redshift_config the FIRE
  * budget and the current snapshot's redshift; cgm_recipe_on the reservoir selection. The
  * recheck's own burst receives the same bundle. A zero-initialised bundle is BulgeSizeOn 0,
  * SFprescription 0, FIREmodeOn 0 and CGMrecipeOn 0.
@@ -99,7 +101,7 @@ struct MimicStarburstParams {
   double black_hole_growth_rate;        /**< BlackHoleGrowthRate, for the recheck's BH growth */
   double quasar_mode_efficiency;        /**< QuasarModeEfficiency, for the recheck's wind */
   struct MimicSageBulgeSize bulge_size; /**< BulgeSizeOn and Hubble_h, for the radius updates */
-  int sf_prescription; /**< SFprescription (0 or 1): the commits' and BH H caps, the refresh */
+  int sf_prescription; /**< SFprescription (0 or 1): the refresh and the recheck's BH H cap */
   int fire_mode_on;    /**< FIREmodeOn (0 or 1): the burst's FIRE budget */
   const struct MimicConfig *redshift_config; /**< ZZ and Snaplistlen, FIREmodeOn 1's current
                                                   snapshot's redshift; unread for FIREmodeOn 0 */
@@ -425,7 +427,6 @@ static inline int mimic_apply_collisional_starburst(
 
   const double metallicity_sf = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   mimic_sage_update_from_star_formation(gal, stars, metallicity_sf, p->recycle_fraction,
-                                        p->sf_prescription,
                                         locals != NULL ? &locals->sf_caps : NULL);
 
   /* The bursting galaxy's bulge histories take the burst's stars after the commit, with the
@@ -462,8 +463,7 @@ static inline int mimic_apply_collisional_starburst(
   /* Recompute the cold metallicity and commit the feedback */
   const double metallicity_fb = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity_fb,
-                                  p->sf_prescription, p->cgm_recipe_on,
-                                  locals != NULL ? &locals->feedback : NULL);
+                                  p->cgm_recipe_on, locals != NULL ? &locals->feedback : NULL);
 
   /* The hydrogen refresh: H2gas capped at the hydrogen of the cold gas left, and H1gas the
    * ionisation-corrected atomic remainder the star-formation step also writes */

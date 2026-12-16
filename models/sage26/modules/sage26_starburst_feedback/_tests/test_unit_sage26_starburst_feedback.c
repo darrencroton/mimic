@@ -58,8 +58,8 @@
  *     BulgeMass sum ends above StellarMass by rounding: BulgeMass is clamped to StellarMass, bit
  *     for bit as SAGE26's expression gives it
  *   - test_hydrogen_refresh_module_wiring: initialised with SFprescription 1 the module wires the
- *     prescription into the burst (the commits' caps and the hydrogen refresh run), and with
- *     SFprescription 0 it does not
+ *     prescription into the burst (the hydrogen refresh runs), and with SFprescription 0 it does
+ *     not; the commits cap H2gas under both
  *   - test_hydrogen_refresh_invariants: the refresh overwrites a stale H1gas with the atomic
  *     remainder less its ionised fraction (none without a disk radius), caps H2gas only against
  *     the double budget, floors a negative remainder to 0, keeps a -0.0 H2gas and runs for a
@@ -1697,12 +1697,12 @@ static float expected_refreshed_h1(const struct GalaxyData *gal, const double h)
  * @brief   The module passes its required SFprescription into the burst's parameter bundle
  *
  * One instability burst through process() on a galaxy whose stale H2gas is far above the
- * hydrogen of the cold gas the burst leaves: with SFprescription 1 the commits cap H2gas at the
- * float 0.74 of the remaining cold gas and the refresh overwrites the stale H1gas of 0 with
- * neutral_atomic_hydrogen, which with the disk radius 0.01 and the context's Hubble_h 0.73
- * removes an ionised fraction; with SFprescription 0 neither runs. Dropping the bundle's
- * sf_prescription initialiser would silently disable every burst's caps and refresh, which this
- * test catches.
+ * hydrogen of the cold gas the burst leaves. Under both prescriptions the commits cap H2gas at the
+ * float 0.74 of the remaining cold gas. With SFprescription 1 the refresh then overwrites the
+ * stale H1gas of 0 with neutral_atomic_hydrogen, which with the disk radius 0.01 and the context's
+ * Hubble_h 0.73 removes an ionised fraction; with SFprescription 0 the refresh does not run and
+ * H1gas keeps its 0. Dropping the bundle's sf_prescription initialiser would silently disable
+ * every burst's refresh, which this test catches.
  */
 int test_hydrogen_refresh_module_wiring(void) {
   const int prescriptions[2] = {1, 0};
@@ -1729,14 +1729,13 @@ int test_hydrogen_refresh_module_wiring(void) {
     TEST_ASSERT(sage26_starburst_feedback_process(&ctx, &halo, 1) == 0, "process succeeds");
     TEST_ASSERT(gal.ColdGas < 10.0f && gal.ColdGas > 0.0f, "the burst consumes some cold gas");
 
+    const float bound = (float)(gal.ColdGas * 0.74);
+    TEST_ASSERT(gal.H2gas == bound, "the commits cap H2gas at the float bound");
     if (prescriptions[k] == 1) {
-      const float bound = (float)(gal.ColdGas * 0.74);
-      TEST_ASSERT(gal.H2gas == bound, "SFprescription 1: H2gas is capped at the float bound");
       TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73),
                   "SFprescription 1: H1gas is the refreshed, ionisation-corrected remainder");
     } else {
-      TEST_ASSERT(gal.H2gas == 9.0f && gal.H1gas == 0.0f,
-                  "SFprescription 0: no cap and no refresh");
+      TEST_ASSERT(gal.H1gas == 0.0f, "SFprescription 0: no refresh, H1gas keeps its 0");
     }
     sage26_starburst_feedback_cleanup();
     check_memory_leaks();

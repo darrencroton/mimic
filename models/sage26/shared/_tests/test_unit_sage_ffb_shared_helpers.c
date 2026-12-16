@@ -17,8 +17,8 @@
  * - test_ffb_feedback_valid_ejects: the same with the eta cap not binding: E_FB above E_lift ejects
  * - test_ffb_feedback_low_velocity_floor: Vvir 0.5 km/s: the velocity floored at 1 for the scaling
  *   (pow(1/60, -3.2)), the unfloored Vvir in the eta cap and the ejection, the coupling capped
- * - test_ffb_feedback_invalid_vvir: Vvir 0 and -5: MassLoading keeps its seeded value, reheated 0,
- *   no ejection, stars unchanged
+ * - test_ffb_feedback_invalid_vvir: Vvir 0 and -5: MassLoading written as +0.0f over its seeded
+ *   value, reheated 0, no ejection, stars unchanged
  * - test_ffb_feedback_invalid_redshift: z -0.5 with Vvir 100: the same, although Vvir > 0
  * - test_ffb_feedback_stars_capped: stars above the cold gas the caller passes: the reheated mass
  *   is eta times the stars as passed, then the stars alone are capped at the cold gas, and the
@@ -109,6 +109,8 @@ static struct ffb_expected expected_ffb_with(const float vvir, const double z, c
     }
     e.mass_loading = (float)eta;
     e.reheated = eta * e.stars;
+  } else {
+    e.mass_loading = 0.0f;
   }
   if (balance) {
     if ((e.stars + e.reheated) > cold_gas && (e.stars + e.reheated) > 0.0) {
@@ -166,7 +168,6 @@ static int test_ffb_feedback_valid_capped(void) {
               "valid scaling at 100 km/s: every output equals SAGE26's expressions bit for bit");
   TEST_ASSERT(l.fire.scaling_valid == 1 && l.fire.high_velocity == 1,
               "the scaling is valid and takes the high-velocity term");
-  TEST_ASSERT(l.mass_loading_written == 1, "MassLoading is written with a valid scaling");
   /* eta_max = 2 * 2000 / 100^2 = 0.4, below 2.9 * scaling */
   TEST_ASSERT(l.fire.eta_cap_binds == 1 && same_f64(l.fire.eta, 0.4) && got.mass_loading == 0.4f,
               "the eta cap binds at 0.4 and MassLoading is its float");
@@ -219,11 +220,9 @@ static int test_ffb_feedback_invalid_vvir(void) {
              (double)velocities[k]);
     TEST_ASSERT(
         run_and_compare(velocities[k], 1.0, 1000.0f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got), msg);
-    snprintf(msg, sizeof(msg),
-             "Vvir = %g: SAGE parity: an invalid scaling leaves MassLoading stale",
+    snprintf(msg, sizeof(msg), "Vvir = %g: an invalid scaling writes MassLoading +0.0f",
              (double)velocities[k]);
-    TEST_ASSERT(same_f32(got.mass_loading, SEEDED_MASS_LOADING) && l.mass_loading_written == 0,
-                msg);
+    TEST_ASSERT(same_f32(got.mass_loading, 0.0f), msg);
     snprintf(msg, sizeof(msg), "Vvir = %g: no reheating, no ejection, the stars unchanged",
              (double)velocities[k]);
     TEST_ASSERT(
@@ -239,8 +238,7 @@ static int test_ffb_feedback_invalid_redshift(void) {
   struct ffb_expected got;
   TEST_ASSERT(run_and_compare(100.0f, -0.5, 1000.0f, 0.5, TEST_ENERGY_SN_CODE_HIGH, &l, &got),
               "invalid scaling (z < 0, Vvir > 0): outputs equal SAGE26's expressions");
-  TEST_ASSERT(same_f32(got.mass_loading, SEEDED_MASS_LOADING),
-              "SAGE parity: z < 0 leaves MassLoading stale although Vvir > 0");
+  TEST_ASSERT(same_f32(got.mass_loading, 0.0f), "z < 0 writes MassLoading +0.0f although Vvir > 0");
   TEST_ASSERT(same_f64(got.reheated, 0.0) && same_f64(got.ejected, 0.0),
               "no reheating and no ejection with a positive Vvir");
   return TEST_PASS;

@@ -10,7 +10,7 @@ infallStellarMass = Type != 0 ? infallStellarMassState : 0
 TimeOfInfall      = Type != 0 ? TimeOfInfallState      : 0
 ```
 
-`PreviousType` is inherited, so the galaxy carries it into the next snapshot, where `sage26_initialise_merger_clock` reads it in `pre_timestep` (as does `sage26_set_halo_concentration` with `ConcentrationOn 3`); a galaxy the core creates has `PreviousType` -1. `infallStellarMassState` and `TimeOfInfallState` keep their values for a central (so a central that later becomes a satellite off the main branch keeps an earlier `TimeOfInfall`); only the written outputs are 0 for a Type 0 row. The core writes `infallMvir`, `infallVvir` and `infallVmax` by the same rule.
+`PreviousType` is inherited, so the galaxy carries it into the next snapshot, where `sage26_initialise_merger_clock` reads it in `pre_timestep` (as does `sage26_set_halo_concentration` with `ConcentrationOn 3`); a galaxy the core creates has `PreviousType` -1. `infallStellarMassState` and `TimeOfInfallState` keep their values for a central (a central that later becomes a satellite or an orphan records new ones then, in `sage26_initialise_merger_clock`); only the written outputs are 0 for a Type 0 row. The core writes `infallMvir`, `infallVvir` and `infallVmax` by the same rule.
 
 ## Processing Contract
 

@@ -9,7 +9,7 @@
  * Implements the commit stage of SAGE26's starformation_and_feedback, through the shared
  * update_from_star_formation and update_from_feedback (shared/sage_sf_feedback_physics.h).
  *
- * With SFprescription 1 (BR06) each commit fits H2gas and H1gas into the hydrogen of the remaining
+ * Under every SFprescription each commit fits H2gas and H1gas into the hydrogen of the remaining
  * cold gas: H2gas capped at it, H1gas at what is left of it. NewStellarMass is left for
  * sage26_apply_metal_enrichment, which applies the disk yield after the disk-instability chain. A
  * row whose FFBRegime is 1 is left to sage26_ffb_star_formation: this step writes nothing on it.
@@ -46,8 +46,8 @@
 
 static double RECYCLE_FRACTION;
 
-/* SAGE26's SFprescription: 0 (Kauffmann) or 1 (BR06), which the commits test for their hydrogen
- * caps */
+/* SAGE26's SFprescription: 0 (Kauffmann) or 1 (BR06), read and validated as by every reader in
+ * the package; it selects nothing here, since the commits clamp the hydrogen phases under both */
 static int SF_PRESCRIPTION;
 
 /* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and checked at
@@ -221,8 +221,7 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   // ========================================================================
 
   double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
-                                        NULL);
+  mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, NULL);
 
   /* The disk histories take the committed stars, with the pre-commit metallicity, in the bin of
    * the snapshot being evolved to */
@@ -251,7 +250,7 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair
    * with CGMrecipeOn 1 */
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity,
-                                  SF_PRESCRIPTION, CGM_RECIPE_ON, NULL);
+                                  CGM_RECIPE_ON, NULL);
 
   // ========================================================================
   // CLEANUP: Zero out consumed SN transport properties
