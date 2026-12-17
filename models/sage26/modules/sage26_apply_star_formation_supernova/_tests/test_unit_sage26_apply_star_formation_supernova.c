@@ -1275,7 +1275,7 @@ int test_ffb_row_bypassed(void) {
  * @brief   The per-snapshot disk histories take the committed stars at the snapshot being
  *          evolved to, never at the row's stored (progenitor's) SnapNum
  *
- * SAGE26 v1.0.1's starformation_and_feedback, after update_from_star_formation:
+ * SAGE26 v1.1.2's starformation_and_feedback, after update_from_star_formation:
  *   SFHMassDisk[SnapNum] += (1.0 - RecycleFraction) * stars;
  *   MHMetalsDisk[SnapNum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
  * where evolve_galaxies has already set SnapNum to the halo's snapshot (the one being evolved
