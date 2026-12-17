@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Altered-map, altered-input and altered-comparator controls S7, S9, S11, S12j, S12k and
-S16 for the T1 parity instrument.
+"""Altered-map, altered-input and altered-comparator controls S7, S9, S11, S12j, S12k, S16
+and S19 for the T1 parity instrument.
 
 Each control runs beside the fixture that ``make_fixture.py`` built from its own literal
-pairing, on S0's files (S7, S11, S16) or on S8a's (S9, S12j, S12k), the fixture as written. A map
+pairing, on S0's files (S7, S11, S16), on S8a's (S9, S12j, S12k) or on S15i's (S19), the
+fixture as written. A map
 control is a copy of ``compare_sage26.py`` beside an altered copy of ``field_map.yaml``
 (the comparator always reads the map beside itself); an input control runs the
 comparator as given on an altered copy of one input; a comparator control is a copy of
@@ -64,6 +65,14 @@ digest of S0's reference:
   ``verdict: pass``.
 - S11b: the same with seven of the eight snapshots: ``pass (not T1-eligible)``.
 
+S19, the eligibility of an ``error`` (rule 10 and reading 7):
+
+- S19a: a comparator copy whose ``T1_REFERENCE_SHA256`` is the digest of S15i's reference,
+  on S15i's files at T1's eight snapshots, so that both terms of eligibility hold; the run
+  stops after the reference digest check, on the candidate's ``StellarMass`` stored as
+  float64 (rule 3): ``error`` with that whole message, ``t1_eligible`` false, and the JSON's
+  reference digest and snapshots those the control states.
+
 S16, the map's rejections (the README's *Field map* section): each control breaks one
 rule of the map's grammar or structure in one entry, on S0's files, and expects ``error``
 with that rule's message, naming the line (a grammar rule) or the entry (a structure
@@ -100,6 +109,7 @@ known-good: it parses and is accepted.
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -933,13 +943,69 @@ def t1_control(out, name, description, s0, comparator, map_path, snapshots, prin
     print("built %-5s %s" % (name, description))
 
 
+#: S19a's whole error message: rule 3's message for S15i's candidate, whose ``StellarMass``
+#: is stored as float64 at every snapshot, so the comparator stops at the first, 63.
+S19A_MESSAGE = (
+    "candidate Snap063/Galaxies field StellarMass is stored as float64(), the field map "
+    "declares float32() for StellarMass"
+)
+
+
+def error_eligibility_control(out, name, description, base, comparator, map_path, message):
+    """One S19 control: an eligible comparator copy beside the map, on ``base``'s files at
+    T1's eight snapshots, expecting ``error`` with the whole ``message`` and ``t1_eligible``
+    false."""
+    if base["args"]["snapshots"] is not None:
+        raise AssertionError(
+            "%s: %s's files are not run at T1's snapshots" % (name, base["control"])
+        )
+    cdir = os.path.join(out, name)
+    os.makedirs(cdir)
+    digest = base["args"]["reference_sha256"]
+    copy = os.path.join(cdir, "compare_sage26.py")
+    eligible_comparator(comparator, digest, copy)
+    shutil.copyfile(map_path, os.path.join(cdir, "field_map.yaml"))
+    doc = cl.expectation(
+        name,
+        "%s, run on %s's files" % (description, base["control"]),
+        copy,
+        base["args"]["reference"],
+        digest,
+        base["args"]["candidate"],
+        partitions=base["args"]["partitions"],
+        expect={
+            "verdict": "error",
+            "exit": 2,
+            "error_matches": re.escape(message),
+            "t1_eligible": False,
+            "facts": [
+                {
+                    "label": "reference SHA-256, the copy's T1_REFERENCE_SHA256",
+                    "path": ["reference", "sha256"],
+                    "equals": digest,
+                },
+                {
+                    "label": "snapshots, T1's eight",
+                    "path": ["snapshots"],
+                    "equals": list(cl.T1_SNAPSHOTS),
+                },
+            ],
+        },
+    )
+    cl.write_expectation(cdir, doc)
+    print("built %-5s %s" % (name, description))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--out", required=True, help="directory holding the S0 and S8a controls")
+    parser.add_argument(
+        "--out", required=True, help="directory holding the S0, S8a and S15i controls"
+    )
     parser.add_argument("--comparator", required=True, help="compare_sage26.py to copy")
     args = parser.parse_args(argv)
     s0 = read_expectation(args.out, "S0")
     s8a = read_expectation(args.out, "S8a")
+    s15i = read_expectation(args.out, "S15i")
     map_path = os.path.join(os.path.dirname(os.path.abspath(args.comparator)), "field_map.yaml")
     with open(map_path, encoding="utf-8") as fh:
         text = fh.read()
@@ -1010,6 +1076,16 @@ def main(argv=None):
         ",".join(str(s) for s in cl.T1_SNAPSHOTS[:-1]),
         "verdict: pass (not T1-eligible)",
         False,
+    )
+    error_eligibility_control(
+        args.out,
+        "S19a",
+        "a comparator whose T1_REFERENCE_SHA256 is S15i's reference digest, at T1's eight "
+        "snapshots",
+        s15i,
+        args.comparator,
+        map_path,
+        S19A_MESSAGE,
     )
     return 0
 

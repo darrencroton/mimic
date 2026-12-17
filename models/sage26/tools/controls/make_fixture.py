@@ -6,9 +6,9 @@ Writes a small SAGE26-layout reference and a Mimic-layout candidate built direct
 the literal tables below, then one control directory per synthetic control (S0, S0e,
 S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2,
 S12a-S12i, S12l, S13a-S13e, S14a-S14f, S15a-S15j, S17a-S17g and S18a-S18j), each holding
-its inputs and an ``expect.json`` for ``run_control.py``. S7, S9, S11, S12j, S12k and S16
-(an altered field map, an altered input or an altered comparator run beside S0's or S8a's
-files) are built by ``alter_map.py``.
+its inputs and an ``expect.json`` for ``run_control.py``. S7, S9, S11, S12j, S12k, S16 and
+S19 (an altered field map, an altered input or an altered comparator run beside S0's, S8a's
+or S15i's files) are built by ``alter_map.py``.
 
 Independence from ``field_map.yaml``: this file never reads the map (it imports the
 comparator only for its ``T1_REFERENCE_SHA256``, which S0e passes). ``FIELDS`` pairs

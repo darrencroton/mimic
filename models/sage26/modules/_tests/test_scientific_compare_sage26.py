@@ -3,7 +3,7 @@
 Self-test for the sage26 T1 parity comparator (models/sage26/tools/compare_sage26.py).
 
 Validates: the T1 comparator meets every synthetic control's expectation (the instrument
-           README's Controls table, S0-S18j): each control's verdict, exit status, printed
+           README's Controls table, S0-S19a): each control's verdict, exit status, printed
            verdict line, failed thresholds, per-snapshot counts and facts, as the control's own
            expect.json states them, checked by the instrument's own run_control.py
 Tolerance: none; every expectation is exact (verdict, exit status, printed verdict line, failed
@@ -34,7 +34,7 @@ case always checks the tracked directory, whatever the variable names.
 
 Test cases:
   - test_control_set: make_fixture.py and alter_map.py each exit 0, and the control directories
-    they build are exactly the 146 synthetic controls listed in SYNTHETIC_CONTROLS, which also
+    they build are exactly the 147 synthetic controls listed in SYNTHETIC_CONTROLS, which also
     equal the S-prefixed names of run_controls.sh's CONTROLS (so a synthetic control added to
     the instrument without this test fails here)
   - test_control_<name>, one per synthetic control (for example test_control_S3b):
@@ -71,10 +71,10 @@ TRACKED_INSTRUMENT = REPO_ROOT / "models" / "sage26" / "tools"
 #: The environment variable naming a disposable instrument copy (mutation table only).
 INSTRUMENT_ENV = "SAGE26_INSTRUMENT_DIR"
 
-#: The 146 synthetic controls: make_fixture.py builds S0-S6, S0e, S8a-S8e, S10a-S10g
+#: The 147 synthetic controls: make_fixture.py builds S0-S6, S0e, S8a-S8e, S10a-S10g
 #: (with S10c2), S12a-S12i, S12l, S13a-S13e, S14a-S14f, S15a-S15j, S17a-S17g and S18a-S18j,
-#: alter_map.py S7a-S7c, S9a-S9g, S11a, S11b, S12j, S12k and S16a-S16zy (alter_map.py needs
-#: S0 and S8a).
+#: alter_map.py S7a-S7c, S9a-S9g, S11a, S11b, S12j, S12k, S16a-S16zy and S19a (alter_map.py
+#: needs S0, S8a and S15i).
 SYNTHETIC_CONTROLS = (
     "S0 S0e S1a S1b S1c S1d S1e S1f S1g S2a S2b S3a S3b S3c S4a S4b S5a S5b S5c S6 S7a S7b S7c "
     "S8a S8b S8c S8d S8e S9a S9b S9c S9d S9e S9f S9g "
@@ -89,7 +89,8 @@ SYNTHETIC_CONTROLS = (
     "S16zj S16zk S16zl S16zm S16zn S16zo S16zp S16zq "
     "S16zr S16zs S16zt S16zu S16zv S16zw S16zx S16zy "
     "S17a S17b S17c S17d S17e S17f S17g "
-    "S18a S18b S18c S18d S18e S18f S18g S18h S18i S18j"
+    "S18a S18b S18c S18d S18e S18f S18g S18h S18i S18j "
+    "S19a"
 ).split()
 
 #: Environment of every child process: no bytecode caches beside the instrument's sources.
@@ -169,7 +170,8 @@ class Fixture:
                 status, output = run_child(argv + ["--comparator", str(COMPARATOR)], self.out)
                 self.steps.append((script.name, status, output))
                 if status != 0:
-                    break  # alter_map.py needs S0 and S8a, which a failed make_fixture.py may lack
+                    # alter_map.py needs S0, S8a and S15i, which a failed make_fixture.py may lack.
+                    break
         return self.steps
 
     def build_failure(self):

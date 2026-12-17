@@ -1329,7 +1329,8 @@ def run(args, document, outliers_file):
 def finish_error(args, document, message):
     """Rule 9 and reading 7: write the error JSON and print the verdict line; return 2.
 
-    The JSON keeps the input identities gathered so far and drops any verdict tables.
+    The JSON keeps the input identities gathered so far, drops any verdict tables and
+    reports ``t1_eligible`` false whatever the reference and snapshots (rule 10).
     No outliers CSV is written, and any file already at that path is left untouched
     (``main`` only ever writes the CSV to a temporary file, which it discards on error).
     If the JSON path itself cannot be written, the verdict line says so (reading 10).
@@ -1338,6 +1339,7 @@ def finish_error(args, document, message):
         document.pop(key, None)
     document["verdict"] = "error"
     document["error"] = message
+    document["t1_eligible"] = False
     try:
         write_json(args.json, document)
     except Exception as exc:  # noqa: BLE001 - the verdict stays 'error' whatever happens here
