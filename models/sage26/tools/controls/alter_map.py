@@ -81,8 +81,19 @@ than ``format`` and ``fields`` (S16z), a dataset line holding a value (S16za), a
 no value (S16zb), no entries (S16zc), a kind other than ``float`` or ``int`` (S16zd), a
 storage type not one of the four (S16ze), a ``source`` other than ``model``, ``core`` or
 ``simulation`` (S16zf), a factor that is not a number (S16zg) or is zero (S16zh), and a
-``source: model`` factor other than 1 (S16zi). Each that needs a ``factor_citation`` to
-leave its own rule the only one broken has one. The map as written, S0's, is the
+``source: model`` factor other than 1 (S16zi); and each half of a rule that joins several
+conditions: a key name that is not letters, digits and underscores (S16zj, beside S16y's
+missing colon), a factor that is not finite (S16zk, beside S16zh's zero), ``format`` given
+twice (S16zl), ``fields`` given twice (S16zm) or with a value (S16zn), a ``format`` other
+than 1 (S16zo, beside S16f's none), a two-space line before ``fields:`` (S16zp) and a
+four-space line before the first dataset line (S16zq, beside S16e's three spaces), an
+unknown SAGE26 storage type (S16zr, beside S16ze's Mimic one) and a Mimic type that does
+not suit the kind (S16zs, beside S16g's SAGE26 one), a history entry's ``sage26_type``
+(S16zt), component (S16zu) and source (S16zv) (beside S16o's ``mimic_type``), an
+uncompared set missing one of the eight (S16zw, beside S9e's extra one), ``SnapNum`` not
+mapped (S16zx, beside S16p's float kind) and ``Posx`` not mapped (S16zy, beside S16r's
+float64). Each that needs a ``factor_citation`` or a ``unit_check`` to leave its own rule
+the only one broken has one. The map as written, S0's, is the
 known-good: it parses and is accepted.
 """
 
@@ -367,6 +378,11 @@ def no_entries(text):
     return "\n".join(lines[: lines.index("fields:") + 1]) + "\n"
 
 
+def append_line(line):
+    """A map alteration adding ``line`` after the map's last line."""
+    return lambda text: text.rstrip("\n") + "\n" + line + "\n"
+
+
 def line_number(text, line, occurrence=1):
     """The number, counted from 1, of the ``occurrence``-th line of ``text`` equal to
     ``line`` (the line a parse error names)."""
@@ -402,6 +418,25 @@ def in_block(ds, line, occurrence, message):
 def naming(message):
     """An expectation naming ``message``, whatever the altered map."""
     return lambda text: error_expectation(message)
+
+
+#: Rule 7's eight uncompared datasets, in the order the comparator's message lists them.
+UNCOMPARED = (
+    "GalaxyIndex",
+    "CentralGalaxyIndex",
+    "SAGEHaloIndex",
+    "SAGETreeIndex",
+    "mergeType",
+    "mergeIntoID",
+    "mergeIntoSnapNum",
+    "g_max",
+)
+
+#: The message of a history entry that breaks rule 7's history form.
+HISTORY_FORM = (
+    "field map SFHMassDisk: a history array takes kind float, sage26_type float32, "
+    "mimic_type float32, source model and factor 1, and no component or transform"
+)
 
 
 #: The field-map rejection controls (S16, the README's *Field map* section and rule 7):
@@ -656,6 +691,120 @@ REJECTIONS = (
             )
         ),
         naming("field map StellarMass: a sage26 package property takes factor 1 (rule 7)"),
+    ),
+    (
+        "S16zj",
+        "a key whose name starts with a digit (9kind, added to StellarMass)",
+        insert_in_block("StellarMass", ["    9kind: float"]),
+        at_line("    9kind: float", "expected '<key>:' (got '9kind: float')"),
+    ),
+    (
+        "S16zk",
+        "a factor that is not finite (Mvir factor inf, with a factor_citation)",
+        edit_lines(
+            (
+                "Mvir",
+                "    factor: 1",
+                '    factor: inf\n    factor_citation: "control S16zk: an infinite factor"',
+            )
+        ),
+        naming("field map Mvir: factor must be finite and non-zero"),
+    ),
+    (
+        "S16zl",
+        "format given twice",
+        edit_top_line("format: 1", "format: 1\nformat: 1"),
+        at_line("format: 1", "unexpected top-level key 'format'", occurrence=2),
+    ),
+    (
+        "S16zm",
+        "fields given twice (a second fields: after the last entry)",
+        append_line("fields:"),
+        at_line("fields:", "unexpected top-level key 'fields'", occurrence=2),
+    ),
+    (
+        "S16zn",
+        "fields with a value (fields: all)",
+        edit_top_line("fields:", "fields: all"),
+        at_line("fields: all", "unexpected top-level key 'fields'"),
+    ),
+    (
+        "S16zo",
+        "format with a value other than 1 (format: 2)",
+        edit_top_line("format: 1", "format: 2"),
+        naming("field_map.yaml: 'format: 1' is required"),
+    ),
+    (
+        "S16zp",
+        "a two-space line before fields: (early:)",
+        edit_top_line("format: 1", "format: 1\n  early:"),
+        at_line("  early:", "unexpected indentation 2"),
+    ),
+    (
+        "S16zq",
+        "a four-space line before the first dataset line (orphan: 1, directly after fields:)",
+        edit_top_line("fields:", "fields:\n    orphan: 1"),
+        at_line("    orphan: 1", "unexpected indentation 4"),
+    ),
+    (
+        "S16zr",
+        "a SAGE26 storage type other than the four (StellarMass sage26_type float16)",
+        edit_lines(("StellarMass", "    sage26_type: float32", "    sage26_type: float16")),
+        naming(
+            "field map StellarMass: sage26_type 'float16' is not one of "
+            "['float32', 'float64', 'int32', 'int64']"
+        ),
+    ),
+    (
+        "S16zs",
+        "a Mimic type that does not suit the kind (StellarMass mimic_type int32)",
+        edit_lines(("StellarMass", "    mimic_type: float32", "    mimic_type: int32")),
+        naming("field map StellarMass: mimic_type int32 does not suit kind float"),
+    ),
+    (
+        "S16zt",
+        "a history entry with sage26_type float64 (SFHMassDisk)",
+        edit_lines(("SFHMassDisk", "    sage26_type: float32", "    sage26_type: float64")),
+        naming(HISTORY_FORM),
+    ),
+    (
+        "S16zu",
+        "a history entry with a component (SFHMassDisk component 0)",
+        insert_in_block("SFHMassDisk", ["    component: 0"]),
+        naming(HISTORY_FORM),
+    ),
+    (
+        "S16zv",
+        "a history entry labelled core (SFHMassDisk source core, with a unit_check)",
+        edit_lines(
+            (
+                "SFHMassDisk",
+                "    source: model",
+                '    source: core\n    unit_check: "control S16zv: a history array labelled core"',
+            )
+        ),
+        naming(HISTORY_FORM),
+    ),
+    (
+        "S16zw",
+        "an uncompared set missing one of the eight (no mergeType entry)",
+        replace_block("mergeType", []),
+        naming(
+            "field map: the uncompared entries must be exactly %s (got %s)"
+            % (list(UNCOMPARED), sorted(set(UNCOMPARED) - {"mergeType"}))
+        ),
+    ),
+    (
+        "S16zx",
+        "SnapNum not mapped (no SnapNum entry)",
+        replace_block("SnapNum", []),
+        naming("field map: SnapNum must be mapped as an int property"),
+    ),
+    (
+        "S16zy",
+        "Posx not mapped (no Posx entry)",
+        replace_block("Posx", []),
+        naming("field map: Posx must be mapped as a float property with sage26_type float32"),
     ),
 )
 

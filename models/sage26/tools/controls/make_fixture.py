@@ -2034,29 +2034,44 @@ def _unchanged(path):
     return {"path": os.path.abspath(path), "sha256": cl.sha256_file(path)}
 
 
+#: The program name argparse puts at the start of its diagnostic (the comparator's
+#: ``prog``, as the README's *Exit status* names it).
+PROGRAM = "compare_sage26.py"
+
+
 def _usage(message, unchanged=()):
-    """A usage error: argparse's last line on standard error is ``<prog>: error:
-    <message>`` with ``message`` exactly, and nothing is written."""
+    """A usage error: argparse's last line on standard error is exactly ``compare_sage26.py:
+    error: <message>``, and nothing is written."""
     return {
         "verdict": "usage",
         "exit": 2,
-        "usage_error": message,
+        "usage_line": "%s: error: %s" % (PROGRAM, message),
         "unchanged": list(unchanged),
         "no_temporaries": True,
     }
 
 
+#: The characters of a temporary file's random part (``tempfile``'s, none of them a quote).
+RANDOM_PART = r"[A-Za-z0-9_]+"
+
+
 def _temporary_pattern(target):
-    """A pattern for the temporary file the README's *Outputs* names beside ``target``:
-    ``.<name>.<random>.tmp`` in ``target``'s directory."""
+    """A pattern for the temporary file the README's *Outputs* names beside ``target``,
+    ``.<name>.<random>.tmp`` in ``target``'s directory, as an OS error message quotes it:
+    Python's ``repr`` of the path, whatever quotes and escapes that takes (a directory
+    name holding an apostrophe is quoted with double quotes)."""
     directory, name = os.path.split(os.path.abspath(target))
-    return re.escape(os.path.join(directory, "." + name + ".")) + r"[^/']+\.tmp"
+    marker = "\x00"  # a character no path holds: repr writes it as \x00
+    quoted = repr(os.path.join(directory, "." + name + ".") + marker + ".tmp")
+    head, tail = quoted.rsplit("\\x00", 1)
+    return re.escape(head) + RANDOM_PART + re.escape(tail)
 
 
 def _write_failure(error_type, errno_text, target):
     """The message of an OS error writing the temporary file beside ``target``: the type,
-    the errno and its standard text (POSIX's, the same on Linux and macOS), and the path."""
-    return r"%s: \[Errno \d+\] %s: '%s'" % (
+    the errno and its standard text (POSIX's, the same on Linux and macOS), and the quoted
+    path."""
+    return r"%s: \[Errno \d+\] %s: %s" % (
         error_type,
         re.escape(errno_text),
         _temporary_pattern(target),

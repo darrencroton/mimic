@@ -28,8 +28,10 @@ Expectation keys (all under ``expect``):
   ``error_matches`` applies to the message on that line.
 - ``usage`` (the verdict): the comparator rejects the command line before it runs:
   the exit status ``exit``, nothing on standard output, the last line of standard error
-  argparse's diagnostic ``<prog>: error: <message>`` with ``<message>`` exactly
-  ``usage_error``, and no file written at ``--json`` or ``--outliers``.
+  exactly ``usage_line`` (argparse's diagnostic, ``compare_sage26.py: error: <message>``,
+  the program name included), and no file written at ``--json`` or ``--outliers``.
+- An ``error`` whose JSON is written prints, as its last line, ``verdict: error: `` and
+  the same message as the JSON's ``error``.
 - For an ``error`` or ``usage``, a path given as ``--json`` or ``--outliers`` that held a
   file before the run must be named in ``unchanged``; one that held none must hold none
   after the run.
@@ -38,7 +40,8 @@ Expectation keys (all under ``expect``):
   stated (the control's construction wrote them).
 - ``no_temporaries``: true when no temporary file ``.<name>.<random>.tmp`` may be left
   beside ``--json`` or ``--outliers`` (the README's *Outputs*: each output is written to
-  such a file and renamed into place, and an ``error`` removes them).
+  such a file and renamed into place, and an ``error`` removes them). A directory that
+  cannot be listed misses, unless it does not exist and ``absent`` names it.
 - ``tables``: the control's own expected per-snapshot values (``control_lib.evaluate``'s
   counts, fractions and gate outcomes, and the difference statistics a control states
   from the values it plants): every one must equal the comparator's, and the compared
@@ -82,9 +85,6 @@ OUTPUTS = ("report.json", "outliers.csv", "stdout.txt", "stderr.txt")
 
 #: The start of the last line an ``error`` prints.
 ERROR_LINE = "verdict: error: "
-
-#: argparse's diagnostic, the last line a usage error prints to standard error.
-USAGE_LINE = re.compile(r"(\S+): error: (.*)")
 
 
 class Missing(Exception):
@@ -350,14 +350,27 @@ class Checker:
         else:
             self.line(expect["error_contains"] in message, "%s: %s" % (label, message))
 
-    def no_temporaries(self, paths):
-        """No ``.<name>.<random>.tmp`` file is left beside any of ``paths``."""
+    def no_temporaries(self, paths, absent):
+        """No ``.<name>.<random>.tmp`` file is left beside any of ``paths``. A directory
+        that cannot be listed misses, except one that does not exist and that ``absent``
+        names (the control expects it absent, so nothing can be left in it)."""
+        expected_absent = {os.path.abspath(p) for p in absent}
         for path in paths:
             directory, name = os.path.split(os.path.abspath(path))
             try:
                 entries = os.listdir(directory)
-            except OSError:
-                entries = []
+            except FileNotFoundError:
+                self.line(
+                    directory in expected_absent,
+                    "no temporary file left beside %s (its directory, expected absent, "
+                    "does not exist)" % path,
+                )
+                continue
+            except OSError as exc:
+                self.line(
+                    False, "temporary files beside %s: cannot list %s (%s)" % (path, directory, exc)
+                )
+                continue
             left = sorted(
                 e for e in entries if e.startswith("." + name + ".") and e.endswith(".tmp")
             )
@@ -512,17 +525,20 @@ def run_control(control_dir):
     unchanged = expect.get("unchanged", [])
     if expect["verdict"] == "usage":
         diagnostic = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ""
-        found = USAGE_LINE.fullmatch(diagnostic)
         c.line(
-            found is not None and found.group(2) == expect["usage_error"],
-            "argparse's last line on stderr: %r, expected the error %r"
-            % (diagnostic, expect["usage_error"]),
+            diagnostic == expect["usage_line"],
+            "argparse's last line on stderr: %r, expected %r" % (diagnostic, expect["usage_line"]),
         )
         c.left_alone("--json", json_path, held_before[json_path], unchanged)
         c.left_alone("--outliers", outliers_path, held_before[outliers_path], unchanged)
     if expect["verdict"] == "error":
         if json_expected:
             c.error_message(expect, doc.get("error") or "", "error message")
+            printed = last[len(ERROR_LINE) :] if last.startswith(ERROR_LINE) else None
+            c.line(
+                printed is not None and printed == doc.get("error"),
+                "the printed verdict line's message equals the JSON's error",
+            )
             c.line(
                 "snapshot_tables" not in doc and "failures" not in doc,
                 "no verdict tables in the JSON",
@@ -540,7 +556,7 @@ def run_control(control_dir):
     if unchanged:
         c.unchanged(unchanged)
     if expect.get("no_temporaries"):
-        c.no_temporaries([json_path, outliers_path])
+        c.no_temporaries([json_path, outliers_path], expect.get("absent", []))
     if "failures" in expect:
         got = doc.get("failures")
         ok = got is not None and Counter(got) == Counter(expect["failures"])
