@@ -32,7 +32,7 @@ The returned cooling mass is only the `Rheat`-suppressed one; the new heating is
 
 Both are required with no default; a missing key or a value outside the accepted range fails `init()` naming the parameter.
 
-- `RadioModeEfficiency` (in [0, 1]): the radio-mode accretion efficiency. The shipped run files use 0.0584, SAGE26's value for its Bondi rate with the factor 1/h (0.08 times h = 0.73), for every simulation.
+- `RadioModeEfficiency` (in [0, 1]): the radio-mode accretion efficiency. The shipped run files use 0.0584 for every simulation. That is SAGE26's value: 0.08 times h at h 0.73, the value calibrated before the rate carried its 1/h. Where `Hubble_h` differs from 0.73 (the Uchuu-family boxes, 0.6774), the rate differs from the undivided rate at 0.08.
 - `AGNrecipe` (0 or 2, validated by `shared/sage_agn_recipe.h`): 2 (the shipped value) selects Bondi-Hoyle accretion; 0 switches the radio mode off and, read by `sage26_regime_aware_cooling`, `sage26_quasar_mode` and `sage26_starburst_feedback` too, also stops black-hole growth at mergers and disk instabilities. SAGE26's empirical (1) and cold-cloud (3) accretion rates are not supported; refused at initialisation.
 
 ## Tests

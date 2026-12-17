@@ -592,8 +592,8 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
  *
  * SAGE26's Bondi branch of agn_accretion_compute, with x carried from the cooling budget rather
  * than recomputed from the cooling function. The unit system carries no h while the black-hole
- * mass is 1e10 Msun/h, so G x BlackHoleMass is h times the code-unit rate: x carries a factor 1/h
- * inside the product, as SAGE26 divides it.
+ * mass is 1e10 Msun/h, so G x BlackHoleMass is h times the code-unit rate: the x factor of the
+ * product is divided by Hubble_h, as SAGE26 writes it; x itself, the carried CoolingX, is not.
  */
 static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, const double x,
                                                const double efficiency,
