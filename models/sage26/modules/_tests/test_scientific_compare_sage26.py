@@ -26,11 +26,13 @@ import and that the suite added or changed no __pycache__ or *.pyc beside them (
 there at import, left by importing a script directly, is not the suite's and is ignored).
 
 Instrument directory: the tracked models/sage26/tools/ unless SAGE26_INSTRUMENT_DIR names
-another directory. The variable exists only for the self-test's mutation table, which points it
-at a disposable copy of the instrument; the test tier never sets it. Every instrument script
-(make_fixture.py, alter_map.py, run_control.py, run_controls.sh, compare_sage26.py) is taken
-from that directory, and the directory is printed as the first line. The instrument-unchanged
-case always checks the tracked directory, whatever the variable names.
+another directory, which points the self-test at another copy of the instrument (one with a
+deliberate fault, for example, to see the self-test fail on it); the test tier never sets it.
+Every instrument script (make_fixture.py, alter_map.py, run_control.py, run_controls.sh,
+compare_sage26.py) is taken from that directory, and the directory is printed as the first line.
+The instrument-unchanged case always checks the tracked directory, whatever the variable names.
+The mutation table is models/sage26/tools/controls/mutation_table.py, run by hand; it runs each
+mutated copy's own scripts directly and does not use the variable.
 
 Test cases:
   - test_control_set: make_fixture.py and alter_map.py each exit 0, and the control directories
@@ -68,7 +70,8 @@ from framework import run_test_suite  # noqa: E402  (path set up above)
 #: The tracked instrument, checked by test_instrument_unchanged whatever the variable says.
 TRACKED_INSTRUMENT = REPO_ROOT / "models" / "sage26" / "tools"
 
-#: The environment variable naming a disposable instrument copy (mutation table only).
+#: The environment variable naming another copy of the instrument to run instead of the tracked
+#: one (controls/mutation_table.py does not use it).
 INSTRUMENT_ENV = "SAGE26_INSTRUMENT_DIR"
 
 #: The 147 synthetic controls: make_fixture.py builds S0-S6, S0e, S8a-S8e, S10a-S10g
