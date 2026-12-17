@@ -11,15 +11,17 @@
  * Test cases:
  *   Suite 1: Cooling Tables
  *     - test_cooling_function_interpolation: bracket interpolation in logT and logZ against table
- *       literals, the low-end clamps and the linear extrapolation above logT 8.5
+ *       literals, the low-end clamps and the clamp at logT 8.5
  *     - test_super_solar_metallicity: logZ above the last table clamps to the maximum table
  *
  *   Suite 2: Module Lifecycle
  *     - test_module_initialization: the module initialises, cleans up and leaks nothing
+ *     - test_init_warns_for_untabulated_omega: init() logs one warning for an Omega near neither
+ *       clustering-mass table, and none for 0.25 or 0.3089
  *
  *   Suite 3: Hot-halo Budget and Carried State (SAGE26 cooling_recipe_hot)
  *     - test_outer_guard_writes_carried_state: HotGas 0 -> path 1, every carried entry
- *       written, tcool reset to 0, tff and RcoolToRvir left as they were
+ *       written, tcool reset to 0, RcoolToRvir set to -1, tff left as it was
  *     - test_tail_writes_carried_state: a cooling galaxy -> path 0, positive mass, x, rcool
  *     - test_no_interval_marks_not_evaluated: no positive interval -> path -1, no mass
  *     - test_hot_cooling_branches: the static and rapid cooling masses and the HotGas cap
@@ -102,14 +104,15 @@ static void setup_cooling_galaxy(struct Halo *halo, struct GalaxyData *gal,
 /**
  * @test    test_cooling_function_interpolation
  * @brief   The cooling function interpolates the Sutherland & Dopita tables linearly in logT and
- *          logZ, clamps the low ends and extrapolates above logT 8.5
+ *          logZ and clamps logT and logZ to the grid
  *
  * Expected: each row is the bracketing table entries (stripped_*.cie column 6 at logT 5.50, 5.55,
  * 4.00, 8.45 and 8.50, read from the files and held as the floats the loader stores) combined
  * linearly, then 10^x. The metallicity nodes are [Fe/H] -1.0, -0.5, 0 and +0.5 plus log10(Z_sun).
- * A logT above 8.5 continues along the last interval: the high-T row is 0.2 dex above the value a
- * clamp at logT 8.5 would give. The last two rows are the points the cooling chains evaluate, so
- * the chains' lookups are pinned here independently of the chains: T = 35.9 Vvir^2 for Vvir 150
+ * A logT above 8.5 is clamped to 8.5: the rows at logT 9 and 12 take the table's last value, the
+ * logT 8.50 entry (an extrapolation along the last interval would be 0.2 dex higher at logT 9), and
+ * equal the rate at logT 8.5 exactly. The last two rows are the points the cooling chains evaluate,
+ * so the chains' lookups are pinned here independently of the chains: T = 35.9 Vvir^2 for Vvir 150
  * (logT 5.9073, Z = 0.02, on the solar node: stripped_m-00.cie rows logT 5.90 and 5.95, weight
  * 0.14554 of the interval) and for Vvir 200 (logT 6.1572, Z = 0.01, weight log10(2.5) = 0.39794
  * between [Fe/H] -0.5 and 0: stripped_m-05.cie and stripped_m-00.cie rows logT 6.15 and 6.20,
@@ -131,8 +134,8 @@ int test_cooling_function_interpolation(void) {
            (0.5 * ((double)-21.84f + (double)-22.03f) + 0.5 * ((double)-21.60f + (double)-21.79f))},
       {"below the lowest Z: the primordial table", 5.5, -10.0, (double)-23.13f},
       {"below the lowest T: clamped to logT 4.0", 3.0, TEST_LOG_ZSUN, (double)-23.06f},
-      {"above the highest T: extrapolated along the last interval", 9.0, TEST_LOG_ZSUN,
-       (double)-22.40f + 11.0 * ((double)-22.38f - (double)-22.40f)},
+      {"above the highest T: clamped to logT 8.5", 9.0, TEST_LOG_ZSUN, (double)-22.38f},
+      {"far above the highest T: clamped to logT 8.5", 12.0, TEST_LOG_ZSUN, (double)-22.38f},
       {"the Vvir 150 chain's point: between nodes in T, on the solar node in Z", 5.907276966689682,
        TEST_LOG_ZSUN, (double)-21.93f + 0.14553933379362505 * ((double)-21.95f - (double)-21.93f)},
       {"the Vvir 200 chain's point: between nodes in T and Z", 6.157154439906281, -2.0,
@@ -151,6 +154,10 @@ int test_cooling_function_interpolation(void) {
     printf("\n  %s: lambda %.6e, expected %.6e", rows[k].what, lambda, expected);
     TEST_ASSERT(fabs(lambda / expected - 1.0) < 1.0e-9, rows[k].what);
   }
+  const double at_top = get_metaldependent_cooling_rate(8.5, TEST_LOG_ZSUN);
+  TEST_ASSERT(get_metaldependent_cooling_rate(9.0, TEST_LOG_ZSUN) == at_top &&
+                  get_metaldependent_cooling_rate(12.0, TEST_LOG_ZSUN) == at_top,
+              "a logT above 8.5 reads exactly the rate at logT 8.5");
   cooling_tables_cleanup();
   return TEST_PASS;
 }
@@ -220,6 +227,56 @@ int test_module_initialization(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_init_warns_for_untabulated_omega
+ * @brief   init() warns once when Omega is within 0.01 of neither 0.3089 nor 0.25
+ *
+ * Expected: with Omega 0.27 (near neither table) the captured init log holds the warning exactly
+ * once, naming the Omega and the Millennium (WMAP1) clustering-mass table selected for the cold
+ * streams, and init succeeds (CGMrecipeOn 0: the warning is logged whatever CGMrecipeOn is); with
+ * 0.25 and 0.3089 the log holds no warning.
+ */
+int test_init_warns_for_untabulated_omega(void) {
+  static const struct {
+    double omega;
+    int warns;
+  } rows[] = {{0.27, 1}, {0.25, 0}, {0.3089, 0}};
+  const char *marker = "matches neither tabulated cosmology";
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    reset_config();
+    add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+    MimicConfig.Omega = rows[k].omega;
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "the log capture must open");
+    const LogLevel prior_level = get_log_level();
+    set_log_level(LOG_LEVEL_WARNING);
+    FILE *prior_output = set_log_output(capture);
+    const int status = sage26_calculate_cooling_budget_init();
+    set_log_output(prior_output);
+    set_log_level(prior_level);
+    const char *log = read_captured_log(capture);
+    fclose(capture);
+    sage26_calculate_cooling_budget_cleanup();
+
+    char msg[128];
+    snprintf(msg, sizeof(msg), "Omega %.4f: %s", rows[k].omega,
+             rows[k].warns ? "one warning" : "no warning");
+    TEST_ASSERT(status == 0, "init succeeds whatever Omega is");
+    const char *first = strstr(log, marker);
+    if (rows[k].warns) {
+      TEST_ASSERT(first != NULL && strstr(first + strlen(marker), marker) == NULL, msg);
+      TEST_ASSERT(strstr(log, "Omega = 0.27") != NULL &&
+                      strstr(log, "Millennium (WMAP1) clustering-mass table is selected for the "
+                                  "cold streams") != NULL,
+                  "the warning names the Omega and the table it selects");
+    } else {
+      TEST_ASSERT(first == NULL, msg);
+    }
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 // ============================================================================
 // SUITE 3: HOT-HALO BUDGET AND CARRIED STATE
 // ============================================================================
@@ -228,7 +285,7 @@ int test_module_initialization(void) {
  * @test    test_outer_guard_writes_carried_state
  * @brief   SAGE26's outer guard (HotGas > 0 && Vvir > 0) writes the carried state
  *
- * Expected: tcool reset to 0 at entry; tff and RcoolToRvir untouched; CoolingGas,
+ * Expected: tcool reset to 0 and RcoolToRvir set to -1 at entry; tff untouched; CoolingGas,
  *           CoolingX and Rcool written as 0 and the return path as 1, since the
  *           init_repeat reset happens only once per snapshot
  */
@@ -247,8 +304,8 @@ int test_outer_guard_writes_carried_state(void) {
   TEST_ASSERT(gal.CoolingGas == 0.0 && gal.CoolingX == 0.0 && gal.Rcool == 0.0,
               "every carried entry is written");
   TEST_ASSERT(gal.tcool == 0.0f, "tcool is reset to 0 at every call");
-  TEST_ASSERT(gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
-              "tff and RcoolToRvir are left as they were");
+  TEST_ASSERT(gal.RcoolToRvir == -1.0f, "RcoolToRvir is set to -1 at every call");
+  TEST_ASSERT(gal.tff == -22.0f, "tff is left as it was");
 
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;
@@ -461,6 +518,7 @@ int main(void) {
   TEST_RUN(test_cooling_function_interpolation);
   TEST_RUN(test_super_solar_metallicity);
   TEST_RUN(test_module_initialization);
+  TEST_RUN(test_init_warns_for_untabulated_omega);
   TEST_RUN(test_outer_guard_writes_carried_state);
   TEST_RUN(test_tail_writes_carried_state);
   TEST_RUN(test_no_interval_marks_not_evaluated);

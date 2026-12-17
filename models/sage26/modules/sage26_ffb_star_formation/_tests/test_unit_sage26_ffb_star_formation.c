@@ -33,8 +33,8 @@
  *   (no balance of stars plus reheated mass), and the clamped reheated mass is the cold gas the
  *   commit left, each checked against SAGE26's arithmetic written out here; H2gas is zeroed and
  *   H1gas is the H I block's under the commits' clamp
- * - test_post_commit_metallicity: the feedback uses the metallicity of the cold gas the
- *   star-formation commit left
+ * - test_post_commit_metallicity: on a burst whose reheating leaves cold gas, the feedback uses
+ *   the metallicity of the cold gas the star-formation commit left
  * - test_invalid_fire_scaling: Vvir 0 or z < 0 gives no reheating or ejection and writes
  *   MassLoading +0.0f over its seeded value
  * - test_guards_and_tdyn: the NaN/infinity guards, a zero dynamical time and a row with no cold
@@ -408,8 +408,8 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
   }
 
   *history(g, 0, in->bin) += stars / in->dt;
-  *history(g, 1, in->bin) = g->ColdGas;
-  *history(g, 2, in->bin) = g->MetalsColdGas;
+  *history(g, 1, in->bin) += g->ColdGas;
+  *history(g, 2, in->bin) += g->MetalsColdGas;
 
   /* compute_sn_feedback_ffb before the commit, against the cold gas not yet depleted */
   double commit_stars = stars, reheated = 0.0, ejected = 0.0;
@@ -461,14 +461,22 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
   if (reheated > g->ColdGas) {
     reheated = g->ColdGas;
   }
-  g->ColdGas -= reheated;
-  g->MetalsColdGas = (float)fma(-feedback_z, reheated, (double)g->MetalsColdGas);
+  /* A reheating that takes all the cold gas takes all its metals, at their own metallicity */
+  double reheated_z = feedback_z;
+  if (reheated > 0.0 && reheated >= g->ColdGas) {
+    reheated_z = g->MetalsColdGas / reheated;
+    g->ColdGas = 0.0;
+    g->MetalsColdGas = 0.0;
+  } else {
+    g->ColdGas -= reheated;
+    g->MetalsColdGas = (float)fma(-feedback_z, reheated, (double)g->MetalsColdGas);
+  }
   cap_hydrogen(g);
   const int to_cgm = in->cgm_recipe_on == 1 && dest->Regime == 0;
   float *gas = to_cgm ? &dest->CGMgas : &dest->HotGas;
   float *metals = to_cgm ? &dest->MetalsCGMgas : &dest->MetalsHotGas;
   *gas += reheated;
-  *metals = (float)fma(feedback_z, reheated, (double)*metals);
+  *metals = (float)fma(reheated_z, reheated, (double)*metals);
   if (ejected > *gas) {
     ejected = *gas;
   }
@@ -642,11 +650,12 @@ static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *
                      nan_f64(f->ejected_out) && nan_f64(f->fire.redshift) &&
                      f->fire.scaling_valid == -1 && nan_f64(f->fire.scaling) &&
                      nan_f64(f->fire.eta) && nan_f64(f->fire.e_fb) && nan_f64(f->fire.e_lift);
-  const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->ejected_mass_capped) &&
-                     nan_f64(c->metallicity_selected) && nan_f64(c->metals_to_eject) &&
-                     nan_f64(c->metals_to_eject_capped) && nan_f32(c->selected_gas_at_cap) &&
-                     nan_f32(c->selected_metals_at_cap) && c->reservoir_cgm == -1 &&
-                     c->reheat_clamp_binds == -1 && c->ejected_cap_binds == -1 &&
+  const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->reheated_metallicity) &&
+                     nan_f64(c->ejected_mass_capped) && nan_f64(c->metallicity_selected) &&
+                     nan_f64(c->metals_to_eject) && nan_f64(c->metals_to_eject_capped) &&
+                     nan_f32(c->selected_gas_at_cap) && nan_f32(c->selected_metals_at_cap) &&
+                     c->reservoir_cgm == -1 && c->reheat_clamp_binds == -1 &&
+                     c->reheat_empties == -1 && c->ejected_cap_binds == -1 &&
                      c->metals_cap_binds == -1 && c->hydrogen_caps.tracks_h2 == -1 &&
                      nan_f32(c->hydrogen_caps.max_h) && c->hydrogen_caps.h2_cap_binds == -1 &&
                      c->hydrogen_caps.h1_cap_binds == -1;
@@ -908,9 +917,9 @@ int test_burst_feedback_order(void) {
               "the committed stellar mass gains (1 - R) * the stars formed");
   TEST_ASSERT(same_f32(*history(&gal, 0, TEST_BIN), (float)(0.125 + stars / 0.125)),
               "the history samples the stars formed over dt: SfrDisk += 0.7 / 0.125");
-  TEST_ASSERT(same_f32(*history(&gal, 1, TEST_BIN), 0.7f) &&
-                  same_f32(*history(&gal, 2, TEST_BIN), 0.0123f),
-              "the history samples the cold gas before any commit");
+  TEST_ASSERT(same_f32(*history(&gal, 1, TEST_BIN), 0.5f + 0.7f) &&
+                  same_f32(*history(&gal, 2, TEST_BIN), 0.01f + 0.0123f),
+              "the history adds the cold gas before any commit to the seeded bin");
   TEST_ASSERT(same_f64(observed.metallicity, z_before),
               "the star-formation commit uses the metallicity before the commit");
 
@@ -996,9 +1005,13 @@ int test_post_commit_metallicity(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   struct Halo row;
   struct GalaxyData gal, expected;
-  make_row(&row, &gal, 0, 30.0);
+  /* A long dynamical time (DiskScaleRadius 40) and Vvir 100: the burst's reheating leaves cold
+   * gas, so the metallicity passed to the feedback commit is the one its metals move at (a
+   * reheating that empties the cold gas carries MetalsColdGas / reheated whatever it is passed) */
+  make_row(&row, &gal, 0, 100.0);
+  gal.DiskScaleRadius = 40.0f;
   gal.ColdGas = 0.7f;
-  gal.MetalsColdGas = 0.0123f;
+  gal.MetalsColdGas = 0.0151f;
   /* The input discriminates: the feedback with the metallicity before the commit gives a
    * different end state */
   const struct GalaxyData input = gal;
@@ -1011,8 +1024,8 @@ int test_post_commit_metallicity(void) {
   TEST_ASSERT(same_f64(observed.feedback_metallicity, written_out_feedback_z) &&
                   !same_f64(observed.feedback_metallicity, observed.metallicity),
               "the feedback's metallicity is recomputed from the cold gas the commit left");
-  TEST_ASSERT(observed.commit.reheated_mass_clamped > 0.0,
-              "the feedback commit moves gas with that metallicity");
+  TEST_ASSERT(observed.commit.reheated_mass_clamped > 0.0 && observed.commit.reheat_empties == 0,
+              "the feedback commit moves gas with that metallicity and leaves cold gas");
   return TEST_PASS;
 }
 
@@ -1289,8 +1302,9 @@ int test_no_central(void) {
   *history(&expected, 1, TEST_BIN) = *history(&gal, 1, TEST_BIN);
   *history(&expected, 2, TEST_BIN) = *history(&gal, 2, TEST_BIN);
   TEST_ASSERT(galaxies_equal(&gal, &expected) && same_f32(gal.H2gas, 0.0f) &&
-                  same_f32(*history(&gal, 1, TEST_BIN), 1.0f),
-              "only H2gas, H1gas and the history sample are written; nothing is committed");
+                  same_f32(*history(&gal, 1, TEST_BIN), 0.5f + 1.0f),
+              "only H2gas, H1gas and the history sample (the cold gas 1.0 added to the seeded "
+              "0.5) are written; nothing is committed");
   return TEST_PASS;
 }
 

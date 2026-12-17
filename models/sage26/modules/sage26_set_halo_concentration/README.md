@@ -1,23 +1,20 @@
 # `sage26_set_halo_concentration`
 
-Assigns each new FoF central its NFW halo concentration at progenitor joining, as SAGE26 does with `ConcentrationOn 3`: the concentration is inverted from `Vmax/Vvir`, using the galaxy's current velocities if it was a central and its infall-frozen velocities if it was a satellite. With `ConcentrationOn 0` it writes nothing. The helpers are in `shared/sage_halo_concentration.h`.
+Assigns each new FoF central its NFW halo concentration at progenitor joining, as SAGE26 does with `ConcentrationOn 3`: the concentration is inverted from the galaxy's current `Vmax/Vvir`, a former satellite's included, because SAGE26 sets `Type` to 0 before it computes the concentration. With `ConcentrationOn 0` it writes nothing. The helpers are in `shared/sage_halo_concentration.h`.
 
 ## Physics
 
-For an NFW halo (Navarro, Frenk & White 1997), `(Vmax / Vvir)^2 = 0.21621 * c / mu(c)` with `mu(c) = ln(1 + c) - c / (1 + c)`. The module solves this for `c` by exactly 60 bisection steps on [1, 200], returning the final bracket's midpoint. The concentration is 0 when `Vvir` or `Vmax` is not positive or when `(Vmax / Vvir)^2 < 1`; a squared ratio beyond the value at `c = 200` (about 10.04) saturates at 200.
-
-SAGE26's bisection is kept as written (`SAGE parity:` in the source), including one consequence users may notice: `c / mu(c)` is not monotonic below about `c = 2.16`, so every squared ratio from 1 up to about 1.005 returns exactly 1.0, and no concentration strictly between 1 and 2.5546875 is produced.
+For an NFW halo (Navarro, Frenk & White 1997), `(Vmax / Vvir)^2 = 0.21621 * c / mu(c)` with `mu(c) = ln(1 + c) - c / (1 + c)`. The module solves this for `c` by exactly 60 bisection steps on [2.1626, 200], returning the final bracket's midpoint. The lower bound is where `c / mu(c)` has its minimum (`Vmax / Vvir` about 1), so the bracket holds only the branch on which the relation rises: every squared ratio from 1 to the value at `c = 200` (about 10.04) has one root in it, and a squared ratio of exactly 1 gives about 2.19, the smallest concentration finite velocities produce. The concentration is 0 when `Vvir` or `Vmax` is not positive or when `(Vmax / Vvir)^2 < 1`; a squared ratio beyond about 10.04 has no root in the bracket and saturates at 200 (`SAGE parity:` in the source).
 
 For each row whose new `Type` is 0, with `ConcentrationOn 3`:
 
 | `PreviousType` | `Concentration` |
 |---|---|
-| 0 | the inversion of the current `Vmax` and `Vvir` |
-| 1 | the inversion of `infallVmax` and `infallVvir` |
+| 0 or 1 | the inversion of the current `Vmax` and `Vvir` |
 | -1 (created this snapshot) | kept at its creation value 0 |
 | 2 or 3 | kept |
 
-Every row whose new `Type` is not 0 keeps its value, so a satellite carries its last central concentration. The velocities are narrowed to float before the inversion, and the result is stored as a float.
+`PreviousType`, the `Type` before joining, tells which new centrals SAGE26's joining branch reaches; it does not choose the velocities. Every row whose new `Type` is not 0 keeps its value, so a satellite carries its last central concentration. The velocities are narrowed to float before the inversion, and the result is stored as a float.
 
 ## Processing Contract
 
@@ -32,7 +29,7 @@ Every row whose new `Type` is not 0 keeps its value, so a satellite carries its 
 
 ## Properties
 
-- Reads: `Type`, `PreviousType`, `Vmax`, `Vvir`, `infallVmax`, `infallVvir`
+- Reads: `Type`, `PreviousType`, `Vmax`, `Vvir`
 - Writes: `Concentration` (only with `ConcentrationOn 3`)
 
 ## Parameters
@@ -41,7 +38,7 @@ Every row whose new `Type` is not 0 keeps its value, so a satellite carries its 
 
 ## Tests
 
-- `_tests/test_unit_sage26_set_halo_concentration.c`: the velocity-pair selection by `PreviousType`, the kept cases, the ratio edge cases, `ConcentrationOn 0`, and joining compositions through the core's inheritance.
+- `_tests/test_unit_sage26_set_halo_concentration.c`: the current pair for a former central and a former satellite, the kept cases, the ratio edge cases, `ConcentrationOn 0`, and joining compositions through the core's inheritance.
 - `_tests/test_integration_sage26_set_halo_concentration.py`: the no-op with `ConcentrationOn 0` and the writes with 3.
 - The inversion helpers are tested by `../../shared/_tests/test_unit_sage_halo_concentration.c`.
 - The placement and recorder checks are covered at package level by `../_tests/test_unit_sage_dependency_contracts.c`, and the parameter refusals also by `../_tests/test_unit_sage26_parameter_refusals.c`.

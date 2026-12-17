@@ -125,11 +125,12 @@ static inline void mimic_sage_quasar_wind_locals_reset(struct MimicSageQuasarWin
 /**
  * @brief SAGE26's quasar_mode_wind
  *
- * Ejects the host's whole cold gas when the wind energy exceeds its cold binding energy, and
- * then its whole selected pair (the CGM pair with CGMrecipeOn 1 and the HOST's own Regime 0, the
- * hot pair otherwise) when the wind energy exceeds the ORIGINAL cold binding energy plus that
- * pair's binding energy, both into the host's own EjectedGas, with their metals. No guard on
- * the accreted mass, the efficiency or Vvir: SAGE26 has none.
+ * Ejects the host's whole cold gas when the wind energy exceeds its cold binding energy, zeroing
+ * its H2gas and H1gas under every prescription, and then its whole selected pair (the CGM pair
+ * with CGMrecipeOn 1 and the HOST's own Regime 0, the hot pair otherwise) when the wind energy
+ * exceeds the ORIGINAL cold binding energy plus that pair's binding energy, both into the host's
+ * own EjectedGas, with their metals. No guard on the accreted mass, the efficiency or Vvir:
+ * SAGE26 has none.
  *
  * @param halo                    Halo holding the wind host (SAGE26's gal); its float Vvir and its
  *                                galaxy's Regime are read
@@ -170,6 +171,8 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
 
     gal->ColdGas = 0.0;
     gal->MetalsColdGas = 0.0;
+    // The cold gas is gone, so its hydrogen phases go with it, under every prescription
+    gal->H2gas = gal->H1gas = 0.0f;
   }
 
   /* The WIND HOST's own Regime selects the pair; the test adds the ORIGINAL cold binding energy
@@ -299,8 +302,6 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
     mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
   }
 
-  /* SAGE parity: a wind that ejects all the cold gas leaves H2gas and H1gas as they were (SAGE26
-   * zeroes them only in DarkSAGEMode), so they can exceed ColdGas */
   mimic_apply_quasar_mode_wind(halo, bh_accrete, quasar_mode_efficiency, ctx, cgm_recipe_on,
                                locals != NULL ? &locals->wind : NULL);
 

@@ -34,6 +34,13 @@
  *   - test_feedback_commit_hydrogen_clamp: the same clamp after the feedback commit's reheating
  *     debit, on the reheated galaxy only, including a reheated mass the clamp to the cold gas
  *     binds on
+ *   - test_feedback_emptying_reheat_moves_all_cold_metals: the shared feedback commit, which the
+ *     disk path, the feedback-free burst and every burst call: a reheating that takes all the
+ *     cold gas (reheated mass equal to it, or clamped to it) leaves ColdGas and MetalsColdGas at
+ *     exactly +0, where metallicity * reheated would leave a round-off residue, and credits the
+ *     central with MetalsColdGas / reheated * reheated whatever metallicity it is passed; a
+ *     reheating that leaves gas debits metallicity * reheated; a zero reheating of no cold gas is
+ *     not an emptying one
  *   - test_sf_prescription_zero_hydrogen_clamp: the module at SFprescription 0 fits an H1gas, and
  *     an H2gas, above the hydrogen of the cold gas into it after each commit, and never touches
  *     the central's
@@ -493,6 +500,100 @@ int test_feedback_commit_hydrogen_clamp(void) {
 }
 
 /**
+ * @test    test_feedback_emptying_reheat_moves_all_cold_metals
+ * @brief   SAGE26's update_from_feedback, called directly: a reheating that takes all the cold gas
+ *          moves all its metals and carries their metallicity, MetalsColdGas / reheated_mass
+ *
+ * SAGE26's branch:
+ *   if (reheated_mass > 0 && reheated_mass >= ColdGas) {
+ *     reheated_metallicity = MetalsColdGas / reheated_mass; ColdGas = 0; MetalsColdGas = 0;
+ *   } else { ColdGas -= reheated_mass; MetalsColdGas -= metallicity * reheated_mass; }
+ * and the central's selected metals gain reheated_metallicity * reheated_mass, one fma as
+ * SAGE26's build contracts it. The expectations are those expressions written here. Rows:
+ * - "residue": cold gas 0x1.3335d4p-2 with metals 0x1.5424aep-8, reheated exactly all of it at
+ *   the cold gas's own metallicity: the debit fma(-Z, ColdGas, MetalsColdGas) would leave
+ *   -0x1.f96dp-62 (asserted), and MetalsColdGas ends at exactly +0;
+ * - "clamped, other Z": reheated 1.0 of cold gas 0.5 (the clamp binds) with metals 0.0625, passed
+ *   a metallicity of 0.3: the central's metals 1.0 gain 0.0625 / 0.5 * 0.5 = 0.0625 (exactly
+ *   1.0625), not 0.3 * 0.5;
+ * - "negative metals": cold gas 0.5 holding metals -1e-20 (a residue), reheated all of it at
+ *   metallicity 0: MetalsColdGas ends at +0, the residue going to the central;
+ * - "partial": reheated 0.25 of cold gas 1.0 with metals 0.125 at Z 0.125: MetalsColdGas
+ *   0.09375 and the central gains 0.03125, the argument's metallicity;
+ * - "zero of none": no cold gas, metals -1e-20, reheated 0: not an emptying reheating, so
+ *   MetalsColdGas keeps -1e-20.
+ */
+int test_feedback_emptying_reheat_moves_all_cold_metals(void) {
+  static const struct {
+    const char *name;
+    float cold, metals_cold;
+    double metallicity, reheated;
+    float central_metals;
+    int empties;
+  } rows[] = {
+      {"residue", 0x1.3335d4p-2f, 0x1.5424aep-8f, -1.0, 0x1.3335d4p-2, 0.0f, 1},
+      {"clamped, other Z", 0.5f, 0.0625f, 0.3, 1.0, 1.0f, 1},
+      {"negative metals", 0.5f, -1e-20f, 0.0, 0.5, 1.0f, 1},
+      {"partial", 1.0f, 0.125f, 0.125, 0.25, 0.0f, 0},
+      {"zero of none", 0.0f, -1e-20f, 0.0, 0.0, 0.0f, 0},
+  };
+  int ok = 1;
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct GalaxyData gal, central;
+    memset(&gal, 0, sizeof(gal));
+    memset(&central, 0, sizeof(central));
+    gal.ColdGas = rows[r].cold;
+    gal.MetalsColdGas = rows[r].metals_cold;
+    central.HotGas = 10.0f;
+    central.MetalsHotGas = rows[r].central_metals;
+    /* -1 stands for the cold gas's own metallicity */
+    const double metallicity = rows[r].metallicity < 0.0
+                                   ? (double)rows[r].metals_cold / (double)rows[r].cold
+                                   : rows[r].metallicity;
+
+    /* SAGE26's expressions */
+    const double reheated =
+        rows[r].reheated > (double)rows[r].cold ? (double)rows[r].cold : rows[r].reheated;
+    const int empties = reheated > 0.0 && reheated >= (double)rows[r].cold;
+    const double carried = empties ? (double)rows[r].metals_cold / reheated : metallicity;
+    const float want_cold = empties ? 0.0f : (float)((double)rows[r].cold - reheated);
+    const float want_metals_cold =
+        empties ? 0.0f : (float)fma(-metallicity, reheated, (double)rows[r].metals_cold);
+    const float want_central = (float)fma(carried, reheated, (double)rows[r].central_metals);
+
+    struct MimicSageFeedbackLocals locals;
+    mimic_sage_update_from_feedback(&gal, &central, rows[r].reheated, 0.0, metallicity,
+                                    MIMIC_SAGE_CGM_RECIPE_OFF, &locals);
+    printf("\n  %s: ColdGas %a MetalsColdGas %a central metals %a, empties %d, Z carried %.17g",
+           rows[r].name, (double)gal.ColdGas, (double)gal.MetalsColdGas,
+           (double)central.MetalsHotGas, locals.reheat_empties, locals.reheated_metallicity);
+    ok &= empties == rows[r].empties && locals.reheat_empties == rows[r].empties;
+    ok &= expect_bits(rows[r].name, "ColdGas", gal.ColdGas, want_cold);
+    ok &= expect_bits(rows[r].name, "MetalsColdGas", gal.MetalsColdGas, want_metals_cold);
+    ok &= expect_bits(rows[r].name, "central MetalsHotGas", central.MetalsHotGas, want_central);
+    ok &= locals.reheated_metallicity == carried;
+  }
+  TEST_ASSERT(ok, "every row must follow SAGE26's emptying branch");
+
+  /* The rows that pin the change: the debit would leave a residue; the argument is not carried */
+  const double z = (double)0x1.3335d4p-2f;
+  const double residue_metallicity = (double)0x1.5424aep-8f / z;
+  TEST_ASSERT((float)fma(-residue_metallicity, z, (double)0x1.5424aep-8f) == -0x1.f96dp-62f,
+              "the debit metallicity * reheated would leave -0x1.f96dp-62 in an empty reservoir");
+  struct GalaxyData gal, central;
+  memset(&gal, 0, sizeof(gal));
+  memset(&central, 0, sizeof(central));
+  gal.ColdGas = 0.5f;
+  gal.MetalsColdGas = 0.0625f;
+  central.HotGas = 10.0f;
+  central.MetalsHotGas = 1.0f;
+  mimic_sage_update_from_feedback(&gal, &central, 1.0, 0.0, 0.3, MIMIC_SAGE_CGM_RECIPE_OFF, NULL);
+  TEST_ASSERT(central.MetalsHotGas == 1.0625f && gal.MetalsColdGas == 0.0f,
+              "an emptying reheating carries all 0.0625 of the cold metals, not 0.3 * 0.5");
+  return TEST_PASS;
+}
+
+/**
  * @test    test_sf_prescription_zero_hydrogen_clamp
  * @brief   The module at SFprescription 0 fits H2gas and H1gas into the hydrogen of the cold gas
  *          left after each commit
@@ -876,12 +977,12 @@ static float history(struct GalaxyData *gal, const enum MimicSageSfrHistory h, c
  *
  * SAGE26 samples on every starformation_and_feedback call, after the feedback
  * renormalisation and before any reservoir update:
- *   SfrDisk[bin] += stars / dt; SfrDiskColdGas[bin] = ColdGas;
- *   SfrDiskColdGasMetals[bin] = MetalsColdGas.
+ *   SfrDisk[bin] += stars / dt; SfrDiskColdGas[bin] += ColdGas;
+ *   SfrDiskColdGasMetals[bin] += MetalsColdGas.
  * With 13 substeps, bins 0, 3 and 6 are shared by two substeps (bin (step * 10) / 13).
  * Every third substep forms no stars. The expected rate is formed with SAGE26's
- * expression in float storage; the gas samples are the reservoirs before the call's
- * commit, the last substep of a bin winning.
+ * expression in float storage; the gas samples add the reservoirs before each call's
+ * commit, so a shared bin holds the sum over its two substeps.
  */
 int test_disk_history_sampled_every_call(void) {
   reset_config();
@@ -907,8 +1008,8 @@ int test_disk_history_sampled_every_call(void) {
     gal.SupernovaEjectedMass = 0.0;
     const int bin = (step * 10) / 13;
     *mimic_sage_sfr_history(&expected, MIMIC_SFR_HISTORY_DISK, bin) += stars / dt;
-    *mimic_sage_sfr_history(&expected, MIMIC_SFR_HISTORY_DISK_COLD_GAS, bin) = gal.ColdGas;
-    *mimic_sage_sfr_history(&expected, MIMIC_SFR_HISTORY_DISK_COLD_GAS_METALS, bin) =
+    *mimic_sage_sfr_history(&expected, MIMIC_SFR_HISTORY_DISK_COLD_GAS, bin) += gal.ColdGas;
+    *mimic_sage_sfr_history(&expected, MIMIC_SFR_HISTORY_DISK_COLD_GAS_METALS, bin) +=
         gal.MetalsColdGas;
 
     TEST_ASSERT(sage26_apply_star_formation_supernova_process(&ctx, &halo, 1) == 0,
@@ -922,6 +1023,8 @@ int test_disk_history_sampled_every_call(void) {
     }
   }
   TEST_ASSERT(history(&gal, MIMIC_SFR_HISTORY_DISK, 6) > 0.0f, "a shared bin sums its rates");
+  TEST_ASSERT(history(&gal, MIMIC_SFR_HISTORY_DISK_COLD_GAS, 6) > gal.ColdGas,
+              "a shared bin sums its two cold-gas samples");
   sage26_apply_star_formation_supernova_cleanup();
   return TEST_PASS;
 }
@@ -1273,6 +1376,7 @@ int main(void) {
   TEST_RUN(test_sf_commit_fused_rounding);
   TEST_RUN(test_sf_commit_hydrogen_clamp);
   TEST_RUN(test_feedback_commit_hydrogen_clamp);
+  TEST_RUN(test_feedback_emptying_reheat_moves_all_cold_metals);
   TEST_RUN(test_sf_prescription_zero_hydrogen_clamp);
 
   /* Run disk star-formation history sampling tests */

@@ -299,6 +299,7 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
 
   /* update_from_feedback's locals */
   t->commit.reheated_mass_clamped = NAN;
+  t->commit.reheated_metallicity = NAN;
   t->commit.ejected_mass_capped = NAN;
   t->commit.metallicity_selected = NAN;
   t->commit.metals_to_eject = NAN;
@@ -307,6 +308,7 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
   t->commit.selected_metals_at_cap = NAN;
   t->commit.reservoir_cgm = -1;
   t->commit.reheat_clamp_binds = -1;
+  t->commit.reheat_empties = -1;
   t->commit.ejected_cap_binds = -1;
   t->commit.metals_cap_binds = -1;
   t->commit.hydrogen_caps = (struct MimicSageHydrogenCapLocals){-1, NAN, -1, -1};

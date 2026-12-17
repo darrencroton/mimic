@@ -16,8 +16,8 @@ Validates: the generic cases of tests/framework/plot_checks.py for every registe
            sfr_vs_halo_accretion_rate, cooling_rate_vs_mvir and cgm_fraction_vs_mvir; the Type 0
            selection of stellar_vs_halo_mass_by_regime, sfr_vs_halo_accretion_rate,
            cooling_rate_vs_mvir and cgm_fraction_vs_mvir, and the unclassified series of
-           cooling_rate_vs_mvir, from centrals only; the h factor of the cooling rate and the
-           baryon-budget normalisation of the CGM fraction)
+           cooling_rate_vs_mvir, from centrals only; the cooling rate drawn as stored, with no
+           factor of h, and the baryon-budget normalisation of the CGM fraction)
            the labels where they carry a unit or a convention; the colour bar of
            cooling_rate_vs_mvir, absent with only regimes 0 and 1 and present on the default
            catalogue, whose centrals of Regime -1 (rows 10, 20, ...) the fixture's rule makes; the
@@ -178,11 +178,13 @@ def test_reservoir_helper_returns_seven_reservoirs_and_their_exact_sum():
 # Labels that carry a unit or a convention, and the colour bar of cooling_rate_vs_mvir
 # --------------------------------------------------------------------------------------
 def test_labels__units_and_conventions_a_reader_acts_on():
-    """Three labels state something a reader acts on.
+    """Four labels state something a reader acts on.
 
     mass_reservoir_scatter plots masses in Msun (mass_to_msun), so its x label has no h^-1 and its
     y label names the log and the unit; the figures that carry a redshift in the title
-    (concentration_vs_mvir per panel, sfr_vs_halo_accretion_rate) show the snapshot's z.
+    (concentration_vs_mvir per panel, sfr_vs_halo_accretion_rate) show the snapshot's z; and
+    sfr_vs_halo_accretion_rate's x label says its supply rate is the one applied after the cap and
+    the AGN suppression.
     """
     axes = describe_figure(HARNESS.render("mass_reservoir_scatter").fig)[0]
     assert [a["x"] for a in axes] == [r"log$_{10}$ M$_{\rm vir}$ [M$_{\odot}$]"], axes
@@ -191,6 +193,10 @@ def test_labels__units_and_conventions_a_reader_acts_on():
     assert titles == ["Centrals — z = 0.00", "Satellites — z = 0.00"], titles
     axes = describe_figure(HARNESS.render("sfr_vs_halo_accretion_rate").fig)[0]
     assert [a["title"] for a in axes] == ["Centrals — z = 0.00"], axes
+    assert [a["x"] for a in axes] == [
+        "$\\log_{10}$ cooling + cold-stream supply rate\n"
+        r"(after the cap and AGN suppression) $(M_{\odot}\ \mathrm{yr}^{-1})$"
+    ], axes
 
 
 def test_labels__cooling_rate_vs_mvir_with_only_regimes_0_and_1_has_no_colour_bar():

@@ -54,16 +54,22 @@ static int tables_initialized = 0;
 
 /**
  * @brief Linear interpolation in temperature for a single metallicity table
+ *
+ * logTemp is clamped to the table's range [4.0, 8.5] at both ends, so a temperature above the last
+ * entry takes the rate at 10^8.5 K.
  */
 static double get_rate(int tab, double logTemp) {
   const double inv_dlogT = 1.0 / LOG_TEMP_STEP;
 
+  // The last table entry, 8.5, formed as SAGE26 forms it
+  const double logT_max = LOG_TEMP_MIN + LOG_TEMP_STEP * TEMP_INDEX_MAX;
   if (logTemp < LOG_TEMP_MIN) {
     logTemp = LOG_TEMP_MIN;
   }
+  if (logTemp > logT_max) {
+    logTemp = logT_max;
+  }
 
-  // SAGE parity: only the low end of logTemp is clamped; above 8.5 the rate extrapolates linearly
-  // along the last table interval
   int index = (int)((logTemp - LOG_TEMP_MIN) * inv_dlogT);
   if (index >= TEMP_INDEX_MAX) {
     index = TEMP_INDEX_MAX - 1;

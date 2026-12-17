@@ -16,21 +16,21 @@ whose dynamic scheme they do not use, and write snapshots 63 and 16.
 Minimal pipeline (Off, On; ConcentrationOn 3 for On), in the run file's order:
   pre_timestep:  sage26_set_halo_concentration
   post_timestep: sage26_record_transition_state
-  - sage26_set_halo_concentration: the module under test. Of its reads, Type, Vvir, infallVmax
-    and infallVvir are core properties and Vmax is the simulation package's halo property.
+  - sage26_set_halo_concentration: the module under test. Of its reads, Type and Vvir are core
+    properties and Vmax is the simulation package's halo property.
   - sage26_record_transition_state: with ConcentrationOn 3 the module's guard requires it in
-    post_timestep (check_recorder); it writes PreviousType, which selects the velocity pair
-    (without it every galaxy holds -1 and no central is assigned).
+    post_timestep (check_recorder); it writes PreviousType, which tells which new centrals
+    joining reaches (without it every galaxy holds -1 and no central is assigned).
 
 Off is a no-op: with ConcentrationOn 0, the minimal pipeline with the module and the same pipeline
 without it (sage26_record_transition_state alone) give byte-identical output in every field of
 every row of both snapshots.
 
 On writes its domain (the observable list):
-  - Concentration: finite and non-negative on every output row of both snapshots. Domain: the
-    NFW concentration of SAGE26's Vmax/Vvir inversion, 0 if (Vmax/Vvir)^2 < 1, with creation value
-    0, and every other row keeps its value (README.md, "Processing Contract", the assignment
-    table).
+  - Concentration: finite and either 0 or within the bisection's bracket [2.1626, 200] (the
+    float of its lower bound) on every output row of both snapshots. Domain: the NFW
+    concentration of SAGE26's Vmax/Vvir inversion on that bracket, 0 if (Vmax/Vvir)^2 < 1, with
+    creation value 0, and every other row keeps its value (README.md, the assignment table).
   - Witness: at least one Type 0 row with Concentration > 0 at snapshot 63.
   - Exceptions: none. Concentration is the only property the module writes.
 
@@ -71,6 +71,8 @@ FH = "process_full_halo"
 # output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
 SUBSTEPS = 10
 OUTPUT_FILES = {63: "model_z0.000_0", 16: "model_z7.272_0"}
+# The lower bound of SAGE26's bisection bracket, NFW_C_MIN, where A c / mu(c) is smallest
+CONCENTRATION_C_MIN = 2.1626
 
 # The vertical run file's values for every key the configurations below read
 PARAMETER_VALUES = {
@@ -116,7 +118,8 @@ def test_off_is_noop():
 
 
 def test_on_writes_domain():
-    """With ConcentrationOn 3 every Concentration is finite and >= 0; a Type 0 row has > 0."""
+    """With ConcentrationOn 3 every Concentration is finite and 0 or in [2.1626, 200]; a Type 0
+    row has one above 0."""
     require_pair()
     require_mimic()
     with mimic_run(f"{MODULE}_on", MINIMAL, parameters_for(MINIMAL)) as run:
@@ -125,8 +128,12 @@ def test_on_writes_domain():
         for snapshot in OUTPUT_FILES:
             halos = load_snapshot(output_dir, snapshot)
             values = halos["Concentration"]
-            bad = int((~np.isfinite(values) | (values < 0)).sum())
-            assert bad == 0, f"snapshot {snapshot}: {bad} rows with Concentration not finite, >= 0"
+            in_bracket = (values >= np.float32(CONCENTRATION_C_MIN)) & (values <= 200.0)
+            bad = int((~np.isfinite(values) | ~((values == 0) | in_bracket)).sum())
+            assert bad == 0, (
+                f"snapshot {snapshot}: {bad} rows with Concentration not finite, or neither 0 nor "
+                f"in [{CONCENTRATION_C_MIN}, 200]"
+            )
             centrals = halos["Type"] == 0
             positive = int((centrals & (values > 0)).sum())
             print(

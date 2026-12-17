@@ -156,13 +156,15 @@ static inline int mimic_sage_sfr_step_bin(const int step, const int num_substeps
  * @brief SAGE26's disk history sampling (starformation_and_feedback)
  *
  *   galaxies[p].SfrDisk[step] += stars / dt;
- *   galaxies[p].SfrDiskColdGas[step] = galaxies[p].ColdGas;
- *   galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+ *   galaxies[p].SfrDiskColdGas[step] += galaxies[p].ColdGas;
+ *   galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
  *
  * stars is the renormalised disk star-formation mass and the cold gas is the
  * reservoir before this substep's star formation commits anything. The rate is
  * the float element plus the double quotient, rounded to float; the gas samples
- * are assignments, so the last substep mapped to a bin wins.
+ * accumulate (+=, in float), so every substep mapped to a bin adds its cold gas
+ * and the writer's SfrDiskZ is gas-weighted over them. The feedback-free burst
+ * (starformation_ffb) samples the same way.
  *
  * @return 0, or -1 for a NULL galaxy or an invalid bin (nothing is written)
  */
@@ -175,8 +177,8 @@ static inline int mimic_sage_sample_disk_sfr(struct GalaxyData *gal, const int b
     return -1;
   }
   *rate += stars / dt;
-  *gas = gal->ColdGas;
-  *metals = gal->MetalsColdGas;
+  *gas += gal->ColdGas;
+  *metals += gal->MetalsColdGas;
   return 0;
 }
 
@@ -189,7 +191,7 @@ static inline int mimic_sage_sample_disk_sfr(struct GalaxyData *gal, const int b
  *       galaxies[merger_centralgal].MetalsColdGas;
  *
  * gal is the bursting galaxy (SAGE26's merger_centralgal), stars the burst mass
- * after its feedback renormalisation and dt the substep interval. Unlike the disk
+ * after its feedback renormalisation and dt the substep interval. As in the disk
  * sampling, the gas samples accumulate (+=, in float), so several bursts in one
  * bin add their cold gas.
  *

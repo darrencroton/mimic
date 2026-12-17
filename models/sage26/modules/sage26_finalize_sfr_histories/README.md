@@ -1,6 +1,6 @@
 # `sage26_finalize_sfr_histories`
 
-Averages a snapshot's per-substep star-formation histories into four outputs, once per FoF group after the last substep: the mean disk and bulge star-formation rates `SfrDisk` and `SfrBulge` (Msun/yr) and the mean metallicities of the gas forming them, `SfrDiskZ` and `SfrBulgeZ` (dimensionless). It also records the substep count in `SubstepsUsed`.
+Averages a snapshot's per-substep star-formation histories into four outputs, once per FoF group after the last substep: the mean disk and bulge star-formation rates `SfrDisk` and `SfrBulge` (Msun/yr) and the metallicities of the gas forming them, `SfrDiskZ` and `SfrBulgeZ` (dimensionless), each gas-weighted over the samples within a substep bin and averaged over the bins. It also records the substep count in `SubstepsUsed`.
 
 ## Processing Contract
 
@@ -29,7 +29,7 @@ None. The unit factors are the run's (`UnitMass_in_g`, `UnitTime_in_s`).
 
 ## Notes
 
-The histories are six package-private float arrays of ten bins: the disk and bulge star-formation rates (1e10 Msun/h per code time) and the cold gas and metals sampled with each. Substep `s` of `N` writes bin `(s * 10) / N`, capped at 9; the disk is sampled by `sage26_apply_star_formation_supernova` and `sage26_ffb_star_formation`, the bulge by every burst in `sage26_starburst_feedback`. The bins and divisors follow the run's substep count, as the substep `dt` does.
+The histories are six package-private float arrays of ten bins: the disk and bulge star-formation rates (1e10 Msun/h per code time) and the cold gas and metals sampled with each. Substep `s` of `N` adds to bin `(s * 10) / N`, capped at 9, so with more than ten substeps a bin holds the sum of several samples; the disk is sampled by `sage26_apply_star_formation_supernova` and `sage26_ffb_star_formation`, the bulge by every burst in `sage26_starburst_feedback`. The bins and divisors follow the run's substep count, as the substep `dt` does.
 
 The averaging is SAGE26's HDF5-writer arithmetic, `mimic_sage_average_sfr_histories` (`shared/sage_sfr_history.h`): each rate is the sum over the bins of the element converted to Msun/yr, divided by the substep count (10 if it is zero); each metallicity is the sum, over bins whose sampled gas is positive, of metals over gas, divided by the smaller of the substep count and 10. The results are written as they are, with no `output_convert`.
 

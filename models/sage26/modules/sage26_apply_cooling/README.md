@@ -4,7 +4,7 @@ Commits the cooling mass of the classic hot-halo path (`CGMrecipeOn 0`): it reco
 
 ## Physics
 
-`Cooling` gains `0.5 * CoolingGas * Vvir^2` for a positive mass, undivided; `sage26_finalize_cooling_heating` turns the sum into a rate once per snapshot. `CoolingRate` becomes `CoolingGas / dt` converted with SAGE26's factor, which gives the true Msun/Gyr rate divided by h (the property's metadata states it). After the budget's outer guard (no hot gas or no `Vvir`) the mass is zero and `CoolingRate` becomes 0; on the budget's `lambda <= 0` and `rho_rcool <= 0` early returns (`CoolingReturnPath` 2 or 3) both fields keep their values. The transfer is SAGE26's `cool_gas_onto_galaxy` (`mimic_sage_cool_gas_onto_galaxy`, `shared/sage_cooling_physics.h`): a mass below the hot reservoir moves with the hot gas's metallicity, and a mass at or above it moves the whole hot reservoir, metals included.
+`Cooling` gains `0.5 * CoolingGas * Vvir^2` for a positive mass, undivided; `sage26_finalize_cooling_heating` turns the sum into a rate once per snapshot. `CoolingRate` becomes `CoolingGas / dt` converted with SAGE26's factor, which gives the true rate in Msun/Gyr (the factors of h of the mass and time units cancel). After the budget's outer guard (no hot gas or no `Vvir`) the mass is zero and `CoolingRate` becomes 0; on the budget's `lambda <= 0` and `rho_rcool <= 0` early returns (`CoolingReturnPath` 2 or 3) both fields keep their values. The transfer is SAGE26's `cool_gas_onto_galaxy` (`mimic_sage_cool_gas_onto_galaxy`, `shared/sage_cooling_physics.h`): a mass below the hot reservoir moves with the hot gas's metallicity, and a mass at or above it moves the whole hot reservoir, metals included.
 
 ## Processing Contract
 

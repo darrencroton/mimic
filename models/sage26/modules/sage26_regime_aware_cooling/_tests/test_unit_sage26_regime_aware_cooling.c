@@ -13,15 +13,18 @@
  *   - test_stream_rates_stored_raw: the streams' float stores reach mdot_cool_raw and
  *     mdot_stream_raw, with the stream fraction cut off (Mvir above the shock mass) and with the
  *     logistic fraction of a halo below it
+ *   - test_stream_rates_stored_applied: after the reservoir cap and the AGN suppression the raw
+ *     rates are the float stores scaled to the applied mass
  *   - test_residual_cgm_cooling_has_no_agn: in a hot-regime halo the hot AGN raises Rheat past
  *     Rvir and the residual CGM gas still cools unsuppressed, with no AGN call
  *   - test_cgm_applied_before_hot: CGM then hot application, each capped
  *   - test_hot_apply_fresh_cap: the hot application is capped to the post-AGN HotGas
  *   - test_cgm_regime_cooling_ignores_black_hole: a CGM-regime galaxy cools as if it had no black
  *     hole, and its black hole, Rheat, Heating and radio-mode accretion are left
- *   - test_equality_metals: no "move all metals" branch at equality; metals above the
- *     proportional split
- *   - test_diagnostics_reset_survival_restoration: every diagnostic path
+ *   - test_emptying_transfer_moves_all_metals: a transfer that empties its reservoir moves all of
+ *     its metals, metals above the gas included
+ *   - test_diagnostics_reset_survival_restoration: every diagnostic path, RcoolToRvir -1 on every
+ *     call that forms no cooling radius, and the stale tcool and tff of an orphan with CGM gas
  *   - test_initial_boundary_matches_classic: no positive interval: what the classic trio writes
  *   - test_refusal_with_positive_interval: a snapshot being evolved to outside ZZ is refused
  *
@@ -148,9 +151,9 @@ static float opaque(const float value) {
   return v;
 }
 
-/** @brief SAGE26's float CoolingRate of a mass, inline */
+/** @brief SAGE26's float CoolingRate of a mass in Msun/Gyr (cooling_rate_msun_per_gyr), inline */
 static float expected_rate(const double mass, const double dt) {
-  return (dt > 0.0) ? (float)((mass / dt) * 1.0e10 / T_HUBBLE * 3.155e16 / T_UNIT_TIME) : 0.0f;
+  return (dt > 0.0) ? (float)((mass / dt) * 1.0e10 * 3.155e16 / T_UNIT_TIME) : 0.0f;
 }
 
 /** @brief The hot recipe's tcool diagnostic in Gyr/h, inline */
@@ -360,6 +363,67 @@ int test_stream_rates_stored_raw(void) {
 }
 
 /**
+ * @test    test_stream_rates_stored_applied
+ * @brief   Capped, AGN-suppressed cold streams store the applied rates in the raw state
+ *
+ * The logistic row of test_stream_rates_stored_raw (Mvir 1) with a substep twice the one that would
+ * empty HotGas 10, so the reservoir cap binds, Rheat half the hot rcool, so the AGN suppression
+ * keeps half the capped mass, and a black hole of 1e-6 (Bondi accretion, AGNrecipe 2). SAGE26
+ * v1.1.2 multiplies each float rate by coolingGas / uncapped_cooling in double and stores the
+ * float.
+ *
+ * Expected: the hot recipe returns (1 - Rheat / rcool) * HotGas; mdot_cool_raw =
+ * float(float(hot_halo / dt) * applied) and mdot_stream_raw = float(float(cold / dt) * applied),
+ * with applied = that mass / (cold + hot_halo) and the components, rcool and f_stream written
+ * inline; both below their pre-cap floats.
+ */
+int test_stream_rates_stored_applied(void) {
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  struct Halo halo;
+  struct GalaxyData gal;
+  const float hot = 10.0f, zhot = 0.2f, rvir = 0.2f, vvir = 150.0f, mvir = 1.0f;
+  const double tcool = rvir / vvir;
+  const double rcool = expected_hot_rcool(hot, zhot, rvir, vvir);
+  const double f_stream = expected_f_stream(mvir);
+  const double cold_rate = f_stream * hot / tcool;
+  const double hot_halo_rate = (1.0 - f_stream) * (hot / rvir) * (rcool / (2.0 * tcool));
+  const double dt = 2.0 * hot / (cold_rate + hot_halo_rate);
+
+  setup_galaxy(&halo, &gal, 1);
+  halo.Mvir = mvir;
+  gal.CGMgas = 0.0f;
+  gal.MetalsCGMgas = 0.0f;
+  gal.BlackHoleMass = 1.0e-6f;
+  gal.Rheat = (float)(0.5 * rcool);
+  struct Sage26RegimeAwareCoolingTrace t;
+  TEST_ASSERT(
+      sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_BONDI, dt, &t) == 0,
+      "the transaction succeeds");
+  TEST_ASSERT(t.hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS &&
+                  t.hot.cap == MIMIC_SAGE_CAP_RESERVOIR && t.hot_agn.suppressed == 1,
+              "precondition: the streams, the reservoir cap and the AGN suppression");
+
+  const double cold_stream_cooling = f_stream * hot / tcool * dt;
+  const double hot_halo_cooling = (1.0 - f_stream) * (hot / rvir) * (rcool / (2.0 * tcool)) * dt;
+  const double uncapped = cold_stream_cooling + hot_halo_cooling;
+  const double applied_mass = (1.0 - (float)(0.5 * rcool) / rcool) * (double)hot;
+  TEST_ASSERT(uncapped > hot && t.hot_returned == applied_mass,
+              "the hot recipe returns the capped, suppressed mass");
+  const double applied = applied_mass / uncapped;
+  const float precap_cool = (float)(hot_halo_cooling / dt);
+  const float precap_stream = (float)(cold_stream_cooling / dt);
+  TEST_ASSERT(gal.mdot_cool_raw == (float)(precap_cool * applied),
+              "mdot_cool_raw is the applied quasi-static rate");
+  TEST_ASSERT(gal.mdot_stream_raw == (float)(precap_stream * applied),
+              "mdot_stream_raw is the applied cold-stream rate");
+  TEST_ASSERT(gal.mdot_cool_raw < precap_cool && gal.mdot_stream_raw < precap_stream &&
+                  gal.mdot_stream_raw > 0.0f,
+              "both are below the pre-cap rates");
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
  * @test    test_residual_cgm_cooling_has_no_agn
  * @brief   The residual CGM gas of a hot-regime halo cools with no AGN call
  *
@@ -563,19 +627,20 @@ int test_cgm_regime_cooling_ignores_black_hole(void) {
 }
 
 /**
- * @test    test_equality_metals
- * @brief   The CGM-on application has no "move all metals on equality" branch
+ * @test    test_emptying_transfer_moves_all_metals
+ * @brief   A transfer that empties its reservoir moves all of the reservoir's metals
  *
  * With AGN off and a long dt both masses equal their whole reservoirs. HotGas 0.7 carries metals
- * 0.2, a metallicity not exact in double, so metallicity * HotGas differs from MetalsHotGas and
- * the debit leaves a residual (the classic transfer would zero it and credit all 0.2). CGMgas 0.25
- * carries metals 0.4, above the gas, so the metallicity caps at 1 (get_metallicity) and only 0.25
- * of the metals moves.
+ * 0.2, a metallicity not exact in double, so metallicity * HotGas would differ from MetalsHotGas
+ * and leave a residual; CGMgas 0.25 carries metals 0.4, above the gas, where the capped
+ * metallicity (get_metallicity) would move only 0.25 of them. SAGE26 v1.1.2 moves MetalsCGMgas and
+ * MetalsHotGas whole when cgm_cooling >= CGMgas and hot_cooling >= HotGas.
  *
- * Expected: every reservoir as SAGE26's statements written inline give, with the compound
- * assignments' types, evaluated at run time (opaque()).
+ * Expected: both reservoirs and their metals 0; the cold credits, CGM then hot, are SAGE26's
+ * statements written inline with the compound assignments' types, evaluated at run time
+ * (opaque()): ColdGas += each mass and MetalsColdGas += each reservoir's whole metals.
  */
-int test_equality_metals(void) {
+int test_emptying_transfer_moves_all_metals(void) {
   TEST_ASSERT(load_tables() == 0, "cooling tables load");
   struct Halo halo;
   struct GalaxyData gal;
@@ -594,24 +659,21 @@ int test_equality_metals(void) {
   TEST_ASSERT(t.hot.cap == MIMIC_SAGE_CAP_RESERVOIR && t.cgm.cap == MIMIC_SAGE_CAP_RESERVOIR,
               "precondition: each mass equals its whole reservoir");
 
-  const double z_cgm = 1.0; /* get_metallicity: 0.4 / 0.25 >= 1 caps at 1 */
   const double z_hot = (double)opaque(zhot) / (double)opaque(hot);
-  float cold = opaque(1.0f), metals_cold = opaque(0.01f), metals_cgm = opaque(zcgm),
-        metals_hot = opaque(zhot);
+  float residual = opaque(zhot);
+  residual -= z_hot * (double)hot;
+  TEST_ASSERT(residual != 0.0f, "precondition: a proportional hot debit would leave a residual");
+
+  float cold = opaque(1.0f), metals_cold = opaque(0.01f);
   cold += (double)cgm;
-  metals_cold += z_cgm * (double)cgm;
-  metals_cgm -= z_cgm * (double)cgm;
+  metals_cold += (double)opaque(zcgm);
   cold += (double)hot;
-  metals_cold += z_hot * (double)hot;
-  metals_hot -= z_hot * (double)hot;
-  TEST_ASSERT(metals_hot != 0.0f, "precondition: the hot debit leaves a residual");
+  metals_cold += (double)opaque(zhot);
   TEST_ASSERT(gal.HotGas == 0.0f && gal.CGMgas == 0.0f, "both reservoirs are consumed");
-  TEST_ASSERT(gal.MetalsHotGas == metals_hot, "the hot metals keep the residual (no equality "
-                                              "branch)");
-  TEST_ASSERT(gal.MetalsCGMgas == metals_cgm && metals_cgm > 0.0f,
-              "the CGM metals above the gas stay behind");
+  TEST_ASSERT(gal.MetalsHotGas == 0.0f, "all the hot metals move: no residual");
+  TEST_ASSERT(gal.MetalsCGMgas == 0.0f, "all the CGM metals move, those above the gas included");
   TEST_ASSERT(gal.ColdGas == cold && gal.MetalsColdGas == metals_cold,
-              "the cold credits, CGM then hot");
+              "the cold credits, CGM then hot, of each reservoir's whole metals");
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;
 }
@@ -620,16 +682,23 @@ int test_equality_metals(void) {
  * @test    test_diagnostics_reset_survival_restoration
  * @brief   Every diagnostic path of the wrapper
  *
+ * Every call sets RcoolToRvir to -1 first, and only the hot recipe's cooling radius replaces it.
+ *
  * Expected, case by case:
  *   A  Regime 0, no CGM gas: reset (tcool 0, tff -1, RcoolToRvir -1)
- *   B  Regime 0, CGM gas, Vvir 0 (the CGM guard fails): the stale values survive
- *   C  Regime 0, CGM gas with a NaN cooling function (lambda > 0 fails): they survive
+ *   B  Regime 0, CGM gas, Vvir 0 (the CGM guard fails): the stale tcool and tff survive,
+ *      RcoolToRvir -1
+ *   C  Regime 0, CGM gas with a NaN cooling function (lambda > 0 fails): the same
  *   D  Regime 1, hot gas and CGM gas: the hot tcool restored over the CGM value, tff -1, the hot
  *      RcoolToRvir
- *   E  Regime 1, no hot gas, CGM gas: the CGM tcool and tff, RcoolToRvir untouched
+ *   E  Regime 1, no hot gas, CGM gas: the CGM tcool and tff, RcoolToRvir -1
  *   F  Regime 1, hot gas with Vvir 0 (hot diagnostics invalid), no CGM gas: reset
  *   G  Regime 1, hot gas, no CGM gas: no reset; the hot tcool, tff -1, the hot RcoolToRvir
- *   H  Regime 1, no hot gas, CGM gas, Vvir 0: no reset; the stale values survive
+ *   H  Regime 1, no hot gas, CGM gas, Vvir 0: no reset; the stale tcool and tff survive,
+ *      RcoolToRvir -1
+ *   I  Regime 0, an orphan (Mvir 0) with CGM gas: the CGM guard fails, so the orphan keeps its
+ *      stale tcool and tff, RcoolToRvir is -1, CoolingRate 0 and the CGM pair is not drawn on
+ *   J  Regime 1, an orphan with CGM gas and no hot gas: the same
  */
 int test_diagnostics_reset_survival_restoration(void) {
   TEST_ASSERT(load_tables() == 0, "cooling tables load");
@@ -655,8 +724,8 @@ int test_diagnostics_reset_survival_restoration(void) {
   TEST_ASSERT(
       sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
       "B");
-  TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
-              "B: a failed Vvir guard does not reset");
+  TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -1.0f,
+              "B: a failed Vvir guard does not reset tcool and tff");
   TEST_ASSERT(gal.CoolingRate == 0.0f, "B: CoolingRate is overwritten");
 
   /* C */
@@ -666,8 +735,8 @@ int test_diagnostics_reset_survival_restoration(void) {
   TEST_ASSERT(
       sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
       "C");
-  TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
-              "C: a failed lambda guard does not reset");
+  TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -1.0f,
+              "C: a failed lambda guard does not reset tcool and tff");
 
   /* D */
   setup_galaxy(&halo, &gal, 1);
@@ -685,8 +754,8 @@ int test_diagnostics_reset_survival_restoration(void) {
   TEST_ASSERT(
       sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
       "E");
-  TEST_ASSERT(gal.tcool == cgm_tcool && gal.tff == cgm_tff && gal.RcoolToRvir == -33.0f,
-              "E: the CGM diagnostics, RcoolToRvir not written");
+  TEST_ASSERT(gal.tcool == cgm_tcool && gal.tff == cgm_tff && gal.RcoolToRvir == -1.0f,
+              "E: the CGM diagnostics, RcoolToRvir -1");
 
   /* F */
   setup_galaxy(&halo, &gal, 1);
@@ -714,8 +783,31 @@ int test_diagnostics_reset_survival_restoration(void) {
   TEST_ASSERT(
       sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt, NULL) == 0,
       "H");
-  TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -33.0f,
-              "H: CGM gas with a failed guard in the hot regime does not reset");
+  TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f && gal.RcoolToRvir == -1.0f,
+              "H: CGM gas with a failed guard in the hot regime does not reset tcool and tff");
+
+  /* I and J: an orphan (Mvir 0) with CGM gas, in Regime 0 and in Regime 1 without hot gas */
+  for (int regime = 0; regime <= 1; regime++) {
+    setup_galaxy(&halo, &gal, regime);
+    halo.Type = 2;
+    halo.Mvir = 0.0;
+    if (regime == 1) {
+      gal.HotGas = 0.0f;
+      gal.MetalsHotGas = 0.0f;
+    }
+    const char *label = (regime == 0) ? "I" : "J";
+    TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &AGN_OFF, dt,
+                                                NULL) == 0,
+                label);
+    TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f,
+                regime == 0 ? "I: the Regime 0 orphan keeps its tcool and tff"
+                            : "J: the hot-regime orphan keeps its tcool and tff");
+    TEST_ASSERT(gal.RcoolToRvir == -1.0f && gal.CoolingRate == 0.0f,
+                regime == 0 ? "I: RcoolToRvir -1, CoolingRate 0"
+                            : "J: RcoolToRvir -1, CoolingRate 0");
+    TEST_ASSERT(gal.CGMgas == 5.0f && gal.MetalsCGMgas == 0.05f && gal.Cooling == 2.0,
+                regime == 0 ? "I: no CGM cooling" : "J: no CGM cooling");
+  }
 
   sage26_calculate_cooling_budget_cleanup();
   return TEST_PASS;
@@ -841,11 +933,12 @@ int main(void) {
   TEST_RUN(test_cgm_recipe_off_writes_nothing);
   TEST_RUN(test_mdot_reset_and_rate_overwrite);
   TEST_RUN(test_stream_rates_stored_raw);
+  TEST_RUN(test_stream_rates_stored_applied);
   TEST_RUN(test_residual_cgm_cooling_has_no_agn);
   TEST_RUN(test_cgm_applied_before_hot);
   TEST_RUN(test_hot_apply_fresh_cap);
   TEST_RUN(test_cgm_regime_cooling_ignores_black_hole);
-  TEST_RUN(test_equality_metals);
+  TEST_RUN(test_emptying_transfer_moves_all_metals);
   TEST_RUN(test_diagnostics_reset_survival_restoration);
   TEST_RUN(test_initial_boundary_matches_classic);
   TEST_RUN(test_refusal_with_positive_interval);
