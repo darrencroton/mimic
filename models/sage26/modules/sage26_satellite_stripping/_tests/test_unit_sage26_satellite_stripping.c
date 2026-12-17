@@ -12,11 +12,12 @@
  * Test cases:
  *   - test_no_stripping_when_below_threshold: a satellite under its baryon allowance neither
  *     loses nor gives gas or metals
- *   - test_stripped_fraction_follows_geometric_formula: the num_substeps-dependent stripped
- *     fraction (inherited SAGE behaviour) at N = 1, 8, 10 (one substep) and the substep cap,
- *     with the satellite's loss equal to the central's gain
- *   - test_metal_transfer_all_regimes: SAGE26's asymmetric metal debit and credit across the
- *     no-clamp, gas-clamp and Z > 1 capped rows
+ *   - test_stripped_fraction_follows_elapsed_time: the stripped gas excess * (1 - exp(-dt /
+ *     t_strip)) at stated dT, substep counts, Rvir and Vvir, the same per interval at N = 1, 8 and
+ *     the substep cap, and the whole excess at Rvir <= 0 or Vvir <= 0, with the satellite's loss
+ *     equal to the central's gain
+ *   - test_metal_transfer_all_regimes: the metal debit, and the central's credit equal to it,
+ *     across the no-clamp, gas-clamp and Z > 1 capped rows
  *   - test_zero_hot_gas_no_stripping: no gas or metals move, and none turn non-finite, when the
  *     satellite has no hot gas but a positive demand
  *   - test_unstripped_types_skipped: a Type 0, 2 or 3 row is not stripped
@@ -26,10 +27,15 @@
  *     the source and the FoF central's the destination, all four combinations with the gas cap
  *     binding and not, against CGMrecipeOn 0 on the same input; each unselected pair unchanged
  *   - test_cgm_stripping_metals_above_gas: the same four combinations with source metals above
- *     source gas and both caps binding, so the destination credit (capped gas times
- *     metallicity 1) differs from the capped metal debit
+ *     source gas and both caps binding, so the capped gas times metallicity 1 differs from the
+ *     capped metal debit, which the destination is credited
  *   - test_halo_baryon_fraction_sentinel: HaloBaryonFraction -1 selects GlobalBaryonFraction;
  *     any other value, zero included, is used as the satellite's own
+ *   - test_interval_ok_strips: a positive interval, at SnapNum 63 and 0, strips the satellite
+ *   - test_interval_skip_initial_strips_nothing: the first-snapshot sentinel (SnapNum < 0,
+ *     dT <= 0) returns 0 and changes neither galaxy
+ *   - test_interval_invalid_is_an_error: dT <= 0 at SnapNum >= 0 fails with an error naming the
+ *     halo, its SnapNum and its dT, and changes neither galaxy
  *
  * The CGMrecipeOn refusals of the module are asserted, with diagnostics, by
  * test_unit_sage26_parameter_refusals.c.
@@ -80,12 +86,20 @@ static struct ModuleContext create_test_context(int num_substeps) {
   return ctx;
 }
 
+/*
+ * A halo at SnapNum 63 with dT 1, Rvir 2^-7 and Vvir 1: t_strip is 2^-7, so one substep of a
+ * one-substep context has dt / t_strip = 128 and strips the whole excess (1 - exp(-128) is 1 in
+ * double). Tests of the fraction itself set their own dT, Rvir and Vvir.
+ */
 static struct Halo create_test_halo(int type, double mvir, struct GalaxyData *galaxy) {
   struct Halo halo;
   memset(&halo, 0, sizeof(halo));
   halo.Type = type;
   halo.Mvir = mvir;
   halo.SnapNum = 63;
+  halo.dT = 1.0;
+  halo.Rvir = 0.0078125;
+  halo.Vvir = 1.0;
   halo.galaxy = galaxy;
   return halo;
 }
@@ -133,35 +147,43 @@ static int test_no_stripping_when_below_threshold(void) {
 }
 
 /**
- * @test    test_stripped_fraction_follows_geometric_formula
- * @brief   Pins the inherited (not Mimic-introduced) 1-(1-1/N)^N stripped-fraction formula
- *
- * SAGE26 divides the recomputed excess by the substep count every substep
- * which gives this formula; it is expected, not a bug.
- * Guards against a future refactor silently changing it.
+ * @test    test_stripped_fraction_follows_elapsed_time
+ * @brief   The stripped gas is excess * (1 - exp(-dt / t_strip)) per substep, dt = dT / N and
+ *          t_strip = Rvir / Vvir, and the whole excess when Rvir or Vvir is not positive
  *
  * The satellite (Mvir 10, HaloBaryonFraction 0.17, hot gas 5.0) has excess 3.3 over its allowed
- * 1.7. After N substeps of N calls the excess has decayed by (1-1/N)^N; the satellite's loss
- * is the central's gain throughout.
+ * 1.7. With Rvir 0.25 and Vvir 2, t_strip = 0.125 exactly. The excess is recomputed every
+ * substep, so N calls at dT 0.125 leave 1.7 + 3.3 * exp(-1) = 2.914002155865759 for every N;
+ * dT 0.25 in one call leaves 1.7 + 3.3 * exp(-2) = 2.146606434680822; one call of ten at dT
+ * 0.125 strips 3.3 * (1 - exp(-0.1)), leaving 4.685963479518667. Rvir or Vvir zero or negative
+ * strips the whole excess in one call of eight, leaving 1.7. The tolerance on the satellite's hot
+ * gas is the float rounding of one subtraction per call (2.4e-7 near 3 to 5); the central's gain,
+ * summed into 100, keeps the 1e-4 of N float additions there.
  */
-static int test_stripped_fraction_follows_geometric_formula(void) {
+static int test_stripped_fraction_follows_elapsed_time(void) {
   init_memory_system(0);
 
   static const struct {
     int substeps;
     int calls;
+    double dT;
+    double rvir;
+    double vvir;
     double sat_hot;
+    double tolerance;
     const char *what;
   } rows[] = {
-      /* N=1 strips the entire excess down to the target: 1.7 */
-      {1, 1, 1.7, "N=1 strips the full excess"},
-      /* N=8: HotGas = 1.7 + 3.3 * (1-1/8)^8 = 2.833909422159195 */
-      {8, 8, 2.833909422159195, "N=8 follows the geometric decay"},
-      /* one call of N=10 strips a tenth of the excess: 5.0 - 0.33 */
-      {10, 1, 4.67, "one substep of N=10 strips a tenth of the excess"},
-      /* the dynamic-substep cap: 1.7 + 3.3 * (1-1/200)^200 = 2.9109608116963512 */
-      {DEFAULT_MAX_DYNAMIC_SUBSTEPS, DEFAULT_MAX_DYNAMIC_SUBSTEPS, 2.9109608116963512,
-       "the substep cap follows the geometric decay"},
+      {1, 1, 0.125, 0.25, 2.0, 2.914002155865759, 1e-6, "N=1 at dT/t_strip 1 leaves exp(-1)"},
+      {8, 8, 0.125, 0.25, 2.0, 2.914002155865759, 1e-5, "N=8 leaves the same exp(-1)"},
+      {DEFAULT_MAX_DYNAMIC_SUBSTEPS, DEFAULT_MAX_DYNAMIC_SUBSTEPS, 0.125, 0.25, 2.0,
+       2.914002155865759, 1e-4, "the substep cap leaves the same exp(-1)"},
+      {1, 1, 0.25, 0.25, 2.0, 2.146606434680822, 1e-6, "dT/t_strip 2 leaves exp(-2)"},
+      {10, 1, 0.125, 0.25, 2.0, 4.685963479518667, 1e-6,
+       "one substep of N=10 strips 1 - exp(-0.1) of the excess"},
+      {8, 1, 0.125, 0.0, 2.0, 1.7, 1e-6, "Rvir 0 strips the whole excess"},
+      {8, 1, 0.125, -0.25, 2.0, 1.7, 1e-6, "a negative Rvir strips the whole excess"},
+      {8, 1, 0.125, 0.25, 0.0, 1.7, 1e-6, "Vvir 0 strips the whole excess"},
+      {8, 1, 0.125, 0.25, -2.0, 1.7, 1e-6, "a negative Vvir strips the whole excess"},
   };
 
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
@@ -170,6 +192,9 @@ static int test_stripped_fraction_follows_geometric_formula(void) {
     struct Halo central = create_test_halo(0, 100.0, &cen_gal);
     struct GalaxyData sat_gal = create_test_galaxy(5.0, 0.0, 0.0, 0.0);
     struct Halo satellite = create_test_halo(1, 10.0, &sat_gal);
+    satellite.dT = rows[k].dT;
+    satellite.Rvir = rows[k].rvir;
+    satellite.Vvir = rows[k].vvir;
     ctx.central_galaxy = &central;
     char msg[160];
 
@@ -179,10 +204,9 @@ static int test_stripped_fraction_follows_geometric_formula(void) {
                   "Process should succeed");
     }
 
-    snprintf(msg, sizeof(msg), "%s (HotGas %.7g)", rows[k].what, (double)sat_gal.HotGas);
-    TEST_ASSERT(FLOAT_EQ((double)sat_gal.HotGas, rows[k].sat_hot, 1e-4), msg);
-    snprintf(msg, sizeof(msg), "N=%d: the satellite's loss is the central's gain",
-             rows[k].substeps);
+    snprintf(msg, sizeof(msg), "%s (HotGas %.9g)", rows[k].what, (double)sat_gal.HotGas);
+    TEST_ASSERT(FLOAT_EQ((double)sat_gal.HotGas, rows[k].sat_hot, rows[k].tolerance), msg);
+    snprintf(msg, sizeof(msg), "%s: the satellite's loss is the central's gain", rows[k].what);
     TEST_ASSERT(FLOAT_EQ(5.0 - (double)sat_gal.HotGas, (double)cen_gal.HotGas - 100.0, 1e-4), msg);
   }
 
@@ -192,20 +216,18 @@ static int test_stripped_fraction_follows_geometric_formula(void) {
 
 /**
  * @test    test_metal_transfer_all_regimes
- * @brief   SAGE26's asymmetric stripping metal transfer in every clamp regime,
- *          including constructed unphysical M > G states where the metallicity
- *          cap (Z = 1) is active.
+ * @brief   The stripping metal transfer in every clamp regime, including constructed
+ *          unphysical M > G states where the metallicity cap (Z = 1) is active.
  *
- * SAGE26 debits the satellite min(s * Z, M), the
- * unclamped-gas metals capped at its own metals, but credits the central the
- * clamped gas times the original Z. Metals are therefore conserved in the two
- * normal-Z rows and destroyed in the two capped-Z rows, where the gas clamp
- * engages with Z = 1. The package mirrors this source quirk exactly.
+ * The satellite is debited min(s * Z, M), the unclamped-gas metals capped at its own metals, and
+ * the central is credited exactly that debit. In the two capped-Z rows the gas clamp engages with
+ * Z = 1, so the clamped gas times Z (2.0) is below the debit (3.0 and 5.0), and the central
+ * gains the debit.
  */
 static int test_metal_transfer_all_regimes(void) {
   /* Each row drives a distinct branch of the stripping transfer. With
-   * num_substeps = 1 and only HotGas + StellarMass carrying baryons, the
-   * unclamped strip demand is s = HotGas + StellarMass - bf*Mvir. G = HotGas,
+   * num_substeps = 1, a fraction of 1 (the fixture's dt / t_strip) and only HotGas + StellarMass
+   * carrying baryons, the unclamped strip demand is s = HotGas + StellarMass - bf*Mvir. G = HotGas,
    * M = MetalsHotGas. The last two rows construct M >= G so Z is capped at 1. */
   struct {
     const char *label;
@@ -215,12 +237,12 @@ static int test_metal_transfer_all_regimes(void) {
     double bf;
     double mvir;
     double sat_lost;   /* min(s * Z, M) */
-    double cen_gained; /* min(s, G) * Z */
+    double cen_gained; /* the debit, min(s * Z, M) */
   } cases[] = {
       {"no-clamp", 10.0f, 0.2f, 0.0f, 0.5, 10.0, 0.1, 0.1},
       {"gas-clamp normal-Z", 10.0f, 0.2f, 20.0f, 0.5, 20.0, 0.2, 0.2},
-      {"cap both-clamps", 2.0f, 3.0f, 10.0f, 0.2, 10.0, 3.0, 2.0},
-      {"cap gas-clamp-only", 2.0f, 10.0f, 5.0f, 0.2, 10.0, 5.0, 2.0},
+      {"cap both-clamps", 2.0f, 3.0f, 10.0f, 0.2, 10.0, 3.0, 3.0},
+      {"cap gas-clamp-only", 2.0f, 10.0f, 5.0f, 0.2, 10.0, 5.0, 5.0},
   };
 
   init_memory_system(0);
@@ -385,12 +407,13 @@ static int test_null_galaxy_handling(void) {
 //
 // SAGE26's strip_from_satellite with CGMrecipeOn 1 takes from the satellite's CGM pair if the
 // satellite is in Regime 0 and gives to the central's CGM pair if the central is in Regime 0,
-// each independently; with CGMrecipeOn 0 both are the hot pair. The satellite (Mvir 8,
-// HaloBaryonFraction 0.125, so 1.0 allowed) holds 3.5 of baryons: hot 1.0 / 0.125 (Z 1/8) and
-// CGM 0.5 / 0.125 (Z 1/4). Its excess 2.5 strips 2.5 / 8 = 0.3125 over 8 substeps (below either
-// source: no cap) or 2.5 in one (the gas cap binds at the source gas, the metal cap at the
-// source metals); the destination metals gain the capped gas times the source metallicity.
-// Every value is a short binary fraction, so each expectation is an exact literal.
+// each independently; with CGMrecipeOn 0 both are the hot pair. The satellite (HaloBaryonFraction
+// 0.125) holds 3.5 of baryons: hot 1.0 / 0.125 (Z 1/8) and CGM 0.5 / 0.125 (Z 1/4). One substep
+// at the fixture's dt / t_strip strips the whole excess: at Mvir 26 (3.25 allowed) it is 0.25,
+// below either source (no cap); at Mvir 8 (1.0 allowed) it is 2.5 (the gas cap binds at the
+// source gas, the metal cap at the source metals). The destination metals gain the metals the
+// source is debited. Every value is a short binary fraction, so each expectation is an exact
+// literal.
 
 static void cgm_append_param(const char *name, const char *value) {
   const int idx = MimicConfig.NumModelParams;
@@ -421,9 +444,9 @@ static int cgm_pairs_equal(const struct cgm_pairs *a, const struct cgm_pairs *b)
          cgm_same_bits(a->cgm, b->cgm) && cgm_same_bits(a->metals_cgm, b->metals_cgm);
 }
 
-/** @brief Strip the satellite once at CGMrecipeOn `cgm` with the given regimes and substeps */
+/** @brief Strip the satellite once at CGMrecipeOn `cgm` with the given regimes and Mvir */
 static int cgm_strip_metals(const char *cgm, const int sat_regime, const int cen_regime,
-                            const int substeps, const float sat_metals_hot,
+                            const double sat_mvir, const float sat_metals_hot,
                             const float sat_metals_cgm, struct cgm_pairs *sat_out,
                             struct cgm_pairs *cen_out) {
   if (cgm_init(cgm) != 0) {
@@ -448,8 +471,8 @@ static int cgm_strip_metals(const char *cgm, const int sat_regime, const int cen
   sat_gal.EjectedGas = 0.25f;
   sat_gal.ICS = 0.25f;
   struct Halo central = create_test_halo(0, 64.0, &cen_gal);
-  struct Halo satellite = create_test_halo(1, 8.0, &sat_gal);
-  struct ModuleContext ctx = create_test_context(substeps);
+  struct Halo satellite = create_test_halo(1, sat_mvir, &sat_gal);
+  struct ModuleContext ctx = create_test_context(1);
   ctx.central_galaxy = &central;
   const int status = sage26_satellite_stripping_process(&ctx, &satellite, 1);
   *sat_out = (struct cgm_pairs){sat_gal.HotGas, sat_gal.MetalsHotGas, sat_gal.CGMgas,
@@ -461,16 +484,16 @@ static int cgm_strip_metals(const char *cgm, const int sat_regime, const int cen
 
 /** @brief cgm_strip_metals() with the default source metals, 0.125 in each pair */
 static int cgm_strip(const char *cgm, const int sat_regime, const int cen_regime,
-                     const int substeps, struct cgm_pairs *sat_out, struct cgm_pairs *cen_out) {
-  return cgm_strip_metals(cgm, sat_regime, cen_regime, substeps, 0.125f, 0.125f, sat_out, cen_out);
+                     const double sat_mvir, struct cgm_pairs *sat_out, struct cgm_pairs *cen_out) {
+  return cgm_strip_metals(cgm, sat_regime, cen_regime, sat_mvir, 0.125f, 0.125f, sat_out, cen_out);
 }
 
 /**
  * @brief The expected pairs after one strip from `take_cgm` (else hot) to `give_cgm` (else hot)
  *
- * Literal values: uncapped (8 substeps) 0.3125 of gas with 0.078125 (CGM source, Z 1/4) or
- * 0.0390625 (hot source, Z 1/8) of metals; capped (1 substep) the source gas, 0.5 or 1.0, with the
- * source metals 0.125 debited and the capped gas times Z, 0.125 either way, credited.
+ * Literal values: uncapped (Mvir 26) 0.25 of gas with 0.0625 (CGM source, Z 1/4) or 0.03125 (hot
+ * source, Z 1/8) of metals debited and credited; capped (Mvir 8) the source gas, 0.5 or 1.0, with
+ * the source metals 0.125 debited and credited.
  */
 static void cgm_expected(const int take_cgm, const int give_cgm, const int capped,
                          struct cgm_pairs *sat, struct cgm_pairs *cen) {
@@ -478,15 +501,15 @@ static void cgm_expected(const int take_cgm, const int give_cgm, const int cappe
   *cen = (struct cgm_pairs){4.0f, 0.5f, 2.0f, 0.25f};
   float gas, credit_metals;
   if (take_cgm) {
-    gas = capped ? 0.5f : 0.3125f;
-    credit_metals = capped ? 0.125f : 0.078125f;
-    sat->cgm = capped ? 0.0f : 0.1875f;
-    sat->metals_cgm = capped ? 0.0f : 0.046875f;
+    gas = capped ? 0.5f : 0.25f;
+    credit_metals = capped ? 0.125f : 0.0625f;
+    sat->cgm = capped ? 0.0f : 0.25f;
+    sat->metals_cgm = capped ? 0.0f : 0.0625f;
   } else {
-    gas = capped ? 1.0f : 0.3125f;
-    credit_metals = capped ? 0.125f : 0.0390625f;
-    sat->hot = capped ? 0.0f : 0.6875f;
-    sat->metals_hot = capped ? 0.0f : 0.0859375f;
+    gas = capped ? 1.0f : 0.25f;
+    credit_metals = capped ? 0.125f : 0.03125f;
+    sat->hot = capped ? 0.0f : 0.75f;
+    sat->metals_hot = capped ? 0.0f : 0.09375f;
   }
   if (give_cgm) {
     cen->cgm = 2.0f + gas;
@@ -508,12 +531,12 @@ int test_cgm_stripping_source_and_destination(void) {
   for (int take_cgm = 0; take_cgm <= 1; take_cgm++) {
     for (int give_cgm = 0; give_cgm <= 1; give_cgm++) {
       for (int capped = 0; capped <= 1; capped++) {
-        const int substeps = capped ? 1 : 8;
+        const double sat_mvir = capped ? 8.0 : 26.0;
         const int sat_regime = take_cgm ? 0 : 1;
         const int cen_regime = give_cgm ? 0 : 1;
         struct cgm_pairs sat, cen, want_sat, want_cen;
 
-        if (cgm_strip("1", sat_regime, cen_regime, substeps, &sat, &cen) != 0) {
+        if (cgm_strip("1", sat_regime, cen_regime, sat_mvir, &sat, &cen) != 0) {
           printf("\n  CGMrecipeOn 1: init or process failed");
           ok = 0;
           continue;
@@ -529,7 +552,7 @@ int test_cgm_stripping_source_and_destination(void) {
         }
 
         /* CGMrecipeOn 0, the same input: hot to hot whatever the regimes */
-        if (cgm_strip("0", sat_regime, cen_regime, substeps, &sat, &cen) != 0) {
+        if (cgm_strip("0", sat_regime, cen_regime, sat_mvir, &sat, &cen) != 0) {
           printf("\n  CGMrecipeOn 0: init or process failed");
           ok = 0;
           continue;
@@ -550,15 +573,14 @@ int test_cgm_stripping_source_and_destination(void) {
 /**
  * @test    test_cgm_stripping_metals_above_gas
  * @brief   Source metals above source gas (metallicity capped at 1) with the gas cap binding: the
- *          source is debited its capped metals, the destination credited the capped gas times the
- *          original metallicity, all four combinations at
- *          CGMrecipeOn 1 and the same inputs at CGMrecipeOn 0 (hot to hot)
+ *          source is debited its capped metals and the destination credited the same, all four
+ *          combinations at CGMrecipeOn 1 and the same inputs at CGMrecipeOn 0 (hot to hot)
  *
  * The satellite holds hot 1.0 / 1.5 and CGM 0.5 / 0.75 (metals not part of the baryon sum, which
- * stays 3.5): one substep strips 2.5, capped at the source gas (1.0 or 0.5); the metals of the
- * uncapped gas, 2.5 * 1, are capped at the source metals (1.5 or 0.75), which the source loses in
- * full, while the destination gains only the capped gas times 1 (1.0 or 0.5). A credit of the
- * capped metal debit would give 1.5 or 0.75 instead.
+ * stays 3.5): one substep at Mvir 8 strips 2.5, capped at the source gas (1.0 or 0.5); the metals
+ * of the uncapped gas, 2.5 * 1, are capped at the source metals (1.5 or 0.75), which the source
+ * loses in full and the destination gains in full. A credit of the capped gas times 1 would give
+ * 1.0 or 0.5 instead.
  */
 int test_cgm_stripping_metals_above_gas(void) {
   int ok = 1;
@@ -570,7 +592,7 @@ int test_cgm_stripping_metals_above_gas(void) {
         const int src_cgm = cgm_on ? take_cgm : 0;
         const int dst_cgm = cgm_on ? give_cgm : 0;
         struct cgm_pairs sat, cen;
-        if (cgm_strip_metals(cgm_on ? "1" : "0", sat_regime, cen_regime, 1, 1.5f, 0.75f, &sat,
+        if (cgm_strip_metals(cgm_on ? "1" : "0", sat_regime, cen_regime, 8.0, 1.5f, 0.75f, &sat,
                              &cen) != 0) {
           printf("\n  CGMrecipeOn %d: init or process failed", cgm_on);
           ok = 0;
@@ -586,13 +608,14 @@ int test_cgm_stripping_metals_above_gas(void) {
           want_sat.hot = 0.0f;
           want_sat.metals_hot = 0.0f;
         }
-        /* Credit: the capped gas (0.5 from CGM, 1.0 from hot) times metallicity 1 */
+        /* Credit: the capped gas (0.5 from CGM, 1.0 from hot) and the debited metals (0.75 from
+         * CGM, 1.5 from hot) */
         if (dst_cgm) {
           want_cen.cgm = src_cgm ? 2.5f : 3.0f;
-          want_cen.metals_cgm = src_cgm ? 0.75f : 1.25f;
+          want_cen.metals_cgm = src_cgm ? 1.0f : 1.75f;
         } else {
           want_cen.hot = src_cgm ? 4.5f : 5.0f;
-          want_cen.metals_hot = src_cgm ? 1.0f : 1.5f;
+          want_cen.metals_hot = src_cgm ? 1.25f : 2.0f;
         }
         if (!cgm_pairs_equal(&sat, &want_sat) || !cgm_pairs_equal(&cen, &want_cen)) {
           printf("\n  CGMrecipeOn %d, %s to %s: satellite %.9g/%.9g/%.9g/%.9g central "
@@ -605,8 +628,8 @@ int test_cgm_stripping_metals_above_gas(void) {
       }
     }
   }
-  TEST_ASSERT(ok, "the destination must gain the capped gas times the original metallicity, not "
-                  "the capped metal debit");
+  TEST_ASSERT(ok, "the destination must gain the capped metal debit, not the capped gas times the "
+                  "original metallicity");
   return TEST_PASS;
 }
 
@@ -658,16 +681,154 @@ static int test_halo_baryon_fraction_sentinel(void) {
   return TEST_PASS;
 }
 
+// ============================================================================
+// THE SATELLITE'S INTERVAL
+// ============================================================================
+//
+// The module reads the satellite's own interval through mimic_object_substep_dt
+// (shared/time_parity.h): a positive dT strips, the first-snapshot sentinel (SnapNum < 0 with
+// dT <= 0) strips nothing, and dT <= 0 at any SnapNum >= 0 is an error. Each case uses the
+// satellite of test_stripped_fraction_follows_elapsed_time (excess 3.3, t_strip 0.125).
+
+/**
+ * @test    test_interval_ok_strips
+ * @brief   A positive dT strips the satellite, at SnapNum 63 and at SnapNum 0
+ *
+ * dT 0.125 in one substep leaves 1.7 + 3.3 * exp(-1) = 2.914002155865759 of hot gas.
+ */
+static int test_interval_ok_strips(void) {
+  static const int snapnums[] = {63, 0};
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(snapnums) / sizeof(snapnums[0]); k++) {
+    struct ModuleContext ctx = create_test_context(1);
+    struct GalaxyData cen_gal = create_test_galaxy(100.0, 2.0, 50.0, 20.0);
+    struct Halo central = create_test_halo(0, 100.0, &cen_gal);
+    struct GalaxyData sat_gal = create_test_galaxy(5.0, 0.0, 0.0, 0.0);
+    struct Halo satellite = create_test_halo(1, 10.0, &sat_gal);
+    satellite.SnapNum = snapnums[k];
+    satellite.dT = 0.125;
+    satellite.Rvir = 0.25;
+    satellite.Vvir = 2.0;
+    ctx.central_galaxy = &central;
+    char msg[160];
+
+    TEST_ASSERT(sage26_satellite_stripping_process(&ctx, &satellite, 1) == 0,
+                "Process should succeed");
+    snprintf(msg, sizeof(msg), "SnapNum %d, dT 0.125: HotGas %.9g", snapnums[k],
+             (double)sat_gal.HotGas);
+    TEST_ASSERT(FLOAT_EQ((double)sat_gal.HotGas, 2.914002155865759, 1e-6), msg);
+  }
+
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_interval_skip_initial_strips_nothing
+ * @brief   The first-snapshot sentinel (SnapNum < 0, dT <= 0) returns 0 and changes neither galaxy
+ *
+ * Rows: the core's sentinel (SnapNum -1, dT -1) and a zero dT at SnapNum -1. The satellite's
+ * Rvir is 0, so the fraction would be 1 whatever dt and only the early return keeps its 3.3 of
+ * excess.
+ */
+static int test_interval_skip_initial_strips_nothing(void) {
+  static const double dTs[] = {-1.0, 0.0};
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(dTs) / sizeof(dTs[0]); k++) {
+    struct ModuleContext ctx = create_test_context(1);
+    struct GalaxyData cen_gal = create_test_galaxy(100.0, 2.0, 50.0, 20.0);
+    struct Halo central = create_test_halo(0, 100.0, &cen_gal);
+    struct GalaxyData sat_gal = create_test_galaxy(5.0, 0.1, 0.0, 0.0);
+    struct Halo satellite = create_test_halo(1, 10.0, &sat_gal);
+    satellite.SnapNum = -1;
+    satellite.dT = dTs[k];
+    satellite.Rvir = 0.0;
+    ctx.central_galaxy = &central;
+    const struct GalaxyData cen_before = cen_gal;
+    const struct GalaxyData sat_before = sat_gal;
+    char msg[160];
+
+    TEST_ASSERT(sage26_satellite_stripping_process(&ctx, &satellite, 1) == 0,
+                "the first-snapshot sentinel should return 0");
+    snprintf(msg, sizeof(msg), "SnapNum -1, dT %g: neither galaxy should change", dTs[k]);
+    TEST_ASSERT(memcmp(&sat_gal, &sat_before, sizeof(sat_before)) == 0 &&
+                    memcmp(&cen_gal, &cen_before, sizeof(cen_before)) == 0,
+                msg);
+  }
+
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_interval_invalid_is_an_error
+ * @brief   dT <= 0 at SnapNum >= 0 fails with an error naming the halo, its SnapNum and its dT,
+ *          and changes neither galaxy
+ *
+ * The satellite's Rvir is 0, so the fraction would be 1 whatever dt: unchanged galaxies show the
+ * module returned before stripping.
+ */
+static int test_interval_invalid_is_an_error(void) {
+  static const struct {
+    int snapnum;
+    double dT;
+    const char *expected_log;
+  } rows[] = {
+      {63, 0.0, "Invalid satellite-stripping dt for halo 42 (SnapNum=63, dT=0.000e+00"},
+      {0, -1.0, "Invalid satellite-stripping dt for halo 42 (SnapNum=0, dT=-1.000e+00"},
+  };
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    struct ModuleContext ctx = create_test_context(1);
+    struct GalaxyData cen_gal = create_test_galaxy(100.0, 2.0, 50.0, 20.0);
+    struct Halo central = create_test_halo(0, 100.0, &cen_gal);
+    struct GalaxyData sat_gal = create_test_galaxy(5.0, 0.1, 0.0, 0.0);
+    struct Halo satellite = create_test_halo(1, 10.0, &sat_gal);
+    satellite.HaloNr = 42;
+    satellite.SnapNum = rows[k].snapnum;
+    satellite.dT = rows[k].dT;
+    satellite.Rvir = 0.0;
+    ctx.central_galaxy = &central;
+    const struct GalaxyData cen_before = cen_gal;
+    const struct GalaxyData sat_before = sat_gal;
+
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "the log capture file should open");
+    FILE *old_out = set_log_output(capture);
+    const int result = sage26_satellite_stripping_process(&ctx, &satellite, 1);
+    set_log_output(old_out);
+    const int named = strstr(read_captured_log(capture), rows[k].expected_log) != NULL;
+    fclose(capture);
+
+    TEST_ASSERT(result != 0, "an invalid interval should be an error");
+    TEST_ASSERT(named, rows[k].expected_log);
+    TEST_ASSERT(memcmp(&sat_gal, &sat_before, sizeof(sat_before)) == 0 &&
+                    memcmp(&cen_gal, &cen_before, sizeof(cen_before)) == 0,
+                "an invalid interval should change neither galaxy");
+  }
+
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
   setup_mock_config();
 
   TEST_RUN(test_no_stripping_when_below_threshold);
-  TEST_RUN(test_stripped_fraction_follows_geometric_formula);
+  TEST_RUN(test_stripped_fraction_follows_elapsed_time);
   TEST_RUN(test_metal_transfer_all_regimes);
   TEST_RUN(test_zero_hot_gas_no_stripping);
   TEST_RUN(test_unstripped_types_skipped);
   TEST_RUN(test_null_galaxy_handling);
+
+  /* The satellite's interval */
+  TEST_RUN(test_interval_ok_strips);
+  TEST_RUN(test_interval_skip_initial_strips_nothing);
+  TEST_RUN(test_interval_invalid_is_an_error);
 
   /* CGMrecipeOn 1 against 0 */
   TEST_RUN(test_cgm_stripping_source_and_destination);

@@ -27,6 +27,12 @@
  *   - test_boundary_sentinel_reincorporation_noop: SnapNum<0,dT<=0 is a deterministic no-op
  *   - test_invalid_nonboundary_reincorporation_error: SnapNum>=0,dT<=0 fails fast, naming the halo
  *     and its dT, and changes no gas
+ *
+ *   SATELLITE STRIPPING:
+ *   - test_mixed_dt_stripping_uses_object_dt: the stripped gas equals the closed form
+ *     excess * (1 - exp(-dT / t_strip)) at two values of the satellite's dT under one context dt,
+ *     and does not change with the context's dt (the response is not linear in dT)
+ *   - test_boundary_sentinel_stripping_noop: SnapNum<0,dT<=0 strips nothing
  */
 
 #include "../../../tests/framework/test_framework.h"
@@ -72,6 +78,11 @@ extern int sage26_resolve_mergers_and_disruption_init(void);
 extern int sage26_resolve_mergers_and_disruption_process(struct ModuleContext *ctx,
                                                          struct Halo *halos, int ngal);
 extern int sage26_resolve_mergers_and_disruption_cleanup(void);
+
+extern int sage26_satellite_stripping_init(void);
+extern int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos,
+                                              int ngal);
+extern int sage26_satellite_stripping_cleanup(void);
 
 /* ========================================================================== */
 /* HELPERS                                                                    */
@@ -588,6 +599,124 @@ int test_invalid_nonboundary_reincorporation_error(void) {
 }
 
 /* ========================================================================== */
+/* SATELLITE STRIPPING: PER-OBJECT DT AND BOUNDARY                            */
+/* ========================================================================== */
+
+/**
+ * @brief The hot gas the stripping module takes from a satellite whose halo dT is `object_dt`, at
+ *        SnapNum `snapnum`, under a one-substep module context whose dt is `context_dt`
+ *
+ * The satellite (Mvir 10, HaloBaryonFraction 0.17, hot gas 5.0) has excess 3.3; Rvir `rvir` and
+ * Vvir 2 give t_strip = rvir / 2. The FoF central is a separate row with its own dT.
+ *
+ * @return the process status, or -1 when init fails
+ */
+static int stripped_hot_gas(const double object_dt, const int snapnum, const double rvir,
+                            const double context_dt, double *response) {
+  reset_config();
+  set_test_model_parameters();
+  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+  if (sage26_satellite_stripping_init() != 0) {
+    return -1;
+  }
+  struct GalaxyData *cen_gal = alloc_galaxy();
+  cen_gal->HotGas = 100.0;
+  struct Halo central = {0};
+  central.Type = 0;
+  central.SnapNum = 63;
+  central.dT = context_dt;
+  central.galaxy = cen_gal;
+
+  struct GalaxyData *sat_gal = alloc_galaxy();
+  sat_gal->HotGas = 5.0;
+  sat_gal->HaloBaryonFraction = 0.17;
+  struct Halo sat = {0};
+  sat.Type = 1;
+  sat.Mvir = 10.0;
+  sat.Rvir = rvir;
+  sat.Vvir = 2.0;
+  sat.SnapNum = snapnum;
+  sat.dT = object_dt;
+  sat.galaxy = sat_gal;
+  struct ModuleContext ctx = create_context(context_dt, 1);
+  ctx.central_galaxy = &central;
+
+  const int status = sage26_satellite_stripping_process(&ctx, &sat, 1);
+  *response = 5.0 - sat_gal->HotGas;
+
+  free_galaxy(&cen_gal);
+  free_galaxy(&sat_gal);
+  sage26_satellite_stripping_cleanup();
+  return status;
+}
+
+/**
+ * @test    test_mixed_dt_stripping_uses_object_dt
+ * @brief   The stripped gas follows the satellite's own dT through the closed form, not the
+ *          context's substep dt
+ *
+ * With t_strip = 0.25 / 2 = 0.125, one substep strips 3.3 * (1 - exp(-dT / 0.125)):
+ * 1.2984488229483095 at dT 0.0625 and 2.8533935653191778 at dT 0.25, both under the context dt
+ * 0.9 (equal to neither). The response is not linear in dT, so each is compared with the closed
+ * form rather than by ratio. The dT 0.25 satellite under the context dt 0.2 strips the same. The
+ * tolerance is the float rounding of the hot gas left (2.4e-7 between 2 and 4).
+ */
+int test_mixed_dt_stripping_uses_object_dt(void) {
+  static const struct {
+    double object_dt;
+    double expected;
+  } rows[] = {
+      {0.0625, 1.2984488229483095},
+      {0.25, 2.8533935653191778},
+  };
+  const double fixed_context_dt = 0.9;
+  const double other_context_dt = 0.2;
+
+  for (size_t r = 0; r < COUNT(rows); r++) {
+    init_memory_system(0);
+    double stripped = 0.0;
+    double stripped_other_context = 0.0;
+    int status = stripped_hot_gas(rows[r].object_dt, 60, 0.25, fixed_context_dt, &stripped);
+    status |=
+        stripped_hot_gas(rows[r].object_dt, 60, 0.25, other_context_dt, &stripped_other_context);
+    printf("\n  stripping at dT %g: %.9g (closed form %.9g), under another context dt %.9g",
+           rows[r].object_dt, stripped, rows[r].expected, stripped_other_context);
+
+    char message[256];
+    snprintf(message, sizeof(message), "stripping at dT %g: the module must initialise and run",
+             rows[r].object_dt);
+    TEST_ASSERT(status == 0, message);
+    snprintf(message, sizeof(message),
+             "stripping at dT %g: the stripped gas must equal the closed form of the object's dT",
+             rows[r].object_dt);
+    TEST_ASSERT_DOUBLE_EQUAL(stripped, rows[r].expected, 1e-6, message);
+    snprintf(message, sizeof(message),
+             "stripping at dT %g: the stripped gas must not depend on the context's dt",
+             rows[r].object_dt);
+    TEST_ASSERT(stripped == stripped_other_context, message);
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_boundary_sentinel_stripping_noop
+ * @brief   Boundary sentinel (SnapNum<0,dT<=0) strips nothing under a positive context dt
+ *
+ * The satellite's Rvir is 0, so the fraction would be 1 whatever dt and the whole excess 3.3 would
+ * go: only the sentinel's early return keeps it.
+ */
+int test_boundary_sentinel_stripping_noop(void) {
+  init_memory_system(0);
+  double stripped = -1.0;
+  const int status = stripped_hot_gas(-1.0, -1, 0.0, 0.2, &stripped);
+  TEST_ASSERT(status == 0, "Boundary sentinel should be a no-op success");
+  TEST_ASSERT(stripped == 0.0, "Boundary sentinel should strip no hot gas");
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ========================================================================== */
 /* MAIN TEST RUNNER                                                          */
 /* ========================================================================== */
 
@@ -610,6 +739,10 @@ int main(void) {
   printf("\n%sREINCORPORATION BOUNDARY TESTS:%s\n", BLUE, NC);
   TEST_RUN(test_boundary_sentinel_reincorporation_noop);
   TEST_RUN(test_invalid_nonboundary_reincorporation_error);
+
+  printf("\n%sSATELLITE STRIPPING TESTS:%s\n", BLUE, NC);
+  TEST_RUN(test_mixed_dt_stripping_uses_object_dt);
+  TEST_RUN(test_boundary_sentinel_stripping_noop);
 
   TEST_SUMMARY();
   return TEST_RESULT();
