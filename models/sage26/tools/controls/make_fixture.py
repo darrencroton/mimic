@@ -2262,9 +2262,11 @@ def build_command_controls(out, comparator):
         candidate,
         dict(
             error,
-            error_contains="candidate directory %s must hold exactly model_000.hdf5 ... "
-            "model_001.hdf5: missing ['model_000.hdf5', 'model_001.hdf5'], unexpected []"
-            % os.path.abspath(candidate),
+            error_matches=re.escape(
+                "candidate directory %s must hold exactly model_000.hdf5 ... "
+                "model_001.hdf5: missing ['model_000.hdf5', 'model_001.hdf5'], unexpected []"
+                % os.path.abspath(candidate)
+            ),
         ),
     )
 

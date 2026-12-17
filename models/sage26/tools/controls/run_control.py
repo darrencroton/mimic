@@ -20,7 +20,11 @@ Expectation keys (all under ``expect``):
 - ``t1_eligible``: the JSON's ``t1_eligible``.
 - ``failures``: the exact list of failed thresholds (compared as a multiset).
 - ``error_contains``: a fragment of the JSON's ``error`` message, or ``error_matches``: a
-  regular expression the whole message must match (``re.fullmatch``). An ``error`` must also
+  regular expression the whole message must match (``re.fullmatch``). A fragment that does
+  not itself start ``internal failure: `` is not met by a message that does: the comparator
+  writes that prefix only on its catch-all for an unexpected exception, so the control's
+  stopping rule must be the comparator's own error, not an exception carrying its text.
+  An ``error`` must also
   have no ``snapshot_tables`` or ``failures`` in its JSON and leave no outliers CSV.
 - ``json_written``: false for an ``error`` that cannot write its JSON (the README's
   reading 10): nothing may then exist at ``--json``, the verdict is read from the last
@@ -85,6 +89,9 @@ OUTPUTS = ("report.json", "outliers.csv", "stdout.txt", "stderr.txt")
 
 #: The start of the last line an ``error`` prints.
 ERROR_LINE = "verdict: error: "
+
+#: The start of the message the comparator writes for an unexpected exception.
+INTERNAL_FAILURE = "internal failure: "
 
 
 class Missing(Exception):
@@ -348,7 +355,19 @@ class Checker:
             ok = re.fullmatch(expect["error_matches"], message) is not None
             self.line(ok, "%s matches %s: %s" % (label, expect["error_matches"], message))
         else:
-            self.line(expect["error_contains"] in message, "%s: %s" % (label, message))
+            fragment = expect["error_contains"]
+            caught_all = message.startswith(INTERNAL_FAILURE) and not fragment.startswith(
+                INTERNAL_FAILURE
+            )
+            self.line(
+                fragment in message and not caught_all,
+                "%s%s: %s"
+                % (
+                    label,
+                    " (the internal-failure catch-all, not the rule)" if caught_all else "",
+                    message,
+                ),
+            )
 
     def no_temporaries(self, paths, absent):
         """No ``.<name>.<random>.tmp`` file is left beside any of ``paths``. A directory
