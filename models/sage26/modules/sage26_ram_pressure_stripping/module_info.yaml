@@ -1,0 +1,42 @@
+module:
+  name: sage26_ram_pressure_stripping
+  description: >-
+    Strips cold gas from Type 1 satellites inside the FoF central's Rvir by the ram pressure
+    rho v^2 of the central's hot gas (isothermal) and CGM (the CGM recipe's profile): the gas of
+    the satellite's exponential disc beyond x_s = 0.5 ln(P0 / P_ram) scale radii, below the
+    truncation RamPressureRadius it ratchets, joins the satellite's own CGM (CGMrecipeOn 1,
+    Regime 0) or hot gas with its metals, and H2gas and H1gas are fitted into the cold gas left.
+    Every Type 0 row's RamPressureRadius is reset to -1. RamPressureStrippingOn 0 strips nothing
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - Type            # read: only Type 1 is stripped; a Type 0 row's RamPressureRadius is reset
+      - Pos             # read: the satellite's and the central's comoving positions
+      - Vel             # read: the satellite's and the central's velocities
+      - Rvir            # read: the central's, narrowed to float
+      - ColdGas
+      - MetalsColdGas
+      - StellarMass     # read: disc stars StellarMass - BulgeMass
+      - BulgeMass
+      - DiskScaleRadius # read: the disc's scale radius r_d
+      - RamPressureRadius # read and written: the truncation x_t, -1 untruncated
+      - Regime          # read (CGMrecipeOn 1): the satellite's selects the destination
+      - H2gas           # written: fitted into the cold gas's hydrogen
+      - H1gas
+      - HotGas          # read: the central's; written: the satellite's (destination)
+      - MetalsHotGas
+      - CGMgas          # read: the central's; written: the satellite's (destination)
+      - MetalsCGMgas
+    parameters:
+      - RamPressureStrippingOn # required: 0 or 1
+      - CGMrecipeOn            # required: 0 or 1
+
+  tests:
+    unit: _tests/test_unit_sage26_ram_pressure_stripping.c
+    integration: _tests/test_integration_sage26_ram_pressure_stripping.py
+    scientific: []
+
+  docs:
+    physics: README.md
