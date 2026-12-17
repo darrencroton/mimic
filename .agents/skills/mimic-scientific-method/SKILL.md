@@ -52,7 +52,7 @@ A tolerance is a claim about the noise floor; derive it, don't pick it to pass.
 |---|---|---|
 | Same code, same machine, deterministic path | bit-identical (rtol 0) | Nothing legitimate varies |
 | Committed baseline, same platform | rtol 1e-6, atol 1e-10 | Float storage ULP accumulation (framework defaults) |
-| Same baseline across platforms (macOS↔Linux) | rtol 1e-3 | Measured cross-platform divergence up to 8.4e-4 on the sage26 baseline, apart from two ill-conditioned cooling diagnostics its baseline test holds to 1e-2 — this is why CI sets `MIMIC_BASELINE_RTOL=1e-3`; it was measured, not chosen |
+| Same baseline across platforms (macOS↔Linux) | rtol 1e-3 | Measured on Linux (Ubuntu 26.04, x86-64, gcc): at most 3.3e-4 on every sage26 baseline property but four ill-conditioned ones (`tcool`, `CoolingRate`, `CGMgas`, `MetalsCGMgas`: up to 1.43e-3, in one or two galaxies at snapshot 63) that its baseline test holds to 1e-2 — this is why CI sets `MIMIC_BASELINE_RTOL=1e-3`; it was measured, not chosen |
 | Exact conservation laws | ~1e-10 | Arithmetic roundoff only |
 | Approximate physical relations | ~1e-2 | Model discreteness (substeps, thresholds) |
 | Literature/observation comparison | ~0.5 (dex-scale) | Systematic uncertainty dominates |
