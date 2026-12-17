@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "015452410af6a0ab7f53226833e26a92",
+  "source_md5": "da38cdf21fcdd843791cda8f9d265507",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -626,8 +626,8 @@
       "shape": [],
       "offset": 296,
       "size": 4,
-      "units": "Internal",
-      "description": "Cooling-time diagnostic - h times the time in Gyr for the hot recipe's halo dynamical time Rvir/Vvir, h^2 times the time in Gyr for the CGM recipe's cooling time (CGMrecipeOn 1); 0 after the CGM reset; -1 until first set"
+      "units": "Gyr/h",
+      "description": "Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir), or with CGMrecipeOn 1 the CGM recipe's cooling time 1.5 mu x / rho_eff / Hubble_h; 0 after the CGM reset; -1 until first set"
     },
     {
       "name": "tff",

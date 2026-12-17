@@ -26,7 +26,9 @@
  * - test_hot_budget_times_in_gyr_per_h: the hot budget stores tcool and tff in Gyr/h, both paths
  * - test_hot_budget_rcool_ratio_reset_on_early_returns: RcoolToRvir is -1 after the outer guard
  *   and the lambda <= 0 early return, and rcool / Rvir on the tail
+ * - test_hot_budget_density_carries_one_h: rho_rcool carries 1/h; rcool, static cooling follow
  * - test_cgm_cooling_profile_and_times: the bulk CGM profile chain, diagnostics and uncapped mass
+ * - test_cgm_cooling_time_carries_one_h: the CGM tcool carries 1/h, tff does not; the mass follows
  * - test_cgm_cooling_guard_cap_and_floor: the lambda > 0 guard, the CGMgas cap and the zero floor
  * - test_cgm_cooling_orphan_guard: a zero Mvir or Rvir fails the guard and keeps tcool and tff
  * - test_cgm_recipe_composition_tail: the composed CGM recipe's Cooling and CoolingRate, with the
@@ -276,7 +278,7 @@ int test_streams_sigmoid_from_current_snapshot(void) {
   const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
   x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
-  const double rho_rcool = x / tcool * (1.5 * 0.59);
+  const double rho_rcool = x / tcool * (1.5 * 0.59) / 0.73; /* Hubble_h 0.73 */
   const double rho0 = hot / (4 * M_PI * rvir);
   const double rcool = sqrt(rho0 / rho_rcool);
   TEST_ASSERT(l.x == x && l.rcool == rcool, "x and rcool from the inline hot chain");
@@ -518,7 +520,7 @@ int test_streams_none_without_halo_mass(void) {
   const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(0.1f / hot));
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
   x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
-  const double rcool = sqrt((hot / (4 * M_PI * rvir)) / (x / tcool * (1.5 * 0.59)));
+  const double rcool = sqrt((hot / (4 * M_PI * rvir)) / (x / tcool * (1.5 * 0.59) / 0.73));
   const double hot_halo = (hot / rvir) * (rcool / (2.0 * tcool)) * dt;
 
   const double mvirs[2] = {0.0, -1.0};
@@ -625,6 +627,62 @@ int test_hot_budget_rcool_ratio_reset_on_early_returns(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_hot_budget_density_carries_one_h
+ * @brief   rho_rcool carries SAGE26's factor 1/h, and the cooling radius and static cooling follow
+ *
+ * Expected, at Hubble_h 0.73 and 0.6774 with CGMrecipeOn 0: rho_rcool = x / tcool * (1.5 * 0.59) /
+ * Hubble_h, rcool = sqrt((HotGas / (4 pi Rvir)) / rho_rcool), RcoolToRvir = float(rcool / Rvir)
+ * and, with HotGas 0.01 putting rcool inside Rvir, the static branch's
+ * (HotGas / Rvir) * (rcool / (2 tcool)) * dt, each written inline; rcool is sqrt(Hubble_h) times
+ * the radius the density without the factor gives, which differs from it.
+ */
+int test_hot_budget_density_carries_one_h(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct MimicSageHotCoolingLocals l;
+  double cooling;
+  const double dt = 1.0e-4;
+  const double hubble[2] = {0.73, 0.6774};
+  TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+
+  for (int k = 0; k < 2; k++) {
+    setup_stream_galaxy(&halo, &gal, 3.0);
+    MimicConfig.Hubble_h = hubble[k];
+    gal.HotGas = 0.01f;
+    gal.MetalsHotGas = 0.0001f;
+    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 0,
+                                              6.0e11, &l, &cooling) == 0,
+                "call succeeds");
+
+    /* SAGE26's cooling_recipe_hot, inline, from the literal inputs */
+    const float rvir = 0.1f, vvir = 200.0f, hot = 0.01f;
+    const double tcool = rvir / vvir;
+    const double temp = 35.9 * vvir * vvir;
+    const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(0.0001f / hot));
+    double x = PROTONMASS * BOLTZMANN * temp / lambda;
+    x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
+    const double rho_rcool = x / tcool * (1.5 * 0.59) / hubble[k];
+    const double rho0 = hot / (4 * M_PI * rvir);
+    const double rcool = sqrt(rho0 / rho_rcool);
+    const double rcool_without_h = sqrt(rho0 / (x / tcool * (1.5 * 0.59)));
+
+    TEST_ASSERT(rcool != rcool_without_h && fabs(rcool / rcool_without_h - sqrt(hubble[k])) < 1e-12,
+                "precondition: the factor 1/h scales rcool by sqrt(h)");
+    TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL && l.x == x, "the tail, with x");
+    TEST_ASSERT(l.rcool == rcool, "rcool from rho_rcool with the factor 1/h");
+    TEST_ASSERT(gal.RcoolToRvir == (float)(rcool / rvir), "RcoolToRvir is rcool over float Rvir");
+    TEST_ASSERT(rcool < rvir && l.branch == MIMIC_SAGE_HOT_BRANCH_STATIC,
+                "precondition: rcool inside Rvir takes the static branch");
+    TEST_ASSERT(cooling == (hot / rvir) * (rcool / (2.0 * tcool)) * dt &&
+                    l.cap == MIMIC_SAGE_CAP_NONE,
+                "the static cooling mass from that rcool");
+  }
+
+  cooling_tables_cleanup();
+  return TEST_PASS;
+}
+
 /** @brief A CGM-regime central for the CGM cooling tests */
 static void setup_cgm_galaxy(struct Halo *halo, struct GalaxyData *gal) {
   memset(halo, 0, sizeof(*halo));
@@ -650,7 +708,7 @@ struct ExpectedCgmChain {
 };
 
 /** @brief The chain written inline with SAGE26's operand order; the tables must be loaded */
-static struct ExpectedCgmChain expected_cgm_chain(const double dt) {
+static struct ExpectedCgmChain expected_cgm_chain(const double dt, const double hubble_h) {
   const float mvir = 100.0f, rvir = 0.1f, vvir = 200.0f, cgm = 5.0f, zcgm = 0.05f;
   struct ExpectedCgmChain c;
   const double temp = 35.9 * vvir * vvir;
@@ -662,7 +720,7 @@ static struct ExpectedCgmChain expected_cgm_chain(const double dt) {
   const double I_cool = (pow(ratio, 3.0 - 2.0 * alpha) - 1.0) / (3.0 - 2.0 * alpha);
   c.rho0 = cgm / (4.0 * M_PI * r0 * r0 * r0 * I_M);
   c.rho_eff = c.rho0 * (I_cool / I_M);
-  c.tcool = (c.x / c.rho_eff) * (1.5 * 0.59);
+  c.tcool = (c.x / c.rho_eff) * (1.5 * 0.59) / hubble_h;
   c.g_accel = MimicConfig.G * mvir / (rvir * rvir);
   c.tff = sqrt(2.0 * rvir / c.g_accel);
   c.mass = (cgm / (c.tcool + c.tff)) * dt;
@@ -674,8 +732,8 @@ static struct ExpectedCgmChain expected_cgm_chain(const double dt) {
  * @brief   Bulk CGM cooling: SAGE26's Carr et al. profile chain written inline
  *
  * Expected: alpha 1.4, r0 = 0.1 Rvir, Rvir / r0 = 10, the integrals, rho0, rho_eff, tcool with
- * 1.5 * 0.59, g_accel with the float Rvir * Rvir, tff, the Gyr/h diagnostics and the uncapped
- * mass equal the inline expressions; RcoolToRvir is not written.
+ * 1.5 * 0.59 / Hubble_h (Hubble_h 0.73), g_accel with the float Rvir * Rvir, tff, the Gyr/h
+ * diagnostics and the uncapped mass equal the inline expressions; RcoolToRvir is not written.
  */
 int test_cgm_cooling_profile_and_times(void) {
   struct Halo halo;
@@ -687,7 +745,7 @@ int test_cgm_cooling_profile_and_times(void) {
   const double cooling = mimic_sage_cgm_cooling_budget(&halo, &MimicConfig, dt, &l);
 
   const float cgm = 5.0f;
-  const struct ExpectedCgmChain c = expected_cgm_chain(dt);
+  const struct ExpectedCgmChain c = expected_cgm_chain(dt, 0.73);
   const double lambda = c.lambda, x = c.x, rho0 = c.rho0, rho_eff = c.rho_eff;
   const double tcool = c.tcool, g_accel = c.g_accel, tff = c.tff, mass = c.mass;
 
@@ -699,6 +757,47 @@ int test_cgm_cooling_profile_and_times(void) {
               "the Gyr/h diagnostics");
   TEST_ASSERT(gal.RcoolToRvir == -33.0f, "RcoolToRvir is not written");
   TEST_ASSERT(mass < cgm && cooling == mass && l.cap == MIMIC_SAGE_CAP_NONE, "the uncapped mass");
+
+  cooling_tables_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_cgm_cooling_time_carries_one_h
+ * @brief   The CGM tcool carries SAGE26's factor 1/h; tff does not, and the cooling follows
+ *
+ * Expected, at Hubble_h 0.73 and 0.6774: tcool = (x / rho_eff) * (1.5 * 0.59) / Hubble_h, the
+ * stored float(tcool * UnitTime_in_s / 3.155e16) and the uncapped mass CGMgas / (tcool + tff) * dt,
+ * from SAGE26's chain written inline; tcool * Hubble_h is the cooling time without the factor, and
+ * tff = sqrt(2 Rvir / g_accel) is the same at both values.
+ */
+int test_cgm_cooling_time_carries_one_h(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct MimicSageCgmCoolingLocals l;
+  const double dt = 1.0e-4;
+  const double hubble[2] = {0.73, 0.6774};
+  double tff_at[2];
+  TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+
+  for (int k = 0; k < 2; k++) {
+    setup_cgm_galaxy(&halo, &gal);
+    MimicConfig.Hubble_h = hubble[k];
+    const double cooling = mimic_sage_cgm_cooling_budget(&halo, &MimicConfig, dt, &l);
+    const struct ExpectedCgmChain c = expected_cgm_chain(dt, hubble[k]);
+    const double tcool_without_h = (c.x / c.rho_eff) * (1.5 * 0.59);
+
+    const double ratio = c.tcool * hubble[k] / tcool_without_h;
+    TEST_ASSERT(c.tcool != tcool_without_h && fabs(ratio - 1.0) < 1e-12,
+                "precondition: the factor 1/h is visible");
+    TEST_ASSERT(l.tcool == c.tcool, "tcool with the factor 1/h");
+    TEST_ASSERT(gal.tcool == (float)(c.tcool * 3.08568e19 / 3.155e16), "tcool stored in Gyr/h");
+    TEST_ASSERT(l.tff == c.tff, "tff is sqrt(2 Rvir / g_accel)");
+    TEST_ASSERT(cooling == (5.0f / (c.tcool + c.tff)) * dt && l.cap == MIMIC_SAGE_CAP_NONE,
+                "the uncapped mass from that tcool");
+    tff_at[k] = l.tff;
+  }
+  TEST_ASSERT(tff_at[0] == tff_at[1], "tff does not depend on Hubble_h");
 
   cooling_tables_cleanup();
   return TEST_PASS;
@@ -808,7 +907,7 @@ int test_cgm_recipe_composition_tail(void) {
   gal.RadioModeBHaccretionMass = 1.0e-3f;
   gal.RadioModeBHaccretionMassUncapped = 2.0e-3f;
   const double ret = mimic_sage_cooling_recipe_cgm(&halo, &MimicConfig, dt, &l);
-  const double m = expected_cgm_chain(dt).mass; /* below CGMgas: no cap */
+  const double m = expected_cgm_chain(dt, 0.73).mass; /* below CGMgas: no cap */
   TEST_ASSERT(ret == m, "the composed recipe returns SAGE26's unsuppressed mass");
   const float vvir = 200.0f;
   TEST_ASSERT(m > 0.0 && gal.Cooling == 2.0 + 0.5 * m * vvir * vvir, "Cooling accumulates");
@@ -1075,7 +1174,9 @@ int main(void) {
   TEST_RUN(test_streams_none_without_halo_mass);
   TEST_RUN(test_hot_budget_times_in_gyr_per_h);
   TEST_RUN(test_hot_budget_rcool_ratio_reset_on_early_returns);
+  TEST_RUN(test_hot_budget_density_carries_one_h);
   TEST_RUN(test_cgm_cooling_profile_and_times);
+  TEST_RUN(test_cgm_cooling_time_carries_one_h);
   TEST_RUN(test_cgm_cooling_guard_cap_and_floor);
   TEST_RUN(test_cgm_cooling_orphan_guard);
   TEST_RUN(test_cgm_recipe_composition_tail);

@@ -171,7 +171,7 @@ static double expected_hot_rcool(const float hot, const float zhot, const float 
   const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
   x /= (T_UNIT_DENSITY * T_UNIT_TIME);
-  const double rho_rcool = x / tcool * (1.5 * 0.59);
+  const double rho_rcool = x / tcool * (1.5 * 0.59) / T_HUBBLE;
   const double rho0 = hot / (4 * M_PI * rvir);
   return sqrt(rho0 / rho_rcool);
 }
@@ -208,7 +208,7 @@ static void expected_cgm_chain(const float cgm, const float zcgm, const float mv
   const double I_cool = (pow(ratio, 3.0 - 2.0 * alpha) - 1.0) / (3.0 - 2.0 * alpha);
   const double rho0 = cgm / (4.0 * M_PI * r0 * r0 * r0 * I_M);
   const double rho_eff = rho0 * (I_cool / I_M);
-  const double tcool = (x / rho_eff) * (1.5 * 0.59);
+  const double tcool = (x / rho_eff) * (1.5 * 0.59) / T_HUBBLE;
   const double g_accel = T_G * mvir / (rvir * rvir);
   const double tff = sqrt(2.0 * rvir / g_accel);
   *tcool_out = (float)(tcool * T_UNIT_TIME / 3.155e16);
