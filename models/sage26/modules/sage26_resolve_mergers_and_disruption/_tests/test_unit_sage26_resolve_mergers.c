@@ -422,8 +422,8 @@ int test_merger_split_and_transfer(void) {
  * Each progenitor's mass is its float StellarMass + ColdGas, widened; its radius the mass-weighted
  * half-mass radius of its disk (1.68 DiskScaleRadius) and bulge (the stored BulgeRadius) when that
  * float sum is positive; a non-positive radius takes the other's; the self-binding, orbital and
- * Covington et al. (2011) radiative energies (C_rad 2.75) give M_tot^2 / E_final, or the
- * mass-weighted radius for a non-positive E_final.
+ * Covington et al. (2011) radiative energies (C_rad 2.75) give m_tot^2 / e_final, or the
+ * mass-weighted radius for a non-positive e_final.
  */
 static double sage26_remnant_radius(const struct GalaxyData *g1, const struct GalaxyData *g2) {
   const double m1 = g1->StellarMass + g1->ColdGas;

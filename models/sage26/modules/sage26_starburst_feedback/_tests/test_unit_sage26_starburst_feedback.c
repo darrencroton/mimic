@@ -1957,7 +1957,7 @@ int test_hydrogen_cap_recheck_growth(void) {
 #define FIRE_TEST_ESN (FIRE_TEST_ETA_SN * FIRE_TEST_ENERGY_SN)
 
 /** @brief SAGE26's budget of one burst, written in the test (see sb_fire_expected) */
-struct sb_fire_budget {
+struct SbFireBudget {
   double scaling;
   double eta;
   double stars;
@@ -1979,10 +1979,9 @@ struct sb_fire_budget {
  * @param gas       The burst gas
  * @param esn       The product EtaSNcode * EnergySNcode the budget reads
  */
-static struct sb_fire_budget sb_fire_expected(const float vvir, const double z,
-                                              const double stars_in, const double gas,
-                                              const double esn) {
-  struct sb_fire_budget r;
+static struct SbFireBudget sb_fire_expected(const float vvir, const double z, const double stars_in,
+                                            const double gas, const double esn) {
+  struct SbFireBudget r;
   double fire_scaling = 0.0;
   const double vc_fire = vvir;
   if (vc_fire > 0.0 && z >= 0.0) {
@@ -2116,8 +2115,8 @@ int test_fire_burst_budget_independent(void) {
     struct MimicSageStarburstLocals b;
     const int status = mimic_apply_collisional_starburst(0.1, &host, &host, 1, 0, 0.0, 0.0, 0, 0.01,
                                                          NAN, &ctx, &params, &b);
-    const struct sb_fire_budget e = sb_fire_expected(cases[k].vvir, cases[k].z, 0.1 * (double)1.0f,
-                                                     (double)1.0f, FIRE_TEST_ESN);
+    const struct SbFireBudget e = sb_fire_expected(cases[k].vvir, cases[k].z, 0.1 * (double)1.0f,
+                                                   (double)1.0f, FIRE_TEST_ESN);
     printf("\n  Vvir %.9g z %.4g: scaling %.17g reheated %.17g ejected %.17g", cases[k].vvir,
            cases[k].z, b.fire.l.scaling, b.reheated_mass, b.ejected_mass);
     TEST_ASSERT(status == 0, "the burst must run");
@@ -2165,7 +2164,7 @@ int test_fire_burst_on_versus_off(void) {
                 "no burst writes MassLoading, in either mode");
     const double stars = 0.1 * (double)1.0f;
     if (fire) {
-      const struct sb_fire_budget e =
+      const struct SbFireBudget e =
           sb_fire_expected(80.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
       TEST_ASSERT(double_bits(b.reheated_mass) == double_bits(e.reheated) &&
                       double_bits(b.ejected_mass) == double_bits(e.ejected),
@@ -2175,11 +2174,11 @@ int test_fire_burst_on_versus_off(void) {
                   "the burst read the current snapshot and its host's Vvir");
       TEST_ASSERT(double_bits(b.fire.l.redshift) == double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
                   "the burst read ZZ[45], the snapshot being evolved to");
-      const struct sb_fire_budget stored_e =
+      const struct SbFireBudget stored_e =
           sb_fire_expected(80.0f, MimicConfig.ZZ[40], stars, 1.0, FIRE_TEST_ESN);
       TEST_ASSERT(e.reheated != stored_e.reheated,
                   "a reading of the host's stored snapshot would differ");
-      const struct sb_fire_budget central_e =
+      const struct SbFireBudget central_e =
           sb_fire_expected(300.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
       TEST_ASSERT(e.reheated != central_e.reheated, "the central's budget would differ");
     } else {
@@ -2258,10 +2257,10 @@ int test_fire_burst_wiring_by_channel(void) {
       eburst = 0.1;
     }
     ROW_ASSERT(sage26_starburst_feedback_process(&ctx, &host, 1) == 0, name, "the channel bursts");
-    const struct sb_fire_budget e =
+    const struct SbFireBudget e =
         sb_fire_expected(80.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], eburst * (double)1.0f,
                          (double)1.0f, sb_fire_module_esn());
-    const struct sb_fire_budget c =
+    const struct SbFireBudget c =
         sb_fire_expected(300.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], eburst * (double)1.0f,
                          (double)1.0f, sb_fire_module_esn());
     ROW_ASSERT(host_gal.SupernovaOutflowRate == (float)e.reheated, name,
@@ -2311,7 +2310,7 @@ int test_fire_burst_wiring_recheck(void) {
   TEST_ASSERT(double_bits(b.recheck_fire.l.redshift) ==
                   double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
               "the recheck's burst read ZZ[45], the snapshot being evolved to");
-  const struct sb_fire_budget e =
+  const struct SbFireBudget e =
       sb_fire_expected(140.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], 0.0, 0.0, FIRE_TEST_ESN);
   TEST_ASSERT(double_bits(b.recheck_fire.l.scaling) == double_bits(e.scaling),
               "the recheck burst's scaling is SAGE26's for the host");
