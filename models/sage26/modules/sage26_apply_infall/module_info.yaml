@@ -4,7 +4,7 @@ module:
     Distributes infalling gas to the central's hot reservoir, or with CGMrecipeOn 1 and the
     central's Regime 0 its CGM reservoir, with metallicity tracking: one share per substep over
     the central's positive interval, the whole budget once on the first substep at the
-    first-snapshot boundary state; acts on FOF central only
+    first-snapshot boundary state; acts on FoF central only
 
   supported_processing_modes: [process_full_halo]
 

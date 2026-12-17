@@ -54,5 +54,5 @@ In turn, with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime`'s `init
 
 - `_tests/test_unit_sage26_ffb_star_formation.c`: each case compares the galaxy and its central with SAGE26's transaction written out in the test, covering the order of the budget, the commits and the yield on a burst whose reheated mass exceeds the cold gas left, the metallicity after the commit, the invalid FIRE scaling (`MassLoading` 0), the H I block, `SFprescription 0` (the commits' clamp capping `H1gas`), the guards, satellites routed by the central's regime, no instability, the no-op states, the redshift-table refusal, the per-snapshot disk bins (never the bulge bins) at the snapshot being evolved to, and the rest of the chain writing nothing on an FFB galaxy.
 - `_tests/test_integration_sage26_ffb_star_formation.py`: runs the module in Mimic and checks the no-op at `EnhancedStarFormationOn 0` and the written domain at 1.
-- The shared helpers are tested by `shared/_tests/test_unit_sage_ffb_shared_helpers.c`.
+- The shared helpers are tested by `../../shared/_tests/test_unit_sage_ffb_shared_helpers.c`.
 - The parameter refusals, the placement checks and the cross-module dispatch guards are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c` and `../_tests/test_unit_sage_dependency_contracts.c`.

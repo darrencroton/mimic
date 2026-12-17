@@ -1,4 +1,7 @@
 # Mimic SAGE26 on micro-Uchuu Run Configuration - horizontal HDF5 version 3, from Consistent-Trees ASCII
+#
+# Identical to sage26_micro-uchuu-ascii.yaml except for simulation.name and
+# output.output_directory.
 
 model:
   name: sage26
