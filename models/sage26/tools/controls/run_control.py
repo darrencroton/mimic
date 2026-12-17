@@ -19,21 +19,26 @@ Expectation keys (all under ``expect``):
   required); ``printed``: the exact last line of standard output.
 - ``t1_eligible``: the JSON's ``t1_eligible``.
 - ``failures``: the exact list of failed thresholds (compared as a multiset).
-- ``error_contains``: a fragment of the JSON's ``error`` message. An ``error`` must also
+- ``error_contains``: a fragment of the JSON's ``error`` message, or ``error_matches``: a
+  regular expression the whole message must match (``re.fullmatch``). An ``error`` must also
   have no ``snapshot_tables`` or ``failures`` in its JSON and leave no outliers CSV.
 - ``json_written``: false for an ``error`` that cannot write its JSON (the README's
   reading 10): nothing may then exist at ``--json``, the verdict is read from the last
-  line printed, which must start ``verdict: error: ``, and ``error_contains`` is a
-  fragment of that line.
+  line printed, which must start ``verdict: error: ``, and ``error_contains`` or
+  ``error_matches`` applies to the message on that line.
 - ``usage`` (the verdict): the comparator rejects the command line before it runs:
-  the exit status ``exit``, nothing on standard output, ``stderr_contains`` a fragment of
-  standard error, and no file written at ``--json`` or ``--outliers``.
+  the exit status ``exit``, nothing on standard output, the last line of standard error
+  argparse's diagnostic ``<prog>: error: <message>`` with ``<message>`` exactly
+  ``usage_error``, and no file written at ``--json`` or ``--outliers``.
 - For an ``error`` or ``usage``, a path given as ``--json`` or ``--outliers`` that held a
   file before the run must be named in ``unchanged``; one that held none must hold none
   after the run.
 - ``absent``: paths at which nothing may exist after the run.
 - ``unchanged``: ``{path, sha256}``, files whose SHA-256 after the run must be the one
   stated (the control's construction wrote them).
+- ``no_temporaries``: true when no temporary file ``.<name>.<random>.tmp`` may be left
+  beside ``--json`` or ``--outliers`` (the README's *Outputs*: each output is written to
+  such a file and renamed into place, and an ``error`` removes them).
 - ``tables``: the control's own expected per-snapshot values (``control_lib.evaluate``'s
   counts, fractions and gate outcomes, and the difference statistics a control states
   from the values it plants): every one must equal the comparator's, and the compared
@@ -68,6 +73,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -76,6 +82,9 @@ OUTPUTS = ("report.json", "outliers.csv", "stdout.txt", "stderr.txt")
 
 #: The start of the last line an ``error`` prints.
 ERROR_LINE = "verdict: error: "
+
+#: argparse's diagnostic, the last line a usage error prints to standard error.
+USAGE_LINE = re.compile(r"(\S+): error: (.*)")
 
 
 class Missing(Exception):
@@ -332,6 +341,28 @@ class Checker:
                 "unchanged: %s (SHA-256 %s, expected %s)" % (item["path"], actual, item["sha256"]),
             )
 
+    def error_message(self, expect, message, label):
+        """The ``error`` message against ``error_matches`` (the whole message) or
+        ``error_contains`` (a fragment)."""
+        if "error_matches" in expect:
+            ok = re.fullmatch(expect["error_matches"], message) is not None
+            self.line(ok, "%s matches %s: %s" % (label, expect["error_matches"], message))
+        else:
+            self.line(expect["error_contains"] in message, "%s: %s" % (label, message))
+
+    def no_temporaries(self, paths):
+        """No ``.<name>.<random>.tmp`` file is left beside any of ``paths``."""
+        for path in paths:
+            directory, name = os.path.split(os.path.abspath(path))
+            try:
+                entries = os.listdir(directory)
+            except OSError:
+                entries = []
+            left = sorted(
+                e for e in entries if e.startswith("." + name + ".") and e.endswith(".tmp")
+            )
+            self.line(not left, "no temporary file left beside %s%s" % (path, left or ""))
+
     def left_alone(self, option, path, held_before, unchanged):
         """An output path of an ``error`` or ``usage`` run: a file it held before the run
         is one ``unchanged`` names, and a path that held none still holds none."""
@@ -480,21 +511,25 @@ def run_control(control_dir):
         )
     unchanged = expect.get("unchanged", [])
     if expect["verdict"] == "usage":
-        message = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ""
-        c.line(expect["stderr_contains"] in stderr_text, "usage message on stderr: %s" % message)
+        diagnostic = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ""
+        found = USAGE_LINE.fullmatch(diagnostic)
+        c.line(
+            found is not None and found.group(2) == expect["usage_error"],
+            "argparse's last line on stderr: %r, expected the error %r"
+            % (diagnostic, expect["usage_error"]),
+        )
         c.left_alone("--json", json_path, held_before[json_path], unchanged)
         c.left_alone("--outliers", outliers_path, held_before[outliers_path], unchanged)
     if expect["verdict"] == "error":
         if json_expected:
-            message = doc.get("error") or ""
-            c.line(expect["error_contains"] in message, "error message: %s" % message)
+            c.error_message(expect, doc.get("error") or "", "error message")
             c.line(
                 "snapshot_tables" not in doc and "failures" not in doc,
                 "no verdict tables in the JSON",
             )
         else:
             message = last[len(ERROR_LINE) :] if last.startswith(ERROR_LINE) else ""
-            c.line(expect["error_contains"] in message, "error message printed: %s" % message)
+            c.error_message(expect, message, "error message printed")
             c.left_alone("--json", json_path, held_before[json_path], unchanged)
         if held_before[outliers_path]:
             c.left_alone("--outliers", outliers_path, True, unchanged)
@@ -504,6 +539,8 @@ def run_control(control_dir):
         c.line(not os.path.lexists(path), "nothing exists at %s" % path)
     if unchanged:
         c.unchanged(unchanged)
+    if expect.get("no_temporaries"):
+        c.no_temporaries([json_path, outliers_path])
     if "failures" in expect:
         got = doc.get("failures")
         ok = got is not None and Counter(got) == Counter(expect["failures"])

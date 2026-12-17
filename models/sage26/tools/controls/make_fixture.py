@@ -5,7 +5,7 @@ instrument.
 Writes a small SAGE26-layout reference and a Mimic-layout candidate built directly from
 the literal tables below, then one control directory per synthetic control (S0, S0e,
 S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2,
-S12a-S12i, S12l, S13a-S13e, S14a-S14f, S15a-S15j, S17a-S17g and S18a-S18i), each holding
+S12a-S12i, S12l, S13a-S13e, S14a-S14f, S15a-S15j, S17a-S17g and S18a-S18j), each holding
 its inputs and an ``expect.json`` for ``run_control.py``. S7, S9, S11, S12j, S12k and S16
 (an altered field map, an altered input or an altered comparator run beside S0's or S8a's
 files) are built by ``alter_map.py``.
@@ -64,6 +64,7 @@ unchanged.
 
 import argparse
 import os
+import re
 import shutil
 import sys
 
@@ -2033,22 +2034,46 @@ def _unchanged(path):
     return {"path": os.path.abspath(path), "sha256": cl.sha256_file(path)}
 
 
-def _usage(fragment, unchanged=()):
-    """A usage error naming ``fragment`` on standard error."""
+def _usage(message, unchanged=()):
+    """A usage error: argparse's last line on standard error is ``<prog>: error:
+    <message>`` with ``message`` exactly, and nothing is written."""
     return {
         "verdict": "usage",
         "exit": 2,
-        "stderr_contains": fragment,
+        "usage_error": message,
         "unchanged": list(unchanged),
+        "no_temporaries": True,
     }
 
 
+def _temporary_pattern(target):
+    """A pattern for the temporary file the README's *Outputs* names beside ``target``:
+    ``.<name>.<random>.tmp`` in ``target``'s directory."""
+    directory, name = os.path.split(os.path.abspath(target))
+    return re.escape(os.path.join(directory, "." + name + ".")) + r"[^/']+\.tmp"
+
+
+def _write_failure(error_type, errno_text, target):
+    """The message of an OS error writing the temporary file beside ``target``: the type,
+    the errno and its standard text (POSIX's, the same on Linux and macOS), and the path."""
+    return r"%s: \[Errno \d+\] %s: '%s'" % (
+        error_type,
+        re.escape(errno_text),
+        _temporary_pattern(target),
+    )
+
+
+#: The length of S18j's older JSON file's name: within the 255-byte limit on a file name,
+#: while the temporary name beside it, ``.<name>.<8 characters>.tmp``, is 14 bytes longer.
+LONG_NAME = 250
+
+
 def build_command_controls(out, comparator):
-    """Build S18a-S18i."""
+    """Build S18a-S18j."""
     base_tables = cl.evaluate([(s, *row) for s, row in base().items()], MAPPINGS, UNCOMPARED)[
         "tables"
     ]
-    error = {"verdict": "error", "exit": 2}
+    error = {"verdict": "error", "exit": 2, "no_temporaries": True}
 
     def write(name, description, ref_path, candidate, expect, run_comparator=comparator, **kw):
         doc = cl.expectation(
@@ -2071,6 +2096,8 @@ def build_command_controls(out, comparator):
     with open(older, "w", encoding="utf-8") as fh:
         fh.write("an older outliers file, which a run that ends in error leaves as it is\n")
     missing = os.path.abspath(os.path.join(cdir, "missing"))
+    json_path = os.path.join(missing, "report.json")
+    failure = _write_failure("FileNotFoundError", "No such file or directory", json_path)
     write(
         "S18a",
         "--json in a directory that does not exist, and an older file at --outliers "
@@ -2080,25 +2107,34 @@ def build_command_controls(out, comparator):
         dict(
             error,
             json_written=False,
-            error_contains="the JSON report could not be written",
+            # The JSON's own write fails first (the run's internal failure), then the error
+            # JSON's: both name the temporary file in the missing directory.
+            error_matches=r"internal failure: %s \(and the JSON report could not be written: %s\)"
+            % (failure, failure),
             absent=[missing],
             unchanged=[_unchanged(older)],
         ),
-        json=os.path.join(missing, "report.json"),
+        json=json_path,
         outliers=older,
     )
 
     cdir = os.path.join(out, "S18b")
     ref_path, candidate = _command_inputs(cdir)
     missing = os.path.abspath(os.path.join(cdir, "missing"))
+    outliers = os.path.join(missing, "outliers.csv")
     write(
         "S18b",
         "--outliers in a directory that does not exist: an internal failure, written as "
         "an error JSON",
         ref_path,
         candidate,
-        dict(error, error_contains="internal failure: FileNotFoundError", absent=[missing]),
-        outliers=os.path.join(missing, "outliers.csv"),
+        dict(
+            error,
+            error_matches="internal failure: "
+            + _write_failure("FileNotFoundError", "No such file or directory", outliers),
+            absent=[missing],
+        ),
+        outliers=outliers,
     )
 
     cdir = os.path.join(out, "S18c")
@@ -2114,7 +2150,12 @@ def build_command_controls(out, comparator):
         "a comparator copy beside a stand-in h5py module that raises ImportError",
         ref_path,
         candidate,
-        dict(error, error_contains="cannot import NumPy and h5py (ImportError: %s)" % UNIMPORTABLE),
+        dict(
+            error,
+            error_matches=re.escape(
+                "cannot import NumPy and h5py (ImportError: %s)" % UNIMPORTABLE
+            ),
+        ),
         run_comparator=copy,
     )
 
@@ -2126,7 +2167,7 @@ def build_command_controls(out, comparator):
         "--json and --outliers naming one file",
         ref_path,
         candidate,
-        _usage("--json and --outliers resolve to the same file"),
+        _usage("--json and --outliers resolve to the same file %s" % os.path.realpath(same)),
         json=same,
         outliers=same,
     )
@@ -2138,7 +2179,10 @@ def build_command_controls(out, comparator):
         "--outliers naming the reference",
         ref_path,
         candidate,
-        _usage("--outliers resolves to an input file (--reference)", [_unchanged(ref_path)]),
+        _usage(
+            "--outliers resolves to an input file (--reference): %s" % os.path.realpath(ref_path),
+            [_unchanged(ref_path)],
+        ),
         outliers=ref_path,
     )
 
@@ -2151,7 +2195,8 @@ def build_command_controls(out, comparator):
         ref_path,
         candidate,
         _usage(
-            "--json resolves to an input file (candidate model_000.hdf5)",
+            "--json resolves to an input file (candidate model_000.hdf5): %s"
+            % os.path.realpath(partition),
             [_unchanged(partition)],
         ),
         json=partition,
@@ -2159,14 +2204,17 @@ def build_command_controls(out, comparator):
 
     cdir = os.path.join(out, "S18g")
     ref_path, candidate = _command_inputs(cdir)
+    new_partition = os.path.join(candidate, "model_%03d.hdf5" % PARTITIONS)
     write(
         "S18g",
         "--outliers naming model_%03d.hdf5, a new partition file in the candidate directory"
         % PARTITIONS,
         ref_path,
         candidate,
-        _usage("--outliers would add a candidate partition file"),
-        outliers=os.path.join(candidate, "model_%03d.hdf5" % PARTITIONS),
+        _usage(
+            "--outliers would add a candidate partition file: %s" % os.path.realpath(new_partition)
+        ),
+        outliers=new_partition,
     )
 
     cdir = os.path.join(out, "S18h")
@@ -2185,6 +2233,7 @@ def build_command_controls(out, comparator):
             "failures": [],
             "tables": base_tables,
             "facts": [fact("candidate basename", ["candidate", "basename"], OTHER_BASENAME)],
+            "no_temporaries": True,
         },
         basename=OTHER_BASENAME,
     )
@@ -2198,8 +2247,36 @@ def build_command_controls(out, comparator):
         candidate,
         dict(
             error,
-            error_contains="missing ['model_000.hdf5', 'model_001.hdf5'], unexpected []",
+            error_contains="candidate directory %s must hold exactly model_000.hdf5 ... "
+            "model_001.hdf5: missing ['model_000.hdf5', 'model_001.hdf5'], unexpected []"
+            % os.path.abspath(candidate),
         ),
+    )
+
+    cdir = os.path.join(out, "S18j")
+    ref_path, candidate = _command_inputs(cdir)
+    older_json = os.path.abspath(
+        os.path.join(cdir, "older-report-" + "j" * (LONG_NAME - 18) + ".json")
+    )
+    if len(os.path.basename(older_json)) != LONG_NAME:
+        raise AssertionError("S18j: the older JSON's name is not %d bytes" % LONG_NAME)
+    with open(older_json, "w", encoding="utf-8") as fh:
+        fh.write('{"verdict": "an older report, which a run that ends in error leaves as it is"}\n')
+    failure = _write_failure("OSError", "File name too long", older_json)
+    write(
+        "S18j",
+        "an older file at --json whose %d-byte name leaves no room for the temporary file "
+        "beside it (reading 10)" % LONG_NAME,
+        ref_path,
+        candidate,
+        dict(
+            error,
+            json_written=False,
+            error_matches=r"internal failure: %s \(and the JSON report could not be written: %s\)"
+            % (failure, failure),
+            unchanged=[_unchanged(older_json)],
+        ),
+        json=older_json,
     )
 
 

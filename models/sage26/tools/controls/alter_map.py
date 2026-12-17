@@ -75,8 +75,15 @@ simulation (S16k) mapping without ``unit_check``, a transform other than ``abs``
 or on a float (S16m), a shape other than ``history`` (S16n), a history entry not of the
 history form (S16o), ``SnapNum`` (S16p) or ``Type`` (S16q) not an int, ``Posx`` not
 float32 (S16r), an unknown (S16s) or missing (S16t) key, an uncompared (S16u) or checked
-(S16v) entry with another key, and a component other than 0, 1 or 2 (S16w). The map as
-written, S0's, is the known-good: it parses and is accepted.
+(S16v) entry with another key, a component other than 0, 1 or 2 (S16w), a quoted value that
+is not a JSON string (S16x), a line that is not ``<key>:`` (S16y), a top-level key other
+than ``format`` and ``fields`` (S16z), a dataset line holding a value (S16za), a key with
+no value (S16zb), no entries (S16zc), a kind other than ``float`` or ``int`` (S16zd), a
+storage type not one of the four (S16ze), a ``source`` other than ``model``, ``core`` or
+``simulation`` (S16zf), a factor that is not a number (S16zg) or is zero (S16zh), and a
+``source: model`` factor other than 1 (S16zi). Each that needs a ``factor_citation`` to
+leave its own rule the only one broken has one. The map as written, S0's, is the
+known-good: it parses and is accepted.
 """
 
 import argparse
@@ -340,6 +347,26 @@ def remove_top_line(line):
     return apply
 
 
+def edit_top_line(old, new):
+    """A map alteration replacing the one line ``old`` (a top-level or dataset line) with
+    ``new``, which may hold several lines."""
+
+    def apply(text):
+        lines = text.split("\n")
+        if lines.count(old) != 1:
+            raise AssertionError("%r occurs %d times in the map" % (old, lines.count(old)))
+        lines[lines.index(old)] = new
+        return "\n".join(lines)
+
+    return apply
+
+
+def no_entries(text):
+    """A map alteration keeping every line up to ``fields:`` and no entry after it."""
+    lines = text.split("\n")
+    return "\n".join(lines[: lines.index("fields:") + 1]) + "\n"
+
+
 def line_number(text, line, occurrence=1):
     """The number, counted from 1, of the ``occurrence``-th line of ``text`` equal to
     ``line`` (the line a parse error names)."""
@@ -533,6 +560,102 @@ REJECTIONS = (
         "a component other than 0, 1 or 2 (Velx component 3)",
         edit_lines(("Velx", "    component: 0", "    component: 3")),
         naming("field map Velx: component must be 0, 1 or 2"),
+    ),
+    (
+        "S16x",
+        "a quoted value that is not a JSON string (StellarMass's mimic with no closing quote)",
+        edit_lines(("StellarMass", "    mimic: StellarMass", '    mimic: "StellarMass')),
+        at_line('    mimic: "StellarMass', "malformed quoted string"),
+    ),
+    (
+        "S16y",
+        "a line that is not '<key>:' (StellarMass's kind without its colon)",
+        edit_lines(("StellarMass", "    kind: float", "    kind float")),
+        at_line("    kind float", "expected '<key>:' (got 'kind float')"),
+    ),
+    (
+        "S16z",
+        "a top-level key other than format and fields (version: 2)",
+        edit_top_line("format: 1", "format: 1\nversion: 2"),
+        at_line("version: 2", "unexpected top-level key 'version'"),
+    ),
+    (
+        "S16za",
+        "a dataset line holding a value (StellarMass: float)",
+        edit_top_line("  StellarMass:", "  StellarMass: float"),
+        at_line("  StellarMass: float", "dataset entry 'StellarMass' must open a block"),
+    ),
+    (
+        "S16zb",
+        "a key with no value (StellarMass's factor)",
+        edit_lines(("StellarMass", "    factor: 1", "    factor:")),
+        at_line("    factor:", "key 'factor' has no value"),
+    ),
+    (
+        "S16zc",
+        "no entries under fields:",
+        no_entries,
+        naming("field_map.yaml: no 'fields' entries"),
+    ),
+    (
+        "S16zd",
+        "a kind other than float or int (StellarMass kind double)",
+        edit_lines(("StellarMass", "    kind: float", "    kind: double")),
+        naming("field map StellarMass: kind must be float or int"),
+    ),
+    (
+        "S16ze",
+        "a storage type other than int32, int64, float32 and float64 (StellarMass mimic_type "
+        "float16)",
+        edit_lines(("StellarMass", "    mimic_type: float32", "    mimic_type: float16")),
+        naming(
+            "field map StellarMass: mimic_type 'float16' is not one of "
+            "['float32', 'float64', 'int32', 'int64']"
+        ),
+    ),
+    (
+        "S16zf",
+        "a source other than model, core or simulation (StellarMass source catalogue)",
+        edit_lines(("StellarMass", "    source: model", "    source: catalogue")),
+        naming("field map StellarMass: source must be model, core or simulation"),
+    ),
+    (
+        "S16zg",
+        "a factor that is not a number (Mvir factor abc, with a factor_citation)",
+        edit_lines(
+            (
+                "Mvir",
+                "    factor: 1",
+                '    factor: abc\n    factor_citation: "control S16zg: a factor that is not a '
+                'number"',
+            )
+        ),
+        naming("field map Mvir: factor 'abc' is not a number"),
+    ),
+    (
+        "S16zh",
+        "a factor of zero (Mvir factor 0, with a factor_citation)",
+        edit_lines(
+            (
+                "Mvir",
+                "    factor: 1",
+                '    factor: 0\n    factor_citation: "control S16zh: a factor of zero"',
+            )
+        ),
+        naming("field map Mvir: factor must be finite and non-zero"),
+    ),
+    (
+        "S16zi",
+        "a sage26 package property with a factor other than 1 (StellarMass factor 1.001, "
+        "with a factor_citation)",
+        edit_lines(
+            (
+                "StellarMass",
+                "    factor: 1",
+                '    factor: 1.001\n    factor_citation: "control S16zi: a model factor"',
+            )
+        ),
+        naming("field map StellarMass: a sage26 package property takes factor 1 (rule 7)"),
     ),
 )
 
