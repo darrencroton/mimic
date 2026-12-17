@@ -326,12 +326,12 @@ struct MimicSageHotCoolingLocals {
  * entry, then rcool / Rvir once the cooling radius is formed, so an early return leaves -1. The
  * cooling radius is where the isothermal hot gas reaches rho_rcool = x / tcool * (1.5 * 0.59) /
  * Hubble_h, the density whose cooling time is the code-unit tcool. Mvir, Rvir and Vvir are read
- * as SAGE26's floats. With CGMrecipeOn 0 the cooling mass is the rapid or
- * static branch of an isothermal hot halo; with 1 it is the cold streams, which read the redshift
- * of the snapshot being evolved to and can refuse it. The streams' float mdot rates, before the cap
- * and the AGN suppression, are returned in l->stream, never written to the galaxy. On the -1
- * return l->path is SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is
- * the streams' first step).
+ * as SAGE26's floats. With CGMrecipeOn 0 the cooling mass is the rapid or static branch of an
+ * isothermal hot halo; with 1 it is the cold streams, which read the redshift of the snapshot
+ * being evolved to and can refuse it. The streams' float mdot rates, before the cap and the AGN
+ * suppression, are returned in l->stream, never written to the galaxy. On the -1 return l->path is
+ * SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is the streams' first
+ * step).
  *
  * @param halo           Halo whose galaxy cools (galaxy not NULL)
  * @param params         Run configuration
@@ -591,12 +591,15 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
  * @brief Bondi-Hoyle accretion recipe (Bondi 1952), AGNrecipe 2
  *
  * SAGE26's Bondi branch of agn_accretion_compute, with x carried from the cooling budget rather
- * than recomputed from the cooling function.
+ * than recomputed from the cooling function. The unit system carries no h while the black-hole
+ * mass is 1e10 Msun/h, so G x BlackHoleMass is h times the code-unit rate: x carries a factor 1/h
+ * inside the product, as SAGE26 divides it.
  */
 static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, const double x,
                                                const double efficiency,
                                                const struct MimicConfig *run_params) {
-  return (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x) * black_hole_mass * efficiency;
+  return (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x / run_params->Hubble_h) * black_hole_mass *
+         efficiency;
 }
 
 /**

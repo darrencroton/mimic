@@ -171,7 +171,7 @@ RUN_FILE_PARAMS = {
     "FIREmodeOn": 1,
     "ReIncorporationFactor": 0.19,
     "AGNrecipe": 2,
-    "RadioModeEfficiency": 0.08,
+    "RadioModeEfficiency": 0.0584,
     "BlackHoleGrowthRate": 0.015,
     "QuasarModeEfficiency": 0.005,
     "RecycleFraction": 0.43,

@@ -34,6 +34,7 @@
  * - test_cgm_recipe_composition_tail: the composed CGM recipe's Cooling and CoolingRate, with the
  *   black hole, Heating and Rheat untouched
  * - test_cooling_rate_in_msun_per_gyr: CoolingRate carries no factor of h
+ * - test_bondi_rate_carries_one_h: the Bondi rate divides x by Hubble_h inside the product
  * - test_hot_agn_rheat_ratchets_past_rvir: with rcool > Rvir the ratchet raises Rheat above Rvir
  * - test_hot_agn_radio_accretion_outputs: the accretion after and before the heating cap
  * - test_hot_recipe_stream_rates_applied: capped, AGN-suppressed cold streams return the applied
@@ -958,6 +959,57 @@ int test_cooling_rate_in_msun_per_gyr(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_bondi_rate_carries_one_h
+ * @brief   The Bondi rate is SAGE26's (2.5 pi G) (0.375 * 0.6 x / Hubble_h) BlackHoleMass eff
+ *
+ * At G 43.007077856420629, x 1e-3 and a black hole of 0.01, two pairs whose h and efficiency do
+ * not cancel: Hubble_h 0.6774 with the efficiency 0.0584, and Hubble_h 0.73 with 0.08. The rate
+ * worked by hand in 40-digit decimal arithmetic is 6.552092038594968e-5 and 8.328743004211355e-5;
+ * without the division it would be 4.438387146944231e-5 and 6.079982393074289e-5. At the pair
+ * Hubble_h 0.73 with 0.0584 = 0.08 * 0.73 the division cancels: the rate is the undivided rate at
+ * 0.08, 6.079982393074289e-5, to rounding.
+ *
+ * Expected: the helper equals SAGE26's expression written inline, operand for operand, bit for
+ * bit; it is within 4e-16 relative of the hand-worked value and differs from the undivided rate by
+ * the factor 1/h; at the cancelling pair it is within 4e-16 relative of the undivided rate at 0.08.
+ */
+int test_bondi_rate_carries_one_h(void) {
+  struct MimicConfig params;
+  memset(&params, 0, sizeof(params));
+  params.G = 43.007077856420629;
+  const double x = 1.0e-3, bh = 0.01;
+  static const struct {
+    double hubble_h;
+    double efficiency;
+    double by_hand;   /**< the rate worked in 40-digit decimal arithmetic */
+    double undivided; /**< the same without the division by Hubble_h */
+  } rows[] = {
+      {0.6774, 0.0584, 6.552092038594968e-5, 4.438387146944231e-5},
+      {0.73, 0.08, 8.328743004211355e-5, 6.079982393074289e-5},
+  };
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    params.Hubble_h = rows[k].hubble_h;
+    const double rate = mimic_sage_agn_rate_bondi(bh, x, rows[k].efficiency, &params);
+    const double inline_rate = (2.5 * M_PI * 43.007077856420629) *
+                               (0.375 * 0.6 * x / rows[k].hubble_h) * bh * rows[k].efficiency;
+    TEST_ASSERT(rate == inline_rate, "the rate is SAGE26's expression, operand for operand");
+    TEST_ASSERT(fabs(rate - rows[k].by_hand) <= 4.0e-16 * rows[k].by_hand,
+                "the rate is the hand-worked value");
+    TEST_ASSERT(fabs(rate - rows[k].undivided) > 0.3 * rows[k].undivided,
+                "precondition: the division is visible at this pair");
+    TEST_ASSERT(fabs(rate * rows[k].hubble_h - rows[k].undivided) <= 4.0e-16 * rows[k].undivided,
+                "the rate is the undivided rate times 1/h");
+  }
+
+  params.Hubble_h = 0.73;
+  const double cancelled = mimic_sage_agn_rate_bondi(bh, x, 0.0584, &params);
+  const double undivided_008 = (2.5 * M_PI * 43.007077856420629) * (0.375 * 0.6 * x) * bh * 0.08;
+  TEST_ASSERT(fabs(cancelled - undivided_008) <= 4.0e-16 * undivided_008,
+              "at Hubble_h 0.73 the efficiency 0.0584 cancels the division to rounding");
+  return TEST_PASS;
+}
+
 /** @brief A hot-regime central for the radio-mode AGN tests (Millennium units, Bondi accretion) */
 static void setup_agn_galaxy(struct Halo *halo, struct GalaxyData *gal) {
   memset(halo, 0, sizeof(*halo));
@@ -979,7 +1031,7 @@ static void setup_agn_galaxy(struct Halo *halo, struct GalaxyData *gal) {
 /** @brief agn_accretion_compute's Bondi chain, inline: the accretion before the heating cap */
 static double expected_uncapped_accretion(const double bh, const double x, const double dt,
                                           const double reservoir) {
-  double rate = (2.5 * M_PI * 43.007077856420629) * (0.375 * 0.6 * x) * bh * 0.08;
+  double rate = (2.5 * M_PI * 43.007077856420629) * (0.375 * 0.6 * x / 0.73) * bh * 0.08;
   const double edd = (1.3e38 * bh * 1e10 / 0.73) / (1.989e53 / 3.08568e19) / (0.1 * 9.0e10);
   if (rate > edd)
     rate = edd;
@@ -1181,6 +1233,7 @@ int main(void) {
   TEST_RUN(test_cgm_cooling_orphan_guard);
   TEST_RUN(test_cgm_recipe_composition_tail);
   TEST_RUN(test_cooling_rate_in_msun_per_gyr);
+  TEST_RUN(test_bondi_rate_carries_one_h);
   TEST_RUN(test_hot_agn_rheat_ratchets_past_rvir);
   TEST_RUN(test_hot_agn_radio_accretion_outputs);
   TEST_RUN(test_hot_recipe_stream_rates_applied);

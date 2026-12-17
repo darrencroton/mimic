@@ -130,7 +130,7 @@ modules:
 
     # Cooling & AGN Feedback
     AGNrecipe: 2                        # AGN feedback mode (0=off, 2=Bondi-Hoyle; 1 and 3 not supported)
-    RadioModeEfficiency: 0.08           # Radio-mode AGN feedback efficiency
+    RadioModeEfficiency: 0.0584         # Radio-mode AGN feedback efficiency
 
     # Black Hole Growth
     BlackHoleGrowthRate: 0.015          # BH growth efficiency during mergers
