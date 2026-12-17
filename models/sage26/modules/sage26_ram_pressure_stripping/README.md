@@ -8,7 +8,7 @@ The medium is all of the central's hot-phase gas, each reservoir in the profile 
 
 The satellite's cold gas and disc stars are exponential discs with the common scale radius `r_d = DiskScaleRadius`, so the restoring pressure at radius `x r_d` is `P0 exp(-2x)`, with `P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0)`, `Sigma_*,0` from the disc stars `StellarMass - BulgeMass` (0 when not positive). The gas beyond `x_s = 0.5 ln(P0 / P_ram)` is stripped, all of it when `P_ram >= P0` (`x_s = 0`).
 
-`RamPressureRadius` holds the truncation `x_t` as a ratchet (-1 for a disc never truncated). The gas left inside `x_t` fills the truncated disc, so its central surface density is `ColdGas / (2 pi r_d^2 m(x_t))`, with `m(x) = 1 - (1 + x) exp(-x)` the disc mass inside `x`, and only the gas between `x_s` and `x_t`, `ColdGas (1 - m(x_s) / m(x_t))`, is removed, when `x_s < x_t`. At fixed pressure a second call removes nothing, so the stripping does not depend on the substep count. When gas is removed `RamPressureRadius` becomes `x_s`, narrowed to float.
+`RamPressureRadius` holds the truncation `x_t` as a ratchet (-1 for a disc never truncated). The gas left inside `x_t` fills the truncated disc, so its central surface density is `ColdGas / (2 pi r_d^2 m(x_t))`, with `m(x) = 1 - (1 + x) exp(-x)` the disc mass inside `x`, and only the gas between `x_s` and `x_t`, `ColdGas (1 - m(x_s) / m(x_t))`, is removed, when `x_s < x_t`. In exact arithmetic a second call at fixed pressure removes nothing, so the stripping does not depend on the substep count. When gas is removed `RamPressureRadius` becomes `x_s`, narrowed to float, and the cold gas left is stored as a float, so in the module a second call at fixed pressure can remove an amount of the size of that rounding.
 
 The metals go with the gas at the cold gas's metallicity (all of them when all the gas goes), capped at `MetalsColdGas`. With `CGMrecipeOn` 1 and the satellite's `Regime` 0 the gas and metals join the satellite's `CGMgas` and `MetalsCGMgas`; otherwise its `HotGas` and `MetalsHotGas`. Then `H2gas` and `H1gas` are fitted into the hydrogen `0.74 ColdGas` of the cold gas left (`mimic_sage_clamp_phases_to_hydrogen`, under every star-formation prescription, as SAGE26 applies it here).
 
@@ -35,7 +35,7 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn, whatever the 
 
 `init()` checks only its two parameters and refuses no placement or partner. Advisory:
 
-- In the by-galaxy pass the rows run in workspace order, the central first, so the module reads the central's hot and CGM gas after the central's own update in the substep and after the credits of satellites earlier in the order, as SAGE26 does. A full-halo placement, or a phase before `galaxy_physics`, would read the central before those updates.
+- In the by-galaxy pass the rows run in workspace order, SAGE26's order, which puts the central ahead of every Type 1 satellite, so the module reads the central's hot and CGM gas after the central's own update in the substep and after the credits of galaxies earlier in the order, as SAGE26 does. An orphan can come before its central: its feedback then changes the central's hot-phase or ejected gas after Mimic's infall and reincorporation and before SAGE26's, so the gas a later satellite reads can differ from SAGE26's; the effect of that order is not measured. A full-halo placement, or a phase before `galaxy_physics`, would read the central before those updates.
 - Placed before `sage26_satellite_stripping`, the gas a satellite loses here joins its own hot gas or CGM, from which that module passes the baryon excess to the central in the same substep.
 - Without `sage26_set_disk_scale_radius` every `DiskScaleRadius` keeps its creation value 0 and nothing is stripped.
 - `CGMrecipeOn 1` without `sage26_determine_regime` is not refused: every `Regime` keeps its creation value -1, so the gas goes to the hot gas.
@@ -53,7 +53,7 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn, whatever the 
 - `RamPressureStrippingOn` (required, 0 or 1): 1 strips; 0 strips nothing (Type 0 rows are still reset).
 - `CGMrecipeOn` (required, 0 or 1): 1 sends the gas of a satellite in `Regime` 0 to its CGM; 0 sends all of it to the hot gas.
 
-A missing key or any other value fails initialisation naming the parameter and the value.
+A missing key fails initialisation with an error naming the key; any other value fails it with an error naming the parameter and the value.
 
 ## Tests
 
@@ -72,7 +72,7 @@ A missing key or any other value fails initialisation naming the parameter and t
   - `test_central_reset_and_orphan_untouched`: the Type 0 reset and an untouched Type 2.
   - `test_central_rvir_narrowed_to_float`: a satellite at a distance between the central's double `Rvir` and its float `Rvir` is stripped, as SAGE26's comparison with the float gives.
   - `test_null_and_ngal`: `ngal` other than 1 is an error; a NULL galaxy, context or central strips nothing.
-  - `test_strip_reads_central_after_its_update`: through the core's by-galaxy pass, a satellite's strip reads the central's hot gas or CGM after an earlier satellite's stripping has credited it in the same substep.
+  - `test_strip_reads_central_after_its_update`: through the core's by-galaxy pass, with the central first, a later satellite's strip reads the central's hot gas or CGM after `sage26_satellite_stripping` has credited it with an earlier satellite's baryon excess in the same substep, and the central's `RamPressureRadius` is reset to -1 at its own turn.
 - `_tests/test_integration_sage26_ram_pressure_stripping.py`: an infall, disc and cooling pipeline run on the trees of the simulation package the tier is built for (mini-Millennium, or micro-Uchuu in one of its three formats), without the module, with it at 0 and with it at 1.
   - `test_switch_off_matches_the_pipeline_without_the_module`: the three runs complete without a memory leak and with finite values, and at 0 every output field equals the run without the module.
   - `test_stripping_moves_satellites_cold_gas_to_their_hot_gas`: at 1 satellites lose cold gas to their hot gas, and the population's cold plus hot gas stays within the bound a moved, not deleted, strip gives, one bound per simulation package (`COLD_PLUS_HOT_TOLERANCES`).
