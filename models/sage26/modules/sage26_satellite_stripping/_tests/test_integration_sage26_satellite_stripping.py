@@ -70,10 +70,10 @@ STRIPPING_RUN = {
 
 #: The most the total hot gas may differ between the two runs, as a fraction: stripping moves
 #: gas within a FoF, but the infall budget then rebalances what each central receives. Measured on
-#: the test trees: the stripped run's total is 0.55% below the supply-only run's (12 of 3676 FoF
+#: the test trees: the stripped run's total is 0.38% below the supply-only run's (12 of 3676 FoF
 #: groups end with a different total). Gas deleted rather than moved would lower the total by all
-#: the gas the satellites lose, 20% of it here, so 1% separates the two with headroom over the
-#: measurement.
+#: the gas the satellites and orphans lose, 14% of it here, so 1% separates the two with headroom
+#: over the measurement.
 TOTAL_HOT_GAS_TOLERANCE = 0.01
 
 RUNS = SharedRuns()

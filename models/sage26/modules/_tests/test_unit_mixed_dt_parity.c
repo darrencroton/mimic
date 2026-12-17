@@ -27,6 +27,18 @@
  *   - test_boundary_sentinel_reincorporation_noop: SnapNum<0,dT<=0 is a deterministic no-op
  *   - test_invalid_nonboundary_reincorporation_error: SnapNum>=0,dT<=0 fails fast, naming the halo
  *     and its dT, and changes no gas
+ *
+ *   SATELLITE STRIPPING:
+ *   - test_mixed_dt_stripping_uses_object_dt: the stripped gas equals the closed form
+ *     excess * (1 - exp(-dT / t_strip)) at two values of the satellite's dT under one context dt,
+ *     and does not change with the context's dt (the response is not linear in dT)
+ *   - test_boundary_sentinel_stripping_noop: SnapNum<0,dT<=0 strips nothing
+ *
+ *   INFALL (THE FOF CENTRAL'S INTERVAL):
+ *   - test_infall_reads_central_interval: the infall share follows the FoF central's interval
+ *     alone (the amount does not depend on dT): the whole budget once on the first substep when
+ *     the central is at SnapNum<0,dT<=0 beside a satellite with a positive dT under a positive
+ *     context dt, one share per substep when the central's dT is positive
  */
 
 #include "../../../tests/framework/test_framework.h"
@@ -72,6 +84,15 @@ extern int sage26_resolve_mergers_and_disruption_init(void);
 extern int sage26_resolve_mergers_and_disruption_process(struct ModuleContext *ctx,
                                                          struct Halo *halos, int ngal);
 extern int sage26_resolve_mergers_and_disruption_cleanup(void);
+
+extern int sage26_satellite_stripping_init(void);
+extern int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos,
+                                              int ngal);
+extern int sage26_satellite_stripping_cleanup(void);
+
+extern int sage26_apply_infall_init(void);
+extern int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
+extern int sage26_apply_infall_cleanup(void);
 
 /* ========================================================================== */
 /* HELPERS                                                                    */
@@ -588,6 +609,242 @@ int test_invalid_nonboundary_reincorporation_error(void) {
 }
 
 /* ========================================================================== */
+/* SATELLITE STRIPPING: PER-OBJECT DT AND BOUNDARY                            */
+/* ========================================================================== */
+
+/**
+ * @brief The hot gas the stripping module takes from a satellite whose halo dT is `object_dt`, at
+ *        SnapNum `snapnum`, under a one-substep module context whose dt is `context_dt`
+ *
+ * The satellite (Mvir 10, HaloBaryonFraction 0.17, hot gas 5.0) has excess 3.3; Rvir `rvir` and
+ * Vvir 2 give t_strip = rvir / 2. The FoF central is a separate row with its own dT.
+ *
+ * @return the process status, or -1 when init fails
+ */
+static int stripped_hot_gas(const double object_dt, const int snapnum, const double rvir,
+                            const double context_dt, double *response) {
+  reset_config();
+  set_test_model_parameters();
+  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+  if (sage26_satellite_stripping_init() != 0) {
+    return -1;
+  }
+  struct GalaxyData *cen_gal = alloc_galaxy();
+  cen_gal->HotGas = 100.0;
+  struct Halo central = {0};
+  central.Type = 0;
+  central.SnapNum = 63;
+  central.dT = context_dt;
+  central.galaxy = cen_gal;
+
+  struct GalaxyData *sat_gal = alloc_galaxy();
+  sat_gal->HotGas = 5.0;
+  sat_gal->HaloBaryonFraction = 0.17;
+  struct Halo sat = {0};
+  sat.Type = 1;
+  sat.Mvir = 10.0;
+  sat.Rvir = rvir;
+  sat.Vvir = 2.0;
+  sat.SnapNum = snapnum;
+  sat.dT = object_dt;
+  sat.galaxy = sat_gal;
+  struct ModuleContext ctx = create_context(context_dt, 1);
+  ctx.central_galaxy = &central;
+
+  const int status = sage26_satellite_stripping_process(&ctx, &sat, 1);
+  *response = 5.0 - sat_gal->HotGas;
+
+  free_galaxy(&cen_gal);
+  free_galaxy(&sat_gal);
+  sage26_satellite_stripping_cleanup();
+  return status;
+}
+
+/**
+ * @test    test_mixed_dt_stripping_uses_object_dt
+ * @brief   The stripped gas follows the satellite's own dT through the closed form, not the
+ *          context's substep dt
+ *
+ * With t_strip = 0.25 / 2 = 0.125, one substep strips 3.3 * (1 - exp(-dT / 0.125)):
+ * 1.2984488229483095 at dT 0.0625 and 2.8533935653191778 at dT 0.25, both under the context dt
+ * 0.9 (equal to neither). The response is not linear in dT, so each is compared with the closed
+ * form rather than by ratio. The dT 0.25 satellite under the context dt 0.2 strips the same. The
+ * tolerance is the float rounding of the hot gas left (2.4e-7 between 2 and 4).
+ */
+int test_mixed_dt_stripping_uses_object_dt(void) {
+  static const struct {
+    double object_dt;
+    double expected;
+  } rows[] = {
+      {0.0625, 1.2984488229483095},
+      {0.25, 2.8533935653191778},
+  };
+  const double fixed_context_dt = 0.9;
+  const double other_context_dt = 0.2;
+
+  for (size_t r = 0; r < COUNT(rows); r++) {
+    init_memory_system(0);
+    double stripped = 0.0;
+    double stripped_other_context = 0.0;
+    int status = stripped_hot_gas(rows[r].object_dt, 60, 0.25, fixed_context_dt, &stripped);
+    status |=
+        stripped_hot_gas(rows[r].object_dt, 60, 0.25, other_context_dt, &stripped_other_context);
+    printf("\n  stripping at dT %g: %.9g (closed form %.9g), under another context dt %.9g",
+           rows[r].object_dt, stripped, rows[r].expected, stripped_other_context);
+
+    char message[256];
+    snprintf(message, sizeof(message), "stripping at dT %g: the module must initialise and run",
+             rows[r].object_dt);
+    TEST_ASSERT(status == 0, message);
+    snprintf(message, sizeof(message),
+             "stripping at dT %g: the stripped gas must equal the closed form of the object's dT",
+             rows[r].object_dt);
+    TEST_ASSERT_DOUBLE_EQUAL(stripped, rows[r].expected, 1e-6, message);
+    snprintf(message, sizeof(message),
+             "stripping at dT %g: the stripped gas must not depend on the context's dt",
+             rows[r].object_dt);
+    TEST_ASSERT(stripped == stripped_other_context, message);
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_boundary_sentinel_stripping_noop
+ * @brief   Boundary sentinel (SnapNum<0,dT<=0) strips nothing under a positive context dt
+ *
+ * The satellite's Rvir is 0, so the fraction would be 1 whatever dt and the whole excess 3.3 would
+ * go: only the sentinel's early return keeps it.
+ */
+int test_boundary_sentinel_stripping_noop(void) {
+  init_memory_system(0);
+  double stripped = -1.0;
+  const int status = stripped_hot_gas(-1.0, -1, 0.0, 0.2, &stripped);
+  TEST_ASSERT(status == 0, "Boundary sentinel should be a no-op success");
+  TEST_ASSERT(stripped == 0.0, "Boundary sentinel should strip no hot gas");
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ========================================================================== */
+/* INFALL: THE FOF CENTRAL'S INTERVAL                                         */
+/* ========================================================================== */
+
+/**
+ * @brief The FoF central's hot gas after the first and after the last of four substeps of the
+ *        infall module, for a budget of 1.0 on 2.0 of hot gas
+ *
+ * The workspace holds a satellite (row 0: SnapNum 60, dT 0.25, hot gas 1.0) and the FoF central
+ * (row 1: SnapNum `central_snapnum`, dT `central_dt`), under a context whose dt is 0.2 per
+ * substep. The satellite comes first so that reading row 0 would read its interval.
+ *
+ * @return the first failing process or init status, 0 when every call succeeds
+ */
+static int infall_central_hot(const int central_snapnum, const double central_dt,
+                              float *after_first, float *after_last, float *satellite_hot) {
+  reset_config();
+  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+  test_pre_timestep_add("sage26_prepare_infall_budget", PROCESSING_MODE_FULL_HALO);
+  const int init_status = sage26_apply_infall_init();
+  test_free_pre_timestep();
+  if (init_status != 0) {
+    return init_status;
+  }
+
+  struct GalaxyData *sat_gal = alloc_galaxy();
+  sat_gal->HotGas = 1.0f;
+  sat_gal->InfallingGas = 4.0;
+  struct GalaxyData *cen_gal = alloc_galaxy();
+  cen_gal->HotGas = 2.0f;
+  cen_gal->InfallingGas = 1.0;
+
+  struct Halo halos[2];
+  memset(halos, 0, sizeof(halos));
+  halos[0].Type = 1;
+  halos[0].SnapNum = 60;
+  halos[0].dT = 0.25;
+  halos[0].galaxy = sat_gal;
+  halos[1].Type = 0;
+  halos[1].SnapNum = central_snapnum;
+  halos[1].dT = central_dt;
+  halos[1].galaxy = cen_gal;
+
+  struct ModuleContext ctx = create_context(0.8, 4);
+  ctx.central_index = 1;
+  ctx.central_galaxy = &halos[1];
+
+  int status = 0;
+  for (int step = 0; step < ctx.num_substeps && status == 0; step++) {
+    ctx.substep_number = step;
+    status = sage26_apply_infall_process(&ctx, halos, 2);
+    if (step == 0) {
+      *after_first = cen_gal->HotGas;
+    }
+  }
+  *after_last = cen_gal->HotGas;
+  *satellite_hot = sat_gal->HotGas;
+
+  free_galaxy(&sat_gal);
+  free_galaxy(&cen_gal);
+  sage26_apply_infall_cleanup();
+  return status;
+}
+
+/**
+ * @test    test_infall_reads_central_interval
+ * @brief   The infall share follows the FoF central's interval alone, not a satellite's dT or the
+ *          context's dt
+ *
+ * Rows over four substeps, a budget of 1.0 on 2.0 of hot gas, the satellite at a positive dT and
+ * the context dt 0.2 per substep in both: the central at SnapNum -1, dT -1 takes the whole 1.0 on
+ * the first substep (3.0, then 3.0), and the central at SnapNum 60 takes 0.25 per substep (2.25,
+ * then 3.0) at dT 0.25 and at dT 0.0625 alike, so the amount does not depend on dT. Every value is
+ * an exact binary sum; the satellite's hot gas is never touched.
+ */
+int test_infall_reads_central_interval(void) {
+  static const struct {
+    int central_snapnum;
+    double central_dt;
+    float after_first;
+    float after_last;
+  } rows[] = {
+      {-1, -1.0, 3.0f, 3.0f},
+      {60, 0.25, 2.25f, 3.0f},
+      {60, 0.0625, 2.25f, 3.0f},
+  };
+
+  for (size_t r = 0; r < COUNT(rows); r++) {
+    init_memory_system(0);
+    float after_first = -1.0f;
+    float after_last = -1.0f;
+    float satellite_hot = -1.0f;
+    const int status = infall_central_hot(rows[r].central_snapnum, rows[r].central_dt, &after_first,
+                                          &after_last, &satellite_hot);
+    printf("\n  infall with the central at SnapNum %d, dT %g: hot gas %.9g after the first "
+           "substep, %.9g after the last",
+           rows[r].central_snapnum, rows[r].central_dt, (double)after_first, (double)after_last);
+
+    char message[256];
+    snprintf(message, sizeof(message),
+             "infall, central SnapNum %d dT %g: the module must initialise and run",
+             rows[r].central_snapnum, rows[r].central_dt);
+    TEST_ASSERT(status == 0, message);
+    snprintf(message, sizeof(message),
+             "infall, central SnapNum %d dT %g: the central's hot gas must be %g after the first "
+             "substep and %g after the last",
+             rows[r].central_snapnum, rows[r].central_dt, (double)rows[r].after_first,
+             (double)rows[r].after_last);
+    TEST_ASSERT(after_first == rows[r].after_first && after_last == rows[r].after_last, message);
+    snprintf(message, sizeof(message),
+             "infall, central SnapNum %d dT %g: the satellite's hot gas must be untouched",
+             rows[r].central_snapnum, rows[r].central_dt);
+    TEST_ASSERT(satellite_hot == 1.0f, message);
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+/* ========================================================================== */
 /* MAIN TEST RUNNER                                                          */
 /* ========================================================================== */
 
@@ -610,6 +867,13 @@ int main(void) {
   printf("\n%sREINCORPORATION BOUNDARY TESTS:%s\n", BLUE, NC);
   TEST_RUN(test_boundary_sentinel_reincorporation_noop);
   TEST_RUN(test_invalid_nonboundary_reincorporation_error);
+
+  printf("\n%sSATELLITE STRIPPING TESTS:%s\n", BLUE, NC);
+  TEST_RUN(test_mixed_dt_stripping_uses_object_dt);
+  TEST_RUN(test_boundary_sentinel_stripping_noop);
+
+  printf("\n%sINFALL TESTS:%s\n", BLUE, NC);
+  TEST_RUN(test_infall_reads_central_interval);
 
   TEST_SUMMARY();
   return TEST_RESULT();
