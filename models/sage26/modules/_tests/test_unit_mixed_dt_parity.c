@@ -354,9 +354,10 @@ static int new_stellar_mass(const double object_dt, const double context_dt, dou
 /** @brief The CoolingGas the cooling-budget module forms; see reincorporated_mass() */
 static int cooling_gas(const double object_dt, const double context_dt, double *response) {
   reset_config();
-  /* Unit conversions needed by cooling_recipe() */
+  /* Unit conversions and Hubble_h (the cooling density's factor 1/h) needed by cooling_recipe() */
   MimicConfig.UnitDensity_in_cgs = 6.769911178294543e-22;
   MimicConfig.UnitTime_in_s = 3.08568e16;
+  MimicConfig.Hubble_h = 0.73;
   add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
   if (sage26_calculate_cooling_budget_init() != 0) {
     return -1;

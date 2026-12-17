@@ -376,13 +376,14 @@ int test_no_interval_marks_not_evaluated(void) {
  * @brief   The CGMrecipeOn 0 cooling mass: the static and rapid branches and the HotGas cap
  *
  * Expected: with SAGE26's chain written inline from the float Rvir and Vvir (tcool = Rvir / Vvir,
- * T = 35.9 Vvir^2, x, rho_rcool = x / tcool * 1.5 * 0.59, rho0 = HotGas / (4 pi Rvir), rcool), a
- * galaxy with rcool <= Rvir is carried (HotGas / Rvir) * (rcool / (2 tcool)) * dt, one with
- * rcool > Rvir HotGas / tcool * dt (the two differ by a factor 2 at rcool = Rvir, as in SAGE26),
- * and a mass above HotGas is carried as exactly HotGas. dt is dT / num_substeps. Each row names
- * the branch and cap it must reach, checked against the inline rcool, so an input change cannot
- * silently move a row to another branch. The cooling function lambda comes from the tables
- * (test_cooling_function_interpolation pins those).
+ * T = 35.9 Vvir^2, x, rho_rcool = x / tcool * 1.5 * 0.59 / Hubble_h at Hubble_h 0.73,
+ * rho0 = HotGas / (4 pi Rvir), rcool), a galaxy with rcool <= Rvir is carried
+ * (HotGas / Rvir) * (rcool / (2 tcool)) * dt, one with rcool > Rvir HotGas / tcool * dt (the two
+ * differ by a factor 2 at rcool = Rvir, as in SAGE26), and a mass above HotGas is carried as
+ * exactly HotGas. dt is dT / num_substeps. Each row names the branch and cap it must reach,
+ * checked against the inline rcool, so an input change cannot silently move a row to another
+ * branch. The cooling function lambda comes from the tables (test_cooling_function_interpolation
+ * pins those).
  */
 int test_hot_cooling_branches(void) {
   static const struct {
@@ -419,7 +420,7 @@ int test_hot_cooling_branches(void) {
         get_metaldependent_cooling_rate(log10(temp), log10(gal.MetalsHotGas / hot));
     double x = PROTONMASS * BOLTZMANN * temp / lambda;
     x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
-    const double rho_rcool = x / tcool * (1.5 * 0.59);
+    const double rho_rcool = x / tcool * (1.5 * 0.59) / 0.73; /* Hubble_h 0.73 */
     const double rho0 = hot / (4 * M_PI * rvir);
     const double rcool = sqrt(rho0 / rho_rcool);
     double expected =

@@ -323,13 +323,15 @@ struct MimicSageHotCoolingLocals {
  * @brief SAGE26's cooling_recipe_hot up to the AGN step: the post-cap cooling mass
  *
  * Writes tcool and tff (in Gyr/h) and RcoolToRvir as SAGE26 does: tcool 0 and RcoolToRvir -1 at
- * entry, then rcool / Rvir once the cooling radius is formed, so an early return leaves -1. Mvir,
- * Rvir and Vvir are read as SAGE26's floats. With CGMrecipeOn 0 the cooling mass is the rapid or
- * static branch of an isothermal hot halo; with 1 it is the cold streams, which read the redshift
- * of the snapshot being evolved to and can refuse it. The streams' float mdot rates, before the cap
- * and the AGN suppression, are returned in l->stream, never written to the galaxy. On the -1
- * return l->path is SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is
- * the streams' first step).
+ * entry, then rcool / Rvir once the cooling radius is formed, so an early return leaves -1. The
+ * cooling radius is where the isothermal hot gas reaches rho_rcool = x / tcool * (1.5 * 0.59) /
+ * Hubble_h, the density whose cooling time is the code-unit tcool. Mvir, Rvir and Vvir are read
+ * as SAGE26's floats. With CGMrecipeOn 0 the cooling mass is the rapid or static branch of an
+ * isothermal hot halo; with 1 it is the cold streams, which read the redshift of the snapshot
+ * being evolved to and can refuse it. The streams' float mdot rates, before the cap and the AGN
+ * suppression, are returned in l->stream, never written to the galaxy. On the -1 return l->path is
+ * SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is the streams' first
+ * step).
  *
  * @param halo           Halo whose galaxy cools (galaxy not NULL)
  * @param params         Run configuration
@@ -398,9 +400,12 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
     return 0;
   }
 
-  double x = PROTONMASS * BOLTZMANN * temp / lambda;                  // sec g/cm^3
-  x /= (params->UnitDensity_in_cgs * params->UnitTime_in_s);          // internal units
-  const double rho_rcool = x / tcool * (1.5 * MIMIC_SAGE_MU_IONISED); // 3/2 mu, ionised gas
+  double x = PROTONMASS * BOLTZMANN * temp / lambda;         // sec g/cm^3
+  x /= (params->UnitDensity_in_cgs * params->UnitTime_in_s); // internal units
+  // The density whose cooling time 1.5 mu x / rho equals tcool (3/2 mu for an ionised gas). The
+  // unit system carries no h while masses are 1e10 Msun/h and lengths Mpc/h, so a code density is
+  // rho / h^2 and a code time t * h, and the code-unit cooling time carries a factor 1/h
+  const double rho_rcool = x / tcool * (1.5 * MIMIC_SAGE_MU_IONISED) / params->Hubble_h;
   l->x = x;
 
   if (rho_rcool <= 0.0) {
@@ -466,7 +471,7 @@ struct MimicSageCgmCoolingLocals {
   double x;              /**< as the hot recipe's; NaN when not formed */
   double rho0;           /**< CGMgas / (4 pi r0^3 I_M); NaN when not formed */
   double rho_eff;        /**< rho0 * (I_cool / I_M); NaN when not formed */
-  double tcool;          /**< (x / rho_eff) * (1.5 * 0.59); NaN when not formed */
+  double tcool;          /**< (x / rho_eff) * (1.5 * 0.59) / Hubble_h; NaN when not formed */
   double g_accel;        /**< G * Mvir / float(Rvir * Rvir); NaN when not formed */
   double tff;            /**< sqrt(2 Rvir / g_accel); NaN when not formed */
   double cooling_precap; /**< (CGMgas / (tcool + tff)) * dt; NaN when not formed */
@@ -478,14 +483,15 @@ struct MimicSageCgmCoolingLocals {
  *
  * Carr et al. (2023) bulk cooling of the CGM pair: logZ = -10 unless MetalsCGMgas > 0, the cooling
  * function, the lambda > 0 guard, a power-law profile with alpha 1.4 and r0 = 0.1 Rvir, the volume
- * integrals, rho0, rho_eff, tcool and tff, each written to its float diagnostic with the hot
- * recipe's time conversion (so the stored tcool carries h^2 and the stored tff carries h), and the
- * cap to CGMgas and floor at zero. The recipe is entered only with positive CGMgas, Vvir, Mvir and
- * Rvir, so an orphan (Mvir 0) writes nothing, and neither RcoolToRvir nor Rheat is read or written.
- * A positive CGMgas with a failed Vvir, Mvir, Rvir or lambda guard writes nothing.
+ * integrals, rho0, rho_eff, tcool (with the factor 1/h that puts it in code time units) and tff,
+ * each written to its float diagnostic with the hot recipe's time conversion (so each is stored in
+ * Gyr/h), and the cap to CGMgas and floor at zero. The recipe is entered only with positive
+ * CGMgas, Vvir, Mvir and Rvir, so an orphan (Mvir 0) writes nothing, and neither RcoolToRvir nor
+ * Rheat is read or written. A positive CGMgas with a failed Vvir, Mvir, Rvir or lambda guard writes
+ * nothing.
  *
  * @param halo    Halo whose galaxy cools (galaxy not NULL)
- * @param params  Run configuration (G, UnitDensity_in_cgs, UnitTime_in_s)
+ * @param params  Run configuration (G, Hubble_h, UnitDensity_in_cgs, UnitTime_in_s)
  * @param dt      Substep interval
  * @param l       Output: SAGE26's locals
  * @return The post-cap CGM cooling mass (0 when not formed)
@@ -540,19 +546,19 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
 
       const double rho0 = galaxy->CGMgas / (4.0 * M_PI * r0 * r0 * r0 * I_M);
       const double rho_eff = rho0 * (I_cool / I_M);
-      const double tcool = (x / rho_eff) * (1.5 * MIMIC_SAGE_MU_IONISED);
+      // The cooling time 1.5 mu x / rho_eff in code time units: as for the hot recipe's density,
+      // a code density is rho / h^2 and a code time t * h, so it carries a factor 1/h
+      const double tcool = (x / rho_eff) * (1.5 * MIMIC_SAGE_MU_IONISED) / params->Hubble_h;
 
       // Rvir * Rvir is a float product
       const double g_accel = params->G * mvir / (rvir * rvir);
       const double tff = sqrt(2.0 * rvir / g_accel);
 
-      // The diagnostics take the hot recipe's conversion to Gyr/h; the h each of these times
-      // carries is stated in tcool's description and tff's notes (model_properties.yaml)
+      // The diagnostics take the hot recipe's conversion, so both are stored in Gyr/h
       galaxy->tcool = (float)(tcool * params->UnitTime_in_s / SAGE_SEC_PER_GIGAYEAR);
       galaxy->tff = (float)(tff * params->UnitTime_in_s / SAGE_SEC_PER_GIGAYEAR);
 
-      // SAGE parity: tcool carries h^2 and tff carries h in code units and are added as they are,
-      // so the rate depends on h (up to a factor 1/h where tcool dominates)
+      // Carr et al. (2023) bulk cooling, with tcool and tff in the same code time units
       coolingGas = (galaxy->CGMgas / (tcool + tff)) * dt;
       l->cooling_precap = coolingGas;
 
@@ -585,12 +591,15 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
  * @brief Bondi-Hoyle accretion recipe (Bondi 1952), AGNrecipe 2
  *
  * SAGE26's Bondi branch of agn_accretion_compute, with x carried from the cooling budget rather
- * than recomputed from the cooling function.
+ * than recomputed from the cooling function. The unit system carries no h while the black-hole
+ * mass is 1e10 Msun/h, so G x BlackHoleMass is h times the code-unit rate: the x factor of the
+ * product is divided by Hubble_h, as SAGE26 writes it; x itself, the carried CoolingX, is not.
  */
 static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, const double x,
                                                const double efficiency,
                                                const struct MimicConfig *run_params) {
-  return (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x) * black_hole_mass * efficiency;
+  return (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x / run_params->Hubble_h) * black_hole_mass *
+         efficiency;
 }
 
 /**

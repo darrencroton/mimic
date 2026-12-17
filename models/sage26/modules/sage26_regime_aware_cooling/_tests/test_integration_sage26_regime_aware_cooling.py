@@ -74,7 +74,7 @@ PARAMETER_VALUES = {
     "CGMrecipeOn": 1,
     "MShockMsun": 6.0e11,
     "AGNrecipe": 2,
-    "RadioModeEfficiency": 0.08,
+    "RadioModeEfficiency": 0.0584,
 }
 
 MINIMAL = {

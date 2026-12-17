@@ -603,9 +603,9 @@ galaxy_properties:
 
   - name: tcool
     type: float
-    units: Internal
-    description: Cooling-time diagnostic - h times the time in Gyr for the hot recipe's halo dynamical time Rvir/Vvir, h^2 times the time in Gyr for the CGM recipe's cooling time (CGMrecipeOn 1); 0 after the CGM reset; -1 until first set
-    notes: Internal, as no registry label fits a column whose hot-path and CGM-path values carry different powers of h. Both paths convert the code time with float(t * UnitTime_in_s/SEC_PER_GIGAYEAR). With CGMrecipeOn 0 sage26_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir, Mvir, Rvir and lambda guards, keeps its earlier value when that gas fails any of them (as an orphan's always does, its Mvir being 0) and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
+    units: Gyr/h
+    description: Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir), or with CGMrecipeOn 1 the CGM recipe's cooling time 1.5 mu x / rho_eff / Hubble_h; 0 after the CGM reset; -1 until first set
+    notes: Both paths store h times the time in Gyr, as the label says - each converts the code time with float(t * UnitTime_in_s/SEC_PER_GIGAYEAR), the code time unit carrying a 1/h, and the CGM cooling time is divided by Hubble_h to bring it to code time units. With CGMrecipeOn 0 sage26_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir, Mvir, Rvir and lambda guards, keeps its earlier value when that gas fails any of them (as an orphan's always does, its Mvir being 0) and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
     output: true
     init_source: default
     init_value: -1.0
@@ -615,7 +615,7 @@ galaxy_properties:
     type: float
     units: Gyr/h
     description: Free-fall diagnostic in Gyr/h - the hot recipe's sqrt(2) float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's free-fall time with the same conversion, or -1 (reset, restored hot); -1 until first set
-    notes: Both paths store h times the free-fall time in Gyr, as the label says. With CGMrecipeOn 0 sage26_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails any CGM guard (Vvir, Mvir, Rvir or lambda; an orphan's always fails) leaves it stale
+    notes: Both paths store h times the free-fall time in Gyr, as the label says and as tcool does. With CGMrecipeOn 0 sage26_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails any CGM guard (Vvir, Mvir, Rvir or lambda; an orphan's always fails) leaves it stale
     output: true
     init_source: default
     init_value: -1.0

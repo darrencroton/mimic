@@ -82,7 +82,7 @@ MODEL_PARAMS = {
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
     "AGNrecipe": 2,
-    "RadioModeEfficiency": 0.08,
+    "RadioModeEfficiency": 0.0584,
     "SfrEfficiency": 0.05,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,

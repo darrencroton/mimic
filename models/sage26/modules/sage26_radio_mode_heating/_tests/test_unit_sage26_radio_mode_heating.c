@@ -179,7 +179,7 @@ int test_eddington_limit(void) {
 
   setup_test_galaxy(&halo, &gal, 100.0, 200.0, 0.2, hot_gas, black_hole_mass, cooling_gas, 0.05,
                     0.0);
-  gal.CoolingX = 1.0; /* Bondi rate about 7.6e-3, above the Eddington rate about 3.1e-3 */
+  gal.CoolingX = 1.0; /* Bondi rate about 1.04e-2, above the Eddington rate about 3.1e-3 */
 
   struct ModuleContext ctx;
   const double dt = 0.01;
@@ -246,7 +246,8 @@ int test_bondi_uses_carried_x(void) {
   gal.CoolingX = x;
   const double dt = halo.dT / ctx.num_substeps;
   const double bh = (double)gal.BlackHoleMass;
-  const double rate = (2.5 * M_PI * MimicConfig.G) * (0.375 * 0.6 * x) * bh * 0.08;
+  const double rate =
+      (2.5 * M_PI * MimicConfig.G) * (0.375 * 0.6 * x / MimicConfig.Hubble_h) * bh * 0.08;
   const double accreted = rate * dt;
   const double coeff = (1.34e5 / 200.0) * (1.34e5 / 200.0);
   const double heating = coeff * accreted;
@@ -285,13 +286,13 @@ int test_bondi_uses_carried_x(void) {
  * @brief One radio-mode call (CGMrecipeOn 0) and the galaxy it must leave
  *
  * Every galaxy has Mvir 100, Rvir 0.2 and an Rcool of 0.05; the substep is dt = 0.01 and the
- * Bondi coefficient is (2.5 pi G)(0.375 * 0.6 x) BH eff with G = 43.0071. The hot gas carries a
- * metallicity of 0.02. The expectations are hand-derived literals or expressions of SAGE26's
- * chain: Bondi rate below the Eddington rate, accreted = rate dt capped by the hot gas, the
- * heating coefficient (1.34e5 / Vvir)^2 = 448900 at Vvir 200, the cap of the heating to the
- * suppressed cooling mass, the suppression (1 - Rheat / Rcool) CoolingGas, the Rheat ratchet
- * (AGNheating / suppressed) Rcool and Heating += 0.5 AGNheating Vvir^2. The accretion after the
- * heating cap is booked in RadioModeBHaccretionMass, the one before it in
+ * Bondi coefficient is (2.5 pi G)(0.375 * 0.6 x / Hubble_h) BH eff with G = 43.0071 and Hubble_h
+ * 0.73. The hot gas carries a metallicity of 0.02. The expectations are hand-derived literals or
+ * expressions of SAGE26's chain: Bondi rate below the Eddington rate, accreted = rate dt capped by
+ * the hot gas, the heating coefficient (1.34e5 / Vvir)^2 = 448900 at Vvir 200, the cap of the
+ * heating to the suppressed cooling mass, the suppression (1 - Rheat / Rcool) CoolingGas, the Rheat
+ * ratchet (AGNheating / suppressed) Rcool and Heating += 0.5 AGNheating Vvir^2. The accretion after
+ * the heating cap is booked in RadioModeBHaccretionMass, the one before it in
  * RadioModeBHaccretionMassUncapped; they differ only where the heating cap binds.
  */
 struct accretion_row {
@@ -322,53 +323,53 @@ struct accretion_row {
  *            never runs because its cooling budget carries no cooling mass there
  */
 int test_radio_accretion_rows(void) {
-  /* Bondi accreted mass at x 1e-3, black hole 0.01, efficiency 0.08, over dt 0.01: 6.07999e-7 */
+  /* Bondi accreted mass at x 1e-3, black hole 0.01, efficiency 0.08, over dt 0.01: 8.32875e-7 */
   static const struct accretion_row rows[] = {
-      /* Below every cap, no earlier heating: AGNheating = 448900 * accreted = 0.27293, and Rheat
-       * ratchets to 0.27293 / 1.0 * 0.05 */
-      {"bondi_below_caps", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 6.079985388e-7,
-       6.079985388e-7, 1.0, 0.01364652719, 5458.610881},
+      /* Below every cap, no earlier heating: AGNheating = 448900 * accreted = 0.37388, and Rheat
+       * ratchets to 0.37388 / 1.0 * 0.05 */
+      {"bondi_below_caps", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 8.328747106e-7,
+       8.328747106e-7, 1.0, 0.01869387366, 7477.549152},
       /* Rheat 0.01 suppresses the mass to 0.8; twice the x doubles the accretion and the ratchet
-       * (0.54586 / 0.8 * 0.05) raises Rheat past 0.01 */
-      {"rheat_raised", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 2.0e-3, 0.01, 1.215997078e-6,
-       1.215997078e-6, 0.8, 0.03411631659, 10917.22176},
-      /* Rheat 0.025 is half of Rcool: the mass is halved, and the ratchet (0.27293 / 0.5 * 0.05)
+       * (0.74775 / 0.8 * 0.05) raises Rheat past 0.01 */
+      {"rheat_raised", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 2.0e-3, 0.01, 1.665749421e-6,
+       1.665749421e-6, 0.8, 0.04673468322, 14955.0983},
+      /* Rheat 0.025 is half of Rcool: the mass is halved, and the ratchet (0.37388 / 0.5 * 0.05)
        * raises Rheat */
-      {"rheat_half", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.025, 6.079985388e-7, 6.079985388e-7,
-       0.5, 0.02729305439, 5458.610881},
-      /* A large cooling mass, 100, suppressed to 50: the ratchet value 0.54586 / 50 * 0.05 is
+      {"rheat_half", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.025, 8.328747106e-7, 8.328747106e-7,
+       0.5, 0.03738774732, 7477.549152},
+      /* A large cooling mass, 100, suppressed to 50: the ratchet value 0.74775 / 50 * 0.05 is
        * below the Rheat already held, which stays; the Heating still accumulates */
-      {"rheat_held", 0.08, 2, 200.0, 10.0, 0.01, 100.0, 2.0e-3, 0.025, 1.215997078e-6,
-       1.215997078e-6, 50.0, 0.025, 10917.22176},
+      {"rheat_held", 0.08, 2, 200.0, 10.0, 0.01, 100.0, 2.0e-3, 0.025, 1.665749421e-6,
+       1.665749421e-6, 50.0, 0.025, 14955.0983},
       /* Rheat at and above Rcool suppresses the cooling mass completely: nothing is left to heat,
        * so the heating cap leaves no accretion, while the uncapped accretion is the Bondi one */
-      {"rheat_equals_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.05, 0.0, 6.079985388e-7,
+      {"rheat_equals_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.05, 0.0, 8.328747106e-7,
        0.0, 0.05, 0.0},
-      {"rheat_above_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.06, 0.0, 6.079985388e-7, 0.0,
+      {"rheat_above_rcool", 0.08, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.06, 0.0, 8.328747106e-7, 0.0,
        0.06, 0.0},
-      /* The heating cap: 0.125 of cooling mass would be exceeded by the 0.27293 of heating, so
-       * the accretion falls to 0.125 / 448900 from the uncapped Bondi 6.08e-7, the heating to
+      /* The heating cap: 0.125 of cooling mass would be exceeded by the 0.37388 of heating, so
+       * the accretion falls to 0.125 / 448900 from the uncapped Bondi 8.33e-7, the heating to
        * 0.125 (Heating 0.5 0.125 200^2) and Rheat to Rcool */
       {"heating_cap", 0.08, 2, 200.0, 10.0, 0.01, 0.125, 1.0e-3, 0.0, 0.125 / 448900.0,
-       6.079985388e-7, 0.125, 0.05, 2500.0},
-      /* The reservoir cap: only 1e-7 of hot gas against 6.08e-7 of accretion, so the black hole
+       8.328747106e-7, 0.125, 0.05, 2500.0},
+      /* The reservoir cap: only 1e-7 of hot gas against 8.33e-7 of accretion, so the black hole
        * takes the float 1e-7, the reservoir and its metals are emptied, and AGNheating =
        * 448900 * 1e-7 = 0.04489 */
       {"reservoir_cap", 0.08, 2, 200.0, 1.0e-7, 0.01, 1.0, 1.0e-3, 0.0, 1.000000012e-7,
        1.000000012e-7, 1.0, 0.002244499978, 897.8000105},
-      /* The metals debit: a black hole of 1 accretes 6.08e-5 of hot gas at metallicity 0.02, so
-       * MetalsHotGas falls by 1.216e-6 (a float step at 0.02 is 1.9e-9) */
-      {"metals_debit", 0.08, 2, 200.0, 1.0, 1.0, 100.0, 1.0e-3, 0.0, 6.079985524e-5, 6.079985524e-5,
-       100.0, 0.01364652812, 545861.1003},
+      /* The metals debit: a black hole of 1 accretes 8.33e-5 of hot gas at metallicity 0.02, so
+       * MetalsHotGas falls by 1.666e-6 (a float step at 0.02 is 1.9e-9) */
+      {"metals_debit", 0.08, 2, 200.0, 1.0, 1.0, 100.0, 1.0e-3, 0.0, 8.328747293e-5, 8.328747293e-5,
+       100.0, 0.01869387366, 747754.9319},
       /* Vvir 0 forms no heating coefficient, so the accretion is not heating-capped and nothing
        * is heated */
-      {"vvir_zero", 0.08, 2, 0.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 6.079985388e-7, 6.079985388e-7, 1.0,
+      {"vvir_zero", 0.08, 2, 0.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 8.328747106e-7, 8.328747106e-7, 1.0,
        0.0, 0.0},
       /* The accretion is linear in the efficiency (the 0.08 rows above are the middle) */
-      {"efficiency_half", 0.04, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 3.039992694e-7,
-       3.039992694e-7, 1.0, 0.006823263597, 2729.305441},
-      {"efficiency_double", 0.16, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 1.215997078e-6,
-       1.215997078e-6, 1.0, 0.02729305439, 10917.22176},
+      {"efficiency_half", 0.04, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 4.164373553e-7,
+       4.164373553e-7, 1.0, 0.009346936829, 3738.774576},
+      {"efficiency_double", 0.16, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 1.665749421e-6,
+       1.665749421e-6, 1.0, 0.03738774732, 14955.0983},
       {"efficiency_zero", 0.0, 2, 200.0, 10.0, 0.01, 1.0, 1.0e-3, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0},
       /* AGNrecipe 0 returns before touching anything: the mass is not suppressed (0.6 would be
        * the suppressed value at Rheat 0.02), Rheat stays and nothing accretes */
