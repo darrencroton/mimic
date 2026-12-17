@@ -59,6 +59,7 @@ switches:
   H2RadialRMaxFactor: 5.0
   StarburstColdGasOn: 1
   FIREmodeOn: 1
+  RamPressureStrippingOn: 1
   AGNrecipe: 2
   BulgeSizeOn: 3
   ReionizationOn: 1

@@ -9,10 +9,8 @@
  *
  * Each row changes one parameter of the package's complete default pipeline and parameter set (a
  * row may name a second parameter to change with it), the modules and values of the full-physics
- * run file (models/sage26/modules/_tests/input/test_physics_binary.yaml) with
- * sage26_ram_pressure_stripping configured immediately before sage26_satellite_stripping and its
- * RamPressureStrippingOn at 1, and lists the modules that must refuse it, in pipeline order. A row
- * asserts that
+ * run file (models/sage26/modules/_tests/input/test_physics_binary.yaml), and lists the modules
+ * that must refuse it, in pipeline order. A row asserts that
  *
  *   - module_system_init() fails, the log names the parameter, and the module that refused is the
  *     first listed (the first module in pipeline order that reads the parameter at that value);
@@ -105,8 +103,8 @@ struct entry {
 #define MRG_FH(module) {"satellite_mergers", module, PROCESSING_MODE_FULL_HALO}
 #define MRG_EV(module) {"satellite_mergers", module, PROCESSING_MODE_PER_EVENT}
 
-/* The complete default pipeline: the modules, phases, order and modes of the full-physics run file,
- * with sage26_ram_pressure_stripping immediately before sage26_satellite_stripping */
+/* The complete default pipeline: the modules, phases, order and modes of the full-physics run file
+ */
 static const struct entry PIPELINE[] = {
     PRE("sage26_initialise_merger_clock"),
     PRE("sage26_set_halo_concentration"),
@@ -486,14 +484,10 @@ static void change_parameter(const char *key, const char *value) {
   }
 }
 
-/**
- * @brief Configure the complete default pipeline and parameters, RamPressureStrippingOn 1 with
- *        them, then apply a row's changes
- */
+/** @brief Configure the complete default pipeline and parameters, then apply a row's changes */
 static void configure(const struct parameter_case *row) {
   reset_config();
   sage26_test_load_run_file_parameters(NULL, 0);
-  sage26_test_append_model_parameter("RamPressureStrippingOn", "1");
   if (row->key != NULL) {
     change_parameter(row->key, row->value);
   }

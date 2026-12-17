@@ -28,6 +28,7 @@ modules:
     galaxy_physics:
       - sage26_apply_infall: process_full_halo
       - sage26_reincorporation: process_full_halo
+      - sage26_ram_pressure_stripping: process_by_galaxy
       - sage26_satellite_stripping: process_by_galaxy
       - sage26_calculate_cooling_budget: process_by_galaxy
       - sage26_radio_mode_heating: process_by_galaxy
@@ -73,6 +74,7 @@ modules:
     FeedbackEjectionEfficiency: 0.3
     FIREmodeOn: 1
     ReIncorporationFactor: 0.19
+    RamPressureStrippingOn: 1
     AGNrecipe: 2
     RadioModeEfficiency: 0.0584
     BlackHoleGrowthRate: 0.015

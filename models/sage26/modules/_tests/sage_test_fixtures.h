@@ -143,6 +143,7 @@ static const struct {
     {"FeedbackEjectionEfficiency", "0.3"},
     {"FIREmodeOn", "1"},
     {"ReIncorporationFactor", "0.19"},
+    {"RamPressureStrippingOn", "1"},
     {"AGNrecipe", "2"},
     {"RadioModeEfficiency", "0.0584"},
     {"BlackHoleGrowthRate", "0.015"},
