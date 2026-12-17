@@ -4,7 +4,8 @@
  *
  * The module runs process_by_galaxy: each call receives one row, and the FoF central comes through
  * ctx->central_galaxy. Most cases call process() directly with a satellite row and a central halo;
- * the ordering case drives the core's by-galaxy pass over a hand-built workspace.
+ * the ordering case drives the core's by-galaxy pass over a hand-built workspace, and the
+ * snapshot-to-snapshot case joins a progenitor into its descendant with the core's inheritance.
  *
  * Every case starts from one reference configuration (G = 43.0071, BoxSize 62.5, the scale factor
  * 0.5 at the snapshot being evolved to, 63, and 1.0 at the satellite's progenitor snapshot, 62):
@@ -46,6 +47,10 @@
  *     keeps RamPressureRadius; twice it strips the gas between the new radius and the old
  *   - test_fully_stripped_satellite_is_never_stripped_again: P_ram above P0 strips the whole disc
  *     and stores 0; the same satellite given new cold gas is not stripped again
+ *   - test_radius_kept_from_one_snapshot_to_the_next: the core's inheritance
+ *     (inherit_descendant_halos) joins a satellite stripped at the earlier snapshot into its
+ *     descendant with RamPressureRadius bit for bit, and at the descendant's snapshot a pressure
+ *     whose stripping radius lies beyond the kept radius strips nothing
  *   - test_destination: the stripped gas and metals join the CGM with CGMrecipeOn 1 and the
  *     satellite's Regime 0, and the hot gas in the three other combinations
  *   - test_hydrogen_clamp: H2gas capped at the hydrogen of the cold gas left (H1gas to 0), H1gas
@@ -80,6 +85,8 @@
 #include "../../../../tests/framework/test_framework.h"
 
 #include "include/types.h"
+#include "core/galaxy_pool.h"
+#include "core/inheritance.h"
 #include "core/module_interface.h"
 #include "core/module_registry.h"
 #include "core/fof_workspace.h"
@@ -99,6 +106,7 @@ extern int sage26_ram_pressure_stripping_cleanup(void);
 
 #define TEST_SNAPSHOT 63
 #define TEST_PROGENITOR_SNAPSHOT 62
+#define TEST_DESCENDANT_SNAPSHOT 64
 #define TEST_RELATIVE_TOLERANCE 1e-6
 
 /** @brief The galaxy fields the module writes, as a case expects them after the call */
@@ -511,6 +519,98 @@ static int test_fully_stripped_satellite_is_never_stripped_again(void) {
               "the second call should succeed");
   TEST_ASSERT(memcmp(&sat_gal, &refilled, sizeof(refilled)) == 0,
               "a satellite stripped to x_s = 0 should not be stripped again");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_radius_kept_from_one_snapshot_to_the_next
+ * @brief   The core's inheritance carries RamPressureRadius from a stripped progenitor into its
+ *          descendant, and the carried radius bounds the descendant's strip
+ *
+ * At the earlier snapshot the reference satellite (Mvir 10) takes the reference strip, which
+ * leaves ColdGas 0.9181635 and RamPressureRadius x_t = (float) 4.1401066 = 4.14010668 (bits
+ * 0x40847bc1). inherit_descendant_halos joins it, as the main-branch progenitor, into a
+ * descendant subhalo that is not its FoF's first halo, so the row stays Type 1 (its virial mass 8
+ * is below 10, so its Rvir and Vvir are kept), at the same position and with the velocity
+ * (400, 350, 20); the descendant's galaxy is a new copy of the progenitor's, RamPressureRadius
+ * included. At the descendant's snapshot (scale factor 0.5, so r = 0.3125 as before) the
+ * velocity difference (300, 400, 0) quarters the pressure: P_ram = 20.332493e6 / 4 = 5.0831232e6.
+ * The disc truncated at x_t holds its gas in m(x_t) = 1 - (1 + x_t) exp(-x_t) = 0.9181636 of the
+ * profile, so Sigma_gas,0 = 0.9181635 / (1.00531e-4 * 0.9181636) = 9947.18, P0 = 8.02124e10 and
+ * x_s = 0.5 ln(P0 / P_ram) = 4.8332537, beyond x_t: SAGE26's routine returns at x_s >= x_t and
+ * the descendant keeps every field.
+ *
+ * A radius reset to -1 at the join would leave the disc untruncated (m_t = 1): Sigma_gas,0 =
+ * 0.9181635 / 1.00531e-4 = 9133.14, P0 = 7.16391e10 and x_s = 4.7767350, so 1 - m(x_s) =
+ * 0.0486601 of the cold gas, 0.0446779, would be stripped, leaving ColdGas 0.8734856 and
+ * RamPressureRadius 4.7767348.
+ */
+static int test_radius_kept_from_one_snapshot_to_the_next(void) {
+  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  struct GalaxyData cen_gal = central_galaxy();
+  struct Halo central = central_halo(&cen_gal);
+  struct GalaxyData prog_gal = satellite_galaxy();
+  struct Halo progenitor = satellite_halo(&prog_gal);
+  progenitor.Mvir = 10.0;
+  progenitor.Rvir = 0.05;
+  progenitor.Vvir = 50.0;
+  struct ModuleContext ctx = context_for(&central);
+
+  TEST_ASSERT(sage26_ram_pressure_stripping_process(&ctx, &progenitor, 1) == 0,
+              "the progenitor's strip should succeed");
+  if (check_fields(&prog_gal, &REFERENCE, "the progenitor's strip") != TEST_PASS) {
+    return TEST_FAIL;
+  }
+
+  struct InheritanceDescendant descendant;
+  memset(&descendant, 0, sizeof(descendant));
+  descendant.halo_nr = 7;
+  descendant.current_snap = TEST_DESCENDANT_SNAPSHOT;
+  descendant.current_time = 0.9;
+  descendant.virial_mass = 8.0;
+  descendant.virial_radius = 0.04;
+  descendant.virial_velocity = 45.0;
+  descendant.is_fof_central = 0;
+  descendant.halo_payload.Len = 80;
+  const float pos[3] = {10.375f, 20.5f, 30.0f};
+  const float vel[3] = {400.0f, 350.0f, 20.0f};
+  for (int k = 0; k < 3; k++) {
+    descendant.halo_payload.Pos[k] = pos[k];
+    descendant.halo_payload.Vel[k] = vel[k];
+  }
+  const struct InheritanceProgenitorGalaxy source = {&progenitor, 1.0, 1};
+  struct GalaxyPool *pool = galaxy_pool_create(2);
+  struct Halo workspace[1];
+  const int64_t joined = inherit_descendant_halos(pool, workspace, 0, 1, &descendant, &source, 1);
+  struct GalaxyData *desc_gal = workspace[0].galaxy;
+  if (joined != 1 || workspace[0].Type != 1 || desc_gal == NULL || desc_gal == &prog_gal) {
+    galaxy_pool_destroy(pool);
+    TEST_ASSERT(0, "the join should keep one Type 1 row with its own copy of the galaxy");
+  }
+  const struct GalaxyData joined_gal = *desc_gal;
+
+  MimicConfig.AA[TEST_DESCENDANT_SNAPSHOT] = 0.5;
+  ctx.snapshot_number = TEST_DESCENDANT_SNAPSHOT;
+  const int status = sage26_ram_pressure_stripping_process(&ctx, &workspace[0], 1);
+  const struct GalaxyData after = *desc_gal;
+  MimicConfig.AA[TEST_DESCENDANT_SNAPSHOT] = 0.0;
+  galaxy_pool_destroy(pool);
+  check_memory_leaks();
+
+  char message[200];
+  snprintf(message, sizeof(message),
+           "the descendant's RamPressureRadius is %.9g, the progenitor's %.9g: it should be "
+           "carried bit for bit",
+           (double)joined_gal.RamPressureRadius, (double)prog_gal.RamPressureRadius);
+  const int carried =
+      memcmp(&joined_gal.RamPressureRadius, &prog_gal.RamPressureRadius, sizeof(float)) == 0;
+  TEST_ASSERT(carried, message);
+  TEST_ASSERT(status == 0, "the descendant's call should succeed");
+  snprintf(message, sizeof(message),
+           "the descendant's ColdGas is %.9g and RamPressureRadius %.9g: a pressure whose x_s lies "
+           "beyond the kept radius should strip nothing",
+           (double)after.ColdGas, (double)after.RamPressureRadius);
+  TEST_ASSERT(memcmp(&after, &joined_gal, sizeof(after)) == 0, message);
   return TEST_PASS;
 }
 
@@ -960,6 +1060,7 @@ int main(void) {
   TEST_RUN(test_early_returns);
   TEST_RUN(test_ratchet);
   TEST_RUN(test_fully_stripped_satellite_is_never_stripped_again);
+  TEST_RUN(test_radius_kept_from_one_snapshot_to_the_next);
   TEST_RUN(test_destination);
   TEST_RUN(test_hydrogen_clamp);
   TEST_RUN(test_periodic_distance);
