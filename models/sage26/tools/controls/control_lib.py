@@ -413,15 +413,18 @@ def write_reference(path, snapshots, order, history=(), redshifts=True, num_snap
     unknown ones). The file holds ``Header/snapshot_redshifts`` (length HISTORY_LENGTH)
     and every dataset named in ``history`` carries a ``NumSnapshots`` attribute equal to
     HISTORY_LENGTH, as SAGE26 writes them. Options build the rule 3 error controls:
-    ``redshifts=False`` leaves out ``Header/snapshot_redshifts``, and ``num_snapshots =
-    {dataset: value}`` writes that ``NumSnapshots`` instead, or none for a value of None.
-    Each array is written with the shape and storage type it has, so a history dataset
-    given as a 1-D array is written one-dimensional.
+    ``redshifts=False`` leaves out ``Header/snapshot_redshifts``, an array given as
+    ``redshifts`` is written in its place, and ``num_snapshots = {dataset: value}`` writes
+    that ``NumSnapshots`` instead, or none for a value of None. Each array is written with
+    the shape, storage type and byte order it has, so a history dataset given as a 1-D
+    array is written one-dimensional.
     """
     num_snapshots = num_snapshots or {}
     with h5py.File(path, "w") as f:
-        if redshifts:
+        if redshifts is True:
             f.create_dataset("Header/snapshot_redshifts", data=snapshot_redshifts())
+        elif redshifts is not False:
+            f.create_dataset("Header/snapshot_redshifts", data=np.asarray(redshifts))
         for snap, data in snapshots.items():
             group = f.create_group("Snap_%d" % snap)
             for ds in order:
@@ -451,6 +454,8 @@ def write_candidate(
     skip_partition=None,
     extra_partition=False,
     drop_field=None,
+    drop_table=None,
+    plain_table=None,
 ):
     """Write a Mimic-layout candidate: ``<basename>_<NNN>.hdf5`` partition files.
 
@@ -459,8 +464,10 @@ def write_candidate(
     the partitions by ``partition_rows``.
     Options build the partition-defect controls: ``skip_partition`` leaves one file
     unwritten, ``extra_partition`` also writes ``<basename>_<K>.hdf5`` (a copy of the
-    last partition's tables), and ``drop_field = (partition, snap, field)`` writes that
-    one partition's table without that field.
+    last partition's tables), ``drop_field = (partition, snap, field)`` writes that
+    one partition's table without that field, ``drop_table = (partition, snap)`` leaves
+    that one partition's table out, and ``plain_table = (partition, snap)`` writes it as a
+    plain float64 array of its row count instead of a compound table.
     """
     os.makedirs(directory)
     contents = {p: {} for p in range(partitions)}
@@ -478,6 +485,10 @@ def write_candidate(
             continue
         with h5py.File(os.path.join(directory, "%s_%03d.hdf5" % (basename, p)), "w") as f:
             for snap, part in snaps.items():
+                if (p, snap) == drop_table:
+                    continue
+                if (p, snap) == plain_table:
+                    part = np.zeros(part.shape[0], dtype=np.float64)
                 f.create_dataset("Snap%03d/Galaxies" % snap, data=part)
 
 
@@ -492,19 +503,28 @@ def expectation(name, description, comparator, reference, reference_sha256, cand
     """The common skeleton of an ``expect.json`` document.
 
     Keyword arguments: ``partitions`` (int), ``snapshots`` (None for the default, or a
-    comma-separated string), and ``expect`` (the expected-outcome block read by
-    ``run_control.py``).
+    comma-separated string), ``expect`` (the expected-outcome block read by
+    ``run_control.py``), and, for a control of the command line alone, ``json`` and
+    ``outliers`` (the output paths, instead of the control directory's ``report.json``
+    and ``outliers.csv``) and ``basename`` (passed as ``--basename``); each of these three
+    is recorded only when given.
     """
+    args = {
+        "reference": os.path.abspath(reference),
+        "reference_sha256": reference_sha256,
+        "candidate": os.path.abspath(candidate),
+        "partitions": kw["partitions"],
+        "snapshots": kw.get("snapshots"),
+    }
+    for key in ("json", "outliers"):
+        if kw.get(key) is not None:
+            args[key] = os.path.abspath(kw[key])
+    if kw.get("basename") is not None:
+        args["basename"] = kw["basename"]
     return {
         "control": name,
         "description": description,
         "comparator": os.path.abspath(comparator),
-        "args": {
-            "reference": os.path.abspath(reference),
-            "reference_sha256": reference_sha256,
-            "candidate": os.path.abspath(candidate),
-            "partitions": kw["partitions"],
-            "snapshots": kw.get("snapshots"),
-        },
+        "args": args,
         "expect": kw["expect"],
     }

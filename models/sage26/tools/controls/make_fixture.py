@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Synthetic fixture controls S0-S6, S8, S10, S12 and S13 for the T1 parity instrument.
+"""Synthetic fixture controls S0-S6, S8, S10, S12-S15, S17 and S18 for the T1 parity
+instrument.
 
 Writes a small SAGE26-layout reference and a Mimic-layout candidate built directly from
 the literal tables below, then one control directory per synthetic control (S0, S0e,
 S1a-S1g, S2a-S2b, S3a-S3c, S4a-S4b, S5a-S5c, S6, S8a-S8e, S10a-S10g with S10c2,
-S12a-S12i, S12l and S13a-S13e), each holding its inputs and an ``expect.json`` for
-``run_control.py``. S7, S9, S11, S12j and S12k (an altered field map, an altered input or
-an altered comparator run beside S0's or S8a's files) are built by ``alter_map.py``.
+S12a-S12i, S12l, S13a-S13e, S14a-S14f, S15a-S15j, S17a-S17g and S18a-S18i), each holding
+its inputs and an ``expect.json`` for ``run_control.py``. S7, S9, S11, S12j, S12k and S16
+(an altered field map, an altered input or an altered comparator run beside S0's or S8a's
+files) are built by ``alter_map.py``.
 
 Independence from ``field_map.yaml``: this file never reads the map (it imports the
 comparator only for its ``T1_REFERENCE_SHA256``, which S0e passes). ``FIELDS`` pairs
@@ -53,13 +55,16 @@ their expected tables), the outliers CSV's exact header and rows (``OUTLIER_CSV`
 row; ``OUTLIER_CSV_ROWS``, a few, by position), each from the value formulas and the
 planted change and checked against the reference written, the per-snapshot table printed
 before the verdict line (``PRINTED_TABLES``) and, for S13e, the uncompared reports as
-literals. The error
-controls (S0e, S8b-S8e, S12a-S12i) are built without ``evaluate``: each expects ``error``
-and a fragment of its message.
+literals. The error controls (S0e, S8b-S8e, S12a-S12i, S15a-S15e, S15g-S15j, S17e and
+S17f) are built without ``evaluate``: each expects ``error`` and a fragment of its
+message. The command-line controls (S18) run the fixture as written with other output
+paths, a stand-in module or ``--basename``, and state what the run must write and leave
+unchanged.
 """
 
 import argparse
 import os
+import shutil
 import sys
 
 import control_lib as cl
@@ -80,25 +85,26 @@ CHECKED = "checked"  # marks a checked dataset: a history formula array, referen
 L = cl.HISTORY_LENGTH
 
 
-def _i(_s):
-    return np.arange(N, dtype=np.int64)
+def _i(n):
+    """Galaxy numbers 0 to n - 1, the integer value rules' i."""
+    return np.arange(n, dtype=np.int64)
 
 
 #: The pairing table: (SAGE26 dataset, SAGE26 storage type, Mimic property or None for
 #: an uncompared or checked dataset, component, Mimic storage type, factor, integer value
-#: rule or marker). SAGE26 v1.1.2 order and types: save_gals_hdf5_fields.h lines 70-313
-#: (int32_t and H5T_NATIVE_INT are int32, long long is int64, float is float32, double is
-#: float64), then the eight history arrays of save_gals_hdf5.c:343-421 (H5T_NATIVE_FLOAT
-#: at :391, float32; the last four checked), then the three ICS channels of
-#: save_gals_hdf5_fields.h:65-68, created at save_gals_hdf5.c:424-428 (H5T_NATIVE_FLOAT at
-#: :1496, float32).
+#: rule of the snapshot s and galaxy count n, or marker). SAGE26 v1.1.2 order and types:
+#: save_gals_hdf5_fields.h lines 70-313 (int32_t and H5T_NATIVE_INT are int32, long long
+#: is int64, float is float32, double is float64), then the eight history arrays of
+#: save_gals_hdf5.c:343-421 (H5T_NATIVE_FLOAT at :391, float32; the last four checked),
+#: then the three ICS channels of save_gals_hdf5_fields.h:65-68, created at
+#: save_gals_hdf5.c:424-428 (H5T_NATIVE_FLOAT at :1496, float32).
 FIELDS = (
-    ("SnapNum", "int32", "SnapNum", None, "int32", 1, lambda s: np.full(N, s)),
-    ("Type", "int32", "Type", None, "int32", 1, lambda s: _i(s) % 3),
-    ("GalaxyIndex", "int64", None, None, None, None, lambda s: s * 10**9 + _i(s)),
-    ("CentralGalaxyIndex", "int64", None, None, None, None, lambda s: s * 10**9 + _i(s) // 5),
-    ("SAGEHaloIndex", "int32", None, None, None, None, lambda s: _i(s)),
-    ("SAGETreeIndex", "int32", None, None, None, None, lambda s: _i(s) // 10),
+    ("SnapNum", "int32", "SnapNum", None, "int32", 1, lambda s, n: np.full(n, s)),
+    ("Type", "int32", "Type", None, "int32", 1, lambda s, n: _i(n) % 3),
+    ("GalaxyIndex", "int64", None, None, None, None, lambda s, n: s * 10**9 + _i(n)),
+    ("CentralGalaxyIndex", "int64", None, None, None, None, lambda s, n: s * 10**9 + _i(n) // 5),
+    ("SAGEHaloIndex", "int32", None, None, None, None, lambda s, n: _i(n)),
+    ("SAGETreeIndex", "int32", None, None, None, None, lambda s, n: _i(n) // 10),
     (
         "SimulationHaloIndex",
         "int64",
@@ -106,11 +112,11 @@ FIELDS = (
         None,
         "int64",
         1,
-        lambda s: 10**12 + 10**4 * s + _i(s),
+        lambda s, n: 10**12 + 10**4 * s + _i(n),
     ),
-    ("mergeType", "int32", None, None, None, None, lambda s: np.zeros(N)),
-    ("mergeIntoID", "int32", None, None, None, None, lambda s: np.full(N, -1)),
-    ("mergeIntoSnapNum", "int32", None, None, None, None, lambda s: np.full(N, -1)),
+    ("mergeType", "int32", None, None, None, None, lambda s, n: np.zeros(n)),
+    ("mergeIntoID", "int32", None, None, None, None, lambda s, n: np.full(n, -1)),
+    ("mergeIntoSnapNum", "int32", None, None, None, None, lambda s, n: np.full(n, -1)),
     ("dT", "float32", "dT", None, "float64", 1, FLOAT),
     ("Posx", "float32", "Pos", 0, "float32", 1, FLOAT),
     ("Posy", "float32", "Pos", 1, "float32", 1, FLOAT),
@@ -121,7 +127,7 @@ FIELDS = (
     ("Spinx", "float32", "Spin", 0, "float32", 1, FLOAT),
     ("Spiny", "float32", "Spin", 1, "float32", 1, FLOAT),
     ("Spinz", "float32", "Spin", 2, "float32", 1, FLOAT),
-    ("Len", "int32", "Len", None, "int32", 1, lambda s: 20 + 7 * _i(s) + s),
+    ("Len", "int32", "Len", None, "int32", 1, lambda s, n: 20 + 7 * _i(n) + s),
     ("Mvir", "float32", "Mvir", None, "float64", 1, FLOAT),
     ("CentralMvir", "float32", "CentralMvir", None, "float64", 1, FLOAT),
     ("Rvir", "float32", "Rvir", None, "float64", 1, FLOAT),
@@ -188,7 +194,7 @@ FIELDS = (
     ("infallVvir", "float32", "infallVvir", None, "float64", 1, FLOAT),
     ("infallVmax", "float32", "infallVmax", None, "float64", 1, FLOAT),
     ("infallStellarMass", "float32", "infallStellarMass", None, "float32", 1, FLOAT),
-    ("Regime", "int32", "Regime", None, "int32", 1, lambda s: _i(s) % 2),
+    ("Regime", "int32", "Regime", None, "int32", 1, lambda s, n: _i(n) % 2),
     ("CGMgas", "float32", "CGMgas", None, "float32", 1, FLOAT),
     ("MetalsCGMgas", "float32", "MetalsCGMgas", None, "float32", 1, FLOAT),
     ("MassLoading", "float32", "MassLoading", None, "float32", 1, FLOAT),
@@ -199,11 +205,11 @@ FIELDS = (
     ("H2DepletionTime_Gyr", "float32", "H2DepletionTime_Gyr", None, "float32", 1, FLOAT),
     ("RcoolToRvir", "float32", "RcoolToRvir", None, "float32", 1, FLOAT),
     ("TimeOfInfall", "float32", "TimeOfInfall", None, "float32", 1, FLOAT),
-    ("FFBRegime", "int32", "FFBRegime", None, "int32", 1, lambda s: (_i(s) + 1) % 2),
+    ("FFBRegime", "int32", "FFBRegime", None, "int32", 1, lambda s, n: (_i(n) + 1) % 2),
     ("Concentration", "float32", "Concentration", None, "float32", 1, FLOAT),
     ("mdot_cool", "float32", "mdot_cool", None, "float32", 1, FLOAT),
     ("mdot_stream", "float32", "mdot_stream", None, "float32", 1, FLOAT),
-    ("g_max", "float64", None, None, None, None, lambda s: np.zeros(N)),
+    ("g_max", "float64", None, None, None, None, lambda s, n: np.zeros(n)),
     ("r_heat", "float32", "Rheat", None, "float32", 1, FLOAT),
     ("CoolingRate", "float32", "CoolingRate", None, "float32", 1, FLOAT),
     ("SFHMassDisk", "float32", "SFHMassDisk", None, "float32", 1, HISTORY),
@@ -253,10 +259,11 @@ MIMIC_DTYPE = cl.mimic_dtype(MAPPINGS)
 SNAP = 63  # the snapshot most controls perturb; the early history controls use EARLY = 16
 
 
-def reference_snapshot(s):
-    """The fixture's SAGE26-layout datasets at snapshot s, from the literal table."""
+def reference_snapshot(s, n=N):
+    """The fixture's SAGE26-layout datasets at snapshot s for n galaxies (N unless a
+    boundary control needs another count), from the literal table."""
     data = {}
-    galaxy = np.arange(N, dtype=np.float64)
+    galaxy = np.arange(n, dtype=np.float64)
     bins = np.arange(L, dtype=np.float64)
     for f, (ds, st, _, _, _, _, rule) in enumerate(FIELDS):
         if rule is FLOAT:
@@ -265,14 +272,14 @@ def reference_snapshot(s):
             values = np.outer((f + 1) * (1000 + galaxy) * (1 + s / 128.0), 1 + bins / 64.0)
             values[:, bins > s] = 0.0
         else:
-            values = rule(s)
+            values = rule(s, n)
         data[ds] = np.asarray(values).astype(st)
     return data
 
 
 def candidate_from(ref):
     """The Mimic-layout table holding ``ref``'s values (each factor inverted)."""
-    cand = np.zeros(N, dtype=MIMIC_DTYPE)
+    cand = np.zeros(ref["SnapNum"].shape[0], dtype=MIMIC_DTYPE)
     for mp in MAPPINGS:
         values = (ref[mp.ds].astype(np.float64) / mp.factor) if mp.kind == "float" else ref[mp.ds]
         values = values.astype(mp.mimic_type)
@@ -388,8 +395,8 @@ def statistics(rel_pairs, rel_median, rel_p99, zero_pairs, nonfinite, zero_media
 
 
 # ---------------------------------------------------------------------------
-# The synthetic controls: each but S0, S8a, S12l and S13e perturbs one snapshot of a
-# fresh base fixture, 63 or (the early history controls) 16, leaving the other seven as
+# The synthetic controls: each but S0, S8a, S12l, S13e and S15f perturbs one snapshot of
+# a fresh base fixture, 63 or (the early history controls) 16, leaving the other seven as
 # written, and returns (description, designed verdict, designed failures, facts[, groups]).
 # ---------------------------------------------------------------------------
 
@@ -466,10 +473,10 @@ def _drop_rows(fx, rows):
     fx[SNAP][1], fx[SNAP][2] = cand[keep], origin[keep]
 
 
-def _count_facts(n_cand, matched, count_ok, ref_ok, cand_ok):
+def _count_facts(n_cand, matched, count_ok, ref_ok, cand_ok, n_ref=N):
     t = ["snapshot_tables", "snap=63"]
     return [
-        fact("N_ref", t + ["n_ref"], N),
+        fact("N_ref", t + ["n_ref"], n_ref),
         fact("N_cand", t + ["n_cand"], n_cand),
         fact("M", t + ["matched"], matched),
         fact("count threshold passed", path_threshold("count"), count_ok),
@@ -1092,6 +1099,266 @@ def s13e(fx):
     )
 
 
+# ---------------------------------------------------------------------------
+# The boundary controls (S14): rule 6's zero band at the float32 values either side of
+# 1e-10, and rule 8's count and matching gates at their boundaries. A count or matching
+# boundary that a lone gate can decide needs galaxy counts other than N (at N = 1000 a
+# count failure, |N_cand - N_ref| > 1, leaves M <= N_ref below 0.999 N_cand or 0.999 N_ref),
+# so S14c-S14f rebuild snapshot 63 with the counts their design states.
+# ---------------------------------------------------------------------------
+
+
+def _band_neighbours():
+    """The adjacent float32 values below and above rule 6's zero band, 1e-10, which is
+    not itself a float32: a candidate stored as float32 lies on one side or the other."""
+    nearest = np.float32(cl.ZERO_BAND)
+    if float(nearest) > cl.ZERO_BAND:
+        below, above = np.nextafter(nearest, np.float32(0)), nearest
+    else:
+        below, above = nearest, np.nextafter(nearest, np.float32(1))
+    if not float(below) < cl.ZERO_BAND < float(above):
+        raise AssertionError("the float32 neighbours of 1e-10 do not straddle it")
+    return below, above
+
+
+BAND_BELOW, BAND_ABOVE = _band_neighbours()
+
+#: The galaxies S14a and S14b give a candidate value at the band's edge; the rest of the
+#: zero-reference HotGas pairs are 0 on both sides.
+BAND_ROWS = 50
+
+
+def _band_control(fx, value):
+    """HotGas reference 0 for every galaxy at 63, candidate ``value`` on BAND_ROWS
+    galaxies and 0 on the rest."""
+    _set(fx, 0, "HotGas", slice(None), 0.0)
+    _set(fx, 1, "HotGas", slice(None), 0.0)
+    _set(fx, 1, "HotGas", slice(0, BAND_ROWS), value)
+
+
+def s14a(fx):
+    _band_control(fx, BAND_BELOW)
+    return (
+        "zero band, inside edge: HotGas reference 0, candidate %r (the float32 below 1e-10) "
+        "in %d galaxies" % (float(BAND_BELOW), BAND_ROWS),
+        "pass",
+        [],
+        [
+            fact("HotGas within", path_prop("HotGas", "within_tolerance"), N, N),
+            fact("HotGas M_sig (inside the band)", path_prop("HotGas", "M_sig"), 0),
+        ],
+    )
+
+
+def s14b(fx):
+    _band_control(fx, BAND_ABOVE)
+    return (
+        "zero band, outside edge: HotGas reference 0, candidate %r (the float32 above 1e-10) "
+        "in %d galaxies" % (float(BAND_ABOVE), BAND_ROWS),
+        "fail",
+        ["Snap 63: float:HotGas:over_M_sig"],
+        [
+            fact("HotGas within", path_prop("HotGas", "within_tolerance"), N - BAND_ROWS, N),
+            fact("HotGas M_sig (outside the band)", path_prop("HotGas", "M_sig"), BAND_ROWS),
+            fact(
+                "HotGas within over M_sig",
+                path_prop("HotGas", "within_tolerance_sig"),
+                0,
+                BAND_ROWS,
+            ),
+            fact("over_M gate passed", path_threshold("float:HotGas:over_M"), True),
+        ],
+    )
+
+
+def _sized(fx, n):
+    """Snapshot 63 of the fixture rebuilt with n galaxies, as written."""
+    ref = reference_snapshot(SNAP, n)
+    fx[SNAP] = [ref, candidate_from(ref), np.arange(n, dtype=np.int64)]
+
+
+def _unmatch(fx, rows, extra):
+    """Make the candidate's ``rows`` at 63 unmatched and add ``extra`` unmatched rows
+    (copies of the first rows): each is given its own negative ``Posx``, a position no
+    fixture galaxy has, so none matches and none duplicates another."""
+    ref, cand, origin = fx[SNAP]
+    n = cand.shape[0]
+    cand = np.concatenate([cand, cand[:extra]])
+    origin = np.concatenate([origin, np.full(extra, -1, dtype=np.int64)])
+    for j, row in enumerate(list(rows) + list(range(n, n + extra))):
+        cand["Pos"][row, 0] = -(1.0 + j)
+        origin[row] = -1
+    fx[SNAP][1], fx[SNAP][2] = cand, origin
+
+
+def s14c(fx):
+    _sized(fx, 2000)
+    _unmatch(fx, [], 2)
+    return (
+        "count at exactly 0.1% with N_cand above N_ref: N_ref = 2000, N_cand = 2002, M = 2000",
+        "pass",
+        [],
+        _count_facts(2002, 2000, True, True, True, n_ref=2000),
+    )
+
+
+def s14d(fx):
+    _sized(fx, 1999)
+    _unmatch(fx, [], 2)
+    return (
+        "count alone just beyond 0.1%: N_ref = 1999, N_cand = 2001, M = 1999",
+        "fail",
+        ["Snap 63: count"],
+        _count_facts(2001, 1999, False, True, True, n_ref=1999),
+    )
+
+
+def s14e(fx):
+    _sized(fx, 2998)
+    _unmatch(fx, [0], 2)
+    return (
+        "matching vs N_cand at exactly 99.9%: N_ref = 2998, N_cand = 3000, M = 2997",
+        "pass",
+        [],
+        _count_facts(3000, 2997, True, True, True, n_ref=2998),
+    )
+
+
+def s14f(fx):
+    _sized(fx, 2998)
+    _unmatch(fx, [0, 1], 2)
+    return (
+        "matching vs N_cand alone just below 99.9%: N_ref = 2998, N_cand = 3000, M = 2996",
+        "fail",
+        ["Snap 63: matching_vs_n_cand"],
+        _count_facts(3000, 2996, True, True, False, n_ref=2998),
+    )
+
+
+# ---------------------------------------------------------------------------
+# The reader's byte-order control (S15f, the README's reading 5): every reference dataset
+# big-endian. The reader's error controls, S15a-S15e and S15g-S15j, are built with the
+# other error controls below.
+# ---------------------------------------------------------------------------
+
+
+def s15f(fx):
+    for s in cl.T1_SNAPSHOTS:
+        ref = fx[s][0]
+        for ds in ref:
+            ref[ds] = ref[ds].astype(ref[ds].dtype.newbyteorder(">"))
+    description, verdict, failures, facts, groups = s0(fx)
+    return (
+        "byte order: every reference dataset at every snapshot stored big-endian",
+        verdict,
+        failures,
+        facts,
+        groups,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The matching edge cases (S17, rule 4, and rule 6's opposite infinities), at 63. The
+# snapshot mix-ups, S17e and S17f, are built with the error controls below.
+# ---------------------------------------------------------------------------
+
+
+def _side_facts(ref_side, cand_side, n_ref=N, n_cand=N):
+    """The matched count and, per side, the non-finite-position, duplicate-key and
+    unmatched counts at 63: ``ref_side`` and ``cand_side`` are ``(nonfinite, duplicate,
+    unmatched)``."""
+    t = ["snapshot_tables", "snap=63"]
+    out = [fact("N_ref", t + ["n_ref"], n_ref), fact("N_cand", t + ["n_cand"], n_cand)]
+    for side, counts in (("reference", ref_side), ("candidate", cand_side)):
+        for key, value in zip(
+            ("nonfinite_position", "duplicate_key", "unmatched"), counts, strict=True
+        ):
+            out.append(fact("%s %s" % (side, key), t + ["sides", side, key], value))
+    return out
+
+
+def s17a(fx):
+    ref, cand, _ = fx[SNAP]
+    ref["Posx"][0:2] = 0.0
+    cand["Pos"][0:2, 0] = -0.0
+    ref["Posy"][2:4] = -0.0
+    cand["Pos"][2:4, 1] = 0.0
+    t = ["snapshot_tables", "snap=63"]
+    return (
+        "-0.0 in the key: Posx +0.0 in the reference and -0.0 in the candidate for galaxies "
+        "0 and 1, Posy -0.0 and +0.0 for galaxies 2 and 3",
+        "pass",
+        [],
+        [fact("M", t + ["matched"], N)]
+        + [
+            fact("%s bit-identical" % ds, path_prop(ds, "bit_identical"), N, N)
+            for ds in ("Posx", "Posy")
+        ],
+    )
+
+
+def s17b(fx):
+    ref, cand, origin = fx[SNAP]
+    ref["Posx"][0] = np.nan
+    cand["Pos"][0, 0] = np.nan
+    ref["Posy"][1] = np.inf
+    cand["Pos"][1, 1] = np.inf
+    origin[0:2] = -1
+    t = ["snapshot_tables", "snap=63"]
+    return (
+        "non-finite positions: galaxy 0's Posx NaN and galaxy 1's Posy +inf, the same on both "
+        "sides",
+        "fail",
+        ["Snap 63: matching_vs_n_ref", "Snap 63: matching_vs_n_cand"],
+        [fact("M", t + ["matched"], N - 2)] + _side_facts((2, 0, 2), (2, 0, 2)),
+    )
+
+
+def s17c(fx):
+    ref, cand, origin = fx[SNAP]
+    for ds in ref:
+        ref[ds] = np.concatenate([ref[ds], ref[ds][0:1]])
+    origin[0] = -1
+    t = ["snapshot_tables", "snap=63"]
+    return (
+        "reference-side duplicate key: the reference holds galaxy 0 twice (N_ref = 1001), "
+        "the candidate once",
+        "fail",
+        ["Snap 63: matching_vs_n_ref"],
+        [fact("M", t + ["matched"], N - 1)] + _side_facts((0, 2, 2), (0, 0, 1), n_ref=N + 1),
+    )
+
+
+def s17d(fx):
+    cand, origin = fx[SNAP][1], fx[SNAP][2]
+    cand["Type"][0:2] += 1
+    origin[0:2] = -1
+    t = ["snapshot_tables", "snap=63"]
+    return (
+        "Type in the key: the candidate's galaxies 0 and 1 at their reference positions, "
+        "Type one higher",
+        "fail",
+        ["Snap 63: matching_vs_n_ref", "Snap 63: matching_vs_n_cand"],
+        [fact("M", t + ["matched"], N - 2)] + _side_facts((0, 0, 2), (0, 0, 2)),
+    )
+
+
+def s17g(fx):
+    _set(fx, 0, "ColdGas", slice(0, 55), np.inf)
+    _set(fx, 1, "ColdGas", slice(0, 55), -np.inf)
+    _set(fx, 0, "ColdGas", slice(55, 110), -np.inf)
+    _set(fx, 1, "ColdGas", slice(55, 110), np.inf)
+    return (
+        "opposite infinities: ColdGas +inf against -inf (55) and -inf against +inf (55)",
+        "fail",
+        ["Snap 63: float:ColdGas:over_M", "Snap 63: float:ColdGas:over_M_sig"],
+        [
+            fact("ColdGas within", path_prop("ColdGas", "within_tolerance"), N - 110, N),
+            fact("ColdGas M_sig", path_prop("ColdGas", "M_sig"), N),
+        ],
+    )
+
+
 #: The outliers CSV rows of a few controls, known from their construction: none for the
 #: fixture as written, one per perturbed pair at snapshot 63 for S1b (101 StellarMass
 #: pairs scaled by 1 + 1e-3), S1d (6 Len values incremented) and S6 (6 MostBoundID values
@@ -1223,13 +1490,15 @@ STATISTICS = {
 }
 
 
-def _printed(failed_at, n_cand=N, matched=N):
-    """The printed per-snapshot table: every snapshot N_ref = N; snapshot 63 with the
-    given N_cand, M and failed thresholds, every other N_cand = M = N and passed."""
+def _printed(failed_at, n_cand=N, matched=N, n_ref=N):
+    """The printed per-snapshot table: snapshot 63 with the given N_ref, N_cand, M and
+    failed thresholds (``pass`` when there are none), every other N_ref = N_cand = M = N
+    and passed."""
     rows = []
     for s in cl.T1_SNAPSHOTS:
-        if s == SNAP and failed_at:
-            rows.append([s, N, n_cand, matched, "fail", list(failed_at)])
+        if s == SNAP:
+            result = "fail" if failed_at else "pass"
+            rows.append([s, n_ref, n_cand, matched, result, list(failed_at)])
         else:
             rows.append([s, N, N, N, "pass", []])
     return rows
@@ -1241,6 +1510,10 @@ PRINTED_TABLES = {
     "S1f": _printed(("count", "matching_vs_n_ref"), n_cand=998, matched=998),
     "S1g": _printed(("matching_vs_n_cand",), n_cand=1001, matched=999),
     "S13b": _printed(("int:SimulationHaloIndex",)),
+    "S14c": _printed((), n_ref=2000, n_cand=2002, matched=2000),
+    "S14d": _printed(("count",), n_ref=1999, n_cand=2001, matched=1999),
+    "S14e": _printed((), n_ref=2998, n_cand=3000, matched=2997),
+    "S14f": _printed(("matching_vs_n_cand",), n_ref=2998, n_cand=3000, matched=2996),
 }
 
 CONTROLS = (
@@ -1278,11 +1551,23 @@ CONTROLS = (
     ("S13c", s13c),
     ("S13d", s13d),
     ("S13e", s13e),
+    ("S14a", s14a),
+    ("S14b", s14b),
+    ("S14c", s14c),
+    ("S14d", s14d),
+    ("S14e", s14e),
+    ("S14f", s14f),
+    ("S15f", s15f),
+    ("S17a", s17a),
+    ("S17b", s17b),
+    ("S17c", s17c),
+    ("S17d", s17d),
+    ("S17g", s17g),
 )
 
 #: The controls whose expectation also states that no threshold names a checked dataset
 #: and no snapshot table compares one (``run_control.py``'s ``never_gated``).
-NEVER_GATED = ("S0", "S8a", "S12l")
+NEVER_GATED = ("S0", "S8a", "S12l", "S15f")
 
 
 # ---------------------------------------------------------------------------
@@ -1442,6 +1727,143 @@ def s12i(fx):
     )
 
 
+# ---------------------------------------------------------------------------
+# The reader's error controls (S15, rules 2, 3 and 9): each breaks one reference or
+# candidate input in the way its reader refuses, and returns (description, error message
+# fragment, options; ``omit_snapshot`` leaves a snapshot's group out of the reference,
+# ``redshifts`` replaces ``Header/snapshot_redshifts``, and ``candidate`` holds
+# ``write_candidate`` options).
+# ---------------------------------------------------------------------------
+
+
+def s15a(fx):
+    return (
+        "reference group missing: the reference without Snap_37",
+        "reference has no group Snap_37",
+        {"omit_snapshot": 37},
+    )
+
+
+def s15b(fx):
+    fx[SNAP][0]["StellarMass"] = fx[SNAP][0]["StellarMass"][: N - 1].copy()
+    return (
+        "reference dataset length: the reference's StellarMass at 63 with n - 1 rows",
+        "reference Snap_63/StellarMass has length %d, not %d" % (N - 1, N),
+        {},
+    )
+
+
+def s15c(fx):
+    fx[SNAP][0]["StellarMass"] = np.full(N, b"mass", dtype="S8")
+    return (
+        "reference dataset type: the reference's StellarMass at 63 stored as 8-byte strings",
+        "reference Snap_63/StellarMass has non-numeric type |S8",
+        {},
+    )
+
+
+def s15d(fx):
+    fx[SNAP][0]["StellarMass"] = fx[SNAP][0]["StellarMass"].astype(np.float64)
+    return (
+        "reference dataset type: the reference's StellarMass at 63 stored as float64",
+        "reference Snap_63/StellarMass is stored as float64, the field map declares float32",
+        {},
+    )
+
+
+def s15e(fx):
+    return (
+        "reference header: Header/snapshot_redshifts written two-dimensional, 8 by 8",
+        "reference Header/snapshot_redshifts is not a one-dimensional dataset",
+        {"redshifts": cl.snapshot_redshifts().reshape(8, 8)},
+    )
+
+
+def s15g(fx):
+    return (
+        "candidate table missing: partition 1 without Snap063/Galaxies",
+        "model_001.hdf5 has no Snap063/Galaxies table",
+        {"candidate": {"drop_table": (1, SNAP)}},
+    )
+
+
+def s15h(fx):
+    return (
+        "candidate table not compound: partition 0's Snap063/Galaxies a plain float64 array",
+        "model_000.hdf5 Snap063/Galaxies is not a one-dimensional compound table",
+        {"candidate": {"plain_table": (0, SNAP)}},
+    )
+
+
+def _member(cand, prop, dtype, shape):
+    """``cand`` with member ``prop`` stored as ``dtype`` of element shape ``shape`` (its
+    values converted, or its first elements kept)."""
+    fields = [
+        (
+            name,
+            dtype if name == prop else cand.dtype[name].base,
+            shape if name == prop else cand.dtype[name].shape,
+        )
+        for name in cand.dtype.names
+    ]
+    out = np.zeros(cand.shape[0], dtype=fields)
+    for name in cand.dtype.names:
+        if name == prop and shape:
+            out[name] = cand[name][:, : shape[0]]
+        else:
+            out[name] = cand[name]
+    return out
+
+
+def s15i(fx):
+    for s in cl.T1_SNAPSHOTS:
+        fx[s][1] = _member(fx[s][1], "StellarMass", np.float64, ())
+    return (
+        "candidate field type: the candidate's StellarMass stored as float64",
+        "candidate Snap063/Galaxies field StellarMass is stored as float64(), the field map "
+        "declares float32() for StellarMass",
+        {},
+    )
+
+
+def s15j(fx):
+    for s in cl.T1_SNAPSHOTS:
+        fx[s][1] = _member(fx[s][1], "Vel", np.float32, (2,))
+    return (
+        "candidate field shape: the candidate's Vel a 2-element array",
+        "candidate Snap063/Galaxies field Vel is stored as float32(2,), the field map "
+        "declares float32(3,) for Velx",
+        {},
+    )
+
+
+# ---------------------------------------------------------------------------
+# The snapshot mix-ups (S17e and S17f, rule 3), at 37: on the reference side for every
+# row, and on the candidate side for a few.
+# ---------------------------------------------------------------------------
+
+#: The snapshot the mix-up controls alter: compared after 63, so 63 is read and passes first.
+MIXED = 37
+
+
+def s17e(fx):
+    fx[MIXED][0]["SnapNum"][:] = 32
+    return (
+        "reference snapshot mix-up: every row of the reference's Snap_37 carries SnapNum 32",
+        "reference Snap 37: %d rows carry another SnapNum (snapshot mix-up)" % N,
+        {},
+    )
+
+
+def s17f(fx):
+    fx[MIXED][1]["SnapNum"][0:5] = 36
+    return (
+        "partial candidate snapshot mix-up: 5 of the candidate's 1000 rows at 37 carry SnapNum 36",
+        "candidate Snap 37: 5 rows carry another SnapNum (snapshot mix-up)",
+        {},
+    )
+
+
 ERROR_CONTROLS = (
     ("S8b", s8b),
     ("S8c", s8c),
@@ -1456,6 +1878,17 @@ ERROR_CONTROLS = (
     ("S12g", s12g),
     ("S12h", s12h),
     ("S12i", s12i),
+    ("S15a", s15a),
+    ("S15b", s15b),
+    ("S15c", s15c),
+    ("S15d", s15d),
+    ("S15e", s15e),
+    ("S15g", s15g),
+    ("S15h", s15h),
+    ("S15i", s15i),
+    ("S15j", s15j),
+    ("S17e", s17e),
+    ("S17f", s17f),
 )
 
 
@@ -1523,22 +1956,31 @@ def build(out, comparator):
             build_s0e(out, comparator, ref_path, os.path.join(cdir, "candidate"))
     for name, make in ERROR_CONTROLS:
         build_error_control(out, comparator, name, make)
+    build_command_controls(out, comparator)
 
 
 def build_error_control(out, comparator, name, make):
-    """Build one rule 3 error control: the fixture as altered by ``make``."""
+    """Build one error control: the fixture as altered by ``make``."""
     fx = base()
     description, error_contains, ref_options = make(fx)
     order = ref_options.pop("order", ORDER)
     history = ref_options.pop("history", REFERENCE_HISTORIES)
+    omit = ref_options.pop("omit_snapshot", None)
+    candidate_options = ref_options.pop("candidate", {})
     cdir = os.path.join(out, name)
     os.makedirs(cdir)
     ref_path = os.path.join(cdir, "reference.hdf5")
     cl.write_reference(
-        ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, order, history=history, **ref_options
+        ref_path,
+        {s: fx[s][0] for s in cl.T1_SNAPSHOTS if s != omit},
+        order,
+        history=history,
+        **ref_options,
     )
     candidate = os.path.join(cdir, "candidate")
-    cl.write_candidate(candidate, {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS)
+    cl.write_candidate(
+        candidate, {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS, **candidate_options
+    )
     doc = cl.expectation(
         name,
         description,
@@ -1551,6 +1993,214 @@ def build_error_control(out, comparator, name, make):
     )
     cl.write_expectation(cdir, doc)
     print("built %-5s %s" % (name, description))
+
+
+# ---------------------------------------------------------------------------
+# The command-line controls (S18): the error branches that do not depend on what the
+# inputs hold (an output that cannot be written, a dependency that cannot be imported,
+# output paths that collide with each other or with an input; the README's *Exit status*
+# and readings 7 and 10) and ``--basename``. Each runs on its own copy of the fixture as
+# written, so a comparator that wrongly wrote to an input could harm only that copy.
+# ---------------------------------------------------------------------------
+
+#: The partition basename S18h and S18i write, which S18h passes as ``--basename``.
+OTHER_BASENAME = "galaxies"
+
+#: The stand-in module S18c puts beside its comparator copy. Python places a script's own
+#: directory first on its module path, so the comparator's ``import h5py`` finds this
+#: file and fails, with no change to the environment the control runs in.
+UNIMPORTABLE = "control S18c: h5py made unimportable"
+
+
+def _command_inputs(cdir, basename="model"):
+    """Write the fixture as written into the new directory ``cdir``; return the
+    reference's path and the candidate directory's."""
+    fx = base()
+    os.makedirs(cdir)
+    ref_path = os.path.join(cdir, "reference.hdf5")
+    cl.write_reference(
+        ref_path, {s: fx[s][0] for s in cl.T1_SNAPSHOTS}, ORDER, history=REFERENCE_HISTORIES
+    )
+    candidate = os.path.join(cdir, "candidate")
+    cl.write_candidate(
+        candidate, {s: fx[s][1] for s in cl.T1_SNAPSHOTS}, PARTITIONS, basename=basename
+    )
+    return ref_path, candidate
+
+
+def _unchanged(path):
+    """An ``unchanged`` item: ``path`` and the SHA-256 it has as the control wrote it."""
+    return {"path": os.path.abspath(path), "sha256": cl.sha256_file(path)}
+
+
+def _usage(fragment, unchanged=()):
+    """A usage error naming ``fragment`` on standard error."""
+    return {
+        "verdict": "usage",
+        "exit": 2,
+        "stderr_contains": fragment,
+        "unchanged": list(unchanged),
+    }
+
+
+def build_command_controls(out, comparator):
+    """Build S18a-S18i."""
+    base_tables = cl.evaluate([(s, *row) for s, row in base().items()], MAPPINGS, UNCOMPARED)[
+        "tables"
+    ]
+    error = {"verdict": "error", "exit": 2}
+
+    def write(name, description, ref_path, candidate, expect, run_comparator=comparator, **kw):
+        doc = cl.expectation(
+            name,
+            description,
+            run_comparator,
+            ref_path,
+            cl.sha256_file(ref_path),
+            candidate,
+            partitions=PARTITIONS,
+            expect=expect,
+            **kw,
+        )
+        cl.write_expectation(os.path.join(out, name), doc)
+        print("built %-5s %s" % (name, description))
+
+    cdir = os.path.join(out, "S18a")
+    ref_path, candidate = _command_inputs(cdir)
+    older = os.path.join(cdir, "older-outliers.csv")
+    with open(older, "w", encoding="utf-8") as fh:
+        fh.write("an older outliers file, which a run that ends in error leaves as it is\n")
+    missing = os.path.abspath(os.path.join(cdir, "missing"))
+    write(
+        "S18a",
+        "--json in a directory that does not exist, and an older file at --outliers "
+        "(reading 10)",
+        ref_path,
+        candidate,
+        dict(
+            error,
+            json_written=False,
+            error_contains="the JSON report could not be written",
+            absent=[missing],
+            unchanged=[_unchanged(older)],
+        ),
+        json=os.path.join(missing, "report.json"),
+        outliers=older,
+    )
+
+    cdir = os.path.join(out, "S18b")
+    ref_path, candidate = _command_inputs(cdir)
+    missing = os.path.abspath(os.path.join(cdir, "missing"))
+    write(
+        "S18b",
+        "--outliers in a directory that does not exist: an internal failure, written as "
+        "an error JSON",
+        ref_path,
+        candidate,
+        dict(error, error_contains="internal failure: FileNotFoundError", absent=[missing]),
+        outliers=os.path.join(missing, "outliers.csv"),
+    )
+
+    cdir = os.path.join(out, "S18c")
+    ref_path, candidate = _command_inputs(cdir)
+    copy = os.path.join(cdir, "compare_sage26.py")
+    shutil.copyfile(comparator, copy)
+    map_path = os.path.join(os.path.dirname(os.path.abspath(comparator)), "field_map.yaml")
+    shutil.copyfile(map_path, os.path.join(cdir, "field_map.yaml"))
+    with open(os.path.join(cdir, "h5py.py"), "w", encoding="utf-8") as fh:
+        fh.write("raise ImportError(%r)\n" % UNIMPORTABLE)
+    write(
+        "S18c",
+        "a comparator copy beside a stand-in h5py module that raises ImportError",
+        ref_path,
+        candidate,
+        dict(error, error_contains="cannot import NumPy and h5py (ImportError: %s)" % UNIMPORTABLE),
+        run_comparator=copy,
+    )
+
+    cdir = os.path.join(out, "S18d")
+    ref_path, candidate = _command_inputs(cdir)
+    same = os.path.join(cdir, "same-output")
+    write(
+        "S18d",
+        "--json and --outliers naming one file",
+        ref_path,
+        candidate,
+        _usage("--json and --outliers resolve to the same file"),
+        json=same,
+        outliers=same,
+    )
+
+    cdir = os.path.join(out, "S18e")
+    ref_path, candidate = _command_inputs(cdir)
+    write(
+        "S18e",
+        "--outliers naming the reference",
+        ref_path,
+        candidate,
+        _usage("--outliers resolves to an input file (--reference)", [_unchanged(ref_path)]),
+        outliers=ref_path,
+    )
+
+    cdir = os.path.join(out, "S18f")
+    ref_path, candidate = _command_inputs(cdir)
+    partition = os.path.join(candidate, "model_000.hdf5")
+    write(
+        "S18f",
+        "--json naming the candidate partition model_000.hdf5",
+        ref_path,
+        candidate,
+        _usage(
+            "--json resolves to an input file (candidate model_000.hdf5)",
+            [_unchanged(partition)],
+        ),
+        json=partition,
+    )
+
+    cdir = os.path.join(out, "S18g")
+    ref_path, candidate = _command_inputs(cdir)
+    write(
+        "S18g",
+        "--outliers naming model_%03d.hdf5, a new partition file in the candidate directory"
+        % PARTITIONS,
+        ref_path,
+        candidate,
+        _usage("--outliers would add a candidate partition file"),
+        outliers=os.path.join(candidate, "model_%03d.hdf5" % PARTITIONS),
+    )
+
+    cdir = os.path.join(out, "S18h")
+    ref_path, candidate = _command_inputs(cdir, basename=OTHER_BASENAME)
+    write(
+        "S18h",
+        "the fixture's partitions named %s_000.hdf5 and %s_001.hdf5, with --basename %s"
+        % (OTHER_BASENAME, OTHER_BASENAME, OTHER_BASENAME),
+        ref_path,
+        candidate,
+        {
+            "verdict": "pass",
+            "exit": 0,
+            "printed": "verdict: pass (not T1-eligible)",
+            "t1_eligible": False,
+            "failures": [],
+            "tables": base_tables,
+            "facts": [fact("candidate basename", ["candidate", "basename"], OTHER_BASENAME)],
+        },
+        basename=OTHER_BASENAME,
+    )
+
+    cdir = os.path.join(out, "S18i")
+    ref_path, candidate = _command_inputs(cdir, basename=OTHER_BASENAME)
+    write(
+        "S18i",
+        "the S18h files without --basename (the default, model)",
+        ref_path,
+        candidate,
+        dict(
+            error,
+            error_contains="missing ['model_000.hdf5', 'model_001.hdf5'], unexpected []",
+        ),
+    )
 
 
 def build_s0e(out, comparator, ref_path, candidate):

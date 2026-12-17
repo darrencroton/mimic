@@ -7,13 +7,33 @@ with the same Python interpreter, writing ``report.json``, ``outliers.csv``,
 script prints the control's expected and actual verdict and exit status and each fact
 its criterion names, and exits 0 when every expectation is met, 1 otherwise.
 
+Command line (all under ``args``): ``reference``, ``reference_sha256``, ``candidate``,
+``partitions`` and ``snapshots`` (None for the default), and, for a control of the
+command line alone, ``json`` and ``outliers`` (the paths passed as ``--json`` and
+``--outliers``, instead of CONTROL_DIR's ``report.json`` and ``outliers.csv``) and
+``basename`` (passed as ``--basename``).
+
 Expectation keys (all under ``expect``):
 
-- ``verdict``: ``pass``, ``fail`` or ``error``; ``exit``: the exit status (both required); ``printed``: the exact last line of standard output.
+- ``verdict``: ``pass``, ``fail``, ``error`` or ``usage``; ``exit``: the exit status (both
+  required); ``printed``: the exact last line of standard output.
 - ``t1_eligible``: the JSON's ``t1_eligible``.
 - ``failures``: the exact list of failed thresholds (compared as a multiset).
 - ``error_contains``: a fragment of the JSON's ``error`` message. An ``error`` must also
   have no ``snapshot_tables`` or ``failures`` in its JSON and leave no outliers CSV.
+- ``json_written``: false for an ``error`` that cannot write its JSON (the README's
+  reading 10): nothing may then exist at ``--json``, the verdict is read from the last
+  line printed, which must start ``verdict: error: ``, and ``error_contains`` is a
+  fragment of that line.
+- ``usage`` (the verdict): the comparator rejects the command line before it runs:
+  the exit status ``exit``, nothing on standard output, ``stderr_contains`` a fragment of
+  standard error, and no file written at ``--json`` or ``--outliers``.
+- For an ``error`` or ``usage``, a path given as ``--json`` or ``--outliers`` that held a
+  file before the run must be named in ``unchanged``; one that held none must hold none
+  after the run.
+- ``absent``: paths at which nothing may exist after the run.
+- ``unchanged``: ``{path, sha256}``, files whose SHA-256 after the run must be the one
+  stated (the control's construction wrote them).
 - ``tables``: the control's own expected per-snapshot values (``control_lib.evaluate``'s
   counts, fractions and gate outcomes, and the difference statistics a control states
   from the values it plants): every one must equal the comparator's, and the compared
@@ -45,6 +65,7 @@ and ``threshold=<name>`` the threshold of that name.
 """
 
 import csv
+import hashlib
 import json
 import os
 import subprocess
@@ -52,6 +73,9 @@ import sys
 from collections import Counter
 
 OUTPUTS = ("report.json", "outliers.csv", "stdout.txt", "stderr.txt")
+
+#: The start of the last line an ``error`` prints.
+ERROR_LINE = "verdict: error: "
 
 
 class Missing(Exception):
@@ -295,6 +319,32 @@ class Checker:
             % (", ".join(datasets), tables, (" (named: %s)" % named[:10]) if named else ""),
         )
 
+    def unchanged(self, items):
+        """Each file named still has the SHA-256 the control's construction states."""
+        for item in items:
+            try:
+                with open(item["path"], "rb") as fh:
+                    actual = hashlib.sha256(fh.read()).hexdigest()
+            except OSError as exc:
+                actual = "<unreadable: %s>" % exc
+            self.line(
+                actual == item["sha256"],
+                "unchanged: %s (SHA-256 %s, expected %s)" % (item["path"], actual, item["sha256"]),
+            )
+
+    def left_alone(self, option, path, held_before, unchanged):
+        """An output path of an ``error`` or ``usage`` run: a file it held before the run
+        is one ``unchanged`` names, and a path that held none still holds none."""
+        if held_before:
+            named = any(
+                os.path.abspath(item["path"]) == os.path.abspath(path) for item in unchanged
+            )
+            self.line(
+                named, "%s held a file before the run, checked unchanged: %s" % (option, path)
+            )
+        else:
+            self.line(not os.path.lexists(path), "nothing written at %s: %s" % (option, path))
+
     def tables(self, doc, expected):
         tables = doc.get("snapshot_tables", [])
         got = [t["snapshot"] for t in tables]
@@ -365,6 +415,9 @@ def run_control(control_dir):
     if clash:
         print("== %s: refusing to run, outputs already exist: %s" % (spec["control"], clash))
         return 1
+    json_path = args.get("json") or paths["report.json"]
+    outliers_path = args.get("outliers") or paths["outliers.csv"]
+    held_before = {p: os.path.lexists(p) for p in (json_path, outliers_path)}
     argv = [
         sys.executable,
         spec["comparator"],
@@ -377,25 +430,38 @@ def run_control(control_dir):
         "--partitions",
         str(args["partitions"]),
         "--json",
-        paths["report.json"],
+        json_path,
         "--outliers",
-        paths["outliers.csv"],
+        outliers_path,
     ]
     if args.get("snapshots"):
         argv += ["--snapshots", args["snapshots"]]
+    if args.get("basename"):
+        argv += ["--basename", args["basename"]]
     with open(paths["stdout.txt"], "w") as out, open(paths["stderr.txt"], "w") as err:
         status = subprocess.call(argv, stdout=out, stderr=err)
     with open(paths["stdout.txt"], encoding="utf-8") as fh:
         lines = fh.read().splitlines()
+    with open(paths["stderr.txt"], encoding="utf-8") as fh:
+        stderr_text = fh.read()
     last = lines[-1] if lines else ""
-    try:
-        with open(paths["report.json"], encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError) as exc:
-        doc = {"verdict": "<no JSON: %s>" % exc}
+    json_expected = expect["verdict"] != "usage" and expect.get("json_written", True)
+    doc = {}
+    if json_expected:
+        try:
+            with open(json_path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError) as exc:
+            doc = {"verdict": "<no JSON: %s>" % exc}
 
     print("== %s: %s" % (spec["control"], spec["description"]))
-    verdict = doc.get("verdict")
+    if json_expected:
+        verdict = doc.get("verdict")
+    elif expect["verdict"] == "usage":
+        # A usage error prints nothing on standard output (its message goes to stderr).
+        verdict = "usage" if not lines else "<printed %r>" % last
+    else:
+        verdict = "error" if last.startswith(ERROR_LINE) else "<printed %r>" % last
     want_exit = expect["exit"]
     print(
         "   expected: verdict %s, exit %d | actual: verdict %s, exit %d"
@@ -406,33 +472,51 @@ def run_control(control_dir):
     if "printed" in expect:
         c.line(last == expect["printed"], "last line printed: %r" % last)
     elif expect["verdict"] == "error":
-        c.line(last.startswith("verdict: error: "), "last line printed: %r" % last)
+        c.line(last.startswith(ERROR_LINE), "last line printed: %r" % last)
     if "t1_eligible" in expect:
         c.line(
             same(expect["t1_eligible"], doc.get("t1_eligible")),
             "t1_eligible: expected %s, actual %s" % (expect["t1_eligible"], doc.get("t1_eligible")),
         )
+    unchanged = expect.get("unchanged", [])
+    if expect["verdict"] == "usage":
+        message = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else ""
+        c.line(expect["stderr_contains"] in stderr_text, "usage message on stderr: %s" % message)
+        c.left_alone("--json", json_path, held_before[json_path], unchanged)
+        c.left_alone("--outliers", outliers_path, held_before[outliers_path], unchanged)
     if expect["verdict"] == "error":
-        message = doc.get("error") or ""
-        c.line(expect["error_contains"] in message, "error message: %s" % message)
-        c.line(
-            "snapshot_tables" not in doc and "failures" not in doc,
-            "no verdict tables in the JSON",
-        )
-        c.line(not os.path.lexists(paths["outliers.csv"]), "no outliers CSV written")
+        if json_expected:
+            message = doc.get("error") or ""
+            c.line(expect["error_contains"] in message, "error message: %s" % message)
+            c.line(
+                "snapshot_tables" not in doc and "failures" not in doc,
+                "no verdict tables in the JSON",
+            )
+        else:
+            message = last[len(ERROR_LINE) :] if last.startswith(ERROR_LINE) else ""
+            c.line(expect["error_contains"] in message, "error message printed: %s" % message)
+            c.left_alone("--json", json_path, held_before[json_path], unchanged)
+        if held_before[outliers_path]:
+            c.left_alone("--outliers", outliers_path, True, unchanged)
+        else:
+            c.line(not os.path.lexists(outliers_path), "no outliers CSV written")
+    for path in expect.get("absent", []):
+        c.line(not os.path.lexists(path), "nothing exists at %s" % path)
+    if unchanged:
+        c.unchanged(unchanged)
     if "failures" in expect:
         got = doc.get("failures")
         ok = got is not None and Counter(got) == Counter(expect["failures"])
         c.line(ok, "failed thresholds: expected %s, actual %s" % (expect["failures"], got))
-        c.line(os.path.isfile(paths["outliers.csv"]), "outliers CSV written")
+        c.line(os.path.isfile(outliers_path), "outliers CSV written")
     if "outlier_rows" in expect:
-        c.outlier_rows(paths["outliers.csv"], expect["outlier_rows"])
+        c.outlier_rows(outliers_path, expect["outlier_rows"])
     if "outlier_indices" in expect:
-        c.outlier_indices(paths["outliers.csv"], expect["outlier_indices"])
+        c.outlier_indices(outliers_path, expect["outlier_indices"])
     if "outlier_csv" in expect:
-        c.outlier_csv(paths["outliers.csv"], expect["outlier_csv"])
+        c.outlier_csv(outliers_path, expect["outlier_csv"])
     if "outlier_csv_rows" in expect:
-        c.outlier_csv_rows(paths["outliers.csv"], expect["outlier_csv_rows"])
+        c.outlier_csv_rows(outliers_path, expect["outlier_csv_rows"])
     if "printed_table" in expect:
         c.printed_table(lines, expect["printed_table"])
     for f in expect.get("facts", []):

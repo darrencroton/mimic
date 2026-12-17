@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Altered-map, altered-input and altered-comparator controls S7, S9, S11, S12j and S12k
-for the T1 parity instrument.
+"""Altered-map, altered-input and altered-comparator controls S7, S9, S11, S12j, S12k and
+S16 for the T1 parity instrument.
 
 Each control runs beside the fixture that ``make_fixture.py`` built from its own literal
-pairing, on S0's files (S7, S11) or on S8a's (S9, S12j, S12k), the fixture as written. A map
+pairing, on S0's files (S7, S11, S16) or on S8a's (S9, S12j, S12k), the fixture as written. A map
 control is a copy of ``compare_sage26.py`` beside an altered copy of ``field_map.yaml``
 (the comparator always reads the map beside itself); an input control runs the
 comparator as given on an altered copy of one input; a comparator control is a copy of
@@ -63,6 +63,20 @@ digest of S0's reference:
 - S11a: S0's files at T1's eight snapshots: ``pass``, ``t1_eligible`` true, printed
   ``verdict: pass``.
 - S11b: the same with seven of the eight snapshots: ``pass (not T1-eligible)``.
+
+S16, the map's rejections (the README's *Field map* section): each control breaks one
+rule of the map's grammar or structure in one entry, on S0's files, and expects ``error``
+with that rule's message, naming the line (a grammar rule) or the entry (a structure
+rule): a tab character (S16a), an inline comment (S16b), a key given twice (S16c), a
+dataset given twice (S16d), an indentation other than two or four spaces (S16e), no
+``format: 1`` (S16f), a kind that does not suit the type (S16g), an integer with a factor
+(S16h), a factor other than 1 without ``factor_citation`` (S16i), a core (S16j) or
+simulation (S16k) mapping without ``unit_check``, a transform other than ``abs`` (S16l)
+or on a float (S16m), a shape other than ``history`` (S16n), a history entry not of the
+history form (S16o), ``SnapNum`` (S16p) or ``Type`` (S16q) not an int, ``Posx`` not
+float32 (S16r), an unknown (S16s) or missing (S16t) key, an uncompared (S16u) or checked
+(S16v) entry with another key, and a component other than 0, 1 or 2 (S16w). The map as
+written, S0's, is the known-good: it parses and is accepted.
 """
 
 import argparse
@@ -274,6 +288,255 @@ MAP_CONTROLS = (
 )
 
 
+def insert_in_block(ds, new_lines):
+    """A map alteration inserting ``new_lines`` at the end of ``ds``'s entry."""
+
+    def apply(text):
+        lines = text.split("\n")
+        _, end = block_bounds(lines, ds)
+        lines[end:end] = new_lines
+        return "\n".join(lines)
+
+    return apply
+
+
+def remove_key(ds, key):
+    """A map alteration removing the one ``<key>: ...`` line of ``ds``'s entry."""
+
+    def apply(text):
+        lines = text.split("\n")
+        start, end = block_bounds(lines, ds)
+        hits = [i for i in range(start + 1, end) if lines[i].startswith("    %s: " % key)]
+        if len(hits) != 1:
+            raise AssertionError("%s: key %s occurs %d times in its block" % (ds, key, len(hits)))
+        del lines[hits[0]]
+        return "\n".join(lines)
+
+    return apply
+
+
+def duplicate_block(ds):
+    """A map alteration writing ``ds``'s entry a second time, directly after the first."""
+
+    def apply(text):
+        lines = text.split("\n")
+        start, end = block_bounds(lines, ds)
+        lines[end:end] = lines[start:end]
+        return "\n".join(lines)
+
+    return apply
+
+
+def remove_top_line(line):
+    """A map alteration removing the one top-level line ``line``."""
+
+    def apply(text):
+        lines = text.split("\n")
+        if lines.count(line) != 1:
+            raise AssertionError("%r occurs %d times in the map" % (line, lines.count(line)))
+        lines.remove(line)
+        return "\n".join(lines)
+
+    return apply
+
+
+def line_number(text, line, occurrence=1):
+    """The number, counted from 1, of the ``occurrence``-th line of ``text`` equal to
+    ``line`` (the line a parse error names)."""
+    hits = [n for n, value in enumerate(text.split("\n"), start=1) if value == line]
+    if len(hits) < occurrence:
+        raise AssertionError("%r occurs %d times in the altered map" % (line, len(hits)))
+    return hits[occurrence - 1]
+
+
+def at_line(line, message, occurrence=1):
+    """An expectation naming the field map's line ``line`` (found in the altered map) and
+    the parse error ``message``."""
+    return lambda text: error_expectation(
+        "field_map.yaml:%d: %s" % (line_number(text, line, occurrence), message)
+    )
+
+
+def in_block(ds, line, occurrence, message):
+    """An expectation naming the ``occurrence``-th line ``line`` of ``ds``'s entry in the
+    altered map and the parse error ``message``."""
+
+    def expect(text):
+        lines = text.split("\n")
+        start, end = block_bounds(lines, ds)
+        hits = [n + 1 for n in range(start + 1, end) if lines[n] == line]
+        if len(hits) < occurrence:
+            raise AssertionError("%s: %r occurs %d times in its block" % (ds, line, len(hits)))
+        return error_expectation("field_map.yaml:%d: %s" % (hits[occurrence - 1], message))
+
+    return expect
+
+
+def naming(message):
+    """An expectation naming ``message``, whatever the altered map."""
+    return lambda text: error_expectation(message)
+
+
+#: The field-map rejection controls (S16, the README's *Field map* section and rule 7):
+#: (name, description, map alteration, expectation of the altered map). Each breaks one
+#: rule of the map's grammar or structure in one entry, on S0's files, and expects
+#: ``error`` with the message of that rule, naming the line or the entry.
+REJECTIONS = (
+    (
+        "S16a",
+        "a tab character (StellarMass's kind line)",
+        edit_lines(("StellarMass", "    kind: float", "    kind:\tfloat")),
+        at_line("    kind:\tfloat", "tab character"),
+    ),
+    (
+        "S16b",
+        "an inline comment (after StellarMass's kind)",
+        edit_lines(("StellarMass", "    kind: float", "    kind: float  # an inline comment")),
+        at_line(
+            "    kind: float  # an inline comment",
+            "value 'float  # an inline comment' is neither a bare token nor a quoted string",
+        ),
+    ),
+    (
+        "S16c",
+        "a key given twice (StellarMass's kind)",
+        edit_lines(("StellarMass", "    kind: float", "    kind: float\n    kind: float")),
+        in_block("StellarMass", "    kind: float", 2, "duplicate key 'kind'"),
+    ),
+    (
+        "S16d",
+        "a dataset given twice (StellarMass's entry repeated)",
+        duplicate_block("StellarMass"),
+        at_line("  StellarMass:", "duplicate entry for dataset 'StellarMass'", occurrence=2),
+    ),
+    (
+        "S16e",
+        "an indentation of three spaces (StellarMass's kind line)",
+        edit_lines(("StellarMass", "    kind: float", "   kind: float")),
+        at_line("   kind: float", "unexpected indentation 3"),
+    ),
+    (
+        "S16f",
+        "no 'format: 1' line",
+        remove_top_line("format: 1"),
+        naming("field_map.yaml: 'format: 1' is required"),
+    ),
+    (
+        "S16g",
+        "a kind that does not suit the type (StellarMass kind int, sage26_type float32)",
+        edit_lines(("StellarMass", "    kind: float", "    kind: int")),
+        naming("field map StellarMass: sage26_type float32 does not suit kind int"),
+    ),
+    (
+        "S16h",
+        "an integer with a factor (Len factor 2)",
+        edit_lines(("Len", "    factor: 1", "    factor: 2")),
+        naming("field map Len: an integer property takes factor 1"),
+    ),
+    (
+        "S16i",
+        "a factor other than 1 without factor_citation (Mvir, a core property, factor 1.001)",
+        edit_lines(("Mvir", "    factor: 1", "    factor: 1.001")),
+        naming("field map Mvir: a factor other than 1 needs factor_citation"),
+    ),
+    (
+        "S16j",
+        "a core mapping without unit_check (Mvir)",
+        remove_key("Mvir", "unit_check"),
+        naming("field map Mvir: a core mapping needs unit_check"),
+    ),
+    (
+        "S16k",
+        "a simulation mapping without unit_check (Posx)",
+        remove_key("Posx", "unit_check"),
+        naming("field map Posx: a simulation mapping needs unit_check"),
+    ),
+    (
+        "S16l",
+        "a transform other than abs (SimulationHaloIndex transform neg)",
+        edit_lines(("SimulationHaloIndex", "    transform: abs", "    transform: neg")),
+        naming("field map SimulationHaloIndex: the only transform is abs, on an int property"),
+    ),
+    (
+        "S16m",
+        "abs on a float mapping (StellarMass transform abs)",
+        insert_in_block("StellarMass", ["    transform: abs"]),
+        naming("field map StellarMass: the only transform is abs, on an int property"),
+    ),
+    (
+        "S16n",
+        "a shape other than history (SFHMassDisk shape matrix)",
+        edit_lines(("SFHMassDisk", "    shape: history", "    shape: matrix")),
+        naming("field map SFHMassDisk: the only shape is history"),
+    ),
+    (
+        "S16o",
+        "a history entry that breaks the history form (SFHMassDisk mimic_type float64)",
+        edit_lines(("SFHMassDisk", "    mimic_type: float32", "    mimic_type: float64")),
+        naming(
+            "field map SFHMassDisk: a history array takes kind float, sage26_type float32, "
+            "mimic_type float32, source model and factor 1, and no component or transform"
+        ),
+    ),
+    (
+        "S16p",
+        "SnapNum mapped as a float (kind float, both types float32)",
+        edit_lines(
+            ("SnapNum", "    kind: int", "    kind: float"),
+            ("SnapNum", "    sage26_type: int32", "    sage26_type: float32"),
+            ("SnapNum", "    mimic_type: int32", "    mimic_type: float32"),
+        ),
+        naming("field map: SnapNum must be mapped as an int property"),
+    ),
+    (
+        "S16q",
+        "Type mapped as a float (kind float, both types float32)",
+        edit_lines(
+            ("Type", "    kind: int", "    kind: float"),
+            ("Type", "    sage26_type: int32", "    sage26_type: float32"),
+            ("Type", "    mimic_type: int32", "    mimic_type: float32"),
+        ),
+        naming("field map: Type must be mapped as an int property"),
+    ),
+    (
+        "S16r",
+        "Posx with sage26_type float64",
+        edit_lines(("Posx", "    sage26_type: float32", "    sage26_type: float64")),
+        naming("field map: Posx must be mapped as a float property with sage26_type float32"),
+    ),
+    (
+        "S16s",
+        "an unknown key (StellarMass offset 0)",
+        insert_in_block("StellarMass", ["    offset: 0"]),
+        naming("field map StellarMass: unknown keys ['offset'], missing keys []"),
+    ),
+    (
+        "S16t",
+        "a missing key (StellarMass without mimic_type)",
+        remove_key("StellarMass", "mimic_type"),
+        naming("field map StellarMass: unknown keys [], missing keys ['mimic_type']"),
+    ),
+    (
+        "S16u",
+        "an uncompared entry with another key (GalaxyIndex kind int)",
+        insert_in_block("GalaxyIndex", ["    kind: int"]),
+        naming("field map GalaxyIndex: an uncompared entry takes no other key"),
+    ),
+    (
+        "S16v",
+        "a checked entry with another key (SFHMassICSDisrupt kind float)",
+        insert_in_block("SFHMassICSDisrupt", ["    kind: float"]),
+        naming("field map SFHMassICSDisrupt: a checked entry takes no other key"),
+    ),
+    (
+        "S16w",
+        "a component other than 0, 1 or 2 (Velx component 3)",
+        edit_lines(("Velx", "    component: 0", "    component: 3")),
+        naming("field map Velx: component must be 0, 1 or 2"),
+    ),
+)
+
+
 def read_expectation(out, name):
     with open(os.path.join(out, name, "expect.json"), encoding="utf-8") as fh:
         return json.load(fh)
@@ -415,6 +678,18 @@ def main(argv=None):
         expect = s8a["expect"] if expect is None else expect
         map_control(
             args.out, name, description, s8a, args.comparator, text, alteration(text), expect
+        )
+    for name, description, alteration, expectation in REJECTIONS:
+        altered = alteration(text)
+        map_control(
+            args.out,
+            name,
+            "field_map.yaml with " + description,
+            s0,
+            args.comparator,
+            text,
+            altered,
+            expectation(altered),
         )
     input_control(
         args.out,
