@@ -25,8 +25,12 @@
  * 1 - (1 + x_s) exp(-x_s) = 0.9181636, so 0.0818364 of the cold gas is stripped, with
  * 0.02 * 0.0818364 = 0.00163673 of metals, into the satellite's hot gas; H1gas is then capped at
  * 0.74 * 0.9181635 - 0.3. The expected floats below carry the full digits of that arithmetic, done
- * in double with float stores as SAGE26 does it; the tolerance, 1e-6 relative, admits one float
- * rounding and nothing a changed expression would give.
+ * in double with float stores as SAGE26 does it. The tolerance, 1e-6 relative (about eight float
+ * roundings of a stored value), admits the rounding of the float stores and of a compiler's
+ * contraction of the double arithmetic; it also admits any changed expression whose effect on the
+ * result is below 1e-6, as reading the central's Rvir in double instead of float is in the
+ * densities (1.5e-8 relative), so test_central_rvir_narrowed_to_float pins that narrowing where it
+ * decides the outcome, at the distance guard.
  *
  * Test cases:
  *   - test_reference_strip: the reference strip's gas, metals, destination, hydrogen and
@@ -59,6 +63,9 @@
  *     satellite's sage26_satellite_stripping credits the central's hot gas (10 to 14) or its CGM
  *     (2 to 6) before the reference satellite's turn, and the satellite's strip follows the
  *     updated gas
+ *   - test_central_rvir_narrowed_to_float: with the central's Rvir 0.1 in double (0.10000000149 as
+ *     a float) and the satellite at r = 0.10000000125, between the two, the satellite is stripped,
+ *     as SAGE26's comparison with its float Rvir gives
  *   - test_null_and_ngal: ngal != 1 is an error; a NULL galaxy, context or central strips nothing
  *
  * The RamPressureStrippingOn and CGMrecipeOn refusals of the module are asserted by
@@ -862,6 +869,46 @@ static int test_strip_reads_central_after_its_update(void) {
 }
 
 /**
+ * @test    test_central_rvir_narrowed_to_float
+ * @brief   The central's Rvir is read as the float SAGE26 holds, so the distance guard compares r
+ *          with the float, not the double
+ *
+ * The central's halo Rvir is 0.1 in double, 0.100000001490116 as a float. The satellite sits at a
+ * comoving 0.125 from it (x 10.125 against 10), and the scale factor of the snapshot evolved to is
+ * 0.80000001, so r = 0.10000000125: above the double Rvir, not above the float one, so SAGE26's
+ * r > Rvir is false and the satellite is stripped (in double it would return unstripped). With
+ * the float Rvir, rho_hot = 10 / (4 pi 0.100000001490116 r^2) = 795.77468; r0 = 0.0100000001490116,
+ * r / r0 = 9.99999998 and rho0 = 2 / (4 pi r0^3 24.2567) = 6561.31, so rho_cgm = 261.20918; with
+ * v^2 = 1e6, P_ram = 1.0569839e9 and x_s = 0.5 ln(8.02124e10 / P_ram) = 2.1646293. The disc keeps
+ * 1 - (1 + x_s) exp(-x_s) = 0.6367244 of its gas: 0.3632756 and 0.0072655 of metals go to the hot
+ * gas, and H1gas is capped at 0.74 * 0.6367244 - 0.3 = 0.1711760.
+ */
+static int test_central_rvir_narrowed_to_float(void) {
+  static const struct expected NARROWED = {
+      0.6367243528366089,   0.012734486721456051, 0.8632756471633911, 0.01726551167666912, 0.25,
+      0.004999999888241291, 0.30000001192092896,  0.171176016330719,  2.1646292209625244};
+  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  struct GalaxyData cen_gal = central_galaxy();
+  struct Halo central = central_halo(&cen_gal);
+  central.Rvir = 0.1;
+  struct GalaxyData sat_gal = satellite_galaxy();
+  struct Halo satellite = satellite_halo(&sat_gal);
+  satellite.Pos[0] = 10.125f;
+  satellite.Pos[1] = 20.0f;
+  struct ModuleContext ctx = context_for(&central);
+
+  const double r = 0.125 * 0.80000001;
+  TEST_ASSERT(r > central.Rvir && r <= (double)(float)central.Rvir,
+              "r should lie above the double Rvir and at or below the float Rvir");
+
+  MimicConfig.AA[TEST_SNAPSHOT] = 0.80000001;
+  const int status = sage26_ram_pressure_stripping_process(&ctx, &satellite, 1);
+  MimicConfig.AA[TEST_SNAPSHOT] = 0.5;
+  TEST_ASSERT(status == 0, "process should succeed");
+  return check_fields(&sat_gal, &NARROWED, "r between the double and the float Rvir");
+}
+
+/**
  * @test    test_null_and_ngal
  * @brief   ngal other than 1 is an error; a missing galaxy, context or central strips nothing
  */
@@ -919,6 +966,7 @@ int main(void) {
   TEST_RUN(test_scale_factor_of_the_snapshot_evolved_to);
   TEST_RUN(test_switch_off_strips_nothing);
   TEST_RUN(test_central_reset_and_orphan_untouched);
+  TEST_RUN(test_central_rvir_narrowed_to_float);
   TEST_RUN(test_null_and_ngal);
 
   /* Initialises the module system with its own pipeline, so it runs last */
