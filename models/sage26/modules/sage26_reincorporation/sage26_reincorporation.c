@@ -111,10 +111,10 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
   const float vvir = (float)central_halo->Vvir;
   const float rvir = (float)central_halo->Rvir;
 
-  const double Vcrit = REINC_VCRIT_KMS * REINCORPORATION_FACTOR;
+  const double vcrit = REINC_VCRIT_KMS * REINCORPORATION_FACTOR;
 
-  // SAGE26's guards: positive Vcrit, own Vvir above it, positive own Rvir
-  if (!(Vcrit > 0.0 && vvir > Vcrit && rvir > 0.0)) {
+  // SAGE26's guards: positive vcrit, own vvir above it, positive own rvir
+  if (!(vcrit > 0.0 && vvir > vcrit && rvir > 0.0)) {
     return 0;
   }
 
@@ -132,7 +132,7 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
 
   /* (Vvir/Vcrit - 1) * M_eject / (Rvir/Vvir) * dt; Rvir / Vvir is a float division before it
    * enters the double expression */
-  double reincorporated = (vvir / Vcrit - 1.0) * gal->EjectedGas / (rvir / vvir) * dt_obj;
+  double reincorporated = (vvir / vcrit - 1.0) * gal->EjectedGas / (rvir / vvir) * dt_obj;
 
   if (reincorporated < 0.0) {
     ERROR_LOG("Negative reincorporation: %.3e (Vvir=%.1f, Rvir=%.3f, EjectedGas=%.3e, dt=%.3e)",
