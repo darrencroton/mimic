@@ -4,7 +4,7 @@ Assigns each new FoF central its NFW halo concentration at progenitor joining, a
 
 ## Physics
 
-For an NFW halo (Navarro, Frenk & White 1997), `(Vmax / Vvir)^2 = 0.21621 * c / mu(c)` with `mu(c) = ln(1 + c) - c / (1 + c)`. The module solves this for `c` by exactly 60 bisection steps on [2.1626, 200], returning the final bracket's midpoint. The lower bound is where `c / mu(c)` has its minimum (`Vmax / Vvir` about 1), so the bracket holds only the branch on which the relation rises and every squared ratio of at least 1 has one root in it: a squared ratio of exactly 1 gives about 2.19, the smallest concentration produced. The concentration is 0 when `Vvir` or `Vmax` is not positive or when `(Vmax / Vvir)^2 < 1`; a squared ratio beyond the value at `c = 200` (about 10.04) saturates at 200 (`SAGE parity:` in the source).
+For an NFW halo (Navarro, Frenk & White 1997), `(Vmax / Vvir)^2 = 0.21621 * c / mu(c)` with `mu(c) = ln(1 + c) - c / (1 + c)`. The module solves this for `c` by exactly 60 bisection steps on [2.1626, 200], returning the final bracket's midpoint. The lower bound is where `c / mu(c)` has its minimum (`Vmax / Vvir` about 1), so the bracket holds only the branch on which the relation rises: every squared ratio from 1 to the value at `c = 200` (about 10.04) has one root in it, and a squared ratio of exactly 1 gives about 2.19, the smallest concentration finite velocities produce. The concentration is 0 when `Vvir` or `Vmax` is not positive or when `(Vmax / Vvir)^2 < 1`; a squared ratio beyond about 10.04 has no root in the bracket and saturates at 200 (`SAGE parity:` in the source).
 
 For each row whose new `Type` is 0, with `ConcentrationOn 3`:
 

@@ -6,14 +6,14 @@
  * Implements SAGE26's concentration_from_vmax_vvir, which inverts
  * (Vmax / Vvir)^2 = A c / mu(c), mu(c) = ln(1 + c) - c / (1 + c), by a fixed 60-step bisection on
  * [NFW_C_MIN, 200], NFW_C_MIN = 2.1626 being where A c / mu(c) has its minimum (about 0.99997),
- * so the bracket holds only the rising branch and every ratio_sq of at least 1 has one root in
- * it; and get_halo_concentration for the two modes the package supports, as SAGE26 calls it at
- * progenitor joining: ConcentrationOn 0 returns 0, and ConcentrationOn 3 inverts the galaxy's
- * current Vmax/Vvir. SAGE26 sets Type = 0 before the call, so its mode-3 branch for a galaxy of
- * another Type (the infall-frozen infallVmax/infallVvir) is never reached there, a former
- * satellite included. Modes 1 (the Ishiyama et al. 2021 table), 2 (Vmax/Vvir for every Type) and
- * 4 (DarkSage's concentration) are not supported and are refused by
- * mimic_sage_validate_concentration_on.
+ * so the bracket holds only the rising branch: every ratio_sq from 1 to f(200) (about 10.04) has
+ * one root in it, and a larger one has none and saturates at 200; and get_halo_concentration for
+ * the two modes the package supports, as SAGE26 calls it at progenitor joining: ConcentrationOn 0
+ * returns 0, and ConcentrationOn 3 inverts the galaxy's current Vmax/Vvir. SAGE26 sets Type = 0
+ * before the call, so its mode-3 branch for a galaxy of another Type (the infall-frozen
+ * infallVmax/infallVvir) is never reached there, a former satellite included. Modes 1 (the Ishiyama
+ * et al. 2021 table), 2 (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not
+ * supported and are refused by mimic_sage_validate_concentration_on.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller narrows each
  * core-owned double velocity to the float SAGE26 holds.
@@ -21,7 +21,8 @@
  * SAGE26's quirks, kept: exactly 60 iterations with no tolerance; the strict f_mid < ratio_sq, so
  * a tie moves c_hi; the literal 0.21621 (SAGE26's comments say 0.2162); 0 for ratio_sq below 1
  * and no rejection of a large ratio (a ratio_sq beyond f(200) saturates at the upper bound). A
- * ratio_sq of exactly 1 returns about 2.1906, the smallest concentration produced. NaN velocities
+ * ratio_sq of exactly 1 returns about 2.1906, the smallest concentration finite velocities
+ * produce. NaN velocities
  * pass the guards, so a NaN ratio_sq moves c_hi at every step and returns the double just above
  * NFW_C_MIN.
  *

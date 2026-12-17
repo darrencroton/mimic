@@ -13,12 +13,14 @@
  *   - test_ratio_below_one: Vmax < Vvir returns +0 after forming ratio_sq
  *   - test_ratio_exactly_one: Vmax == Vvir returns SAGE26's inline result after exactly 60
  *     steps, the root of A c / mu(c) = 1 on the bracket's rising branch, about 2.1906: above the
- *     lower bound 2.1626 (where f is below 1, so c_lo leaves it) and the smallest result
+ *     lower bound 2.1626 (where f is below 1, so c_lo leaves it) and the smallest result for
+ *     finite velocities
  *   - test_continuous_near_lower_bound: two adjacent ratios near f(2.5546875), about 1.00503,
  *     each give SAGE26's inline result and concentrations within 1e-9 of each other, both
  *     between the ratio-1 result and 2.6
- *   - test_tie_at_visited_midpoint: a ratio_sq equal to f at the visited midpoint 14.5274375 (the
- *     strict f_mid < ratio_sq moves c_hi) gives SAGE26's inline result
+ *   - test_tie_at_visited_midpoint: a ratio_sq equal, at run time, to f at a midpoint the
+ *     bisection visits (step 3 or later): the strict f_mid < ratio_sq moves c_hi (the result lies
+ *     below the midpoint, where <= would not), and the helper equals SAGE26's inline loop
  *   - test_typical_and_saturated_ratios: a table of Vmax / Vvir ratios, each equal to SAGE26's
  *     inline loop bit for bit: 1.5 (typical), 10 (saturates at exactly 200, c_hi at its bound)
  *     and a NaN Vmax (it passes the guards, so ratio_sq is NaN, c_hi falls at every step and the
@@ -183,7 +185,7 @@ int test_ratio_below_one(void) {
  * @brief   Vmax == Vvir: f at the lower bound 2.1626 is below 1 (about 0.99997), so c_lo leaves
  *          the bound and the bisection converges in exactly 60 steps on the root of
  *          A c / mu(c) = 1, about 2.1906, SAGE26's inline result bit for bit: the smallest
- *          concentration the bracket produces
+ *          concentration finite velocities produce
  */
 int test_ratio_exactly_one(void) {
   const double vv[2] = {200.0, 1.0};
@@ -231,19 +233,83 @@ int test_continuous_near_lower_bound(void) {
 }
 
 /**
+ * @brief SAGE26's loop with <= in place of its strict f_mid < ratio_sq: the result a tie would give
+ *        if it moved c_lo, for test_tie_at_visited_midpoint
+ */
+static CONCENTRATION_TEST_NOINLINE double inline_inversion_tie_moves_c_lo(const double vmax_in,
+                                                                          const double vvir_in) {
+  volatile double vmax_runtime = vmax_in;
+  volatile double vvir_runtime = vvir_in;
+  const double ratio_sq = (vmax_runtime / vvir_runtime) * (vmax_runtime / vvir_runtime);
+  const double A = 0.21621;
+  double c_lo = 2.1626, c_hi = 200.0;
+  for (int iter = 0; iter < 60; iter++) {
+    const double c_mid = 0.5 * (c_lo + c_hi);
+    const double f_mid = A * c_mid / (log(1.0 + c_mid) - c_mid / (1.0 + c_mid));
+    if (f_mid <= ratio_sq) {
+      c_lo = c_mid;
+    } else {
+      c_hi = c_mid;
+    }
+  }
+  return 0.5 * (c_lo + c_hi);
+}
+
+/** @brief SAGE26's f(c) = A c / mu(c) at c, evaluated at run time with the runtime libm */
+static CONCENTRATION_TEST_NOINLINE double runtime_f(const double c_in) {
+  volatile double c_runtime = c_in;
+  const double c = c_runtime;
+  return 0.21621 * c / (log(1.0 + c) - c / (1.0 + c));
+}
+
+/**
  * @test    test_tie_at_visited_midpoint
- * @brief   ratio_sq equal to f at the visited midpoint 14.5274375 (step 3; the inline loop reports
- *          the tie): the strict f_mid < ratio_sq moves c_hi, and the result is SAGE26's inline one
- *          (14.527437499999998; <= would give 14.527437500000005)
+ * @brief   ratio_sq equal to f at a midpoint the bisection visits: the strict f_mid < ratio_sq
+ *          moves c_hi, and the helper equals SAGE26's inline loop bit for bit
+ *
+ * The tie is constructed at run time, so it holds on any libm. The bisection whose c_hi moves at
+ * every step visits the midpoints m_k = 0.5 * (2.1626 + c_hi) with c_hi halving towards 2.1626;
+ * from step 3 on, the first m_k whose f(m_k), formed with the runtime log, is the exact square of
+ * a double Vmax (Vvir 1) gives ratio_sq == f(m_k). The inline loop must report its first tie at
+ * step k; the helper must equal the inline loop (return, final bracket, 60 steps); and the result
+ * must lie below m_k, where the same loop with <= (the tie moving c_lo) gives m_k or more.
  */
 int test_tie_at_visited_midpoint(void) {
+  double c_hi = MIMIC_SAGE_CONCENTRATION_C_HI;
+  int tie_step = -1;
+  double tie_mid = NAN, tie_vmax = NAN;
+  for (int k = 0; k < 40 && tie_step < 0; k++) {
+    const double c_mid = 0.5 * (MIMIC_SAGE_CONCENTRATION_C_LO + c_hi);
+    if (k >= 3) {
+      const double f = runtime_f(c_mid);
+      double v = sqrt(f);
+      for (int n = 0; n < 64; n++) {
+        v = nextafter(v, 0.0);
+      }
+      for (int n = 0; n < 129; n++, v = nextafter(v, INFINITY)) {
+        if (v * v == f) {
+          tie_step = k;
+          tie_mid = c_mid;
+          tie_vmax = v;
+          break;
+        }
+      }
+    }
+    c_hi = c_mid;
+  }
+  printf("\n  tie at step %d: midpoint %.17g, Vmax %.17g", tie_step, tie_mid, tie_vmax);
+  TEST_ASSERT(tie_step >= 3, "a visited midpoint whose f is the square of a double must exist");
+
   struct inline_result r;
-  (void)sage26_inline_inversion(1.3184146751360788, 1.0, &r);
-  TEST_ASSERT(r.first_tie_step == 3, "the ratio must tie f at the midpoint of step 3");
-  TEST_ASSERT(differs_from_inline(1.3184146751360788, 1.0, "tie at 14.5274375") == 0,
-              INLINE_MESSAGE);
-  TEST_ASSERT(helper(1.3184146751360788, 1.0, NULL) == 14.527437499999998,
-              "the tie must move c_hi, giving the result below the midpoint");
+  (void)sage26_inline_inversion(tie_vmax, 1.0, &r);
+  TEST_ASSERT(r.first_tie_step == tie_step, "the inline loop must tie f at that step's midpoint");
+  TEST_ASSERT(differs_from_inline(tie_vmax, 1.0, "tie at a visited midpoint") == 0, INLINE_MESSAGE);
+  const double strict = helper(tie_vmax, 1.0, NULL);
+  const double tie_moves_c_lo = inline_inversion_tie_moves_c_lo(tie_vmax, 1.0);
+  printf("\n  strict result %.17g, <= result %.17g", strict, tie_moves_c_lo);
+  TEST_ASSERT(strict < tie_mid && tie_moves_c_lo >= tie_mid,
+              "the strict comparison must move c_hi at the tie: the result lies below the "
+              "midpoint, where <= would give the midpoint or more");
   return TEST_PASS;
 }
 
@@ -256,7 +322,9 @@ int test_tie_at_visited_midpoint(void) {
  * has no upper rejection: c_lo rises every step, c_hi stays at its bound 200 and the return is
  * exactly 200. A NaN Vmax passes both velocity guards (every comparison with NaN is false), so
  * ratio_sq is NaN, f_mid < ratio_sq never holds and c_hi falls onto c_lo = 2.1626: the result is
- * the double just above 2.1626.
+ * the double just above 2.1626. Neither literal depends on how log rounds: every f_mid on [2.1626,
+ * 200] lies far below 100, and no comparison with NaN holds, so both follow from the bracket's
+ * arithmetic alone; the typical row is compared with the inline loop only.
  */
 int test_typical_and_saturated_ratios(void) {
   static const struct {
