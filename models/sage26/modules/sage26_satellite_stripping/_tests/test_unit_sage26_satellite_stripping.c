@@ -31,6 +31,9 @@
  *     capped metal debit, which the destination is credited
  *   - test_halo_baryon_fraction_sentinel: HaloBaryonFraction -1 selects GlobalBaryonFraction;
  *     any other value, zero included, is used as the satellite's own
+ *   - test_strip_time_is_a_float_division: with Rvir 0.3 and Vvir 19, whose float quotient is not
+ *     the double one, the satellite's and the central's hot gas are the exact floats of SAGE26's
+ *     float division, which a double division moves by six float ulps in the satellite
  *   - test_interval_ok_strips: a positive interval, at SnapNum 63 and 0, strips the satellite
  *   - test_interval_skip_initial_strips_nothing: the first-snapshot sentinel (SnapNum < 0,
  *     dT <= 0) returns 0 and changes neither galaxy
@@ -682,6 +685,77 @@ static int test_halo_baryon_fraction_sentinel(void) {
 }
 
 // ============================================================================
+// THE STRIPPING TIME'S FLOAT DIVISION
+// ============================================================================
+
+/**
+ * @test    test_strip_time_is_a_float_division
+ * @brief   t_strip is the float quotient of the satellite's float Rvir and Vvir, widened to
+ *          double, as SAGE26 divides its stored floats
+ *
+ * The satellite (StellarMass 12, HotGas 4, no metals, HaloBaryonFraction 0.125, Mvir 8) has the
+ * baryon sum 16 and the allowance 0.125 * 8 = 1, both exact, so its excess is 15 whether the
+ * multiply-subtract is fused or not. Its Rvir 0.3 is the float 0.300000012 and its Vvir 19; their
+ * float quotient is 0.0157894734 (bits 0x3c8158ed), and the double quotient of the same floats,
+ * 0.0157894743, is 5.6e-8 relative above it. One substep of dT 0.0044 gives
+ * dt / t_strip = 0.278666671, exp(-0.278666671) = 0.756792122 and the stripped fraction
+ * 0.243207878, so 15 * 0.243207878 = 3.64811817 is stripped. The satellite's hot gas becomes
+ * 4 - 3.64811817 = 0.351881827, stored as the float 0.351881832 (0x3eb429db), and the central's
+ * 100 + 3.64811817 = 103.648118, stored as 103.648117 (0x42cf4bd6). Read in double, the quotient
+ * would strip 3.64811800 and leave the satellite 0.351882011 (0x3eb429e1), six float ulps
+ * higher; the central's float is the same either way. Each double result lies more than a third
+ * of a float ulp (1.8e8 double ulps) from a float rounding midpoint, with the product and the
+ * subtraction fused or not and with exp one double ulp either way, so the stores are compared
+ * exactly.
+ */
+static int test_strip_time_is_a_float_division(void) {
+  const float expected_sat_hot = f32_from_bits(0x3eb429dbu);
+  const float expected_cen_hot = f32_from_bits(0x42cf4bd6u);
+  const float double_quotient_sat_hot = f32_from_bits(0x3eb429e1u);
+
+  TEST_ASSERT(cgm_init("0") == 0, "init should succeed");
+  init_memory_system(0);
+  struct ModuleContext ctx = create_test_context(1);
+  struct GalaxyData cen_gal = create_test_galaxy(100.0f, 2.0f, 50.0f, 20.0f);
+  struct Halo central = create_test_halo(0, 100.0, &cen_gal);
+  struct GalaxyData sat_gal = create_test_galaxy(4.0f, 0.0f, 12.0f, 0.0f);
+  sat_gal.HaloBaryonFraction = 0.125;
+  struct Halo satellite = create_test_halo(1, 8.0, &sat_gal);
+  satellite.dT = 0.0044;
+  satellite.Rvir = 0.3;
+  satellite.Vvir = 19.0;
+  ctx.central_galaxy = &central;
+
+  const float rvir = (float)satellite.Rvir;
+  const float vvir = (float)satellite.Vvir;
+  TEST_ASSERT(rvir / vvir == f32_from_bits(0x3c8158edu) &&
+                  (double)(rvir / vvir) != (double)rvir / (double)vvir,
+              "the float quotient of Rvir and Vvir should be 0x3c8158ed and differ from the "
+              "double quotient");
+  TEST_ASSERT(expected_sat_hot != double_quotient_sat_hot,
+              "the float and double quotients should leave the satellite different floats");
+
+  TEST_ASSERT(sage26_satellite_stripping_process(&ctx, &satellite, 1) == 0,
+              "Process should succeed");
+
+  char msg[200];
+  snprintf(msg, sizeof(msg),
+           "the satellite's HotGas is %.9g, expected %.9g (%.9g with a double quotient)",
+           (double)sat_gal.HotGas, (double)expected_sat_hot, (double)double_quotient_sat_hot);
+  TEST_ASSERT(sat_gal.HotGas == expected_sat_hot, msg);
+  snprintf(msg, sizeof(msg), "the central's HotGas is %.9g, expected %.9g", (double)cen_gal.HotGas,
+           (double)expected_cen_hot);
+  TEST_ASSERT(cen_gal.HotGas == expected_cen_hot, msg);
+  TEST_ASSERT(sat_gal.MetalsHotGas == 0.0f && cen_gal.MetalsHotGas == 2.0f,
+              "no metals should move from a satellite without metals");
+  TEST_ASSERT(sat_gal.StellarMass == 12.0f && cen_gal.StellarMass == 50.0f,
+              "the stars should be unchanged");
+
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+// ============================================================================
 // THE SATELLITE'S INTERVAL
 // ============================================================================
 //
@@ -833,6 +907,9 @@ int main(void) {
   /* CGMrecipeOn 1 against 0 */
   TEST_RUN(test_cgm_stripping_source_and_destination);
   TEST_RUN(test_cgm_stripping_metals_above_gas);
+
+  /* The stripping time's float division */
+  TEST_RUN(test_strip_time_is_a_float_division);
 
   /* Initialises the module with its own GlobalBaryonFraction, so it runs last */
   TEST_RUN(test_halo_baryon_fraction_sentinel);
