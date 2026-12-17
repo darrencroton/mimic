@@ -1,26 +1,29 @@
 /**
  * @file    sage_halo_concentration.h
  * @brief   SAGE26's NFW halo concentration for ConcentrationOn 0 and 3: the Vmax/Vvir inversion,
- *          the mode-3 velocity selection and the ConcentrationOn validator
+ *          the mode-3 velocity pair and the ConcentrationOn validator
  *
  * Implements SAGE26's concentration_from_vmax_vvir, which inverts
  * (Vmax / Vvir)^2 = A c / mu(c), mu(c) = ln(1 + c) - c / (1 + c), by a fixed 60-step bisection on
- * [1, 200], and get_halo_concentration for the two modes the package supports: ConcentrationOn 0
- * returns 0, and ConcentrationOn 3 inverts the galaxy's Vmax/Vvir (Type 0) or its infall-frozen
- * infallVmax/infallVvir (any other Type). Modes 1 (the Ishiyama et al. 2021 table), 2
- * (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not supported and are refused
- * by mimic_sage_validate_concentration_on.
+ * [NFW_C_MIN, 200], NFW_C_MIN = 2.1626 being where A c / mu(c) has its minimum (about 0.99997),
+ * so the bracket holds only the rising branch and every ratio_sq of at least 1 has one root in
+ * it; and get_halo_concentration for the two modes the package supports, as SAGE26 calls it at
+ * progenitor joining: ConcentrationOn 0 returns 0, and ConcentrationOn 3 inverts the galaxy's
+ * current Vmax/Vvir. SAGE26 sets Type = 0 before the call, so its mode-3 branch for a galaxy of
+ * another Type (the infall-frozen infallVmax/infallVvir) is never reached there, a former
+ * satellite included. Modes 1 (the Ishiyama et al. 2021 table), 2 (Vmax/Vvir for every Type) and
+ * 4 (DarkSage's concentration) are not supported and are refused by
+ * mimic_sage_validate_concentration_on.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller narrows each
- * core-owned double velocity to the float SAGE26 holds and passes the Type the galaxy had before
- * progenitor joining, as SAGE26 calls get_halo_concentration before it sets Type = 0.
+ * core-owned double velocity to the float SAGE26 holds.
  *
  * SAGE26's quirks, kept: exactly 60 iterations with no tolerance; the strict f_mid < ratio_sq, so
  * a tie moves c_hi; the literal 0.21621 (SAGE26's comments say 0.2162); 0 for ratio_sq below 1
- * and no rejection of a large ratio (a ratio_sq beyond f(200) saturates at the upper bound). A c /
- * mu(c) is not monotonic on [1, about 2.16], so every ratio_sq from 1 up to f(2.5546875) returns
- * exactly 1.0 and no concentration strictly between 1 and 2.5546875 is ever produced. NaN
- * velocities pass the guards, so a NaN ratio_sq returns 1.0.
+ * and no rejection of a large ratio (a ratio_sq beyond f(200) saturates at the upper bound). A
+ * ratio_sq of exactly 1 returns about 2.1906, the smallest concentration produced. NaN velocities
+ * pass the guards, so a NaN ratio_sq moves c_hi at every step and returns the double just above
+ * NFW_C_MIN.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.
@@ -36,13 +39,14 @@
 
 /** ConcentrationOn 0: no concentration */
 #define MIMIC_SAGE_CONCENTRATION_OFF 0
-/** ConcentrationOn 3: the Vmax/Vvir inversion, infall-frozen for a former satellite */
+/** ConcentrationOn 3: the Vmax/Vvir inversion of the new FoF central's current velocities */
 #define MIMIC_SAGE_CONCENTRATION_VMAX_VVIR 3
 
 /* SAGE26's literal 0.21621 (its comments say 0.2162) */
 #define MIMIC_SAGE_CONCENTRATION_A 0.21621
-/* The initial bracket [1, 200], with no rejection of a ratio outside f's range */
-#define MIMIC_SAGE_CONCENTRATION_C_LO 1.0
+/* The initial bracket [NFW_C_MIN, 200]: SAGE26's NFW_C_MIN = 2.1626, the minimum of A c / mu(c),
+ * where Vmax / Vvir = 1; no rejection of a ratio above f(200) */
+#define MIMIC_SAGE_CONCENTRATION_C_LO 2.1626
 #define MIMIC_SAGE_CONCENTRATION_C_HI 200.0
 /* Exactly 60 bisection steps, with no convergence test */
 #define MIMIC_SAGE_CONCENTRATION_ITERATIONS 60
@@ -69,21 +73,19 @@ struct MimicSageConcentrationLocals {
  * @brief The velocity pair the ConcentrationOn 3 dispatch passes to the inversion
  */
 struct MimicSageConcentrationPair {
-  int infall;  /**< 0: the current Vmax and Vvir (Type 0); 1: infallVmax and infallVvir */
-  double vmax; /**< The selected float Vmax widened to double */
-  double vvir; /**< The selected float Vvir widened to double */
+  double vmax; /**< The galaxy's current float Vmax widened to double */
+  double vvir; /**< The galaxy's current float Vvir widened to double */
 };
 
 /**
  * @brief The locals of one get_halo_concentration call, for the tests
  *
- * With ConcentrationOn 0 nothing is formed: selected_infall is -1, pair_absent is 1 and the
- * inversion's locals report an early return with nothing formed.
+ * With ConcentrationOn 0 nothing is formed: pair_absent is 1 and the inversion's locals report
+ * an early return with nothing formed.
  */
 struct MimicSageHaloConcentrationLocals {
-  int selected_infall;                           /**< -1 (mode 0), 0 current pair, 1 infall pair */
-  int pair_absent;                               /**< 1 when no pair was selected (mode 0) */
-  struct MimicSageConcentrationPair pair;        /**< The selected pair */
+  int pair_absent;                               /**< 1 when no pair was formed (mode 0) */
+  struct MimicSageConcentrationPair pair;        /**< The pair inverted */
   struct MimicSageConcentrationLocals inversion; /**< The inversion's locals */
 };
 
@@ -170,8 +172,6 @@ mimic_sage_concentration_from_vmax_vvir(const double Vmax, const double Vvir,
     locals->below_one = 0;
   }
 
-  // SAGE parity: the bisection assumes f(c) = A c / mu(c) rises with c, but it falls below about
-  // 2.16, so every squared ratio in [1, 1.0050] returns c = 1 (see this file's header)
   int iterations = 0;
   for (int iter = 0; iter < MIMIC_SAGE_CONCENTRATION_ITERATIONS; iter++) {
     const double c_mid = 0.5 * (c_lo + c_hi);
@@ -194,31 +194,20 @@ mimic_sage_concentration_from_vmax_vvir(const double Vmax, const double Vvir,
 }
 
 /**
- * @brief SAGE26's ConcentrationOn 3 velocity selection in get_halo_concentration
+ * @brief SAGE26's ConcentrationOn 3 velocity pair in get_halo_concentration at progenitor joining
  *
- * @param type         The galaxy's Type at the call: the module passes PreviousType, the Type
- *                     before progenitor joining
- * @param vmax         The galaxy's float Vmax
- * @param vvir         The galaxy's float Vvir
- * @param infall_vmax  The galaxy's float infallVmax
- * @param infall_vvir  The galaxy's float infallVvir
- * @return The selected pair, each float widened to double separately
+ * SAGE26 sets Type = 0 before the call, so its Type 0 branch is the one taken: the galaxy's
+ * current Vmax and Vvir, for every new FoF central, a former satellite included.
+ *
+ * @param vmax  The galaxy's float Vmax
+ * @param vvir  The galaxy's float Vvir
+ * @return The pair, each float widened to double separately
  */
 static inline struct MimicSageConcentrationPair
-mimic_sage_concentration_mode3_pair(const int type, const float vmax, const float vvir,
-                                    const float infall_vmax, const float infall_vvir) {
+mimic_sage_concentration_mode3_pair(const float vmax, const float vvir) {
   struct MimicSageConcentrationPair pair;
-  // SAGE parity: the Type tested is the one before progenitor joining, so a former satellite now
-  // a central takes its infall-frozen pair, not its current one
-  if (type == 0) {
-    pair.infall = 0;
-    pair.vmax = vmax;
-    pair.vvir = vvir;
-  } else {
-    pair.infall = 1;
-    pair.vmax = infall_vmax;
-    pair.vvir = infall_vvir;
-  }
+  pair.vmax = vmax;
+  pair.vvir = vvir;
   return pair;
 }
 
@@ -229,24 +218,17 @@ mimic_sage_concentration_mode3_pair(const int type, const float vmax, const floa
  * validates ConcentrationOn first (mimic_sage_validate_concentration_on).
  *
  * @param concentration_on  ConcentrationOn, 0 or 3
- * @param type              The galaxy's Type at the call (see mimic_sage_concentration_mode3_pair)
  * @param vmax              The galaxy's float Vmax
  * @param vvir              The galaxy's float Vvir
- * @param infall_vmax       The galaxy's float infallVmax
- * @param infall_vvir       The galaxy's float infallVvir
  * @param locals            Receives SAGE26's locals; may be NULL
  * @return The concentration as the double SAGE26 returns; the caller stores it as a float
  */
 static inline double
-mimic_sage_get_halo_concentration(const int concentration_on, const int type, const float vmax,
-                                  const float vvir, const float infall_vmax,
-                                  const float infall_vvir,
+mimic_sage_get_halo_concentration(const int concentration_on, const float vmax, const float vvir,
                                   struct MimicSageHaloConcentrationLocals *locals) {
   struct MimicSageConcentrationLocals *inversion = locals != NULL ? &locals->inversion : NULL;
   if (locals != NULL) {
-    locals->selected_infall = -1;
     locals->pair_absent = 1;
-    locals->pair.infall = -1;
     locals->pair.vmax = NAN;
     locals->pair.vvir = NAN;
     mimic_sage_concentration_locals_reset(inversion);
@@ -260,10 +242,8 @@ mimic_sage_get_halo_concentration(const int concentration_on, const int type, co
     return NAN;
   }
 
-  const struct MimicSageConcentrationPair pair =
-      mimic_sage_concentration_mode3_pair(type, vmax, vvir, infall_vmax, infall_vvir);
+  const struct MimicSageConcentrationPair pair = mimic_sage_concentration_mode3_pair(vmax, vvir);
   if (locals != NULL) {
-    locals->selected_infall = pair.infall;
     locals->pair_absent = 0;
     locals->pair = pair;
   }

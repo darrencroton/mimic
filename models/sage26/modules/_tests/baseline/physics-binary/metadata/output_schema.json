@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "c63daada2c763c208d31bf33f76f0920",
+  "source_md5": "6b5718f33be446a96d639c0c87bb5e24",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -387,7 +387,7 @@
       "offset": 204,
       "size": 4,
       "units": "1e10 Msun/h",
-      "description": "Metal mass in cold gas reservoir; a galaxy whose cold gas a feedback-free burst emptied can hold a rounding residue just below zero (down to about -7e-19), as SAGE26 does"
+      "description": "Metal mass in cold gas reservoir"
     },
     {
       "name": "MetalsHotGas",
@@ -507,7 +507,7 @@
       "offset": 256,
       "size": 4,
       "units": "Mpc/h",
-      "description": "Heating radius from past radio-mode AGN heating of the hot gas; it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius"
+      "description": "Radio-mode AGN heating radius, a ratchet used in the hot regime only (cooling is suppressed inside it); it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius"
     },
     {
       "name": "SupernovaOutflowRate",
@@ -542,7 +542,7 @@
       "shape": [],
       "offset": 268,
       "size": 4,
-      "units": "Myr",
+      "units": "Myr/h",
       "description": "Lookback time of the galaxy's last major merger (mass ratio strictly above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one"
     },
     {
@@ -554,7 +554,7 @@
       "shape": [],
       "offset": 272,
       "size": 4,
-      "units": "Myr",
+      "units": "Myr/h",
       "description": "Lookback time of the galaxy's last minor merger (every merger not above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one"
     },
     {
@@ -759,7 +759,7 @@
       "offset": 340,
       "size": 4,
       "units": "dimensionless",
-      "description": "Mean metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, averaged over the snapshot substeps"
+      "description": "Metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, gas-weighted over the samples within each substep bin and averaged over the bins"
     },
     {
       "name": "SfrBulgeZ",
@@ -963,7 +963,7 @@
       "offset": 1416,
       "size": 4,
       "units": "dimensionless",
-      "description": "NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's Vmax/Vvir inversion (ConcentrationOn 3; a former satellite's infall pair), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0"
+      "description": "NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's inversion of its current Vmax/Vvir (ConcentrationOn 3, a former satellite included), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0"
     }
   ]
 }

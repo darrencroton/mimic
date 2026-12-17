@@ -3,32 +3,32 @@
  * @brief   SAGE26's halo-concentration assignment of progenitor joining (ConcentrationOn 0 or 3)
  *
  * Implements SAGE26's get_halo_concentration call at progenitor joining. SAGE26 assigns a
- * galaxy's NFW concentration inside the FoF-central branch of joining, before it sets Type = 0:
+ * galaxy's NFW concentration inside the FoF-central branch of joining, after it sets Type = 0:
  *
+ *   Type = 0;
  *   if (ConcentrationOn > 0)
  *     Concentration = (float)get_halo_concentration(ngal, ZZ[SnapNum], galaxies, run_params);
  *
  * The branch is reached only by a galaxy that was a Type 0 or 1 before joining, whose progenitor
- * is the first-occupied one and whose halo is its FoF's first, so its Type at the call is the old
- * one. Mimic's core performs the joining and gives that galaxy Type 0; this module makes SAGE26's
- * concentration write once per FoF group in pre_timestep, immediately after
- * sage26_initialise_merger_clock (SAGE26's order: the clock, the concentration, then the disk and
- * bulge radii). The old Type is the package property PreviousType, which
- * sage26_record_transition_state wrote at the end of the previous snapshot. With
- * ConcentrationOn 3, for each row whose new Type is 0:
+ * is the first-occupied one and whose halo is its FoF's first; its Type at the call is 0, so the
+ * mode-3 dispatch takes its current Vmax and Vvir, a former satellite's included. Mimic's core
+ * performs the joining and gives that galaxy Type 0; this module makes SAGE26's concentration
+ * write once per FoF group in pre_timestep, immediately after sage26_initialise_merger_clock
+ * (SAGE26's order: the clock, the concentration, then the disk and bulge radii). The Type before
+ * joining, which tells which new Type 0 rows the branch reaches, is the package property
+ * PreviousType, which sage26_record_transition_state wrote at the end of the previous snapshot.
+ * With ConcentrationOn 3, for each row whose new Type is 0:
  *
- *   PreviousType 0 or 1   Concentration = (float) the inversion of the pair the mode-3 dispatch
- *                         selects by PreviousType: the current float Vmax and Vvir for 0, the
- *                         infall-frozen float infallVmax and infallVvir for 1
- *                         (shared/sage_halo_concentration.h)
+ *   PreviousType 0 or 1   Concentration = (float) the inversion of the current float Vmax and
+ *                         Vvir (shared/sage_halo_concentration.h)
  *   PreviousType -1       kept: a galaxy the core created this snapshot holds its creation
  *                         value 0, as SAGE26's init_galaxy is not followed by the call
  *   PreviousType 2 or 3   kept: SAGE26's joining passes a former orphan over
  *
  * and every row whose new Type is not 0 keeps its value: a satellite or orphan carries its last
- * central value (Concentration is inherited, with no init_repeat). The core's double Vmax, Vvir,
- * infallVmax and infallVvir are each narrowed to SAGE26's float and widened on their own. Mode 3
- * does not read the redshift SAGE26 passes. With ConcentrationOn 0 the module writes nothing, as
+ * central value (Concentration is inherited, with no init_repeat). The core's double Vmax and Vvir
+ * are each narrowed to SAGE26's float and widened on their own. Mode 3 does not read the redshift
+ * SAGE26 passes. With ConcentrationOn 0 the module writes nothing, as
  * SAGE26 makes no call, and every row keeps its creation value 0.
  *
  * init() refuses: a missing ConcentrationOn (required, no default), a value other than 0 or 3, any
@@ -110,10 +110,10 @@ static int check_placement(void) {
 /**
  * @brief Refuse ConcentrationOn 3 without the recorder of PreviousType
  *
- * The mode-3 assignment selects by the Type before joining, which only
- * sage26_record_transition_state records (in post_timestep). Without it every galaxy holds
- * PreviousType -1 and no central would ever be assigned. With ConcentrationOn 0 nothing is read,
- * so the check does not apply.
+ * The mode-3 assignment reaches only the new FoF centrals that were a Type 0 or 1 before
+ * joining, a Type only sage26_record_transition_state records (in post_timestep). Without it every
+ * galaxy holds PreviousType -1 and no central would ever be assigned. With ConcentrationOn 0
+ * nothing is read, so the check does not apply.
  *
  * @return 0 when satisfied; -1 otherwise
  */
@@ -125,8 +125,8 @@ static int check_recorder(void) {
                                   MimicConfig.num_post_timestep, PROCESSING_MODE_FULL_HALO)) {
     ERROR_LOG("%s: ConcentrationOn = 3 requires %s in modules.post_timestep as "
               "process_full_halo: it records each galaxy's Type for the next snapshot "
-              "(PreviousType), which the assignment selects by; without it no central would be "
-              "assigned a concentration",
+              "(PreviousType), which tells the assignment which centrals to reach; without it no "
+              "central would be assigned a concentration",
               MODULE_NAME, RECORDER_NAME);
     return -1;
   }
@@ -181,10 +181,9 @@ int sage26_set_halo_concentration_process(struct ModuleContext *ctx, struct Halo
     if (previous_type != 0 && previous_type != 1) {
       continue;
     }
-    // The dispatch selects by the Type before joining; each core double is SAGE26's float
+    // The current pair, a former satellite's included; each core double is SAGE26's float
     const double concentration = mimic_sage_get_halo_concentration(
-        CONCENTRATION_ON, previous_type, (float)halos[i].Vmax, (float)halos[i].Vvir,
-        (float)halos[i].infallVmax, (float)halos[i].infallVvir, NULL);
+        CONCENTRATION_ON, (float)halos[i].Vmax, (float)halos[i].Vvir, NULL);
     gal->Concentration = (float)concentration;
   }
 

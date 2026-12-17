@@ -179,12 +179,12 @@ galaxy_properties:
   - name: MetalsColdGas
     type: float
     units: 1e10 Msun/h
-    description: Metal mass in cold gas reservoir; a galaxy whose cold gas a feedback-free burst emptied can hold a rounding residue just below zero (down to about -7e-19), as SAGE26 does
+    description: Metal mass in cold gas reservoir
     output: true
     init_source: default
     init_value: 0.0
     output_source: galaxy_property
-    range: [0.0, 100000.0]  # At most ColdGas, up to rounding; see the description for the residue below 0
+    range: [0.0, 100000.0]  # Must be <= ColdGas
     sentinels: [0.0]  # Primordial gas has zero metals
 
   - name: MetalsHotGas
@@ -366,7 +366,7 @@ galaxy_properties:
   - name: Rheat
     type: float
     units: Mpc/h
-    description: Heating radius from past radio-mode AGN heating of the hot gas; it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius
+    description: Radio-mode AGN heating radius, a ratchet used in the hot regime only (cooling is suppressed inside it); it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius
     notes: Set by the hot recipe's radio-mode AGN call (the ratchet to (heating / cooling) * rcool, at most rcool); the CGM recipe neither reads nor writes it, so a CGM-regime galaxy keeps the value it has.
     output: true
     init_source: default
@@ -450,27 +450,27 @@ galaxy_properties:
 
   - name: TimeOfLastMajorMerger
     type: float
-    units: Myr
+    units: Myr/h
     description: Lookback time of the galaxy's last major merger (mass ratio strictly above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one
-    notes: A lookback time in code units, set by sage26_resolve_mergers_and_disruption to the merger's event time on a major merger (ratio strictly above ThresholdMajorMerger). The output multiplies it by UnitTime_in_Megayears, -1 included, as SAGE26's writer does, so a galaxy that never had a major merger is written as -1 times that factor (-978028.5 for Millennium units); that is why -1 is the init_value and not a sentinel, which would skip the conversion. Myr is SAGE26's label; the code time unit carries a 1/h.
+    notes: A lookback time in code units, set by sage26_resolve_mergers_and_disruption to the merger's event time on a major merger (ratio strictly above ThresholdMajorMerger). The output multiplies it by UnitTime_in_Megayears, -1 included, as SAGE26's writer does, so a galaxy that never had a major merger is written as -1 times that factor (-978028.5 for Millennium units); that is why -1 is the init_value and not a sentinel, which would skip the conversion. Myr/h, as SAGE26 labels it, since the code time unit carries a 1/h.
     output: true
     init_source: default
     init_value: -1.0
     output_source: galaxy_property
     output_convert: MimicConfig.UnitTime_in_Megayears
-    range: [-978029.0, 14000.0]  # never merged (-1 x 978028.53 Myr) to a lookback beyond the age of the universe
+    range: [-978029.0, 14000.0]  # never merged (-1 x 978028.53 Myr/h) to a lookback beyond the age of the universe
 
   - name: TimeOfLastMinorMerger
     type: float
-    units: Myr
+    units: Myr/h
     description: Lookback time of the galaxy's last minor merger (every merger not above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one
-    notes: A lookback time in code units, set by sage26_resolve_mergers_and_disruption to the merger's event time on every merger that is not major (a ratio of 0, at or below 0.1, or equal to ThresholdMajorMerger included). The output multiplies it by UnitTime_in_Megayears, -1 included, as SAGE26's writer does, so a galaxy that never had a minor merger is written as -1 times that factor (-978028.5 for Millennium units); that is why -1 is the init_value and not a sentinel, which would skip the conversion. Myr is SAGE26's label; the code time unit carries a 1/h.
+    notes: A lookback time in code units, set by sage26_resolve_mergers_and_disruption to the merger's event time on every merger that is not major (a ratio of 0, at or below 0.1, or equal to ThresholdMajorMerger included). The output multiplies it by UnitTime_in_Megayears, -1 included, as SAGE26's writer does, so a galaxy that never had a minor merger is written as -1 times that factor (-978028.5 for Millennium units); that is why -1 is the init_value and not a sentinel, which would skip the conversion. Myr/h, as SAGE26 labels it, since the code time unit carries a 1/h.
     output: true
     init_source: default
     init_value: -1.0
     output_source: galaxy_property
     output_convert: MimicConfig.UnitTime_in_Megayears
-    range: [-978029.0, 14000.0]  # never merged (-1 x 978028.53 Myr) to a lookback beyond the age of the universe
+    range: [-978029.0, 14000.0]  # never merged (-1 x 978028.53 Myr/h) to a lookback beyond the age of the universe
 
   - name: TimeOfLastQuasarBurst
     type: float
@@ -684,7 +684,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of molecular hydrogen (H2) in the cold gas reservoir
-    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit and the reheating, under every SFprescription, and black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and only a quasar wind can leave it briefly above that bound until the burst that follows. A merger adds the satellite's to the target's and, under SFprescription 1, caps the sum at the hydrogen of the merged cold gas. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26_ffb_star_formation sets it to 0; with SFprescription 0 nothing else raises it, and the commits' cap only lowers it. Inherited between snapshots, as in SAGE26.
+    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit and the reheating, under every SFprescription, and black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and a quasar wind that ejects all the cold gas sets it to 0. A merger adds the satellite's to the target's and, under SFprescription 1, caps the sum at the hydrogen of the merged cold gas. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26_ffb_star_formation sets it to 0; with SFprescription 0 nothing else raises it, and the commits' cap only lowers it. Inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0
@@ -694,7 +694,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of atomic hydrogen (HI) in the cold gas reservoir
-    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. A merger adds the satellite's to the target's. Under every SFprescription the star-formation commit and the reheating, of the disk path, the feedback-free burst and every burst, each cap it at what is left, after H2gas, of the hydrogen of the cold gas they leave (H2gas is capped at that hydrogen first, so the two together fit within it); under SFprescription 0, where it is formed from the cold gas before star formation, this fits it into the hydrogen left. Under SFprescription 1 (the run files' value) the merger's addition and black-hole accretion cap it the same way, and every burst then overwrites it the same way as the star-formation step, (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), from the cold gas, H2gas and disk radius the burst leaves (shared/sage_hi_physics.h); under SFprescription 0 the merger's addition and black-hole accretion do not cap it and no burst overwrites it, so black-hole accretion can leave it above the hydrogen of the cold gas left until the next commit. Inherited between snapshots, as in SAGE26.
+    notes: sage26_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. A merger adds the satellite's to the target's. Under every SFprescription the star-formation commit and the reheating, of the disk path, the feedback-free burst and every burst, each cap it at what is left, after H2gas, of the hydrogen of the cold gas they leave (H2gas is capped at that hydrogen first, so the two together fit within it); under SFprescription 0, where it is formed from the cold gas before star formation, this fits it into the hydrogen left. Under SFprescription 1 (the run files' value) the merger's addition and black-hole accretion cap it the same way, and every burst then overwrites it the same way as the star-formation step, (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), from the cold gas, H2gas and disk radius the burst leaves (shared/sage_hi_physics.h); under SFprescription 0 the merger's addition and black-hole accretion do not cap it and no burst overwrites it, so black-hole accretion can leave it above the hydrogen of the cold gas left until the next commit. A quasar wind that ejects all the cold gas sets it to 0 under every SFprescription. Inherited between snapshots, as in SAGE26.
     output: true
     init_source: default
     init_value: 0.0
@@ -733,8 +733,8 @@ galaxy_properties:
   - name: SfrDiskZ
     type: float
     units: dimensionless
-    description: Mean metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, averaged over the snapshot substeps
-    notes: sage26_finalize_sfr_histories computes it once per FoF in post_timestep from the histories SfrDiskColdGasBin0-9 and SfrDiskColdGasMetalsBin0-9 (written by disk and feedback-free-burst star formation), summing metals / gas / sfr_metallicity_divisor(SubstepsUsed) over the bins whose gas is positive, as SAGE26's writer does; the field is written as it is. Dimensionless, although SAGE26's HDF5 label says Msun/yr.
+    description: Metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, gas-weighted over the samples within each substep bin and averaged over the bins
+    notes: sage26_finalize_sfr_histories computes it once per FoF in post_timestep from the histories SfrDiskColdGasBin0-9 and SfrDiskColdGasMetalsBin0-9 (to which disk and feedback-free-burst star formation each add the cold gas they sample), summing metals / gas / sfr_metallicity_divisor(SubstepsUsed) over the bins whose gas is positive, as SAGE26's writer does; the field is written as it is. Dimensionless; SAGE26's HDF5 label is Unitless.
     output: true
     init_source: default
     init_value: 0.0
@@ -744,7 +744,7 @@ galaxy_properties:
     type: float
     units: dimensionless
     description: Mean metallicity (metal mass / cold gas mass) of the cold gas forming bulge stars, averaged over the snapshot substeps
-    notes: sage26_finalize_sfr_histories computes it once per FoF in post_timestep from the histories SfrBulgeColdGasBin0-9 and SfrBulgeColdGasMetalsBin0-9 (to which every burst adds the bursting galaxy's cold gas), summing metals / gas / sfr_metallicity_divisor(SubstepsUsed) over the bins whose gas is positive, as SAGE26's writer does; the field is written as it is. Dimensionless, although SAGE26's HDF5 label says Msun/yr.
+    notes: sage26_finalize_sfr_histories computes it once per FoF in post_timestep from the histories SfrBulgeColdGasBin0-9 and SfrBulgeColdGasMetalsBin0-9 (to which every burst adds the bursting galaxy's cold gas), summing metals / gas / sfr_metallicity_divisor(SubstepsUsed) over the bins whose gas is positive, as SAGE26's writer does; the field is written as it is. Dimensionless; SAGE26's HDF5 label is Unitless.
     output: true
     init_source: default
     init_value: 0.0
@@ -763,7 +763,7 @@ galaxy_properties:
     type: float_per_snapshot
     units: 1e10 Msun/h
     description: Stellar mass formed into the disk in each snapshot, indexed by snapshot number (0 for a snapshot not yet reached), recycled fraction excluded; a disk-to-bulge move or a merger carries disk bins to SFHMassBulge
-    notes: Per-snapshot bins, not cumulative sums (SAGE26's HDF5 Description says Cumulative). sage26_apply_star_formation_supernova and sage26_ffb_star_formation add (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to (ctx->snapshot_number); a major merger (sage26_resolve_mergers_and_disruption) moves every bin to SFHMassBulge and a disk instability (sage26_disk_instability and the burst's post-merger recheck) moves the fraction unstable_stars / (StellarMass - BulgeMass) of each. Always computed and written; SAGE26's SaveFullSFH is not read
+    notes: Per-snapshot bins, not cumulative sums, as SAGE26's HDF5 Description says (one bin per snapshot, not cumulative). sage26_apply_star_formation_supernova and sage26_ffb_star_formation add (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to (ctx->snapshot_number); a major merger (sage26_resolve_mergers_and_disruption) moves every bin to SFHMassBulge and a disk instability (sage26_disk_instability and the burst's post-merger recheck) moves the fraction unstable_stars / (StellarMass - BulgeMass) of each. Always computed and written; SAGE26's SaveFullSFH is not read
     output: true
     init_source: default
     init_value: 0.0
@@ -774,7 +774,7 @@ galaxy_properties:
     type: float_per_snapshot
     units: 1e10 Msun/h
     description: Stellar mass formed into the bulge in each snapshot, indexed by snapshot number (0 for a snapshot not yet reached), recycled fraction excluded; a merger adds the satellite's whole history, a disk-to-bulge move disk bins
-    notes: Per-snapshot bins, not cumulative sums (SAGE26's HDF5 Description says Cumulative). Every collisional starburst (merger, disk instability and post-merger recheck, shared/sage_starburst_physics.h) adds (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to; add_galaxies_together adds the satellite's SFHMassDisk + SFHMassBulge per bin; the disk-to-bulge moves add what they take from SFHMassDisk. Always computed and written; SAGE26's SaveFullSFH is not read
+    notes: Per-snapshot bins, not cumulative sums, as SAGE26's HDF5 Description says (one bin per snapshot, not cumulative). Every collisional starburst (merger, disk instability and post-merger recheck, shared/sage_starburst_physics.h) adds (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to; add_galaxies_together adds the satellite's SFHMassDisk + SFHMassBulge per bin; the disk-to-bulge moves add what they take from SFHMassDisk. Always computed and written; SAGE26's SaveFullSFH is not read
     output: true
     init_source: default
     init_value: 0.0
@@ -1010,8 +1010,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin0
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[0], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[0], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1019,8 +1019,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin1
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[1], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[1], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1028,8 +1028,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin2
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[2], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[2], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1037,8 +1037,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin3
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[3], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[3], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1046,8 +1046,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin4
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[4], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[4], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1055,8 +1055,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin5
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[5], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[5], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1064,8 +1064,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin6
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[6], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[6], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1073,8 +1073,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin7
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[7], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[7], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1082,8 +1082,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin8
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[8], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[8], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1091,8 +1091,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin9
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[9], the cold gas before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[9], the cold gas before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1100,8 +1100,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin0
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[0], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[0], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1109,8 +1109,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin1
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[1], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[1], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1118,8 +1118,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin2
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[2], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[2], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1127,8 +1127,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin3
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[3], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[3], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1136,8 +1136,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin4
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[4], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[4], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1145,8 +1145,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin5
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[5], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[5], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1154,8 +1154,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin6
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[6], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[6], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1163,8 +1163,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin7
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[7], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[7], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1172,8 +1172,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin8
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[8], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[8], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1181,8 +1181,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin9
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[9], the cold-gas metals before the disk star formation of the last substep mapped to this bin
-    notes: Package-private history element; sage26_apply_star_formation_supernova assigns MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[9], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1482,7 +1482,7 @@ galaxy_properties:
     type: float
     units: index
     description: Snapshot number at which the galaxy last became a satellite (not a time); -1 = never; SAGE26 writes 0 for centrals (Type 0)
-    notes: Output form of TimeOfInfallState, a snapshot number stored as float although SAGE26's HDF5 label says Myr. sage26_record_transition_state, the last post_timestep module, writes 0.0 for Type 0 rows and the state otherwise, as SAGE26's writer does; the creation value -1 remains only on a row that module has not processed.
+    notes: Output form of TimeOfInfallState, a snapshot number stored as float; SAGE26's HDF5 label is Unitless. sage26_record_transition_state, the last post_timestep module, writes 0.0 for Type 0 rows and the state otherwise, as SAGE26's writer does; the creation value -1 remains only on a row that module has not processed.
     output: true
     init_source: default
     init_value: -1.0
@@ -1495,8 +1495,8 @@ galaxy_properties:
   - name: Concentration
     type: float
     units: dimensionless
-    description: NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's Vmax/Vvir inversion (ConcentrationOn 3; a former satellite's infall pair), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0
-    notes: With ConcentrationOn 3 (SAGE26's default and the run files' value) sage26_set_halo_concentration writes it in pre_timestep for each row whose new Type is 0 and whose PreviousType is 0 or 1, from Vmax and Vvir (for a former satellite, its stale infallVmax and infallVvir) narrowed to float (shared/sage_halo_concentration.h); satellites keep the value from their last central snapshot, a new galaxy keeps 0, and ConcentrationOn 0 writes nothing. Mode 3 inverts (Vmax/Vvir)^2 = 0.21621 c / mu(c) by 60 bisection steps on c in [1, 200], giving 0 when a velocity is not positive or the ratio is below 1 and saturating at 200; because the relation is not monotonic near c = 2, no concentration strictly between 1 and 2.5546875 is produced. Modes 1 (the Ishiyama et al. 2021 table), 2 (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not supported; a value other than 0 or 3, or a missing key, is refused at initialisation
+    description: NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's inversion of its current Vmax/Vvir (ConcentrationOn 3, a former satellite included), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0
+    notes: With ConcentrationOn 3 (SAGE26's default and the run files' value) sage26_set_halo_concentration writes it in pre_timestep for each row whose new Type is 0 and whose PreviousType is 0 or 1, from its current Vmax and Vvir narrowed to float, a former satellite's included, since SAGE26 sets Type to 0 before the call (shared/sage_halo_concentration.h); satellites keep the value from their last central snapshot, a new galaxy keeps 0, and ConcentrationOn 0 writes nothing. Mode 3 inverts (Vmax/Vvir)^2 = 0.21621 c / mu(c) by 60 bisection steps on c in [2.1626, 200], the branch on which the relation rises, giving 0 when a velocity is not positive or the ratio is below 1 and saturating at 200; a ratio of exactly 1 gives about 2.19, the smallest concentration produced. Modes 1 (the Ishiyama et al. 2021 table), 2 (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not supported; a value other than 0 or 3, or a missing key, is refused at initialisation
     output: true
     init_source: default
     init_value: 0.0
