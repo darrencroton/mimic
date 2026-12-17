@@ -25,12 +25,14 @@ S=simulations/mini-millennium
 W=/path/to/scratch/convert-workdir-v3
 D=/path/to/mini-millennium-horizontal
 
-mimic_venv/bin/python convert/mimic-convert/convert_trees.py ingest --workdir "$W" --source-format lhalo_binary \
+mimic_venv/bin/python convert/mimic-convert/convert_trees.py ingest --workdir "$W" \
+    --source-format lhalo_binary \
     --simulation-info "$S/simulation_info.yaml" --a-list "$S/mini-millennium.a_list" \
     --column-map "$S/converter_columns.yaml" --halo-properties "$S/halo_properties.yaml" \
     --source-dir "$S/snapshots" --tree-name trees_063 --first-file 0 --last-file 7
 mimic_venv/bin/python convert/mimic-convert/convert_trees.py transpose --workdir "$W"
-mimic_venv/bin/python convert/mimic-convert/convert_trees.py write --workdir "$W" --simulation-info "$S/simulation_info.yaml"
+mimic_venv/bin/python convert/mimic-convert/convert_trees.py write --workdir "$W" \
+    --simulation-info "$S/simulation_info.yaml"
 mimic_venv/bin/python convert/mimic-convert/convert_trees.py validate --workdir "$W"
 mimic_venv/bin/python convert/mimic-convert/convert_trees.py report --workdir "$W"
 

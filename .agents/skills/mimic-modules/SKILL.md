@@ -200,15 +200,20 @@ Verified against the live repo 2026-07-04; processing-mode and lifecycle section
 ```bash
 grep -n "^#define LOAD\|^#define VALIDATE" src/module_system/parameter_helpers.h   # macro set
 grep -n "module_precedes_in_substep_phase\|modules_in_same_substep_phase" src/core/module_registry.h
-sed -n '1,45p' src/module_system/generated/event_contracts.h                      # ID naming pattern
-grep -n "PROCESSING_MODES\|STANDALONE_FALLBACK_MODES" scripts/module_modes.py          # mode descriptors
+# ID naming pattern
+sed -n '1,45p' src/module_system/generated/event_contracts.h
+# mode descriptors
+grep -n "PROCESSING_MODES\|STANDALONE_FALLBACK_MODES" scripts/module_modes.py
 grep -n "processing_mode_descriptors" -A6 src/core/processing_modes.c              # C mode table
 grep -n "VALID_COMPILATION_FEATURES" scripts/validate_modules.py
-grep -n "standalone" scripts/generate_module_registry.py | head -5                # prototype semantics
+# prototype semantics
+grep -n "standalone" scripts/generate_module_registry.py | head -5
 ls src/module_system/template/                                                    # template files
-cat models/sage16/modules/sage_apply_cooling/module_info.yaml                     # reference metadata
+# reference metadata
+cat models/sage16/modules/sage_apply_cooling/module_info.yaml
 grep -rn "MAX_SUBSTEP_PHASES" src/ | head -3                                      # phase cap (32)
-grep -n "module_create_record" src/core/module_interface.h src/core/module_registry.c  # creation API
+# creation API
+grep -n "module_create_record" src/core/module_interface.h src/core/module_registry.c
 ```
 
 The schema tables (sections 3–6) drift only when the generator/validator scripts change; the ordering law and lifecycle contract are architectural and durable (see `mimic-architecture-contract`).

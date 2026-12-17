@@ -25,10 +25,11 @@ Do NOT use for:
 4. Baseline invocation, always with `--verbose` when anything is unclear (skips are silent without it):
 
 ```bash
-python plot/mimic-plot/mimic-plot.py --param-file=models/sage16/input/sage16_mini-millennium.yaml --verbose
+python plot/mimic-plot/mimic-plot.py \
+  --param-file=models/sage16/input/sage16_mini-millennium.yaml --verbose
 ```
 
-4. Before editing a figure, read `models/<model>/plots/figures/__init__.py` (the registry) and one existing figure of the same kind (snapshot: `stellar_mass_function.py` is the reference implementation).
+5. Before editing a figure, read `models/<model>/plots/figures/__init__.py` (the registry) and one existing figure of the same kind (snapshot: `stellar_mass_function.py` is the reference implementation).
 
 ## 1. Running the engine
 
@@ -65,7 +66,8 @@ One Python module per figure in `models/<model>/plots/figures/`. Signatures:
 
 ```python
 # snapshot figure
-def plot(galaxies, volume, metadata, params, output_dir="plots", output_format=".png", verbose=False):
+def plot(galaxies, volume, metadata, params, output_dir="plots", output_format=".png",
+         verbose=False):
     ...
     return plot_path, None          # exactly one of (path, skip_message) is non-None
 
@@ -117,11 +119,14 @@ Verified against the live repo 2026-07-04; registry counts and the clustering he
 
 ```bash
 grep -n '"--' plot/mimic-plot/mimic-plot.py | head -20                    # CLI flags
-grep -n "SNAPSHOT_PLOTS\s*=\|EVOLUTION_PLOTS\s*=" models/sage16/plots/figures/__init__.py   # repeat for sage26, hod, sham, halos-only
+# repeat for sage26, hod, sham, halos-only
+grep -n "SNAPSHOT_PLOTS\s*=\|EVOLUTION_PLOTS\s*=" models/sage16/plots/figures/__init__.py
 grep -n "^def periodic_pair_counts\|^def correlation_function" plot/mimic-plot/output_utils.py
 sed -n '305,352p' plot/mimic-plot/mimic-plot.py                            # profile stack order
-sed -n '308,341p' plot/mimic-plot/output_utils.py                          # axis keys (xmin/xmax/ymin/ymax)
-grep -rn "xlim:\|ylim:" models/*/plots/profiles/*.yaml simulations/*/plot_profile.yaml | head -5   # every hit should be under spatial_distribution
+# axis keys (xmin/xmax/ymin/ymax)
+sed -n '308,341p' plot/mimic-plot/output_utils.py
+# every hit should be under spatial_distribution
+grep -rn "xlim:\|ylim:" models/*/plots/profiles/*.yaml simulations/*/plot_profile.yaml | head -5
 ls plot/mimic-plot/tests/
 ```
 
