@@ -28,8 +28,8 @@
  * and every row whose new Type is not 0 keeps its value: a satellite or orphan carries its last
  * central value (Concentration is inherited, with no init_repeat). The core's double Vmax and Vvir
  * are each narrowed to SAGE26's float and widened on their own. Mode 3 does not read the redshift
- * SAGE26 passes. With ConcentrationOn 0 the module writes nothing, as
- * SAGE26 makes no call, and every row keeps its creation value 0.
+ * SAGE26 passes. With ConcentrationOn 0 the module writes nothing, as SAGE26 makes no call, and
+ * every row keeps its creation value 0.
  *
  * init() refuses: a missing ConcentrationOn (required, no default), a value other than 0 or 3, any
  * placement but exactly one pre_timestep entry as process_full_halo with no other entry, and, with

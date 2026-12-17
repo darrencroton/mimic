@@ -245,6 +245,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   mimic_sage_burst_fire_record_reset(&locals->fire);
   mimic_sage_burst_fire_record_reset(&locals->recheck_fire);
   locals->feedback.reheated_mass_clamped = NAN;
+  locals->feedback.reheated_metallicity = NAN;
   locals->feedback.ejected_mass_capped = NAN;
   locals->feedback.metallicity_selected = NAN;
   locals->feedback.metals_to_eject = NAN;
@@ -253,6 +254,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   locals->feedback.selected_metals_at_cap = NAN;
   locals->feedback.reservoir_cgm = -1;
   locals->feedback.reheat_clamp_binds = -1;
+  locals->feedback.reheat_empties = -1;
   locals->feedback.ejected_cap_binds = -1;
   locals->feedback.metals_cap_binds = -1;
   locals->feedback.hydrogen_caps.tracks_h2 = -1;

@@ -19,8 +19,9 @@
  *     each give SAGE26's inline result and concentrations within 1e-9 of each other, both
  *     between the ratio-1 result and 2.6
  *   - test_tie_at_visited_midpoint: a ratio_sq equal, at run time, to f at a midpoint the
- *     bisection visits (step 3 or later): the strict f_mid < ratio_sq moves c_hi (the result lies
- *     below the midpoint, where <= would not), and the helper equals SAGE26's inline loop
+ *     bisection visits (step 3 or later): the strict f_mid < ratio_sq moves c_hi (the final c_hi
+ *     is at most the midpoint, where <= ends with c_lo at least it), and the helper equals
+ *     SAGE26's inline loop
  *   - test_typical_and_saturated_ratios: a table of Vmax / Vvir ratios, each equal to SAGE26's
  *     inline loop bit for bit: 1.5 (typical), 10 (saturates at exactly 200, c_hi at its bound)
  *     and a NaN Vmax (it passes the guards, so ratio_sq is NaN, c_hi falls at every step and the
@@ -233,11 +234,13 @@ int test_continuous_near_lower_bound(void) {
 }
 
 /**
- * @brief SAGE26's loop with <= in place of its strict f_mid < ratio_sq: the result a tie would give
- *        if it moved c_lo, for test_tie_at_visited_midpoint
+ * @brief SAGE26's loop with <= in place of its strict f_mid < ratio_sq: where a tie moves c_lo, for
+ *        test_tie_at_visited_midpoint; reports the final bracket
  */
-static CONCENTRATION_TEST_NOINLINE double inline_inversion_tie_moves_c_lo(const double vmax_in,
-                                                                          const double vvir_in) {
+static CONCENTRATION_TEST_NOINLINE void inline_inversion_tie_moves_c_lo(const double vmax_in,
+                                                                        const double vvir_in,
+                                                                        double *c_lo_out,
+                                                                        double *c_hi_out) {
   volatile double vmax_runtime = vmax_in;
   volatile double vvir_runtime = vvir_in;
   const double ratio_sq = (vmax_runtime / vvir_runtime) * (vmax_runtime / vvir_runtime);
@@ -252,7 +255,8 @@ static CONCENTRATION_TEST_NOINLINE double inline_inversion_tie_moves_c_lo(const 
       c_hi = c_mid;
     }
   }
-  return 0.5 * (c_lo + c_hi);
+  *c_lo_out = c_lo;
+  *c_hi_out = c_hi;
 }
 
 /** @brief SAGE26's f(c) = A c / mu(c) at c, evaluated at run time with the runtime libm */
@@ -271,8 +275,11 @@ static CONCENTRATION_TEST_NOINLINE double runtime_f(const double c_in) {
  * every step visits the midpoints m_k = 0.5 * (2.1626 + c_hi) with c_hi halving towards 2.1626;
  * from step 3 on, the first m_k whose f(m_k), formed with the runtime log, is the exact square of
  * a double Vmax (Vvir 1) gives ratio_sq == f(m_k). The inline loop must report its first tie at
- * step k; the helper must equal the inline loop (return, final bracket, 60 steps); and the result
- * must lie below m_k, where the same loop with <= (the tie moving c_lo) gives m_k or more.
+ * step k; the helper must equal the inline loop (return, final bracket, 60 steps); and the
+ * helper's final c_hi must be at most m_k (the tie moved c_hi to m_k and nothing later moved it
+ * above), where the same loop with <= (the tie moving c_lo) ends with c_lo at least m_k. The final
+ * bracket is asserted, not the returned midpoint: once c_hi sits at m_k, c_lo climbs to within an
+ * ulp of it and their midpoint can round to m_k itself.
  */
 int test_tie_at_visited_midpoint(void) {
   double c_hi = MIMIC_SAGE_CONCENTRATION_C_HI;
@@ -304,12 +311,17 @@ int test_tie_at_visited_midpoint(void) {
   (void)sage26_inline_inversion(tie_vmax, 1.0, &r);
   TEST_ASSERT(r.first_tie_step == tie_step, "the inline loop must tie f at that step's midpoint");
   TEST_ASSERT(differs_from_inline(tie_vmax, 1.0, "tie at a visited midpoint") == 0, INLINE_MESSAGE);
-  const double strict = helper(tie_vmax, 1.0, NULL);
-  const double tie_moves_c_lo = inline_inversion_tie_moves_c_lo(tie_vmax, 1.0);
-  printf("\n  strict result %.17g, <= result %.17g", strict, tie_moves_c_lo);
-  TEST_ASSERT(strict < tie_mid && tie_moves_c_lo >= tie_mid,
-              "the strict comparison must move c_hi at the tie: the result lies below the "
-              "midpoint, where <= would give the midpoint or more");
+  struct MimicSageConcentrationLocals l;
+  (void)helper(tie_vmax, 1.0, &l);
+  double le_c_lo, le_c_hi;
+  inline_inversion_tie_moves_c_lo(tie_vmax, 1.0, &le_c_lo, &le_c_hi);
+  printf("\n  strict bracket [%.17g, %.17g], <= bracket [%.17g, %.17g]", l.c_lo, l.c_hi, le_c_lo,
+         le_c_hi);
+  TEST_ASSERT(l.bracket_absent == 0 && l.c_hi <= tie_mid,
+              "the strict comparison must move c_hi at the tie: the final c_hi is at most the "
+              "midpoint");
+  TEST_ASSERT(le_c_lo >= tie_mid, "with <= the tie moves c_lo: its final c_lo is the midpoint or "
+                                  "more, so the case separates the two comparisons");
   return TEST_PASS;
 }
 

@@ -22,9 +22,8 @@
  * a tie moves c_hi; the literal 0.21621 (SAGE26's comments say 0.2162); 0 for ratio_sq below 1
  * and no rejection of a large ratio (a ratio_sq beyond f(200) saturates at the upper bound). A
  * ratio_sq of exactly 1 returns about 2.1906, the smallest concentration finite velocities
- * produce. NaN velocities
- * pass the guards, so a NaN ratio_sq moves c_hi at every step and returns the double just above
- * NFW_C_MIN.
+ * produce. NaN velocities pass the guards, so a NaN ratio_sq moves c_hi at every step and returns
+ * the double just above NFW_C_MIN.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26/LICENSE-SAGE26.

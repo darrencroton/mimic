@@ -650,11 +650,12 @@ static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *
                      nan_f64(f->ejected_out) && nan_f64(f->fire.redshift) &&
                      f->fire.scaling_valid == -1 && nan_f64(f->fire.scaling) &&
                      nan_f64(f->fire.eta) && nan_f64(f->fire.e_fb) && nan_f64(f->fire.e_lift);
-  const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->ejected_mass_capped) &&
-                     nan_f64(c->metallicity_selected) && nan_f64(c->metals_to_eject) &&
-                     nan_f64(c->metals_to_eject_capped) && nan_f32(c->selected_gas_at_cap) &&
-                     nan_f32(c->selected_metals_at_cap) && c->reservoir_cgm == -1 &&
-                     c->reheat_clamp_binds == -1 && c->ejected_cap_binds == -1 &&
+  const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->reheated_metallicity) &&
+                     nan_f64(c->ejected_mass_capped) && nan_f64(c->metallicity_selected) &&
+                     nan_f64(c->metals_to_eject) && nan_f64(c->metals_to_eject_capped) &&
+                     nan_f32(c->selected_gas_at_cap) && nan_f32(c->selected_metals_at_cap) &&
+                     c->reservoir_cgm == -1 && c->reheat_clamp_binds == -1 &&
+                     c->reheat_empties == -1 && c->ejected_cap_binds == -1 &&
                      c->metals_cap_binds == -1 && c->hydrogen_caps.tracks_h2 == -1 &&
                      nan_f32(c->hydrogen_caps.max_h) && c->hydrogen_caps.h2_cap_binds == -1 &&
                      c->hydrogen_caps.h1_cap_binds == -1;
