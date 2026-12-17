@@ -92,6 +92,10 @@ int sage26_resolve_mergers_and_disruption_disrupt(struct Halo *halos, int ngal, 
  *
  * A double is NAN and an int -1 where the pass does not form it (SAGE26's absent value),
  * except considered and action, which are always set.
+ *
+ * The fields deltaT, currentMvir and galaxyBaryons carry the names of SAGE26's locals in its
+ * evolve_galaxies driver, and merger_centralgal the name of deal_with_galaxy_merger's merger-target
+ * parameter; the other fields are the package's own names.
  */
 struct MimicSagePassRecord {
   int considered;        /**< a Type 1 or 2 not yet merged */

@@ -58,7 +58,7 @@ OMEGA_LAMBDA = 0.75  # simulations/mini-millennium/simulation_info.yaml
 BOX_SIZE = 62.5  # Mpc/h
 VOLUME = BOX_SIZE**3  # (Mpc/h)^3
 
-# Mini-Millennium particle mass in 1e10 Msun/h (0.0860657), used for the Len column
+# Mini-Millennium particle mass in 1e10 Msun/h, used for the Len column
 PARTICLE_MASS = 0.0860657
 
 

@@ -141,14 +141,6 @@
 #define SAGE_TEST_LOCAL_RESET_CONFIG /* this file keeps a custom reset_config() */
 #include "modules/_tests/sage_test_fixtures.h"
 
-/* Module parameters (extern declarations to access module internals for testing) */
-extern double FEEDBACK_REHEATING_EPSILON;
-extern double FEEDBACK_EJECTION_EFFICIENCY;
-extern double RECYCLE_FRACTION;
-extern double YIELD;
-extern double FRAC_Z_LEAVE_DISK;
-extern double THRESHOLD_MAJOR_MERGER;
-
 /* Module functions (extern declarations for direct testing) */
 extern int sage26_quasar_mode_init(void);
 extern int sage26_quasar_mode_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
@@ -454,7 +446,7 @@ static void seed_snapshot_histories(struct GalaxyData *gal) {
  * the pipeline at init to decide whether the post-merger recheck and its black-hole growth are
  * enabled) and the merger event it processes.
  */
-struct minor_merger {
+struct MinorMerger {
   int disk_instability;     /**< sage26_disk_instability by galaxy: the post-merger recheck */
   int quasar;               /**< sage26_quasar_mode per event: the recheck grows the black hole */
   int quasar_consumer;      /**< also run the quasar module's own merger event, before the burst */
@@ -470,7 +462,7 @@ struct minor_merger {
 
 /** The default scenario: no consumers, a ratio of 0.2 (below ThresholdMajorMerger 0.3), one substep
  */
-static const struct minor_merger MINOR_MERGER_DEFAULT = {
+static const struct MinorMerger MINOR_MERGER_DEFAULT = {
     .ratio = 0.2, .event_dt = 0.1, .num_substeps = 1, .merger_event_time = SB_MERGER_EVENT_TIME};
 
 /** The merger target's input state: a satellite whose disk is stable */
@@ -493,7 +485,7 @@ static const struct minor_merger MINOR_MERGER_DEFAULT = {
  * @param central_out  Receives the central's end state, may be NULL
  * @return 0 on success; non-zero if an init or a process call failed
  */
-static int run_minor_merger(const struct minor_merger *cfg, struct GalaxyData *target_out,
+static int run_minor_merger(const struct MinorMerger *cfg, struct GalaxyData *target_out,
                             struct GalaxyData *central_out) {
   reset_config();
   setup_test_parameters(1.0, 0.0, 0.43, 0.03, 0.0, 0.3);
@@ -965,7 +957,7 @@ int test_per_event_recheck_black_hole_gating(void) {
   init_memory_system(0);
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     const char *name = rows[k].name;
-    struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+    struct MinorMerger cfg = MINOR_MERGER_DEFAULT;
     cfg.disk_instability = 1;
     cfg.quasar = rows[k].quasar;
     cfg.agn_recipe = rows[k].agn_recipe;
@@ -1030,7 +1022,7 @@ int test_recheck_quasar_burst_time(void) {
   init_memory_system(0);
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     const char *name = rows[k].name;
-    struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+    struct MinorMerger cfg = MINOR_MERGER_DEFAULT;
     cfg.disk_instability = 1;
     cfg.quasar = rows[k].quasar;
     cfg.ratio = rows[k].ratio;
@@ -1287,10 +1279,11 @@ int test_no_burst_leaves_state(void) {
 
 /**
  * @test    test_zero_vvir
- * @brief   Test ejection = 0 when Vvir = 0
+ * @brief   A zero Vvir gives no ejection while the burst still forms stars
  *
- * Expected: No ejection, but starburst still occurs
- * Validates: Zero Vvir handling
+ * Expected: EjectedGas unchanged and StellarMass up. A module that divided by or scaled with the
+ * zero Vvir would eject gas or write a non-finite value; one that skipped the burst for it would
+ * form no stars.
  */
 int test_zero_vvir(void) {
   /* ===== SETUP ===== */
@@ -1334,10 +1327,11 @@ int test_zero_vvir(void) {
 
 /**
  * @test    test_module_initialization
- * @brief   Test module initialization and cleanup lifecycle
+ * @brief   module_system_init accepts the module in the by-galaxy galaxy_physics phase with the
+ *          parameters the run files give it, and cleanup leaks nothing
  *
- * Expected: Module init and cleanup succeed without errors
- * Validates: Module lifecycle management
+ * Expected: module_system_init returns 0. A module that required a parameter the run files do not
+ * give, or refused its placement, would fail it.
  */
 int test_module_initialization(void) {
   /* ===== SETUP ===== */
@@ -1548,7 +1542,7 @@ int test_merger_burst_samples_with_event_dt(void) {
  */
 int test_post_merger_recheck_samples_with_event_dt(void) {
   init_memory_system(0);
-  struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+  struct MinorMerger cfg = MINOR_MERGER_DEFAULT;
   cfg.num_substeps = 10;
   cfg.substep_number = 4;
   struct GalaxyData merger_only, recheck, recheck_half;
@@ -1976,7 +1970,8 @@ struct sb_fire_budget {
  *        (including SAGE26's capped_eta_reheat and sn_energy_coupling): an expectation that calls
  *        no package helper
  *
- * SAGE parity: the high-velocity term is the division 1.0 / x, not pow(x, -1.0).
+ * SAGE parity: SAGE26's pow(x, -1.0) for the high-velocity term runs as the division 1.0 / x in
+ * its build, so the division is written here.
  *
  * @param vvir      The host's float Vvir
  * @param z         The redshift of the snapshot being evolved to
@@ -2496,7 +2491,7 @@ int test_burst_writes_bulge_history_bins(void) {
  */
 int test_recheck_reaches_history_bins(void) {
   init_memory_system(0);
-  struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+  struct MinorMerger cfg = MINOR_MERGER_DEFAULT;
   cfg.seed_histories = 1;
   struct GalaxyData seeded, merger_only, recheck;
   memset(&seeded, 0, sizeof(seeded));
@@ -2750,7 +2745,7 @@ int test_cgm_burst_recheck_sites(void) {
  */
 int test_ffb_target_merger_continuation(void) {
   init_memory_system(0);
-  struct minor_merger cfg = MINOR_MERGER_DEFAULT;
+  struct MinorMerger cfg = MINOR_MERGER_DEFAULT;
   cfg.disk_instability = 1;
   cfg.quasar = 1;
   cfg.quasar_consumer = 1;

@@ -5,7 +5,10 @@
  * Loads and interpolates Sutherland & Dopita (1993) cooling tables covering
  * temperatures 10^4 to 10^8.5 K at metallicities from primordial to super-solar.
  *
- * Reference: Sutherland & Dopita (1993), based on SAGE core_cool_func.c
+ * Reference: Sutherland & Dopita (1993)
+ *
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * models/sage26/LICENSE-SAGE26.
  */
 
 #include <math.h>

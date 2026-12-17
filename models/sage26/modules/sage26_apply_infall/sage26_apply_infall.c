@@ -70,7 +70,7 @@ int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, i
     return 0;
   }
 
-  // No FOF central is a legal no-op (the tree build enforces centrals upstream)
+  // No FoF central is a legal no-op (the tree build enforces centrals upstream)
   const int central_idx = mimic_find_fof_central_index(halos, ngal);
   if (central_idx == -1) {
     return 0;

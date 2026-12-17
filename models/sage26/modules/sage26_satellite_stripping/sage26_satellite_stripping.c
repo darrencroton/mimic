@@ -87,7 +87,7 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   }
 
   if (ctx == NULL || ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for stripping target");
+    DEBUG_LOG("No FoF central available for stripping target");
     return 0;
   }
 
@@ -117,26 +117,26 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
       (sat_gal->HaloBaryonFraction == -1.0) ? GLOBAL_BARYON_FRAC : sat_gal->HaloBaryonFraction;
 
   /* The baryon sum is float arithmetic, rounded once to double */
-  const double satBaryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
-                            sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
-                            sat_gal->ICS;
+  const double sat_baryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
+                             sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
+                             sat_gal->ICS;
 
-  const float sat_Mvir = (float)halo->Mvir;
-  const double excess = satBaryons - halo_baryon_frac * sat_Mvir;
+  const float sat_mvir = (float)halo->Mvir;
+  const double excess = sat_baryons - halo_baryon_frac * sat_mvir;
 
   // SAGE parity: t_strip uses the Rvir and Vvir of the last snapshot at which Mvir grew
-  const float sat_Rvir = (float)halo->Rvir;
-  const float sat_Vvir = (float)halo->Vvir;
+  const float sat_rvir = (float)halo->Rvir;
+  const float sat_vvir = (float)halo->Vvir;
 
   // With no dynamical time to wait for, the whole excess goes
   double strip_fraction = 1.0;
-  if (sat_Rvir > 0.0 && sat_Vvir > 0.0) {
-    const double t_strip = sat_Rvir / sat_Vvir;
+  if (sat_rvir > 0.0 && sat_vvir > 0.0) {
+    const double t_strip = sat_rvir / sat_vvir;
     strip_fraction = 1.0 - exp(-dt / t_strip);
   }
-  double strippedGas = excess * strip_fraction;
+  double stripped_gas = excess * strip_fraction;
 
-  if (strippedGas > 0.0) {
+  if (stripped_gas > 0.0) {
     /* The source pair follows the satellite's regime and the destination pair the central's,
      * chosen independently */
     const int take_from_cgm =
@@ -150,24 +150,24 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
     // The double metallicity of the source pair, and the metals of the uncapped gas, formed
     // before the gas cap
     const double metallicity = mimic_get_metallicity(*sat_gas, *sat_metals);
-    double strippedGasMetals = strippedGas * metallicity;
+    double stripped_gas_metals = stripped_gas * metallicity;
 
     // The gas and the source metal debit are capped independently
-    if (strippedGas > *sat_gas)
-      strippedGas = *sat_gas;
-    if (strippedGasMetals > *sat_metals)
-      strippedGasMetals = *sat_metals;
+    if (stripped_gas > *sat_gas)
+      stripped_gas = *sat_gas;
+    if (stripped_gas_metals > *sat_metals)
+      stripped_gas_metals = *sat_metals;
 
-    *sat_gas -= strippedGas;
-    *sat_metals -= strippedGasMetals;
+    *sat_gas -= stripped_gas;
+    *sat_metals -= stripped_gas_metals;
 
     // The central is credited exactly the metals the satellite is debited
     if (give_to_cgm) {
-      cen_gal->CGMgas += strippedGas;
-      cen_gal->MetalsCGMgas += strippedGasMetals;
+      cen_gal->CGMgas += stripped_gas;
+      cen_gal->MetalsCGMgas += stripped_gas_metals;
     } else {
-      cen_gal->HotGas += strippedGas;
-      cen_gal->MetalsHotGas += strippedGasMetals;
+      cen_gal->HotGas += stripped_gas;
+      cen_gal->MetalsHotGas += stripped_gas_metals;
     }
   }
 

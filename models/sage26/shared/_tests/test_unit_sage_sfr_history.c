@@ -451,7 +451,8 @@ int test_move_disk_histories(void) {
     }
     TEST_ASSERT(gal.StellarMass == 9.0f, "the move touches only the four histories");
   }
-  mimic_sage_move_disk_histories_to_bulge(NULL, 0.5); /* a NULL galaxy is ignored */
+  /* Contract: a NULL galaxy is ignored without a crash */
+  mimic_sage_move_disk_histories_to_bulge(NULL, 0.5);
   return TEST_PASS;
 }
 

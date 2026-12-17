@@ -89,9 +89,10 @@ ON_RUN = run_config(INFALL + STRIPPING + COOLING, {**PARAMETERS, "RamPressureStr
 #: and the budget rebalances each FoF group's total. So the sum is not conserved. Measured at
 #: z = 0, with the shortfall also as a fraction of the cold gas the Type 1 satellites lose:
 #:   - mini-millennium (9265 galaxies): the module falls 2.38e-4 short (0.095 of the cold gas
-#:     lost), all of it in galaxies that are Type 1 or Type 2 at z = 0, and a module that deletes
-#:     the stripped gas falls 1.15e-3 short; 6e-4 is 2.5 times the first and 1.9 times below the
-#:     second.
+#:     lost; a shortfall of 2.50 in 1e10 Msun/h), split at z = 0 into a loss of 1.24 in the 520
+#:     Type 1 galaxies and 1.41 in the 5069 Type 2, and a net gain of 0.14 in the 3676 Type 0, and
+#:     a module that deletes the stripped gas falls 1.15e-3 short; 6e-4 is 2.5 times the first and
+#:     1.9 times below the second.
 #:   - micro-uchuu (309156 galaxies): the module falls 1.95e-3 short (0.33 of the cold gas lost),
 #:     96 per cent of it in Type 1 and Type 2 galaxies, and a deleting module 5.48e-3; 3.3e-3 is
 #:     1.7 times the first and 1.7 times below the second.

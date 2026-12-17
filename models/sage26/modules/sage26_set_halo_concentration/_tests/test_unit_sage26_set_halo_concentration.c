@@ -155,20 +155,20 @@ static CONCENTRATION_TEST_NOINLINE double sage26_inline_concentration(const floa
                                                                       const float vvir_f) {
   volatile double vmax_runtime = vmax_f;
   volatile double vvir_runtime = vvir_f;
-  const double Vmax = vmax_runtime;
-  const double Vvir = vvir_runtime;
-  if (Vvir <= 0.0 || Vmax <= 0.0)
+  const double vmax = vmax_runtime;
+  const double vvir = vvir_runtime;
+  if (vvir <= 0.0 || vmax <= 0.0)
     return 0.0;
-  const double ratio_sq = (Vmax / Vvir) * (Vmax / Vvir);
-  const double A = 0.21621;
-  const double NFW_C_MIN = 2.1626;
-  double c_lo = NFW_C_MIN, c_hi = 200.0;
+  const double ratio_sq = (vmax / vvir) * (vmax / vvir);
+  const double a = 0.21621;
+  const double c_min = 2.1626;
+  double c_lo = c_min, c_hi = 200.0;
   if (ratio_sq < 1.0)
     return 0.0;
   for (int iter = 0; iter < 60; iter++) {
     const double c_mid = 0.5 * (c_lo + c_hi);
     const double mu = log(1.0 + c_mid) - c_mid / (1.0 + c_mid);
-    const double f_mid = A * c_mid / mu;
+    const double f_mid = a * c_mid / mu;
     if (f_mid < ratio_sq) {
       c_lo = c_mid;
     } else {

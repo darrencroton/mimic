@@ -214,9 +214,10 @@ def test_labels__cooling_rate_vs_mvir_with_only_regimes_0_and_1_has_no_colour_ba
 
 def test_labels__default_catalogue_has_unclassified_centrals_and_cooling_rate_its_colour_bar():
     """The fixture's rule (every tenth central from row 10 is of Regime -1) keeps the unclassified
-    series of cooling_rate_vs_mvir drawn: the default catalogue holds centrals (Type 0) of Regime -1, and
-    the figure drawn from it carries the T_vir colour bar. A satellite or an orphan is never of
-    Regime -1 there, so the colour bar comes from the centrals the Type 0 selection keeps."""
+    series of cooling_rate_vs_mvir drawn: the default catalogue holds centrals (Type 0) of Regime
+    -1, and the figure drawn from it carries the T_vir colour bar. A satellite or an orphan is
+    never of Regime -1 there, so the colour bar comes from the centrals the Type 0 selection
+    keeps."""
     catalogue = build_catalogue()
     central = catalogue.Type == 0
     unclassified = int(np.count_nonzero(catalogue.Regime[central] == -1))
@@ -716,7 +717,8 @@ def population_catalogue(n_star_forming, n_quiescent):
 
 
 def test_threshold__specific_star_formation_rate_population_minimum_is_10():
-    """A population of fewer than 10 galaxies draws no contour and one of 10 or more does, each population on its own side of sSFRcut.
+    """A population of fewer than 10 galaxies draws no contour and one of 10 or more does, each
+    population on its own side of sSFRcut.
 
     9 star-forming and 12 quiescent galaxies: only the quiescent contours (below -11) are drawn.
     10 star-forming and 9 quiescent: only the star-forming contours (above -11) are drawn.
@@ -827,9 +829,9 @@ def snapshots_with_redshifts(redshift_by_snapshot, order=None):
 
 
 def test_selection__z_range_includes_both_ends():
-    """A snapshot is in a bin when `z_min <= z <= z_max`. Snapshot 11 sits at z = 1.5, which is z_max of the
-    bin (1.1, 1.5) and z_min of (1.5, 2.0); snapshot 10 sits at z_min = 1.0 and snapshot 12 at
-    z_max = 2.0.
+    """A snapshot is in a bin when `z_min <= z <= z_max`. Snapshot 11 sits at z = 1.5, which is
+    z_max of the bin (1.1, 1.5) and z_min of (1.5, 2.0); snapshot 10 sits at z_min = 1.0 and
+    snapshot 12 at z_max = 2.0.
 
     The eight written snapshots fall in the fifteen bins: 37 (z = 1.386) alone in (1.1, 1.5), 32
     in (2.0, 2.5), 27 in (3.0, 3.5), 23 in (3.5, 4.5), 20 in (4.5, 5.5), 18 in (5.5, 6.5), 16 in
@@ -1023,9 +1025,9 @@ def test_unit__sfr_evolution_helpers():
     standard deviation 0, and the empty middle bins are NaN. The stack [[1, nan], [3, nan], [nan,
     nan], [nan, nan]] (two snapshots with a value and two without) has the mean over snapshots 2 in
     the first bin (`np.nanmean`), its error `np.nanstd([1, 3]) / np.sqrt(2)` = 1 / 1.41421356 (the
-    two contributing snapshots, not the four), and the empty second bin is not valid. Values 1, 3 in the bin
-    1.0-1.1, 2, 4, 9 in 1.1-1.2 and one beyond the last edge have the medians 2, 4 and none and
-    the population standard deviations 1, sqrt(26 / 3) and none.
+    two contributing snapshots, not the four), and the empty second bin is not valid. Values 1, 3 in
+    the bin 1.0-1.1, 2, 4, 9 in 1.1-1.2 and one beyond the last edge have the medians 2, 4 and
+    none and the population standard deviations 1, sqrt(26 / 3) and none.
     """
     module = HARNESS.figure_module("sfr_evolution")
     got = module.select_star_forming(np.array([1.0, 0.0, 2.0, 3.0]), np.array([1.0, 1.0, 0.0, 2.0]))

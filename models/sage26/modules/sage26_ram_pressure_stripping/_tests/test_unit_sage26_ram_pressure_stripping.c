@@ -25,13 +25,14 @@
  * 8.02124e10 and x_s = 0.5 ln(P0 / P_ram) = 4.1401066. The disc mass inside x_s is
  * 1 - (1 + x_s) exp(-x_s) = 0.9181636, so 0.0818364 of the cold gas is stripped, with
  * 0.02 * 0.0818364 = 0.00163673 of metals, into the satellite's hot gas; H1gas is then capped at
- * 0.74 * 0.9181635 - 0.3. The expected floats below carry the full digits of that arithmetic, done
- * in double with float stores as SAGE26 does it. The tolerance, 1e-6 relative (about eight float
- * roundings of a stored value), admits the rounding of the float stores and of a compiler's
- * contraction of the double arithmetic; it also admits any changed expression whose effect on the
- * result is below 1e-6, as reading the central's Rvir in double instead of float is in the
- * densities (1.5e-8 relative), so test_central_rvir_narrowed_to_float pins that narrowing where it
- * decides the outcome, at the distance guard.
+ * 0.74 * 0.9181635 - 0.3, 0.9181635 being the float ColdGas left. The expected floats below carry
+ * the full digits of that arithmetic, done in double with float stores as SAGE26 does it. The
+ * tolerance, 1e-6 relative (about eight float roundings of a stored value), admits the rounding of
+ * the float stores and of a compiler's contraction of the double arithmetic; it also admits any
+ * changed expression whose effect on the result is below 1e-6, as reading the central's Rvir in
+ * double instead of float is in the densities (1.5e-8 relative), so
+ * test_central_rvir_narrowed_to_float pins that narrowing where it decides the outcome, at the
+ * distance guard.
  *
  * Test cases:
  *   - test_reference_strip: the reference strip's gas, metals, destination, hydrogen and
@@ -287,7 +288,7 @@ static int test_reference_strip(void) {
  * @test    test_strip_against_cgm_or_hot_gas_alone
  * @brief   Either reservoir of the central sets the pressure on its own
  *
- * With the central's HotGas 0, P_ram = 4.035027e6 and x_s = 4.9487104, stripping 0.0421915; with
+ * With the central's HotGas 0, P_ram = 4.035027e6 and x_s = 4.9487102, stripping 0.0421915; with
  * its CGMgas 0, P_ram = 1.6297466e7 and x_s = 4.2507119, stripping 0.0748441. H1gas is capped in
  * the second row only (0.74 * 0.9251559 - 0.3 = 0.3846154 < 0.4).
  */
@@ -978,7 +979,7 @@ static int test_strip_reads_central_after_its_update(void) {
  * 0.80000001, so r = 0.10000000125: above the double Rvir, not above the float one, so SAGE26's
  * r > Rvir is false and the satellite is stripped (in double it would return unstripped). With
  * the float Rvir, rho_hot = 10 / (4 pi 0.100000001490116 r^2) = 795.77468; r0 = 0.0100000001490116,
- * r / r0 = 9.99999998 and rho0 = 2 / (4 pi r0^3 24.2567) = 6561.31, so rho_cgm = 261.20918; with
+ * r / r0 = 9.99999998 and rho0 = 2 / (4 pi r0^3 24.2567) = 6561.28, so rho_cgm = 261.20918; with
  * v^2 = 1e6, P_ram = 1.0569839e9 and x_s = 0.5 ln(8.02124e10 / P_ram) = 2.1646293. The disc keeps
  * 1 - (1 + x_s) exp(-x_s) = 0.6367244 of its gas: 0.3632756 and 0.0072655 of metals go to the hot
  * gas, and H1gas is capped at 0.74 * 0.6367244 - 0.3 = 0.1711760.
