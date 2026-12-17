@@ -19,14 +19,18 @@ Tolerance: integers exact; floats at baseline_rtol() (1e-6 relative unless MIMIC
            ranges are checked exactly (inclusive bounds, declared sentinels excluded)
 Cross-platform floor: CI applies MIMIC_BASELINE_RTOL=1e-3 across platforms; locally on the
            capture platform the strict 1e-6 applies, and a difference beyond it there is a finding,
-           not noise. Under a relaxed override the two fields of ILL_CONDITIONED_FIELDS, tcool and
-           CoolingRate, are held to the larger of the override and ILL_CONDITIONED_RTOL (1e-2):
-           they are diagnostics of the last substep that scale as 1 / CGMgas and as CGMgas^2 where
-           a galaxy's CGM is almost empty, so a rounding difference between builds is amplified in
-           them. Measured against this baseline on Ubuntu 24.04 with gcc 13.3 (2026-12-10): one
-           row of 4,195 at snapshot 63 differs in CoolingRate by 1.7e-3 on x86-64 and 5.1e-3 on
-           arm64 (tcool 8.6e-4 and 2.6e-3), and every other property of every row is within
-           2.7e-4 (x86-64) and 8.4e-4 (arm64)
+           not noise. Under a relaxed override the four fields of ILL_CONDITIONED_FIELDS, tcool,
+           CoolingRate, CGMgas and MetalsCGMgas, are held to the larger of the override and
+           ILL_CONDITIONED_RTOL (1e-2). tcool and CoolingRate are diagnostics of the last substep
+           that scale as 1 / CGMgas and as CGMgas^2 where a galaxy's CGM is almost empty, so a
+           rounding difference between builds is amplified in them. CGMgas and MetalsCGMgas are
+           amplified the same way: where a galaxy's CGM is almost empty, a last-bit difference in
+           the disk scale radius, which compilers that fuse float multiply-adds and compilers that
+           do not compute differently, moves the strip and the CGM by a large relative amount.
+           Measured against this baseline on Ubuntu 26.04 x86-64 with gcc: at snapshot 63 (4,196
+           rows) one row differs in CGMgas by 1.43e-3 and in MetalsCGMgas by 1.42e-3, one row in
+           CoolingRate by 1.12e-3 and in tcool by 5.6e-4, and every other property of every row
+           by at most 3.3e-4; at snapshot 16 every property is within 1.6e-5
 
 The repository-level baseline (tests/data/output/baseline/) is physics-free and belongs to the
 default package pair, so it cannot catch drift in sage26 galaxy formation. The core scientific
@@ -163,10 +167,12 @@ REQUIRED_ROWS = [
     (63, "QuasarModeBHaccretionMass != 0", lambda halos: halos["QuasarModeBHaccretionMass"] != 0),
 ]
 
-# The cooling diagnostics held to at least ILL_CONDITIONED_RTOL when the gate is relaxed (see
-# "Cross-platform floor" in this file's docstring); at the strict default they are compared like
-# every other field
-ILL_CONDITIONED_FIELDS = frozenset({"tcool", "CoolingRate"})
+# The fields held to at least ILL_CONDITIONED_RTOL when the gate is relaxed: the cooling
+# diagnostics tcool and CoolingRate, and the CGM masses CGMgas and MetalsCGMgas, which a last-bit
+# difference in the disk scale radius moves by a large relative amount where the CGM is almost
+# empty (see "Cross-platform floor" in this file's docstring); at the strict default they are
+# compared like every other field
+ILL_CONDITIONED_FIELDS = frozenset({"tcool", "CoolingRate", "CGMgas", "MetalsCGMgas"})
 ILL_CONDITIONED_RTOL = 1e-2
 
 # Set once the input has been run in this process, so the cases share one fresh run
