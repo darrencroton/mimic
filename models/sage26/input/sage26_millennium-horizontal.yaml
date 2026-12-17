@@ -50,6 +50,7 @@ modules:
       - sage26_reincorporation:         process_full_halo
 
       # Satellite stripping
+      - sage26_ram_pressure_stripping:  process_by_galaxy
       - sage26_satellite_stripping:     process_by_galaxy
 
       # Cooling and AGN suppression. With CGMrecipeOn 0 the hot path (budget, radio heating,
@@ -127,6 +128,9 @@ modules:
 
     # Gas Reincorporation
     ReIncorporationFactor: 0.19         # Reincorporation timescale factor
+
+    # Ram-pressure stripping
+    RamPressureStrippingOn: 1           # Satellites lose cold gas to the ram pressure of their central's hot gas and CGM (0=off, 1=on)
 
     # Cooling & AGN Feedback
     AGNrecipe: 2                        # AGN feedback mode (0=off, 2=Bondi-Hoyle; 1 and 3 not supported)

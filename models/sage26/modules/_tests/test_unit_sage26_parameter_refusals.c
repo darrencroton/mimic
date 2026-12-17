@@ -60,6 +60,7 @@
   X(sage26_determine_ffb_regime)                                                                   \
   X(sage26_apply_infall)                                                                           \
   X(sage26_reincorporation)                                                                        \
+  X(sage26_ram_pressure_stripping)                                                                 \
   X(sage26_satellite_stripping)                                                                    \
   X(sage26_calculate_cooling_budget)                                                               \
   X(sage26_radio_mode_heating)                                                                     \
@@ -114,6 +115,7 @@ static const struct entry PIPELINE[] = {
     PRE("sage26_determine_ffb_regime"),
     GAL_FH("sage26_apply_infall"),
     GAL_FH("sage26_reincorporation"),
+    GAL("sage26_ram_pressure_stripping"),
     GAL("sage26_satellite_stripping"),
     GAL("sage26_calculate_cooling_budget"),
     GAL("sage26_radio_mode_heating"),
@@ -152,10 +154,11 @@ READERS(REIONIZATION_REDSHIFT, M(reionization));
 READERS(SUPERNOVA_PARAMETER, M(ffb_star_formation), M(calculate_supernova_feedback),
         M(starburst_feedback));
 READERS(CGM_RECIPE_ON, M(determine_regime), M(prepare_infall_budget), M(apply_infall),
-        M(reincorporation), M(satellite_stripping), M(calculate_cooling_budget),
-        M(regime_aware_cooling), M(ffb_star_formation), M(apply_star_formation_supernova),
-        M(quasar_mode), M(starburst_feedback), M(apply_metal_enrichment),
-        M(resolve_mergers_and_disruption));
+        M(reincorporation), M(ram_pressure_stripping), M(satellite_stripping),
+        M(calculate_cooling_budget), M(regime_aware_cooling), M(ffb_star_formation),
+        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback),
+        M(apply_metal_enrichment), M(resolve_mergers_and_disruption));
+READERS(RAM_PRESSURE_STRIPPING_ON, M(ram_pressure_stripping));
 READERS(MSHOCK_MSUN, M(determine_regime), M(regime_aware_cooling));
 READERS(RADIO_MODE_EFFICIENCY, M(radio_mode_heating), M(regime_aware_cooling));
 READERS(AGN_RECIPE, M(radio_mode_heating), M(regime_aware_cooling), M(quasar_mode),
@@ -231,6 +234,11 @@ static const struct parameter_case REFUSALS[] = {
     /* validated whether or not the CGM recipe is on */
     {"MShockMsun", NULL, "CGMrecipeOn", "0", MSHOCK_MSUN},
     {"MShockMsun", "0.0", "CGMrecipeOn", "0", MSHOCK_MSUN},
+
+    /* Ram-pressure stripping, 0 or 1 */
+    {"RamPressureStrippingOn", NULL, NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
+    {"RamPressureStrippingOn", "2", NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
+    {"RamPressureStrippingOn", "-1", NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
 
     /* AGN recipe, 0 or 2, and the radio-mode efficiency, [0, 1] */
     {"AGNrecipe", NULL, NULL, NULL, AGN_RECIPE},
@@ -395,6 +403,7 @@ static const struct parameter_case REFUSALS[] = {
 static const struct parameter_case ACCEPTED[] = {
     {NULL, NULL, NULL, NULL, NULL},
     {"CGMrecipeOn", "0", NULL, NULL, NULL},
+    {"RamPressureStrippingOn", "0", NULL, NULL, NULL},
     {"EnhancedStarFormationOn", "0", NULL, NULL, NULL},
     {"ConcentrationOn", "0", NULL, NULL, NULL},
     {"SFprescription", "0", NULL, NULL, NULL},
@@ -410,6 +419,7 @@ static const struct parameter_case ACCEPTED[] = {
     {"DarkSAGEMode", "0", NULL, NULL, NULL},
     {"DustySAGEMode", "0", NULL, NULL, NULL},
     {"CGMrecipeOn", "1", NULL, NULL, NULL},
+    {"RamPressureStrippingOn", "1", NULL, NULL, NULL},
     {"EnhancedStarFormationOn", "1", NULL, NULL, NULL},
     {"ConcentrationOn", "3", NULL, NULL, NULL},
     {"SFprescription", "1", NULL, NULL, NULL},
@@ -573,6 +583,7 @@ static int names_value(const struct parameter_case *row, const char *log) {
                                              "SFprescription",
                                              "AGNrecipe",
                                              "CGMrecipeOn",
+                                             "RamPressureStrippingOn",
                                              "FIREmodeOn",
                                              "EnhancedStarFormationOn",
                                              "ConcentrationOn",

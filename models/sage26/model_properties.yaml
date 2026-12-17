@@ -403,6 +403,16 @@ galaxy_properties:
     range: [0.0, 10.0]  # Comparable to virial radius
     sentinels: [0.0]  # Can be zero for galaxies without formed disks
 
+  - name: RamPressureRadius
+    type: float
+    units: dimensionless
+    description: Radius, in units of DiskScaleRadius, beyond which ram pressure has stripped the satellite's cold disc (-1 = untruncated)
+    notes: Package-private state, a float as SAGE26 holds it. sage26_ram_pressure_stripping is its only writer - it stores the stripping radius x_s, narrowed to float, when a strip of a Type 1 satellite removes gas (x_s below the current truncation; 0 when the whole disc goes, after which the satellite is never stripped again), and resets it to -1 at every Type 0 row's turn; it reads it as the ratchet x_t. Carried between snapshots by whole-record inheritance (no init_repeat). Never written to output
+    output: false
+    init_source: default
+    init_value: -1.0
+    sentinels: [-1.0]  # -1.0 = untruncated; documentation only, as the property is not output
+
   # =============================================================================
   # MERGER HISTORY
   # =============================================================================

@@ -4,11 +4,12 @@
  * modules
  *
  * Implements SAGE26's cooling_recipe_hot and cooling_recipe_cgm (Carr et al. 2023 bulk CGM
- * cooling), the hot regime's cold streams (Dekel & Birnboim 2006), interpolate_clustering_mass,
- * agn_accretion_compute (Bondi accretion, AGNrecipe 2), do_AGN_heating and cool_gas_onto_galaxy.
- * Used by the CGMrecipeOn 0 path (sage26_calculate_cooling_budget -> sage26_radio_mode_heating ->
- * sage26_apply_cooling) and by the CGMrecipeOn 1 cooling transaction (sage26_regime_aware_cooling);
- * helpers serving both paths take CGMrecipeOn as an argument.
+ * cooling) with its density profile cgm_gas_density, the hot regime's cold streams (Dekel &
+ * Birnboim 2006), interpolate_clustering_mass, agn_accretion_compute (Bondi accretion, AGNrecipe
+ * 2), do_AGN_heating and cool_gas_onto_galaxy. Used by the CGMrecipeOn 0 path
+ * (sage26_calculate_cooling_budget -> sage26_radio_mode_heating -> sage26_apply_cooling) and by the
+ * CGMrecipeOn 1 cooling transaction (sage26_regime_aware_cooling); helpers serving both paths take
+ * CGMrecipeOn as an argument.
  *
  * Radio-mode AGN heating acts on the hot recipe only. The CGM recipe has no AGN call and neither
  * reads nor writes Rheat: the heating radius is the entropy floor of a hot atmosphere, which a
@@ -51,6 +52,10 @@
 
 /* Mean molecular weight of a fully ionised gas */
 #define MIMIC_SAGE_MU_IONISED 0.59
+/* Carr et al. (2023) CGM profile rho0 (r / r0)^-alpha: alpha, r0 / Rvir and Rvir / r0 */
+#define MIMIC_SAGE_CGM_PROFILE_ALPHA 1.4
+#define MIMIC_SAGE_CGM_PROFILE_R0_FRAC 0.1
+#define MIMIC_SAGE_CGM_PROFILE_RVIR_OVER_R0 10.0
 /* Dekel & Birnboim (2006) stream width factor f and logistic width in dex */
 #define MIMIC_SAGE_DB06_STREAM_MASS_FACTOR 3.0
 #define MIMIC_SAGE_STREAM_THRESHOLD_WIDTH_DEX 0.15
@@ -463,6 +468,31 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
 // BULK CGM COOLING
 // ============================================================================
 
+/**
+ * @brief SAGE26's cgm_gas_density: the CGM's density at radius r
+ *
+ * The Carr et al. (2023) profile the CGM cooling recipe assumes, rho0 (r / r0)^-alpha with
+ * r0 = 0.1 Rvir, normalised so CGMgas fills r0 < r < Rvir: rho0 = CGMgas / (4 pi r0^3 I_M) with
+ * I_M = ((Rvir / r0)^(3 - alpha) - 1) / (3 - alpha). The density is rho0 at r <= r0 and 0 beyond
+ * Rvir, and 0 when CGMgas or Rvir is not positive. The float Rvir and CGMgas are widened to double.
+ *
+ * @param r        Radius (the units of Rvir)
+ * @param rvir     The halo's Rvir, as SAGE26's float
+ * @param cgm_gas  The halo's CGMgas, as SAGE26's float
+ * @return The density (CGMgas units per Rvir units cubed)
+ */
+static inline double mimic_sage_cgm_gas_density(const double r, const float rvir,
+                                                const float cgm_gas) {
+  if (cgm_gas <= 0.0 || rvir <= 0.0 || r > rvir) {
+    return 0.0;
+  }
+  const double alpha = MIMIC_SAGE_CGM_PROFILE_ALPHA;
+  const double r0 = MIMIC_SAGE_CGM_PROFILE_R0_FRAC * rvir;
+  const double I_M = (pow(MIMIC_SAGE_CGM_PROFILE_RVIR_OVER_R0, 3.0 - alpha) - 1.0) / (3.0 - alpha);
+  const double rho0 = cgm_gas / (4.0 * M_PI * r0 * r0 * r0 * I_M);
+  return (r <= r0) ? rho0 : rho0 * pow(r / r0, -alpha);
+}
+
 /** @brief SAGE26's locals of cooling_recipe_cgm */
 struct MimicSageCgmCoolingLocals {
   int entered;           /**< CGMgas > 0 && Vvir > 0 && Mvir > 0 && Rvir > 0 */
@@ -538,9 +568,9 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
       x /= (params->UnitDensity_in_cgs * params->UnitTime_in_s);
 
       // Carr et al. (2023) profile constants: alpha, r0 and Rvir / r0
-      const double alpha = 1.4;
-      const double r0 = 0.1 * rvir;
-      const double ratio = 10.0;
+      const double alpha = MIMIC_SAGE_CGM_PROFILE_ALPHA;
+      const double r0 = MIMIC_SAGE_CGM_PROFILE_R0_FRAC * rvir;
+      const double ratio = MIMIC_SAGE_CGM_PROFILE_RVIR_OVER_R0;
       const double I_M = (pow(ratio, 3.0 - alpha) - 1.0) / (3.0 - alpha);
       const double I_cool = (pow(ratio, 3.0 - 2.0 * alpha) - 1.0) / (3.0 - 2.0 * alpha);
 

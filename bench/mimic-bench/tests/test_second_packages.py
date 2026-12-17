@@ -74,6 +74,7 @@ SAGE26_SWITCHES = (
     "H2RadialRMaxFactor",
     "StarburstColdGasOn",
     "FIREmodeOn",
+    "RamPressureStrippingOn",
     "AGNrecipe",
     "BulgeSizeOn",
     "ReionizationOn",
@@ -141,10 +142,10 @@ class TestSage26Ranges(unittest.TestCase):
         cls.sage26 = read_parameter_ranges(REPO_ROOT / "models/sage26", SAGE26_TEMPLATE)
 
     def test_every_continuous_interval_parameter_and_nothing_else(self):
-        """37 template parameters: 21 ranged (each a number), 16 switches or single values."""
+        """38 template parameters: 21 ranged (each a number), 17 switches or single values."""
         parameters = template_parameters(SAGE26_TEMPLATE)
         ranged = [record.name for record in self.sage26]
-        self.assertEqual(len(parameters), 37)
+        self.assertEqual(len(parameters), 38)
         self.assertEqual(len(ranged), 21)
         self.assertEqual(sorted(ranged + list(SAGE26_SWITCHES)), sorted(parameters))
         self.assertEqual(ranged, [name for name in parameters if name in ranged])  # file order
