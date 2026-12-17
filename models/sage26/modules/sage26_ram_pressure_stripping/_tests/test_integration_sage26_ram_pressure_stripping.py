@@ -8,9 +8,10 @@ sage26_reionization, sage26_prepare_infall_budget and sage26_set_disk_scale_radi
 pre_timestep, then sage26_apply_infall, the module, sage26_calculate_cooling_budget and
 sage26_apply_cooling in galaxy_physics (CGMrecipeOn 0). A central's hot gas cools into its disc,
 and a central that becomes a satellite keeps its disc and its scale radius. The pipeline is run
-on the committed mini-Millennium test trees three times: without the module, with it at
-RamPressureStrippingOn 0 and with it at 1, and the z = 0 outputs are compared. The stripping
-arithmetic, its early returns, the ratchet and the destinations are asserted by the unit tests.
+on the trees of the simulation package the tier is built for (mini-Millennium, or micro-Uchuu in
+one of its three formats) three times: without the module, with it at RamPressureStrippingOn 0
+and with it at 1, and the z = 0 outputs are compared. The stripping arithmetic, its early
+returns, the ratchet and the destinations are asserted by the unit tests.
 
 Test cases:
   - test_switch_off_matches_the_pipeline_without_the_module: the three runs complete with no
@@ -19,7 +20,8 @@ Test cases:
   - test_stripping_moves_satellites_cold_gas_to_their_hot_gas: at RamPressureStrippingOn 1 the
     Type 1 satellites hold less cold gas and more hot gas than without the module, and the cold
     plus hot gas of the whole population differs from the run without it by less than a module
-    deleting the stripped gas would make it (COLD_PLUS_HOT_TOLERANCE)
+    deleting the stripped gas would make it (COLD_PLUS_HOT_TOLERANCES, one bound per simulation
+    package)
 """
 
 import sys
@@ -36,6 +38,7 @@ from framework import (  # noqa: E402
     assert_no_infs,
     assert_no_nans,
     check_no_memory_leaks,
+    compiled_simulation,
     load_binary_halos,
     run_test_suite,
 )
@@ -79,15 +82,29 @@ OFF_RUN = run_config(INFALL + STRIPPING + COOLING, {**PARAMETERS, "RamPressureSt
 ON_RUN = run_config(INFALL + STRIPPING + COOLING, {**PARAMETERS, "RamPressureStrippingOn": 1})
 
 #: The most the population's cold plus hot gas may differ from the run without the module, as a
-#: fraction. Stripping moves gas from a satellite's cold gas to its own hot gas and cooling moves
-#: it back, but gas held as hot is within reach of a negative infall budget (sage26_apply_infall
-#: takes mass loss from the ejected gas, then from the hot gas, and clears a hot gas that goes
-#: negative), which gas held as cold is not, and the budget rebalances each FoF group's total. So
-#: the sum is not conserved exactly: measured on the test trees, the stripped run's cold plus hot
-#: gas is 2.4e-4 below the run without the module, the shortfall in centrals that were once
-#: stripped satellites (1420 of 9265 galaxies differ). A module that deleted the stripped gas
-#: instead, measured the same way, falls 1.15e-3 short; 6e-4 lies between the two.
-COLD_PLUS_HOT_TOLERANCE = 6e-4
+#: fraction, for each simulation package the case runs on. Stripping moves gas from a satellite's
+#: cold gas to its own hot gas and cooling moves it back, but gas held as hot is within reach of a
+#: negative infall budget (sage26_apply_infall takes mass loss from a FoF central's ejected gas,
+#: then from its hot gas, and clears a hot gas that goes negative), which gas held as cold is not,
+#: and the budget rebalances each FoF group's total. So the sum is not conserved. Measured at
+#: z = 0, with the shortfall also as a fraction of the cold gas the Type 1 satellites lose:
+#:   - mini-millennium (9265 galaxies): the module falls 2.38e-4 short (0.095 of the cold gas
+#:     lost), all of it in galaxies that are Type 1 or Type 2 at z = 0, and a module that deletes
+#:     the stripped gas falls 1.15e-3 short; 6e-4 is 2.5 times the first and 1.9 times below the
+#:     second.
+#:   - micro-uchuu (309156 galaxies): the module falls 1.95e-3 short (0.33 of the cold gas lost),
+#:     96 per cent of it in Type 1 and Type 2 galaxies, and a deleting module 5.48e-3; 3.3e-3 is
+#:     1.7 times the first and 1.7 times below the second.
+#: On both, the module's shortfall falls below 5e-10 when sage26_apply_infall is kept from taking a
+#: negative budget from hot gas, so the shortfall is that removal acting on stripped gas, taken
+#: while its galaxy was a central. micro-uchuu-hdf5 and micro-uchuu-ascii hold the micro-uchuu
+#: halo catalogue in other formats and take its bound unmeasured.
+COLD_PLUS_HOT_TOLERANCES = {
+    "mini-millennium": 6e-4,
+    "micro-uchuu": 3.3e-3,
+    "micro-uchuu-hdf5": 3.3e-3,
+    "micro-uchuu-ascii": 3.3e-3,
+}
 
 RUNS = SharedRuns()
 
@@ -129,9 +146,17 @@ def test_stripping_moves_satellites_cold_gas_to_their_hot_gas():
 
     What it tells apart: the direction (satellites hold less cold gas and more hot gas) and,
     through the population's cold plus hot gas, a module that moves the gas from one that deletes
-    it (see COLD_PLUS_HOT_TOLERANCE for why the sum is bounded, not conserved). It cannot tell the
-    amounts, the ratchet or the destination by regime (the unit tests assert those).
+    it (see COLD_PLUS_HOT_TOLERANCES for why the sum is bounded, not conserved, and each simulation
+    package's bound; a package with no bound fails). It cannot tell the amounts, the ratchet or the
+    destination by regime (the unit tests assert those).
     """
+    simulation = compiled_simulation()
+    assert simulation in COLD_PLUS_HOT_TOLERANCES, (
+        f"no cold plus hot bound is calibrated for {simulation}: measure the module and a module "
+        "that deletes the stripped gas there and add a bound between the two"
+    )
+    tolerance = COLD_PLUS_HOT_TOLERANCES[simulation]
+
     without = _final_galaxies("without", WITHOUT_RUN)
     on = _final_galaxies("switch_on", ON_RUN)
     assert len(without) == len(on), "the two runs should write the same galaxies"
@@ -154,9 +179,10 @@ def test_stripping_moves_satellites_cold_gas_to_their_hot_gas():
     everyone = np.ones(len(without), dtype=bool)
     before = total(without, "ColdGas", everyone) + total(without, "HotGas", everyone)
     after = total(on, "ColdGas", everyone) + total(on, "HotGas", everyone)
-    assert abs(after - before) <= COLD_PLUS_HOT_TOLERANCE * before, (
+    assert abs(after - before) <= tolerance * before, (
         f"stripping should move gas, not create or destroy it: cold plus hot {before} without, "
-        f"{after} with, a change of {(after - before) / before:.3g}"
+        f"{after} with, a change of {(after - before) / before:.3g} against {tolerance:g} for "
+        f"{simulation}"
     )
 
 
