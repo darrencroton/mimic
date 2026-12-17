@@ -19,8 +19,7 @@
  * core-owned double velocity to the float SAGE26 holds.
  *
  * SAGE26's quirks, kept: exactly 60 iterations with no tolerance; the strict f_mid < ratio_sq, so
- * a tie moves c_hi; the literal 0.21621 (SAGE26's comments say 0.2162); 0 for ratio_sq below 1
- * and no rejection of a large ratio (a ratio_sq beyond f(200) saturates at the upper bound). A
+ * a tie moves c_hi; the literal 0.21621 (SAGE26's comments say 0.2162); 0 for ratio_sq below 1. A
  * ratio_sq of exactly 1 returns about 2.1906, the smallest concentration finite velocities
  * produce. NaN velocities pass the guards, so a NaN ratio_sq moves c_hi at every step and returns
  * the double just above NFW_C_MIN.
@@ -45,7 +44,7 @@
 /* SAGE26's literal 0.21621 (its comments say 0.2162) */
 #define MIMIC_SAGE_CONCENTRATION_A 0.21621
 /* The initial bracket [NFW_C_MIN, 200]: SAGE26's NFW_C_MIN = 2.1626, the minimum of A c / mu(c),
- * where Vmax / Vvir = 1; no rejection of a ratio above f(200) */
+ * where Vmax / Vvir = 1 */
 #define MIMIC_SAGE_CONCENTRATION_C_LO 2.1626
 #define MIMIC_SAGE_CONCENTRATION_C_HI 200.0
 /* Exactly 60 bisection steps, with no convergence test */
@@ -129,28 +128,28 @@ static inline void mimic_sage_concentration_locals_reset(struct MimicSageConcent
 /**
  * @brief SAGE26's concentration_from_vmax_vvir
  *
- * @param Vmax    Maximum circular velocity, as the double SAGE26 receives
- * @param Vvir    Virial velocity, as the double SAGE26 receives
+ * @param vmax    Maximum circular velocity, as the double SAGE26 receives
+ * @param vvir    Virial velocity, as the double SAGE26 receives
  * @param locals  Receives SAGE26's locals; may be NULL
  * @return The concentration: 0 for a non-positive velocity or ratio_sq < 1, otherwise the
  *         midpoint of the bracket after 60 bisection steps
  */
 static inline double
-mimic_sage_concentration_from_vmax_vvir(const double Vmax, const double Vvir,
+mimic_sage_concentration_from_vmax_vvir(const double vmax, const double vvir,
                                         struct MimicSageConcentrationLocals *locals) {
   if (locals != NULL) {
     mimic_sage_concentration_locals_reset(locals);
   }
 
   // Vvir is tested first, then Vmax; a NaN velocity passes
-  if (Vvir <= 0.0 || Vmax <= 0.0) {
+  if (vvir <= 0.0 || vmax <= 0.0) {
     if (locals != NULL) {
       locals->guard_returned = 1;
     }
     return 0.0;
   }
 
-  const double ratio_sq = (Vmax / Vvir) * (Vmax / Vvir);
+  const double ratio_sq = (vmax / vvir) * (vmax / vvir);
   if (locals != NULL) {
     locals->ratio_sq_absent = 0;
     locals->ratio_sq = ratio_sq;

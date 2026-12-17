@@ -24,7 +24,7 @@
  *   - test_cgm_on_saturation_either_side: the CGMrecipeOn 1 saturation Rheat >= 0.99 Rcool
  *
  * The hot call's uncapped Rheat and its accretion outputs are also asserted directly on the shared
- * helper by shared/_tests/test_unit_sage_cooling_physics.c.
+ * helper by models/sage26/shared/_tests/test_unit_sage_cooling_physics.c.
  *
  * The AGNrecipe refusals (1 and 3) are asserted, with diagnostics, by
  * test_unit_sage26_parameter_refusals.c.

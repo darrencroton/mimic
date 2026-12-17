@@ -201,7 +201,7 @@ int sage26_apply_star_formation_supernova_process(struct ModuleContext *ctx, str
   }
 
   if (ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for feedback destination");
+    DEBUG_LOG("No FoF central available for feedback destination");
     return 0;
   }
 

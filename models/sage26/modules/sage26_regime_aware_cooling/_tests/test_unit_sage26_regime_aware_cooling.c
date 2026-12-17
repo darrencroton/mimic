@@ -167,8 +167,8 @@ static double expected_hot_rcool(const float hot, const float zhot, const float 
                                  const float vvir) {
   const double tcool = rvir / vvir;
   const double temp = 35.9 * vvir * vvir;
-  const double logZ = log10(zhot / hot);
-  const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
+  const double log_z = log10(zhot / hot);
+  const double lambda = get_metaldependent_cooling_rate(log10(temp), log_z);
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
   x /= (T_UNIT_DENSITY * T_UNIT_TIME);
   const double rho_rcool = x / tcool * (1.5 * 0.59) / T_HUBBLE;

@@ -436,13 +436,13 @@ static int cgm_init(const char *cgm) {
 }
 
 /** @brief A galaxy's hot and CGM pairs */
-struct cgm_pairs {
+struct CgmPairs {
   float hot, metals_hot, cgm, metals_cgm;
 };
 
 static int cgm_same_bits(const float a, const float b) { return memcmp(&a, &b, sizeof(a)) == 0; }
 
-static int cgm_pairs_equal(const struct cgm_pairs *a, const struct cgm_pairs *b) {
+static int cgm_pairs_equal(const struct CgmPairs *a, const struct CgmPairs *b) {
   return cgm_same_bits(a->hot, b->hot) && cgm_same_bits(a->metals_hot, b->metals_hot) &&
          cgm_same_bits(a->cgm, b->cgm) && cgm_same_bits(a->metals_cgm, b->metals_cgm);
 }
@@ -450,8 +450,8 @@ static int cgm_pairs_equal(const struct cgm_pairs *a, const struct cgm_pairs *b)
 /** @brief Strip the satellite once at CGMrecipeOn `cgm` with the given regimes and Mvir */
 static int cgm_strip_metals(const char *cgm, const int sat_regime, const int cen_regime,
                             const double sat_mvir, const float sat_metals_hot,
-                            const float sat_metals_cgm, struct cgm_pairs *sat_out,
-                            struct cgm_pairs *cen_out) {
+                            const float sat_metals_cgm, struct CgmPairs *sat_out,
+                            struct CgmPairs *cen_out) {
   if (cgm_init(cgm) != 0) {
     return -1;
   }
@@ -478,16 +478,16 @@ static int cgm_strip_metals(const char *cgm, const int sat_regime, const int cen
   struct ModuleContext ctx = create_test_context(1);
   ctx.central_galaxy = &central;
   const int status = sage26_satellite_stripping_process(&ctx, &satellite, 1);
-  *sat_out = (struct cgm_pairs){sat_gal.HotGas, sat_gal.MetalsHotGas, sat_gal.CGMgas,
-                                sat_gal.MetalsCGMgas};
-  *cen_out = (struct cgm_pairs){cen_gal.HotGas, cen_gal.MetalsHotGas, cen_gal.CGMgas,
-                                cen_gal.MetalsCGMgas};
+  *sat_out =
+      (struct CgmPairs){sat_gal.HotGas, sat_gal.MetalsHotGas, sat_gal.CGMgas, sat_gal.MetalsCGMgas};
+  *cen_out =
+      (struct CgmPairs){cen_gal.HotGas, cen_gal.MetalsHotGas, cen_gal.CGMgas, cen_gal.MetalsCGMgas};
   return status;
 }
 
 /** @brief cgm_strip_metals() with the default source metals, 0.125 in each pair */
 static int cgm_strip(const char *cgm, const int sat_regime, const int cen_regime,
-                     const double sat_mvir, struct cgm_pairs *sat_out, struct cgm_pairs *cen_out) {
+                     const double sat_mvir, struct CgmPairs *sat_out, struct CgmPairs *cen_out) {
   return cgm_strip_metals(cgm, sat_regime, cen_regime, sat_mvir, 0.125f, 0.125f, sat_out, cen_out);
 }
 
@@ -499,9 +499,9 @@ static int cgm_strip(const char *cgm, const int sat_regime, const int cen_regime
  * the source metals 0.125 debited and credited.
  */
 static void cgm_expected(const int take_cgm, const int give_cgm, const int capped,
-                         struct cgm_pairs *sat, struct cgm_pairs *cen) {
-  *sat = (struct cgm_pairs){1.0f, 0.125f, 0.5f, 0.125f};
-  *cen = (struct cgm_pairs){4.0f, 0.5f, 2.0f, 0.25f};
+                         struct CgmPairs *sat, struct CgmPairs *cen) {
+  *sat = (struct CgmPairs){1.0f, 0.125f, 0.5f, 0.125f};
+  *cen = (struct CgmPairs){4.0f, 0.5f, 2.0f, 0.25f};
   float gas, credit_metals;
   if (take_cgm) {
     gas = capped ? 0.5f : 0.25f;
@@ -537,7 +537,7 @@ int test_cgm_stripping_source_and_destination(void) {
         const double sat_mvir = capped ? 8.0 : 26.0;
         const int sat_regime = take_cgm ? 0 : 1;
         const int cen_regime = give_cgm ? 0 : 1;
-        struct cgm_pairs sat, cen, want_sat, want_cen;
+        struct CgmPairs sat, cen, want_sat, want_cen;
 
         if (cgm_strip("1", sat_regime, cen_regime, sat_mvir, &sat, &cen) != 0) {
           printf("\n  CGMrecipeOn 1: init or process failed");
@@ -594,7 +594,7 @@ int test_cgm_stripping_metals_above_gas(void) {
       for (int cgm_on = 1; cgm_on >= 0; cgm_on--) {
         const int src_cgm = cgm_on ? take_cgm : 0;
         const int dst_cgm = cgm_on ? give_cgm : 0;
-        struct cgm_pairs sat, cen;
+        struct CgmPairs sat, cen;
         if (cgm_strip_metals(cgm_on ? "1" : "0", sat_regime, cen_regime, 8.0, 1.5f, 0.75f, &sat,
                              &cen) != 0) {
           printf("\n  CGMrecipeOn %d: init or process failed", cgm_on);
@@ -602,8 +602,8 @@ int test_cgm_stripping_metals_above_gas(void) {
           continue;
         }
         /* Literal expectations: the source pair emptied, the other source pair untouched */
-        struct cgm_pairs want_sat = {1.0f, 1.5f, 0.5f, 0.75f};
-        struct cgm_pairs want_cen = {4.0f, 0.5f, 2.0f, 0.25f};
+        struct CgmPairs want_sat = {1.0f, 1.5f, 0.5f, 0.75f};
+        struct CgmPairs want_cen = {4.0f, 0.5f, 2.0f, 0.25f};
         if (src_cgm) {
           want_sat.cgm = 0.0f;
           want_sat.metals_cgm = 0.0f;

@@ -506,7 +506,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
    * H2gas, H1gas and the history sample and commits nothing, the convention of
    * sage26_apply_star_formation_supernova (which samples, then returns before its commits) */
   if (ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for the FFB feedback and yield destination");
+    DEBUG_LOG("No FoF central available for the FFB feedback and yield destination");
     t.path = SAGE26_FFB_PATH_NO_CENTRAL;
     observe(&t);
     return 0;

@@ -43,7 +43,18 @@ A missing key or a value outside the accepted range fails initialisation naming 
 
 ## Tests
 
-- `_tests/test_unit_sage26_satellite_stripping.c`: the stripping threshold, the time-based fraction at stated `dT`, substep counts, `Rvir` and `Vvir` (and 1 at a non-positive `Rvir` or `Vvir`), mass conservation, the metal credit equal to the debit where a cap binds, the four regime source/destination combinations, and the three interval states (a positive interval, the first-snapshot sentinel stripping nothing, and an invalid interval failing with an error naming the halo).
+- `_tests/test_unit_sage26_satellite_stripping.c`:
+  - `test_no_stripping_when_below_threshold`: a satellite under its baryon allowance neither loses nor gives gas or metals.
+  - `test_stripped_fraction_follows_elapsed_time`: the stripped fraction at stated `dT`, substep counts, `Rvir` and `Vvir` (and the whole excess at a non-positive `Rvir` or `Vvir`), with the satellite's loss equal to the central's gain.
+  - `test_metal_transfer_all_regimes`: the metal credit equal to the debit where a cap binds.
+  - `test_zero_hot_gas_no_stripping`: a satellite with no hot gas moves nothing and turns nothing non-finite.
+  - `test_unstripped_types_skipped`: a Type 0, 2 or 3 row is not stripped.
+  - `test_null_galaxy_handling`: a NULL satellite galaxy, context or central, or a central without a galaxy, moves nothing; `ngal` other than 1 is an error.
+  - `test_interval_ok_strips`, `test_interval_skip_initial_strips_nothing` and `test_interval_invalid_is_an_error`: the three interval states (a positive interval, the first-snapshot sentinel stripping nothing, and an invalid interval failing with an error naming the halo).
+  - `test_cgm_stripping_source_and_destination`: the four regime source and destination combinations at `CGMrecipeOn 1`, against `CGMrecipeOn 0`.
+  - `test_cgm_stripping_metals_above_gas`: the same combinations with source metals above source gas and both caps binding.
+  - `test_strip_time_is_a_float_division`: the stripping time is a float division, as SAGE26 computes it.
+  - `test_halo_baryon_fraction_sentinel`: `HaloBaryonFraction` -1 selects `GlobalBaryonFraction`; any other value, zero included, is the satellite's own.
 - `../_tests/test_unit_mixed_dt_parity.c`: the stripped gas follows the satellite's own `dT` against the closed form, not the context's substep `dt`.
-- `_tests/test_integration_sage26_satellite_stripping.py`: the infall pipeline run without and with the module, checking that satellites and orphans hold less hot gas, centrals more, and the total hot gas is conserved to within the infall budget's rebalancing.
+- `_tests/test_integration_sage26_satellite_stripping.py` (`test_stripping_moves_gas_to_centrals`): the infall pipeline run without and with the module, checking that satellites and orphans hold less hot gas, centrals more, and the total hot gas is conserved to within the infall budget's rebalancing.
 - The `CGMrecipeOn` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.

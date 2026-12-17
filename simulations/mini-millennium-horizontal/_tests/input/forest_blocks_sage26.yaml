@@ -23,7 +23,7 @@ input:
 output:
   output_filename: model
   output_directory: output/distributed-identity/sage26
-  output_format: hdf5                               # Select binary or hdf5
+  output_format: hdf5                               # hdf5 only (horizontal runs reject binary)
   snapshot_list: [6, 5, 4, 2]                       # the final two snapshots and two before them
 
 SubSteps: 10

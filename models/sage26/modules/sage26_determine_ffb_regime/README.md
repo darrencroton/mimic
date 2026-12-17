@@ -43,5 +43,5 @@ Only centrals are classified, as for the CGM regime: a satellite's subhalo `Mvir
 
 - `_tests/test_unit_sage26_determine_ffb_regime.c`: no writes at `EnhancedStarFormationOn 0`, the classification of centrals only (a satellite and an orphan keep their `FFBRegime`), independence of the CGM regime, the inputs the result depends on (narrowed `Mvir`, current redshift, the stored draw), the first-sighting step (the draw set once from `MostBoundID`, the snapshot and stream 3, unchanged when the host's `MostBoundID` differs later, so a galaxy's threshold stays the same across snapshots), the refusal of an unset draw, the tie through the seam, and the misplacements.
 - `_tests/test_integration_sage26_determine_ffb_regime.py`: runs the module in Mimic and checks the no-op at `EnhancedStarFormationOn 0` and the written `FFBRegime` at 1.
-- The shared arithmetic is tested by `shared/_tests/test_unit_sage_ffb_regime.c`, and `halo_uniform` by `shared/_tests/test_unit_sage_regime_draws.c`.
+- The shared arithmetic is tested by `../../shared/_tests/test_unit_sage_ffb_regime.c`, and `halo_uniform` by `../../shared/_tests/test_unit_sage_regime_draws.c`.
 - The parameter refusals and the placement checks are also covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c` and `../_tests/test_unit_sage_dependency_contracts.c`.

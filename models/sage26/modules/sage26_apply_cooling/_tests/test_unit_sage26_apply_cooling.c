@@ -11,7 +11,7 @@
  *   - test_module_initialization: the module initialises with its predecessor placed and leaks
  *     nothing
  *   - test_physics_cooling_transfer: partial cooling (hot and cold metallicity differ or agree),
- *     complete depletion and the coolingGas == HotGas boundary, gas and metals
+ *     complete depletion and the coolingGas == HotGas boundary
  *   - test_physics_cooling_energy_tracking: Cooling accumulates 0.5 m Vvir^2 undivided
  *   - test_cooling_rate_diagnostic: CoolingRate is SAGE26's conversion of mass / dt, with
  *     dt = dT / num_substeps

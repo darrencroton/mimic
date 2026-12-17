@@ -67,6 +67,12 @@ int sage26_reincorporation_init(void) {
 /**
  * SAGE parity: Vvir and Rvir are narrowed to the floats SAGE26's galaxy struct holds, so
  * Rvir / Vvir is a float division, kept to reproduce SAGE26's results bit for bit.
+ *
+ * The EjectedGas <= 0 guard is the module's own and also gates the CGM destination; SAGE26 has no
+ * such guard. For EjectedGas +0.0 SAGE26 adds +0.0 to the destination, which turns a -0.0
+ * destination field into +0.0 where the guard leaves -0.0; the two differ only in an exact zero's
+ * sign bit. EjectedGas is never negative: the package floors it at infall preparation and clears
+ * it to +0.0 when infall exhausts it, as SAGE26 does.
  */
 int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
   double dt_obj = 0.0;
@@ -90,29 +96,25 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
   }
 
   if (central_halo->galaxy == NULL) {
-    ERROR_LOG("Central halo has NULL galaxy data");
+    ERROR_LOG("Central halo %lld has NULL galaxy data", central_halo->HaloNr);
     return -1;
   }
 
   gal = central_halo->galaxy;
 
-  // Skip if no ejected gas to reincorporate. SAGE26 has no such guard, and it gates the CGM
-  // destination too. For EjectedGas +0.0 SAGE26 adds +0.0 to the destination, which turns a
-  // -0.0 destination field into +0.0 where this guard leaves -0.0; the two differ only in an
-  // exact zero's sign bit. EjectedGas is never negative: the package floors it at infall
-  // preparation and clears it to +0.0 when infall exhausts it, as SAGE26 does.
+  // No ejected gas to reincorporate: skip (the function comment gives the one sign-bit difference)
   if (gal->EjectedGas <= 0.0f) {
     return 0;
   }
 
   // Vvir and Rvir are read as the floats SAGE26 holds
-  const float Vvir = (float)central_halo->Vvir;
-  const float Rvir = (float)central_halo->Rvir;
+  const float vvir = (float)central_halo->Vvir;
+  const float rvir = (float)central_halo->Rvir;
 
   const double Vcrit = REINC_VCRIT_KMS * REINCORPORATION_FACTOR;
 
   // SAGE26's guards: positive Vcrit, own Vvir above it, positive own Rvir
-  if (!(Vcrit > 0.0 && Vvir > Vcrit && Rvir > 0.0)) {
+  if (!(Vcrit > 0.0 && vvir > Vcrit && rvir > 0.0)) {
     return 0;
   }
 
@@ -130,11 +132,11 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
 
   /* (Vvir/Vcrit - 1) * M_eject / (Rvir/Vvir) * dt; Rvir / Vvir is a float division before it
    * enters the double expression */
-  double reincorporated = (Vvir / Vcrit - 1.0) * gal->EjectedGas / (Rvir / Vvir) * dt_obj;
+  double reincorporated = (vvir / Vcrit - 1.0) * gal->EjectedGas / (rvir / vvir) * dt_obj;
 
   if (reincorporated < 0.0) {
     ERROR_LOG("Negative reincorporation: %.3e (Vvir=%.1f, Rvir=%.3f, EjectedGas=%.3e, dt=%.3e)",
-              reincorporated, (double)Vvir, (double)Rvir, gal->EjectedGas, dt_obj);
+              reincorporated, (double)vvir, (double)rvir, gal->EjectedGas, dt_obj);
     return -1;
   }
 

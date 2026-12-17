@@ -426,40 +426,40 @@ int test_merger_split_and_transfer(void) {
  * mass-weighted radius for a non-positive E_final.
  */
 static double sage26_remnant_radius(const struct GalaxyData *g1, const struct GalaxyData *g2) {
-  const double M1 = g1->StellarMass + g1->ColdGas;
-  const double M2 = g2->StellarMass + g2->ColdGas;
-  const double M_tot = M1 + M2;
-  if (M_tot <= 0.0) {
+  const double m1 = g1->StellarMass + g1->ColdGas;
+  const double m2 = g2->StellarMass + g2->ColdGas;
+  const double m_tot = m1 + m2;
+  if (m_tot <= 0.0) {
     return 0.0;
   }
-  double R1 = 0.0, R2 = 0.0;
+  double r1 = 0.0, r2 = 0.0;
   if (g1->StellarMass + g1->ColdGas > 0) {
-    const double M1_disk = g1->ColdGas + (g1->StellarMass - g1->BulgeMass);
-    const double M1_bulge = g1->BulgeMass;
-    R1 = (M1_disk * (1.68 * g1->DiskScaleRadius) + M1_bulge * g1->BulgeRadius) / M1;
+    const double m1_disk = g1->ColdGas + (g1->StellarMass - g1->BulgeMass);
+    const double m1_bulge = g1->BulgeMass;
+    r1 = (m1_disk * (1.68 * g1->DiskScaleRadius) + m1_bulge * g1->BulgeRadius) / m1;
   }
   if (g2->StellarMass + g2->ColdGas > 0) {
-    const double M2_disk = g2->ColdGas + (g2->StellarMass - g2->BulgeMass);
-    const double M2_bulge = g2->BulgeMass;
-    R2 = (M2_disk * (1.68 * g2->DiskScaleRadius) + M2_bulge * g2->BulgeRadius) / M2;
+    const double m2_disk = g2->ColdGas + (g2->StellarMass - g2->BulgeMass);
+    const double m2_bulge = g2->BulgeMass;
+    r2 = (m2_disk * (1.68 * g2->DiskScaleRadius) + m2_bulge * g2->BulgeRadius) / m2;
   }
-  if (R1 <= 0.0) {
-    R1 = R2;
+  if (r1 <= 0.0) {
+    r1 = r2;
   }
-  if (R2 <= 0.0) {
-    R2 = R1;
+  if (r2 <= 0.0) {
+    r2 = r1;
   }
-  if (R1 <= 0.0) {
+  if (r1 <= 0.0) {
     return 0.0;
   }
-  const double E_init = (M1 * M1) / R1 + (M2 * M2) / R2;
-  const double E_orb = (M1 * M2) / (R1 + R2);
-  const double f_gas = (g1->ColdGas + g2->ColdGas) / M_tot;
-  const double E_final = E_init + E_orb + 2.75 * E_init * f_gas;
-  if (E_final <= 0.0) {
-    return (M1 * R1 + M2 * R2) / M_tot;
+  const double e_init = (m1 * m1) / r1 + (m2 * m2) / r2;
+  const double e_orb = (m1 * m2) / (r1 + r2);
+  const double f_gas = (g1->ColdGas + g2->ColdGas) / m_tot;
+  const double e_final = e_init + e_orb + 2.75 * e_init * f_gas;
+  if (e_final <= 0.0) {
+    return (m1 * r1 + m2 * r2) / m_tot;
   }
-  return (M_tot * M_tot) / E_final;
+  return (m_tot * m_tot) / e_final;
 }
 
 /* A central of 4 stars, b of them in its merger bulge, whose stored BulgeRadius 0.003 is stale

@@ -1,8 +1,8 @@
 /**
  * @file    test_unit_mixed_dt_parity.c
- * @brief   Mixed-dT parity test — verifies per-object timestep in FOF groups
+ * @brief   Mixed-dT parity test — verifies per-object timestep in FoF groups
  *
- * When satellites in a FOF group have different SnapNum values (and hence
+ * When satellites in a FoF group have different SnapNum values (and hence
  * different dT), each object must evolve with its own timestep. This test
  * constructs deterministic fixtures where the objects have different dT values and the module
  * context carries yet another substep_dt, then verifies that each module uses the per-object dT

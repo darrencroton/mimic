@@ -41,6 +41,9 @@
  *   gas form no stars
  * - test_satellite_routing: a Type 1 row's reheated gas and metals go to its FoF central's pair,
  *   selected by the CENTRAL's Regime
+ * - test_energy_and_eta_are_parameters: EnergySN and EtaSN set the module's supernova codes, so
+ *   the end state at SAGE26's values and at each doubled value is the written-out one formed from
+ *   the same pair
  * - test_reheat_clamp_wiring: the reheated mass is clamped to the remaining cold gas before the
  *   feedback commit
  * - test_sf_prescription_zero_probe: SFprescription 0: the commits clamp the hydrogen phases as
@@ -1151,15 +1154,8 @@ int test_satellite_routing(void) {
   return TEST_PASS;
 }
 
-/** @brief A float from its IEEE-754 bit pattern */
-static float f32_bits(const uint32_t bits) {
-  float v;
-  memcpy(&v, &bits, sizeof(v));
-  return v;
-}
-
 /** @brief A double from its IEEE-754 bit pattern */
-static double f64_bits(const uint64_t bits) {
+static double f64_from_bits(const uint64_t bits) {
   double v;
   memcpy(&v, &bits, sizeof(v));
   return v;
@@ -1173,31 +1169,31 @@ int test_reheat_clamp_wiring(void) {
   struct Halo row, central;
   struct GalaxyData gal, cgal;
   make_row(&central, &cgal, 0, 0.0);
-  central.Vvir = f32_bits(0x434610f4u); /* 198.066223 */
-  central.Mvir = f32_bits(0x41725c66u); /* 15.1475582 */
+  central.Vvir = f32_from_bits(0x434610f4u); /* 198.066223 */
+  central.Mvir = f32_from_bits(0x41725c66u); /* 15.1475582 */
   central.SnapNum = 15;
-  central.dT = f64_bits(0x3f0db75a67b0d059ull);
+  central.dT = f64_from_bits(0x3f0db75a67b0d059ull);
   cgal.FFBRegime = 0;
   cgal.Regime = 0;
-  cgal.CGMgas = f32_bits(0x3dddfef8u);
-  cgal.MetalsCGMgas = f32_bits(0x39b58f05u);
-  cgal.EjectedGas = f32_bits(0x39fef7ddu);
-  cgal.MetalsEjectedGas = f32_bits(0x35d08660u);
-  make_row(&row, &gal, 1, f32_bits(0x2edbe6ffu)); /* Vvir 1.00000001e-10 */
+  cgal.CGMgas = f32_from_bits(0x3dddfef8u);
+  cgal.MetalsCGMgas = f32_from_bits(0x39b58f05u);
+  cgal.EjectedGas = f32_from_bits(0x39fef7ddu);
+  cgal.MetalsEjectedGas = f32_from_bits(0x35d08660u);
+  make_row(&row, &gal, 1, f32_from_bits(0x2edbe6ffu)); /* Vvir 1.00000001e-10 */
   row.SnapNum = 15;
   evolved_to_snapshot = 16;
-  row.dT = f64_bits(0x3f0db75a67b0d059ull); /* 5.667919773380608e-05 */
+  row.dT = f64_from_bits(0x3f0db75a67b0d059ull); /* 5.667919773380608e-05 */
   gal.Regime = 0;
-  gal.DiskScaleRadius = f32_bits(0x398ca070u);   /* 0.000268224161 */
-  gal.ColdGas = f32_bits(0x3fa072b0u);           /* 1.25349998 */
-  gal.MetalsColdGas = f32_bits(0x3943accau);     /* 0.000186610181 */
-  gal.StellarMass = f32_bits(0x3f5675b9u);       /* 0.837733805 */
-  gal.MetalsStellarMass = f32_bits(0x3b289430u); /* 0.00257230923 */
-  gal.CGMgas = f32_bits(0x3fcd161bu);            /* 1.60223711 */
-  gal.MetalsCGMgas = f32_bits(0x3b3a67e7u);      /* 0.00284432783 */
-  gal.H1gas = f32_bits(0x3b9c9812u);
-  gal.H2gas = f32_bits(0x3a83126fu);
-  gal.MassLoading = f32_bits(0x4120bc7fu);
+  gal.DiskScaleRadius = f32_from_bits(0x398ca070u);   /* 0.000268224161 */
+  gal.ColdGas = f32_from_bits(0x3fa072b0u);           /* 1.25349998 */
+  gal.MetalsColdGas = f32_from_bits(0x3943accau);     /* 0.000186610181 */
+  gal.StellarMass = f32_from_bits(0x3f5675b9u);       /* 0.837733805 */
+  gal.MetalsStellarMass = f32_from_bits(0x3b289430u); /* 0.00257230923 */
+  gal.CGMgas = f32_from_bits(0x3fcd161bu);            /* 1.60223711 */
+  gal.MetalsCGMgas = f32_from_bits(0x3b3a67e7u);      /* 0.00284432783 */
+  gal.H1gas = f32_from_bits(0x3b9c9812u);
+  gal.H2gas = f32_from_bits(0x3a83126fu);
+  gal.MassLoading = f32_from_bits(0x4120bc7fu);
   MimicConfig.ZZ[16] = 1.0e8; /* the constructed redshift */
 
   /* SAGE26's transaction written out on the same inputs: 10 substeps, substep 3 (bin 3) */

@@ -35,7 +35,7 @@ output:
   output_filename: model
   output_directory: ./output/sage26-physics-binary/
   output_format: binary
-  snapshot_list: [63, 16]             # z=0, and snapshot 16 (z=7.27), the one among five of the package run file's eight output snapshots (16, 18, 20, 23 and 27) holding the most FFBRegime 1 rows on these trees
+  snapshot_list: [63, 16]             # z=0 and z=7.27; see FFB_SNAPSHOT in the baseline test
 
 SubSteps: 10
 TimestepScheme: dynamic  # SAGE26 v1.1.2's adaptive substep rule as Mimic's dynamic scheme: each
@@ -136,7 +136,7 @@ modules:
     MShockMsun: 6.0e11                  # Dekel & Birnboim (2006) shock mass in physical Msun (SAGE26 default); used only with CGMrecipeOn 1, but always required and validated (positive, finite)
 
     # Feedback-free bursts
-    EnhancedStarFormationOn: 1          # FFB mode: 0 = off, FFBRegime keeps its creation value 0; 1 = SAGE26's Li+24 classifier and FFB star formation (SAGE26 default); 2 not supported; required
+    EnhancedStarFormationOn: 1          # FFB mode: 0 = off, FFBRegime keeps its creation value 0; 1 = SAGE26's Li et al. (2024) classifier and FFB star formation (SAGE26 default); 2 not supported; required
     EnhancedSFEfficiency: 0.2           # FFB star-formation efficiency epsilon_FFB of SAGE26's starformation_ffb (SAGE26 default); read only with EnhancedStarFormationOn 1, but always required and validated (finite, within [0, 1])
 
     # Halo concentration

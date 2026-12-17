@@ -56,7 +56,7 @@ static inline void ensure_modules_registered(void) {
 }
 
 /* Test fixture: set the package's common required model parameters to standard
- * test values (SAGE's defaults). Model-owned: every model package provides its own
+ * test values (not SAGE26's defaults). Model-owned: every model package provides its own
  * parameter fixture; the core test stubs carry no model knowledge. */
 static inline void set_test_model_parameters(void) {
   static const struct {

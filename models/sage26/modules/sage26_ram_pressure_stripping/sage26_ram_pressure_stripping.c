@@ -138,7 +138,7 @@ int sage26_ram_pressure_stripping_process(struct ModuleContext *ctx, struct Halo
 
   if (ctx == NULL || ctx->params == NULL || ctx->central_galaxy == NULL ||
       ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for ram-pressure stripping");
+    DEBUG_LOG("No FoF central available for ram-pressure stripping");
     return 0;
   }
 

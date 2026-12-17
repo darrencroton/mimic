@@ -27,13 +27,13 @@ Do NOT use for:
 
 ## 1. The comparison recipe (Mimic's proven pattern)
 
-The sage16-vs-SAGE parity campaign is the house method; reuse its structure for any two-run comparison:
+The sage16-against-SAGE comparison is the house method (its record is in `mimic-failure-archaeology`); reuse its structure for any two-run comparison:
 
 1. **Fix the configuration.** Audit that both runs use identical parameters, cosmology, snapshot lists, and input trees before comparing outputs. Configuration diffs masquerade as physics diffs.
-2. **Match objects by stable identity, never by array order.** Within one Mimic lineage, use `UniqueGalaxyID` per snapshot (the cross-run identity; independent of MPI layout). Across different codes without shared IDs, match by invariant physical tuples — the parity campaign matched on (Pos, Len, Type) per snapshot, which was unique in both outputs with a 100% match rate. Report the match rate; unmatched objects are findings, not discards.
+2. **Match objects by stable identity, never by array order.** Within one Mimic lineage, use `UniqueGalaxyID` per snapshot (the cross-run identity; independent of MPI layout). Across different codes without shared IDs, match by invariant physical tuples — the sage16 comparison matches on (Pos, Len, Type) per snapshot, which was unique in both outputs with a 100% match rate. Report the match rate; unmatched objects are findings, not discards.
 3. **Compare per-property, per-object; aggregate second.** The strongest statistic is the fraction of matched objects bit-identical per property, then percentile relative differences (median, p99). Distribution-level agreement (mass functions) is the WEAKEST evidence — populations can agree while every galaxy is wrong.
 4. **Iterate fix-and-measure.** One change, full rerun, re-compare against the unchanged reference. Never batch fixes into one measurement — you lose attribution.
-5. **Explain the residuals or you are not done.** The parity endpoint was not "100%": at z=0, 90–100% of galaxies were within 1e-6 per reservoir and size property (46–86% bit-identical), with residuals *identified* as (a) float-ULP noise (~1e-7 relative, p99 1e-6 to 1e-5) at known float storage boundaries and (b) ~0.1% of galaxies flipping discrete threshold decisions (merge-vs-disrupt) under 1-ULP perturbation — chaotic amplification, equally "correct" in both codes, including an expected one-galaxy count difference at z=0. A residual you can name is a result; a residual you can't is an open bug. Mimic's architecture takes precedence over bit-exactness with a reference code: when a deliberate framework choice loosens per-galaxy agreement, as the 2026-07-01 precision widening did for `sage16`, the claim rests on the scientific outcomes holding (population totals and distributions measured against the reference), and the owner decides whether they are close enough (`mimic-failure-archaeology`, incident 1).
+5. **Explain the residuals or you are not done.** The sage16 comparison's endpoint is not "100%": at z=0, 90–100% of galaxies were within 1e-6 per reservoir and size property (46–86% bit-identical), with residuals *identified* as (a) float-ULP noise (~1e-7 relative, p99 1e-6 to 1e-5) at known float storage boundaries and (b) ~0.1% of galaxies flipping discrete threshold decisions (merge-vs-disrupt) under 1-ULP perturbation — chaotic amplification, equally "correct" in both codes, including an expected one-galaxy count difference at z=0. A residual you can name is a result; a residual you can't is an open bug. Mimic's architecture takes precedence over bit-exactness with a reference code: when a deliberate framework choice loosens per-galaxy agreement, as the precision widening did for `sage16` (dated in Provenance and maintenance), the claim rests on the scientific outcomes holding (population totals and distributions measured against the reference), and the owner decides whether they are close enough (`mimic-failure-archaeology`, incident 1).
 
 ## 2. Conservation, consistency, and sanity checks
 
@@ -63,9 +63,9 @@ Rules: state the tolerance's basis in the test/report; use a warn band (`warn_rt
 
 The float/double discipline that Mimic's history proves matters:
 
-- **A float stores ~7 significant figures.** Comparisons of nearly-equal physical quantities (`a > b` branch decisions) at float precision can flip on rounding — the core inheritance bug (orphan Rvir/Vvir freezing) was exactly this, invisible until the fields were widened to double.
+- **A float stores ~7 significant figures.** Comparisons of nearly-equal physical quantities (`a > b` branch decisions) at float precision can flip on rounding — an orphan Rvir/Vvir freezing bug in core inheritance is the worked example, which float storage hides and double storage exposes (record in Provenance and maintenance).
 - **Storage precision ≠ arithmetic precision.** SAGE computes in double locals and stores float; matching it bit-for-bit required Mimic's transport properties to be double so `float += double` arithmetic matched. When mirroring another code, audit the precision of every *intermediate*, not just stored fields.
-- **Widening a field is a campaign, not an edit.** Every local copy in every module re-narrows silently (`float vvir = halo->Vvir;`). After widening: grep modules for local copies, then run the FULL suite — the reincorporation re-narrowing was caught only there.
+- **Widening a field is a campaign, not an edit.** Every local copy in every module re-narrows silently (`float vvir = halo->Vvir;`). After widening: grep modules for local copies, then run the FULL suite — a silent re-narrowing is caught only there.
 - **Never widen beyond the source data.** Catalog fields carry the precision the catalog wrote (~7 sig figs for ctrees ASCII); a double container adds zero information. Verified once, settled — cite the precedent (`mimic-failure-archaeology`, don't-widen decision) instead of re-running it.
 - **ULP-level residuals are a signature, not noise to wave at.** ~1e-7 relative differences localized at known float boundaries = expected; the same magnitude appearing where everything should be double = a re-narrowing bug. Location tells you which.
 - **Discrete thresholds amplify chaos.** Any `x > threshold` branch converts 1-ULP input differences into O(1) output differences for individual objects. Quantify how many objects sit on flipped branches; a handful in tens of thousands is expected behavior near thresholds, a systematic drift is not.
@@ -74,9 +74,9 @@ The float/double discipline that Mimic's history proves matters:
 
 Before accepting your own conclusion:
 
-1. **One mechanism must explain ALL observations — including the negatives.** The parity campaign's dominant cause (the truncated `1.414`) was accepted because it predicted the observed 3e-4 systematic offset in *every* disk radius AND its downstream fingerprint in the SF threshold; causes that explained only part of the pattern kept hunting.
+1. **One mechanism must explain ALL observations — including the negatives.** In the sage16 comparison the dominant cause (the truncated `1.414`) was accepted because it predicted the observed 3e-4 systematic offset in *every* disk radius AND its downstream fingerprint in the SF threshold; causes that explained only part of the pattern kept hunting.
 2. **Ask what your hypothesis forbids.** If your fix is right, which properties must be UNCHANGED? Verify those too. The reincorporation fix was validated both by the ~90 halos that changed *and* by conservation holding on the aggregate.
-3. **Write up negative results as decisions.** The ctrees-precision investigation produced no code change — and that "no real gain, don't widen" record is now the citation that stops anyone re-spending that effort. A retired idea gets: what was tried, what was measured, why it lost, and where the evidence lives (commit message, archived report, or `mimic-failure-archaeology`).
+3. **Write up negative results as decisions.** A negative result such as the ctrees-precision investigation's (no code change; "no real gain, don't widen") is the citation that stops anyone re-spending that effort. A retired idea gets: what was tried, what was measured, why it lost, and where the evidence lives (commit message, archived report, or `mimic-failure-archaeology`).
 4. **Stress the machinery separately from the science.** `scripts/fuzz_pipeline.py` exists to refute "the framework handles any pipeline" claims mechanically (random and dependency-closed module subsets, seeded replay). Use it after core dispatch/validation changes so scientific comparisons aren't polluted by framework bugs.
 
 ## 6. The idea lifecycle (as this project actually runs it)
@@ -101,12 +101,15 @@ Both are framework demonstrations with published inputs, and the evidence they c
 
 Method distilled 2026-07-04 from the project's completed investigations: the sage16 parity campaign and report (archived; chronicle in `mimic-failure-archaeology`), the precision-policy commits (`bf0993fa`, `6cbeafe4`, `4a97d3d0`), and the shipped test-framework tolerances. Re-verify the volatile anchors:
 
+Dated records moved out of the method: the sage16 parity campaign began 2026-06-11; the deliberate precision widening for `sage16` was made 2026-07-01 and the owner accepted the result as scientifically close on 2026-10-23; the core inheritance bug (orphan Rvir/Vvir freezing) was invisible until the fields were widened to double; the reincorporation re-narrowing (commit `6cbeafe4`) was caught only by the FULL suite; the ctrees-precision investigation produced no code change, and its "no real gain, don't widen" record is the citation for that decision.
+
 ```bash
 grep -n "BASELINE_RTOL_DEFAULT\|BASELINE_ATOL_DEFAULT" tests/framework/harness.py
 grep -n "MIMIC_BASELINE_RTOL" .github/workflows/ci.yml          # measured cross-platform floor
 grep -n "warn_rtol" tests/framework/comparison.py | head -3
 grep -n "1%" tests/scientific/test_scientific.py | head -3       # virial-relation check tolerance
-git log --oneline -n1 bf0993fa 6cbeafe4 4a97d3d0                 # precision-policy anchors resolvable
+# precision-policy anchors resolvable
+git log --oneline -n1 bf0993fa 6cbeafe4 4a97d3d0
 python3 scripts/fuzz_pipeline.py --help | head -15
 ```
 

@@ -425,8 +425,8 @@ galaxy_properties:
     output: false
     init_source: default
     init_value: 999.9
-    sentinels: [999.9, -1.0]  # 999.9 = unset (no merger clock assigned); -1.0 = immediate merger
     range: [0.0, 1000.0]
+    sentinels: [999.9, -1.0]  # 999.9 = unset (no merger clock assigned); -1.0 = immediate merger
 
   - name: PreviousType
     type: int
@@ -645,7 +645,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: Cooling rate in Msun/Gyr - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s; CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass
-    notes: Written by cooling on every call, so the last call wins. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr, with no factor of h; SAGE26 v1.1.2 labels it Msun/Gyr (Internal here, as the registry has no Msun/Gyr label). With CGMrecipeOn 0 sage26_apply_cooling writes it at the hot recipe's tail, which the early returns skip; with CGMrecipeOn 1 sage26_regime_aware_cooling's tail always overwrites it with the total CGM plus hot mass applied after both reservoir caps. SAGE26 gives it no creation value; the package's 0 stays until the first cooling call that reaches a tail
+    notes: Written by cooling on every call, so the last call wins. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr, with no factor of h; SAGE26 labels it Msun/Gyr (Internal here, as the registry has no Msun/Gyr label). With CGMrecipeOn 0 sage26_apply_cooling writes it at the hot recipe's tail, which the early returns skip; with CGMrecipeOn 1 sage26_regime_aware_cooling's tail always overwrites it with the total CGM plus hot mass applied after both reservoir caps. SAGE26 gives it no creation value; the package's 0 stays until the first cooling call that reaches a tail
     output: true
     init_source: default
     init_value: 0.0

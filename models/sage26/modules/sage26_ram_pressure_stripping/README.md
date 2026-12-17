@@ -36,7 +36,7 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn, whatever the 
 `init()` checks only its two parameters and refuses no placement or partner. Advisory:
 
 - In the by-galaxy pass the rows run in workspace order, the central first, so the module reads the central's hot and CGM gas after the central's own update in the substep and after the credits of satellites earlier in the order, as SAGE26 does. A full-halo placement, or a phase before `galaxy_physics`, would read the central before those updates.
-- Placed before `sage26_satellite_stripping`, the gas a satellite loses here is counted in the baryon excess that module passes to the central in the same substep.
+- Placed before `sage26_satellite_stripping`, the gas a satellite loses here joins its own hot gas or CGM, from which that module passes the baryon excess to the central in the same substep.
 - Without `sage26_set_disk_scale_radius` every `DiskScaleRadius` keeps its creation value 0 and nothing is stripped.
 - `CGMrecipeOn 1` without `sage26_determine_regime` is not refused: every `Regime` keeps its creation value -1, so the gas goes to the hot gas.
 
@@ -57,8 +57,25 @@ A missing key or any other value fails initialisation naming the parameter and t
 
 ## Tests
 
-- `_tests/test_unit_sage26_ram_pressure_stripping.c`: a reference strip at a stated distance, velocity, central hot and CGM gas and disc, with its gas, metals, hydrogen and `RamPressureRadius` worked by hand; each reservoir of the central alone; every early return; the ratchet; a fully stripped satellite never stripped again; the destination in the four `CGMrecipeOn` and `Regime` combinations; the hydrogen clamp; the periodic distance across both box edges; the scale factor of `ctx->snapshot_number`, not of `SnapNum`; the switch at 0; the Type 0 reset and an untouched Type 2; and, through the core's by-galaxy pass, a satellite's strip reading the central's hot gas or CGM after an earlier satellite's stripping has credited it in the same substep.
-- `_tests/test_integration_sage26_ram_pressure_stripping.py`: an infall, disc and cooling pipeline on the committed mini-Millennium test trees, run without the module, with it at 0 (every output field identical to the run without it) and at 1 (satellites lose cold gas to their hot gas, and the population's cold plus hot gas stays within the bound a moved, not deleted, strip gives).
+- `_tests/test_unit_sage26_ram_pressure_stripping.c`, each case on one reference configuration worked by hand:
+  - `test_reference_strip`: the reference strip at a stated distance, velocity, central hot and CGM gas and disc, with its gas, metals, destination, hydrogen and `RamPressureRadius`, the central unchanged.
+  - `test_strip_against_cgm_or_hot_gas_alone`: each reservoir of the central alone sets the pressure.
+  - `test_early_returns`: every early return leaves both galaxies unchanged.
+  - `test_ratchet`: half the velocity difference strips nothing and keeps `RamPressureRadius`; twice it strips the gas between the new radius and the old.
+  - `test_fully_stripped_satellite_is_never_stripped_again`: a pressure above `P0` strips the whole disc, and the satellite is not stripped again after new cold gas.
+  - `test_radius_kept_from_one_snapshot_to_the_next`: the core's inheritance carries `RamPressureRadius` bit for bit into the descendant, whose strip beyond the kept radius removes nothing.
+  - `test_destination`: the four `CGMrecipeOn` and `Regime` combinations.
+  - `test_hydrogen_clamp`: `H2gas` and `H1gas` fitted into the hydrogen of the cold gas left.
+  - `test_periodic_distance`: the periodic distance across both box edges.
+  - `test_scale_factor_of_the_snapshot_evolved_to`: the scale factor of `ctx->snapshot_number`, not of `SnapNum`.
+  - `test_switch_off_strips_nothing`: the switch at 0.
+  - `test_central_reset_and_orphan_untouched`: the Type 0 reset and an untouched Type 2.
+  - `test_central_rvir_narrowed_to_float`: a satellite at a distance between the central's double `Rvir` and its float `Rvir` is stripped, as SAGE26's comparison with the float gives.
+  - `test_null_and_ngal`: `ngal` other than 1 is an error; a NULL galaxy, context or central strips nothing.
+  - `test_strip_reads_central_after_its_update`: through the core's by-galaxy pass, a satellite's strip reads the central's hot gas or CGM after an earlier satellite's stripping has credited it in the same substep.
+- `_tests/test_integration_sage26_ram_pressure_stripping.py`: an infall, disc and cooling pipeline run on the trees of the simulation package the tier is built for (mini-Millennium, or micro-Uchuu in one of its three formats), without the module, with it at 0 and with it at 1.
+  - `test_switch_off_matches_the_pipeline_without_the_module`: the three runs complete without a memory leak and with finite values, and at 0 every output field equals the run without the module.
+  - `test_stripping_moves_satellites_cold_gas_to_their_hot_gas`: at 1 satellites lose cold gas to their hot gas, and the population's cold plus hot gas stays within the bound a moved, not deleted, strip gives, one bound per simulation package (`COLD_PLUS_HOT_TOLERANCES`).
 - The `RamPressureStrippingOn` and `CGMrecipeOn` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.
 
 ## References

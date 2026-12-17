@@ -1,4 +1,7 @@
 # Mimic SAGE26 on Shin-Uchuu Run Configuration - horizontal HDF5
+#
+# Identical to sage26_shin-uchuu.yaml except for simulation.name and
+# output.output_directory.
 
 model:
   name: sage26

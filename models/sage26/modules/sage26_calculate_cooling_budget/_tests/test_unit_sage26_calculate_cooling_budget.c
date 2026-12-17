@@ -5,7 +5,8 @@
  * Validates: the cooling function tables, the hot-halo cooling budget with CGMrecipeOn 0 (the
  * rapid and static branches, the HotGas cap, the carried state process() writes on every call)
  * and the CGMrecipeOn 1 no-cooling transport. The shared CGMrecipeOn 1 helpers (clustering table,
- * cold streams, bulk CGM cooling) are tested in shared/_tests/test_unit_sage_cooling_physics.c. The
+ * cold streams, bulk CGM cooling) are tested in
+ * models/sage26/shared/_tests/test_unit_sage_cooling_physics.c. The
  * module's CGMrecipeOn refusals are asserted by test_unit_sage26_parameter_refusals.c.
  *
  * Test cases:

@@ -20,8 +20,8 @@ Test cases:
     four averages is identical, and without it the four stay zero
   - test_disk_average_matches_formed_mass: SfrDisk equals StarFormationRate to float
     rounding at 10 and at 13 substeps (bins shared) on every row, orphans included, whose
-    histories joining zeroes; SfrBulge and
-    SfrBulgeZ are zero without bursts, and SfrDiskZ is a metallicity in [0, 1]
+    histories the merger clock zeroes at joining; SfrBulge and SfrBulgeZ are zero without bursts,
+    and SfrDiskZ is a metallicity in [0, 1]
 """
 
 import sys
@@ -158,7 +158,7 @@ def test_disk_average_matches_formed_mass():
 
     Expected: at 10 and at 13 substeps (where several substeps share a bin and the
     rate divisor is 13), SfrDisk equals StarFormationRate to float rounding on every
-    row, whose histories joining zeroes every snapshot whatever its Type. This pipeline has
+    row, whose histories the merger clock zeroes at joining, whatever its Type. This pipeline has
     no merger pass, so orphans persist; an orphan's histories are zeroed like any other row's,
     so its SfrDisk equals the snapshot's own StarFormationRate too. With no burst module
     SfrBulge and SfrBulgeZ are zero; SfrDiskZ lies in [0, 1] (a disk forming from
