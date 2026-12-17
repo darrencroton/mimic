@@ -12,11 +12,12 @@
  * run file (models/sage26/modules/_tests/input/test_physics_binary.yaml), and lists the modules
  * that must refuse it, in pipeline order. A row asserts that
  *
- *   - module_system_init() fails, the log names the parameter, and the module that refused is the
- *     first listed (the first module in pipeline order that reads the parameter at that value);
+ *   - module_system_init() fails, the log names the parameter and the value the row gives it, and
+ *     the module that refused is the first listed (the first module in pipeline order that reads
+ *     the parameter at that value);
  *   - each listed module's own init() fails when called with the changed configuration, naming the
- *     parameter, so a module that stopped validating a parameter an earlier module also validates
- *     is still caught.
+ *     parameter and the value, so a module that stopped validating a parameter an earlier module
+ *     also validates is still caught.
  *
  * The rows cover, for every parameter, a missing key where the key is required, every value that is
  * out of range or unsupported, and each distinct bound a parameter has. A second table holds the
@@ -565,17 +566,36 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 /**
  * @brief Whether a refusal of `row` names the value as well as the key
  *
- * Checked for the supernova, ejection-efficiency and reionization parameters, for every switch and
- * for the radial-grid settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both
- * ("EnergySN = -1e+51", "SFprescription = 7", "H2RadialNBins = 24"): the check prints the value
- * with %g, as the supernova, ejection-efficiency and reionization validators print it, and the
- * switches' and H2RadialNBins' %d and H2RadialRMaxFactor's %.17g give the same text for the whole
- * numbers and short decimals the cases use; a nan or inf, which the run-file loader refuses first,
- * is quoted as read.
- * A missing key has no value to name.
+ * Checked for every parameter whose refusal row changes it: the open-ended numbers, the
+ * supernova, ejection-efficiency and reionization parameters, every switch and the radial-grid
+ * settings. The messages state the value ("EnergySN = -1e+51", "SFprescription = 7",
+ * "H2RadialNBins = 24", "Yield = 1.5"). Two printing families produce them: the range helper in
+ * parameter_helpers.h ("%s = %.4g out of valid range") and the modules' own validators, whose
+ * format is "KEY = %g" for the doubles and %d for the integers. The check prints the value with
+ * %g, which gives the text of %.4g only for a value of at most four significant digits whose
+ * absolute value is below 1e4 or at least 1e6 (between them %.4g switches to exponent form: 1e+04
+ * for 10000), and the text of %d and of H2RadialRMaxFactor's %.17g for the whole numbers and short
+ * decimals the cases use; every value a row uses meets that condition. A nan or inf, which the
+ * run-file loader refuses first, is quoted as read. A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
-  static const char *const VALUE_NAMING[] = {"EnergySN",
+  static const char *const VALUE_NAMING[] = {"GlobalBaryonFraction",
+                                             "MShockMsun",
+                                             "RadioModeEfficiency",
+                                             "ReIncorporationFactor",
+                                             "Yield",
+                                             "FracZleaveDisk",
+                                             "RecycleFraction",
+                                             "SfrEfficiency",
+                                             "StarFormingDiskFactor",
+                                             "FeedbackReheatingEpsilon",
+                                             "ThresholdMajorMerger",
+                                             "ThresholdSatDisruption",
+                                             "MergerTimeFactor",
+                                             "BlackHoleGrowthRate",
+                                             "QuasarModeEfficiency",
+                                             "EnhancedSFEfficiency",
+                                             "EnergySN",
                                              "EtaSN",
                                              "FeedbackEjectionEfficiency",
                                              "Reionization_z0",

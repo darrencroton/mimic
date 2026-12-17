@@ -2,7 +2,8 @@
 """
 Integration test that every sage26 run file configures the same model as its driver's reference.
 
-Validates: each of the package's run files (models/sage26/input/sage26_*.yaml) and the
+Validates: each of the package's run files (models/sage26/input/sage26_*.yaml), the full-physics
+           baseline's input (input/test_physics_binary.yaml, beside this test) and the
            distributed identity gate's sage26 file (forest_blocks_sage26.yaml, under
            simulations/mini-millennium-horizontal/_tests/input/) holds the same modules block
            (every phase, every entry and its processing mode, in order), the same model
@@ -46,6 +47,8 @@ Test cases:
       the galaxy_physics phase fails naming the copy and modules.phases.galaxy_physics
     - test_known_bad_scheme_removed_is_caught: a copy with the TimestepScheme line removed fails
       naming the copy and TimestepScheme
+    - test_known_bad_baseline_input_is_caught: a copy of the baseline's input with SfrEfficiency
+      changed fails naming the copy and modules.parameters.SfrEfficiency
 """
 
 import shutil
@@ -67,6 +70,7 @@ from sage26_run_helpers import TIMESTEP_KEYS
 PACKAGE_DIR = REPO_ROOT / "models" / "sage26"
 MODULES_DIR = PACKAGE_DIR / "modules"
 INPUT_DIR = PACKAGE_DIR / "input"
+BASELINE_INPUT_FILE = Path(__file__).resolve().parent / "input" / "test_physics_binary.yaml"
 FOREST_BLOCKS_FILE = (
     REPO_ROOT / "simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sage26.yaml"
 )
@@ -250,8 +254,9 @@ def assert_references_agree(horizontal_file, vertical_file, parameters):
 
 
 def run_files():
-    """The run files compared: the package's fifteen and the distributed gate's sage26 file."""
-    return [*sorted(INPUT_DIR.glob("sage26_*.yaml")), FOREST_BLOCKS_FILE]
+    """The seventeen run files compared: the package's fifteen, the full-physics baseline's input
+    and the distributed gate's sage26 file."""
+    return [*sorted(INPUT_DIR.glob("sage26_*.yaml")), BASELINE_INPUT_FILE, FOREST_BLOCKS_FILE]
 
 
 def file_case(run_file):
@@ -370,6 +375,17 @@ def test_known_bad_scheme_removed_is_caught():
     assert_caught(copy, "TimestepScheme")
 
 
+def test_known_bad_baseline_input_is_caught():
+    """A copy of the baseline's input with SfrEfficiency changed fails, naming the key."""
+    copy = known_bad_copy(
+        "baseline_input",
+        BASELINE_INPUT_FILE,
+        "    SfrEfficiency: 0.05 ",
+        "    SfrEfficiency: 0.06 ",
+    )
+    assert_caught(copy, "modules.parameters.SfrEfficiency")
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     try:
@@ -382,6 +398,7 @@ def main():
                 test_known_bad_horizontal_reference_is_caught,
                 test_known_bad_module_removed_is_caught,
                 test_known_bad_scheme_removed_is_caught,
+                test_known_bad_baseline_input_is_caught,
             ],
             "sage26 Run File Consistency (test_integration_sage26_run_file_consistency.py)",
         )
