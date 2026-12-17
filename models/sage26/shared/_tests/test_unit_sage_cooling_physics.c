@@ -33,6 +33,8 @@
  * - test_cgm_cooling_orphan_guard: a zero Mvir or Rvir fails the guard and keeps tcool and tff
  * - test_cgm_recipe_composition_tail: the composed CGM recipe's Cooling and CoolingRate, with the
  *   black hole, Heating and Rheat untouched
+ * - test_cgm_gas_density_profile_and_zeros: the CGM density inside r0, on the power law up to
+ *   Rvir, and 0 beyond Rvir or with CGMgas or Rvir not positive
  * - test_cooling_rate_in_msun_per_gyr: CoolingRate carries no factor of h
  * - test_bondi_rate_carries_one_h: the Bondi rate divides x by Hubble_h inside the product
  * - test_hot_agn_rheat_ratchets_past_rvir: with rcool > Rvir the ratchet raises Rheat above Rvir
@@ -935,6 +937,50 @@ int test_cgm_recipe_composition_tail(void) {
 }
 
 /**
+ * @test    test_cgm_gas_density_profile_and_zeros
+ * @brief   mimic_sage_cgm_gas_density: SAGE26's Carr et al. profile and its zero returns
+ *
+ * Expected, worked by hand at 34 digits for Rvir 0.5 and CGMgas 2.5 (both exact floats), so
+ * r0 = 0.05: I_M = (10^1.6 - 1) / 1.6 = 24.2566981595935781731 and
+ * rho0 = 2.5 / (4 pi 0.05^3 I_M) = 65.6127812799406918176. The density is rho0 at r = 0, 0.03 and
+ * r0; rho0 4^-1.4 = 9.42116174038101571726 at r = 0.2; rho0 10^-1.4 = 2.61209187075026606412 at
+ * r = Rvir; and 0 one double beyond Rvir, at CGMgas 0 and -1, and at Rvir 0 (with r = 0, where
+ * the profile would divide by r0 = 0) and -1. The tolerance, 1e-14 relative, is a few roundings
+ * of the double chain and its two pow calls.
+ */
+int test_cgm_gas_density_profile_and_zeros(void) {
+  const double rho0 = 65.6127812799406918176;
+  const struct {
+    double r;
+    float rvir, cgm_gas;
+    double by_hand;
+  } rows[] = {
+      {0.0, 0.5f, 2.5f, rho0},
+      {0.03, 0.5f, 2.5f, rho0},
+      {0.05, 0.5f, 2.5f, rho0},
+      {0.2, 0.5f, 2.5f, 9.42116174038101571726},
+      {0.5, 0.5f, 2.5f, 2.61209187075026606412},
+      {nextafter(0.5, 1.0), 0.5f, 2.5f, 0.0},
+      {0.2, 0.5f, 0.0f, 0.0},
+      {0.2, 0.5f, -1.0f, 0.0},
+      {0.0, 0.0f, 2.5f, 0.0},
+      {0.2, -1.0f, 2.5f, 0.0},
+  };
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const double rho = mimic_sage_cgm_gas_density(rows[k].r, rows[k].rvir, rows[k].cgm_gas);
+    char msg[128];
+    snprintf(msg, sizeof(msg), "row %zu: r %.17g, Rvir %g, CGMgas %g", k, rows[k].r,
+             (double)rows[k].rvir, (double)rows[k].cgm_gas);
+    if (rows[k].by_hand == 0.0) {
+      TEST_ASSERT(rho == 0.0, msg);
+    } else {
+      TEST_ASSERT(fabs(rho - rows[k].by_hand) <= 1.0e-14 * rows[k].by_hand, msg);
+    }
+  }
+  return TEST_PASS;
+}
+
+/**
  * @test    test_cooling_rate_in_msun_per_gyr
  * @brief   CoolingRate is SAGE26's cooling_rate_msun_per_gyr: no factor of h
  *
@@ -1232,6 +1278,7 @@ int main(void) {
   TEST_RUN(test_cgm_cooling_guard_cap_and_floor);
   TEST_RUN(test_cgm_cooling_orphan_guard);
   TEST_RUN(test_cgm_recipe_composition_tail);
+  TEST_RUN(test_cgm_gas_density_profile_and_zeros);
   TEST_RUN(test_cooling_rate_in_msun_per_gyr);
   TEST_RUN(test_bondi_rate_carries_one_h);
   TEST_RUN(test_hot_agn_rheat_ratchets_past_rvir);
