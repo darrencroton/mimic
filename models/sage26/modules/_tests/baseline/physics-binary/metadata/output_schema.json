@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "156cd3a72d87eb0a70e1ca0aee292854",
+  "source_md5": "7e475ca2e1bc85a8c112a6887805f51c",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
