@@ -156,7 +156,7 @@ Job `horizontal-v3` (45 min timeout), needs no real dataset:
 4. `make tests-distributed` with `MPIRUN="mpirun --oversubscribe"`
 5. `make tests-rate` with the same `MPIRUN` (the whole rate battery)
 
-Job `sage26`: `make MODEL=sage26 SIMULATION=mini-millennium` build, `check-generated` and `validate-modules`, the three tiers, with `make tests-scientific` at `MIMIC_BASELINE_RTOL=1e-3`, where the package's baseline test holds `tcool` and `CoolingRate` to 1e-2.
+Job `sage26`: `make MODEL=sage26 SIMULATION=mini-millennium` build, `check-generated` and `validate-modules`, the three tiers, with `make tests-scientific` at `MIMIC_BASELINE_RTOL=1e-3`, where the package's baseline test holds `tcool`, `CoolingRate`, `CGMgas` and `MetalsCGMgas` to 1e-2 and every other field to 1e-3.
 
 Notes: `make` runs `lint-parameters` automatically as pre-build validation, so CI's build step covers it. Memory-leak gating happens inside the test suites themselves (C unit tests call `check_memory_leaks()` in-process; integration tests assert against each run's captured output). If local validation followed section 1, CI holds no surprises except the Linux-vs-macOS tolerance band.
 

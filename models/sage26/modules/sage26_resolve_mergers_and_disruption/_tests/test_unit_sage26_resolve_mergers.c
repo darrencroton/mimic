@@ -36,8 +36,8 @@
  *     still in place) and before make_bulge_from_burst; a minor merger moves nothing; the
  *     satellite's bins are unchanged. The expected bins are SAGE26 v1.1.2's float arithmetic in
  *     its statement order
- *   - test_disruption_leaves_histories: a satellite disrupted to the ICS transfers no history and
- *     keeps its own; the target's bins are unchanged
+ *   - test_disruption_leaves_histories: a satellite disrupted to the ICS transfers no disk or bulge
+ *     history and keeps its own; the target's bins are unchanged
  *   - test_merger_event_time_quasar_chain: the target carries the pass's event time in
  *     MergerEventTime, bit for bit, when the event is emitted, and the quasar consumer the event
  *     reaches stores its float in TimeOfLastQuasarBurst: the merging satellite's dT, not the
@@ -965,7 +965,7 @@ int test_merger_history_transfer_and_move(void) {
 
 /**
  * @test    test_disruption_leaves_histories
- * @brief   disrupt_satellite_to_ICS transfers no history and zeroes none
+ * @brief   disrupt_satellite_to_ICS transfers no disk or bulge history and zeroes none
  *
  * SAGE26 v1.1.2 moves the disrupted satellite's stars to the target's ICS and leaves the disk and
  * bulge histories of both galaxies as they were.
