@@ -6,10 +6,11 @@
  * central excess * (1 - exp(-dt / t_strip)) of its baryon excess over HaloBaryonFraction * Mvir,
  * where dt is the satellite's own interval dT over the substep count and t_strip = Rvir / Vvir its
  * dynamical time (the whole excess when Rvir or Vvir is not positive). The excess is recomputed
- * every substep, so while stripping alone changes it over the interval and no gas or metal cap
- * binds, the fractions compose to 1 - exp(-dT / t_strip) whatever the substep count; anything
- * else that changes the excess between substeps, or a binding cap, breaks that. HaloBaryonFraction
- * is the satellite's own reionization_modifier * BaryonFrac, carried from sage26_reionization. The
+ * every substep, so while stripping alone changes it over the interval and no gas cap binds, the
+ * fractions compose to 1 - exp(-dT / t_strip) whatever the substep count; anything else that
+ * changes the excess between substeps, or a binding gas cap, breaks that. A binding metal cap
+ * leaves the gas composing and lowers only the metals moved. HaloBaryonFraction is the
+ * satellite's own reionization_modifier * BaryonFrac, carried from sage26_reionization. The
  * required parameter CGMrecipeOn selects the reservoirs: with CGMrecipeOn 1 the gas is taken from
  * the satellite's CGM pair if the satellite is in the CGM regime (its own Regime 0) and given to
  * the central's CGM pair if the central is (the central's Regime 0), each independently, and from
