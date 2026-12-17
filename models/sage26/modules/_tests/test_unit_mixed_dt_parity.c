@@ -33,6 +33,12 @@
  *     excess * (1 - exp(-dT / t_strip)) at two values of the satellite's dT under one context dt,
  *     and does not change with the context's dt (the response is not linear in dT)
  *   - test_boundary_sentinel_stripping_noop: SnapNum<0,dT<=0 strips nothing
+ *
+ *   INFALL (THE FOF CENTRAL'S INTERVAL):
+ *   - test_infall_reads_central_interval: the infall share follows the FoF central's interval
+ *     alone (the amount does not depend on dT): the whole budget once on the first substep when
+ *     the central is at SnapNum<0,dT<=0 beside a satellite with a positive dT under a positive
+ *     context dt, one share per substep when the central's dT is positive
  */
 
 #include "../../../tests/framework/test_framework.h"
@@ -83,6 +89,10 @@ extern int sage26_satellite_stripping_init(void);
 extern int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos,
                                               int ngal);
 extern int sage26_satellite_stripping_cleanup(void);
+
+extern int sage26_apply_infall_init(void);
+extern int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
+extern int sage26_apply_infall_cleanup(void);
 
 /* ========================================================================== */
 /* HELPERS                                                                    */
@@ -717,6 +727,124 @@ int test_boundary_sentinel_stripping_noop(void) {
 }
 
 /* ========================================================================== */
+/* INFALL: THE FOF CENTRAL'S INTERVAL                                         */
+/* ========================================================================== */
+
+/**
+ * @brief The FoF central's hot gas after the first and after the last of four substeps of the
+ *        infall module, for a budget of 1.0 on 2.0 of hot gas
+ *
+ * The workspace holds a satellite (row 0: SnapNum 60, dT 0.25, hot gas 1.0) and the FoF central
+ * (row 1: SnapNum `central_snapnum`, dT `central_dt`), under a context whose dt is 0.2 per
+ * substep. The satellite comes first so that reading row 0 would read its interval.
+ *
+ * @return the first failing process or init status, 0 when every call succeeds
+ */
+static int infall_central_hot(const int central_snapnum, const double central_dt,
+                              float *after_first, float *after_last, float *satellite_hot) {
+  reset_config();
+  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+  test_pre_timestep_add("sage26_prepare_infall_budget", PROCESSING_MODE_FULL_HALO);
+  const int init_status = sage26_apply_infall_init();
+  test_free_pre_timestep();
+  if (init_status != 0) {
+    return init_status;
+  }
+
+  struct GalaxyData *sat_gal = alloc_galaxy();
+  sat_gal->HotGas = 1.0f;
+  sat_gal->InfallingGas = 4.0;
+  struct GalaxyData *cen_gal = alloc_galaxy();
+  cen_gal->HotGas = 2.0f;
+  cen_gal->InfallingGas = 1.0;
+
+  struct Halo halos[2];
+  memset(halos, 0, sizeof(halos));
+  halos[0].Type = 1;
+  halos[0].SnapNum = 60;
+  halos[0].dT = 0.25;
+  halos[0].galaxy = sat_gal;
+  halos[1].Type = 0;
+  halos[1].SnapNum = central_snapnum;
+  halos[1].dT = central_dt;
+  halos[1].galaxy = cen_gal;
+
+  struct ModuleContext ctx = create_context(0.8, 4);
+  ctx.central_index = 1;
+  ctx.central_galaxy = &halos[1];
+
+  int status = 0;
+  for (int step = 0; step < ctx.num_substeps && status == 0; step++) {
+    ctx.substep_number = step;
+    status = sage26_apply_infall_process(&ctx, halos, 2);
+    if (step == 0) {
+      *after_first = cen_gal->HotGas;
+    }
+  }
+  *after_last = cen_gal->HotGas;
+  *satellite_hot = sat_gal->HotGas;
+
+  free_galaxy(&sat_gal);
+  free_galaxy(&cen_gal);
+  sage26_apply_infall_cleanup();
+  return status;
+}
+
+/**
+ * @test    test_infall_reads_central_interval
+ * @brief   The infall share follows the FoF central's interval alone, not a satellite's dT or the
+ *          context's dt
+ *
+ * Rows over four substeps, a budget of 1.0 on 2.0 of hot gas, the satellite at a positive dT and
+ * the context dt 0.2 per substep in both: the central at SnapNum -1, dT -1 takes the whole 1.0 on
+ * the first substep (3.0, then 3.0), and the central at SnapNum 60 takes 0.25 per substep (2.25,
+ * then 3.0) at dT 0.25 and at dT 0.0625 alike, so the amount does not depend on dT. Every value is
+ * an exact binary sum; the satellite's hot gas is never touched.
+ */
+int test_infall_reads_central_interval(void) {
+  static const struct {
+    int central_snapnum;
+    double central_dt;
+    float after_first;
+    float after_last;
+  } rows[] = {
+      {-1, -1.0, 3.0f, 3.0f},
+      {60, 0.25, 2.25f, 3.0f},
+      {60, 0.0625, 2.25f, 3.0f},
+  };
+
+  for (size_t r = 0; r < COUNT(rows); r++) {
+    init_memory_system(0);
+    float after_first = -1.0f;
+    float after_last = -1.0f;
+    float satellite_hot = -1.0f;
+    const int status = infall_central_hot(rows[r].central_snapnum, rows[r].central_dt, &after_first,
+                                          &after_last, &satellite_hot);
+    printf("\n  infall with the central at SnapNum %d, dT %g: hot gas %.9g after the first "
+           "substep, %.9g after the last",
+           rows[r].central_snapnum, rows[r].central_dt, (double)after_first, (double)after_last);
+
+    char message[256];
+    snprintf(message, sizeof(message),
+             "infall, central SnapNum %d dT %g: the module must initialise and run",
+             rows[r].central_snapnum, rows[r].central_dt);
+    TEST_ASSERT(status == 0, message);
+    snprintf(message, sizeof(message),
+             "infall, central SnapNum %d dT %g: the central's hot gas must be %g after the first "
+             "substep and %g after the last",
+             rows[r].central_snapnum, rows[r].central_dt, (double)rows[r].after_first,
+             (double)rows[r].after_last);
+    TEST_ASSERT(after_first == rows[r].after_first && after_last == rows[r].after_last, message);
+    snprintf(message, sizeof(message),
+             "infall, central SnapNum %d dT %g: the satellite's hot gas must be untouched",
+             rows[r].central_snapnum, rows[r].central_dt);
+    TEST_ASSERT(satellite_hot == 1.0f, message);
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+/* ========================================================================== */
 /* MAIN TEST RUNNER                                                          */
 /* ========================================================================== */
 
@@ -743,6 +871,9 @@ int main(void) {
   printf("\n%sSATELLITE STRIPPING TESTS:%s\n", BLUE, NC);
   TEST_RUN(test_mixed_dt_stripping_uses_object_dt);
   TEST_RUN(test_boundary_sentinel_stripping_noop);
+
+  printf("\n%sINFALL TESTS:%s\n", BLUE, NC);
+  TEST_RUN(test_infall_reads_central_interval);
 
   TEST_SUMMARY();
   return TEST_RESULT();

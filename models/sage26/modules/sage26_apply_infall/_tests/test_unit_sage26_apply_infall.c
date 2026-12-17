@@ -2,10 +2,12 @@
  * @file    test_unit_sage26_apply_infall.c
  * @brief   Unit tests for the sage26_apply_infall module
  *
- * Validates the infall application of SAGE26's add_infall_to_hot: the per-substep share of the
- * budget that sage26_prepare_infall_budget stores in InfallingGas goes to the central's selected
- * reservoir, and a negative budget is taken from the ejected gas first and then from the selected
- * reservoir, with metals following at the reservoir's metallicity.
+ * Validates the infall application of SAGE26's add_infall_to_hot: over a positive interval of the
+ * FoF central the per-substep share of the budget that sage26_prepare_infall_budget stores in
+ * InfallingGas goes to the central's selected reservoir, at the first-snapshot boundary state the
+ * whole budget goes there once, on the first substep, and a negative budget is taken from the
+ * ejected gas first and then from the selected reservoir, with metals following at the
+ * reservoir's metallicity.
  *
  * Test cases:
  *   - test_module_initialization: a pipeline with the budget module in pre_timestep initialises
@@ -14,6 +16,11 @@
  *     zero budget
  *   - test_no_central_galaxy: no Type 0 row is a no-op
  *   - test_null_central_galaxy_is_an_error: a Type 0 row without galaxy data is an error
+ *   - test_first_snapshot_adds_whole_budget_once: at the first-snapshot boundary state
+ *     (SnapNum < 0, dT not positive) the whole budget is added in one addition on the first
+ *     substep and nothing on the later substeps
+ *   - test_invalid_interval_is_an_error: dT not positive at SnapNum >= 0 fails with an error naming
+ *     the halo, its SnapNum and its dT, and changes no gas
  *   - test_cgm_positive_infall_selected_pair: positive infall into the selected pair only
  *   - test_cgm_negative_infall_metal_debit: exhausted ejected gas, then the selected metals and
  *     gas are debited; with no ejected gas the whole loss is
@@ -25,6 +32,9 @@
  *
  * The CGMrecipeOn tests run each case at CGMrecipeOn 1 with Regime 0 (CGM pair selected), at
  * CGMrecipeOn 1 with Regime 1 and at CGMrecipeOn 0 (hot pair), with exact literal expectations.
+ *
+ * Every halo fixture carries SnapNum 63 and a positive dT (TEST_HALO_DT), so every process() call
+ * outside the two interval tests runs over a positive interval.
  *
  * The CGMrecipeOn refusals of the module are asserted, with diagnostics, by
  * test_unit_sage26_parameter_refusals.c.
@@ -57,6 +67,9 @@ extern int sage26_apply_infall_cleanup(void);
 
 /* Test fixtures for physics tests */
 
+/* The fixtures' interval in code time units: positive, so the per-substep share applies */
+#define TEST_HALO_DT 0.25
+
 /**
  * @brief Initialize sage26_apply_infall module for physics testing
  *
@@ -84,7 +97,7 @@ static int setup_module_for_physics_test(void) {
 }
 
 /**
- * @brief Create a test halo with galaxy for physics tests
+ * @brief Create a test halo with galaxy for physics tests, at SnapNum 63 with dT TEST_HALO_DT
  *
  * @param type Halo type (0=central, 1=satellite, 2=orphan, 3=ejected)
  * @param mvir Virial mass in code units (1e10 Msun/h)
@@ -97,6 +110,7 @@ static struct Halo create_test_halo(int type, float mvir) {
   halo.Type = type;
   halo.Mvir = mvir;
   halo.SnapNum = 63; /* z=0 */
+  halo.dT = TEST_HALO_DT;
 
   /* Allocate galaxy data */
   halo.galaxy = mymalloc_cat(sizeof(struct GalaxyData), MEM_HALOS);
@@ -150,11 +164,10 @@ int test_module_initialization(void) {
  *
  * Each row applies a budget at its substep count to a central holding hot and ejected gas and
  * expects the hot gas plus the budget, with the ejected pair and the hot metals unchanged
- * (positive infall adds gas and no metals). The budget is fixed in pre_timestep, unlike
- * sage26_satellite_stripping's N-dependent formula. Tolerances are absolute on the hot gas: the
- * first two rows are exact binary sums, the others allow the float rounding of N additions into
- * HotGas (1e-6 relative at N = 7 and 23, 1e-4 at the dynamic maximum;
- * docs/DEVELOPER-GUIDE.md#property-precision).
+ * (positive infall adds gas and no metals). The budget is fixed in pre_timestep and each substep
+ * adds budget / N of it. Tolerances are absolute on the hot gas: the first two rows are exact
+ * binary sums, the others allow the float rounding of N additions into HotGas (1e-6 relative at
+ * N = 7 and 23, 1e-4 at the dynamic maximum; docs/DEVELOPER-GUIDE.md#property-precision).
  */
 int test_physics_infall_budget_invariant_across_substep_counts(void) {
   static const struct {
@@ -271,6 +284,8 @@ int test_null_central_galaxy_is_an_error(void) {
   memset(&central, 0, sizeof(central));
   central.Type = 0;
   central.Mvir = 100.0;
+  central.SnapNum = 63;
+  central.dT = TEST_HALO_DT;
   central.galaxy = NULL;
 
   struct ModuleContext ctx;
@@ -280,6 +295,157 @@ int test_null_central_galaxy_is_an_error(void) {
   /* ===== EXECUTE AND VALIDATE ===== */
   TEST_ASSERT(sage26_apply_infall_process(&ctx, &central, 1) == -1,
               "a central without galaxy data must be an error");
+
+  /* ===== CLEANUP ===== */
+  sage26_apply_infall_cleanup();
+  check_memory_leaks();
+
+  return TEST_PASS;
+}
+
+// ============================================================================
+// THE CENTRAL'S INTERVAL
+// ============================================================================
+
+/**
+ * @test    test_first_snapshot_adds_whole_budget_once
+ * @brief   At the first-snapshot boundary state the whole budget is added in one addition on the
+ *          first substep, and the later substeps add nothing
+ *
+ * Rows: the core's boundary state (SnapNum -1, dT -1) and a zero dT at SnapNum -1, each over 7
+ * substeps. A budget of 12.7 on 5.0 of hot gas: one float addition gives (float)(5.0 + 12.7), while
+ * seven additions of 12.7 / 7 round to a different float, which the test confirms before relying
+ * on the comparison. The hot gas is compared bit for bit after every substep. A budget of -1.5
+ * against 2.0 of ejected gas leaves 0.5 after the first substep (one share of -1.5 / 4 would leave
+ * 1.625) and nothing more is taken later; the hot pair is untouched.
+ */
+int test_first_snapshot_adds_whole_budget_once(void) {
+  static const double dTs[] = {-1.0, 0.0};
+  const int substeps = 7;
+  const double budget = 12.7;
+  const float initial_hot = 5.0f;
+
+  /* ===== SETUP ===== */
+  init_memory_system(0);
+  TEST_ASSERT(setup_module_for_physics_test() == 0, "init must succeed with CGMrecipeOn 0");
+
+  float whole = initial_hot;
+  whole += budget;
+  float in_parts = initial_hot;
+  for (int i = 0; i < substeps; i++) {
+    in_parts += budget / (double)substeps;
+  }
+  TEST_ASSERT(memcmp(&whole, &in_parts, sizeof(whole)) != 0,
+              "the budget must round differently as one addition and as seven shares");
+
+  for (size_t k = 0; k < sizeof(dTs) / sizeof(dTs[0]); k++) {
+    char msg[160];
+    struct Halo halo = create_test_halo(0, 100.0);
+    halo.SnapNum = -1;
+    halo.dT = dTs[k];
+    halo.galaxy->InfallingGas = budget;
+    halo.galaxy->HotGas = initial_hot;
+    halo.galaxy->MetalsHotGas = 0.1f;
+
+    struct ModuleContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.num_substeps = substeps;
+
+    /* ===== EXECUTE AND VALIDATE ===== */
+    for (int i = 0; i < substeps; i++) {
+      ctx.substep_number = i;
+      snprintf(msg, sizeof(msg), "process must succeed (dT %g, substep %d)", dTs[k], i);
+      TEST_ASSERT(sage26_apply_infall_process(&ctx, &halo, 1) == 0, msg);
+      snprintf(msg, sizeof(msg),
+               "HotGas must hold one addition of the whole budget after substep %d (dT %g)", i,
+               dTs[k]);
+      TEST_ASSERT(memcmp(&halo.galaxy->HotGas, &whole, sizeof(whole)) == 0, msg);
+    }
+    snprintf(msg, sizeof(msg), "the hot metals must be unchanged (dT %g)", dTs[k]);
+    TEST_ASSERT(halo.galaxy->MetalsHotGas == 0.1f, msg);
+    free_test_halo(&halo);
+
+    struct Halo loss = create_test_halo(0, 100.0);
+    loss.SnapNum = -1;
+    loss.dT = dTs[k];
+    loss.galaxy->InfallingGas = -1.5;
+    loss.galaxy->EjectedGas = 2.0f;
+    loss.galaxy->MetalsEjectedGas = 0.25f;
+    loss.galaxy->HotGas = 3.0f;
+    loss.galaxy->MetalsHotGas = 0.375f;
+    ctx.num_substeps = 4;
+    for (int i = 0; i < 4; i++) {
+      ctx.substep_number = i;
+      snprintf(msg, sizeof(msg), "process must succeed (loss, dT %g, substep %d)", dTs[k], i);
+      TEST_ASSERT(sage26_apply_infall_process(&ctx, &loss, 1) == 0, msg);
+      snprintf(msg, sizeof(msg),
+               "the ejected pair must lose the whole budget at once, after substep %d (dT %g)", i,
+               dTs[k]);
+      TEST_ASSERT(loss.galaxy->EjectedGas == 0.5f && loss.galaxy->MetalsEjectedGas == 0.0625f, msg);
+    }
+    snprintf(msg, sizeof(msg), "the hot pair must be untouched by a covered loss (dT %g)", dTs[k]);
+    TEST_ASSERT(loss.galaxy->HotGas == 3.0f && loss.galaxy->MetalsHotGas == 0.375f, msg);
+    free_test_halo(&loss);
+  }
+
+  /* ===== CLEANUP ===== */
+  sage26_apply_infall_cleanup();
+  check_memory_leaks();
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_invalid_interval_is_an_error
+ * @brief   dT not positive at SnapNum >= 0 fails with an error naming the halo, its SnapNum and its
+ *          dT, and changes no gas
+ */
+int test_invalid_interval_is_an_error(void) {
+  static const struct {
+    int snapnum;
+    double dT;
+    const char *expected_log;
+  } rows[] = {
+      {63, 0.0, "Invalid infall dt for halo 42 (SnapNum=63, dT=0.000e+00"},
+      {0, -1.0, "Invalid infall dt for halo 42 (SnapNum=0, dT=-1.000e+00"},
+  };
+
+  /* ===== SETUP ===== */
+  init_memory_system(0);
+  TEST_ASSERT(setup_module_for_physics_test() == 0, "init must succeed with CGMrecipeOn 0");
+
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    struct Halo halo = create_test_halo(0, 100.0);
+    halo.HaloNr = 42;
+    halo.SnapNum = rows[k].snapnum;
+    halo.dT = rows[k].dT;
+    halo.galaxy->InfallingGas = 1.0;
+    halo.galaxy->HotGas = 2.0f;
+    halo.galaxy->MetalsHotGas = 0.25f;
+    halo.galaxy->EjectedGas = 0.5f;
+    halo.galaxy->MetalsEjectedGas = 0.0625f;
+    const struct GalaxyData before = *halo.galaxy;
+
+    struct ModuleContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.num_substeps = 4;
+
+    /* ===== EXECUTE ===== */
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "the log capture file should open");
+    FILE *old_out = set_log_output(capture);
+    const int result = sage26_apply_infall_process(&ctx, &halo, 1);
+    set_log_output(old_out);
+    const int named = strstr(read_captured_log(capture), rows[k].expected_log) != NULL;
+    fclose(capture);
+
+    /* ===== VALIDATE ===== */
+    TEST_ASSERT(result == -1, "an invalid interval should be an error");
+    TEST_ASSERT(named, rows[k].expected_log);
+    TEST_ASSERT(memcmp(halo.galaxy, &before, sizeof(before)) == 0,
+                "an invalid interval should change no gas");
+    free_test_halo(&halo);
+  }
 
   /* ===== CLEANUP ===== */
   sage26_apply_infall_cleanup();
@@ -335,6 +501,8 @@ static int cgm_apply(const char *cgm, const int regime, const struct cgm_pairs *
   halo.galaxy = &gal;
   halo.Type = 0;
   halo.Mvir = 100.0;
+  halo.SnapNum = 63;
+  halo.dT = TEST_HALO_DT;
   gal.Regime = regime;
   gal.InfallingGas = infalling_gas;
   gal.EjectedGas = in->ejected;
@@ -516,6 +684,10 @@ int main(void) {
   TEST_RUN(test_physics_infall_budget_invariant_across_substep_counts);
   TEST_RUN(test_no_central_galaxy);
   TEST_RUN(test_null_central_galaxy_is_an_error);
+
+  /* The central's interval */
+  TEST_RUN(test_first_snapshot_adds_whole_budget_once);
+  TEST_RUN(test_invalid_interval_is_an_error);
 
   /* CGMrecipeOn 1 against 0 */
   TEST_RUN(test_cgm_positive_infall_selected_pair);
