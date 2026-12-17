@@ -20,7 +20,8 @@ Test cases:
     four averages is identical, and without it the four stay zero
   - test_disk_average_matches_formed_mass: SfrDisk equals StarFormationRate to float
     rounding at 10 and at 13 substeps (bins shared) on every row, orphans included, whose
-    histories the merger clock zeroes at joining; SfrBulge and SfrBulgeZ are zero without bursts, and SfrDiskZ is a metallicity in [0, 1]
+    histories the merger clock zeroes at joining; SfrBulge and SfrBulgeZ are zero without bursts,
+    and SfrDiskZ is a metallicity in [0, 1]
 """
 
 import sys
