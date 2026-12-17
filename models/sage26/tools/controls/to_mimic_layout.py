@@ -64,6 +64,7 @@ def load_pairing(comparator):
                 e["mimic_type"],
                 e["factor"],
                 shape=e["shape"],
+                transform=e["transform"],
             )
         )
     return mappings, uncompared
