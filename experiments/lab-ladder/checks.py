@@ -1099,17 +1099,35 @@ PLAIN_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 
 
 class _NumberText(str):
-    """A YAML integer or float as the text it is written as."""
+    """A number as the text it is written as: a YAML integer or float, or a plain scalar that is
+    a decimal YAML reads as a string (``08``)."""
 
 
 class _TextLoader(_StrictLoader):
-    """The strict loader, keeping every integer and float as its own text."""
+    """The strict loader, keeping every number as its own text."""
 
 
-for _tag in ("tag:yaml.org,2002:int", "tag:yaml.org,2002:float"):
-    _TextLoader.add_constructor(
-        _tag, lambda loader, node: _NumberText(loader.construct_scalar(node))
-    )
+def _construct_number(loader: _TextLoader, node: yaml.ScalarNode) -> _NumberText:
+    return _NumberText(loader.construct_scalar(node))
+
+
+def _construct_text(loader: _TextLoader, node: yaml.ScalarNode) -> str:
+    text = loader.construct_scalar(node)
+    return _NumberText(text) if node.style is None and PLAIN_DECIMAL.fullmatch(text) else text
+
+
+_TextLoader.add_constructor("tag:yaml.org,2002:int", _construct_number)
+_TextLoader.add_constructor("tag:yaml.org,2002:float", _construct_number)
+_TextLoader.add_constructor("tag:yaml.org,2002:str", _construct_text)
+
+
+def _parse_texts(data: bytes, path: Path) -> dict[str, Any]:
+    """Parse a YAML document that is a mapping, keeping every number as its own text."""
+    try:
+        document = yaml.load(data, Loader=_TextLoader)  # a SafeLoader subclass
+    except (yaml.YAMLError, ValueError, TypeError) as err:
+        raise CheckError(f"{path} is not readable YAML: {' '.join(str(err).split())}") from err
+    return _mapping(document, str(path))
 
 
 @dataclass
@@ -1151,7 +1169,9 @@ def _load_join_control(root: Path, box: str) -> _JoinControl:
     if not rules:
         raise CheckError(f"{where}.parameters is empty")
     for parameter, rule in rules.items():
-        if not isinstance(parameter, str) or rule not in JOIN_CONTROL_RULES:
+        if not isinstance(parameter, str):
+            raise CheckError(f"{where}.parameters: the key {parameter!r} is not a parameter's name")
+        if rule not in JOIN_CONTROL_RULES:
             raise CheckError(
                 f"{where}.parameters.{parameter}: the rule {rule!r} is not one of "
                 f"{', '.join(JOIN_CONTROL_RULES)}"
@@ -1187,6 +1207,17 @@ def _plain_decimal(value: Any) -> decimal.Decimal | None:
     return None
 
 
+def _finite_decimal(value: Any) -> decimal.Decimal | None:
+    """Read a number kept as its text as a decimal in any finite form (``5.84e-2``); else None."""
+    if not isinstance(value, _NumberText):
+        return None
+    try:
+        number = decimal.Decimal(value)
+    except decimal.InvalidOperation:
+        return None
+    return number if number.is_finite() else None
+
+
 def _exact_product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal:
     """Multiply two decimals with every digit of the product kept."""
     digits = len(a.as_tuple().digits) + len(b.as_tuple().digits)
@@ -1194,14 +1225,15 @@ def _exact_product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal:
 
 
 def _decimal_text(value: decimal.Decimal) -> str:
-    """Write a decimal without an exponent or a trailing zero."""
-    return format(value.normalize(), "f")
+    """Write a decimal with every digit, without an exponent or a trailing zero after the point."""
+    text = format(value, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _box_hubble_h(root: Path, box: str) -> decimal.Decimal:
     """Read a box's ``simulation.cosmology.hubble_h``, which must be a positive plain decimal."""
     path = root / "simulations" / box / SIMULATION_INFO
-    value: Any = yaml.load(_read_input(path), Loader=_TextLoader)  # a SafeLoader subclass
+    value: Any = _parse_texts(_read_input(path), path)
     for key in ("simulation", "cosmology", "hubble_h"):
         value = value.get(key, ABSENT) if isinstance(value, dict) else ABSENT
     hubble_h = _plain_decimal(value)
@@ -1241,12 +1273,15 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     The ladder's ``join_control`` names the control, the join rung it is made from, the package
     whose shipped run file for the box gives the values, and a rule for each parameter it sets.
     The control's run file must equal the join rung's in every key but its output directory and
-    those parameters; its output directory must be its own,
+    those parameters, each number as it is written (``012`` is not ``10``); its output directory
+    must be its own,
     ``experiments/lab-ladder/work/runs/<box>/<control>/output``; each parameter must equal, as a
     decimal, the shipped value (rule ``shipped``) or the exact product of the shipped value and
     the box's ``hubble_h`` (rule ``shipped_times_hubble_h``); and its ``model.name`` and
-    ``simulation.name`` must be the join rung's package and the box. The differences list each
-    named parameter whose value is not the join rung's, with both values as written.
+    ``simulation.name`` must be the join rung's package and the box. A value read as a decimal is
+    written as one without an exponent, as the generator reads it. The differences list each
+    named parameter whose value is not the join rung's as a decimal in any finite form, with both
+    values as written.
 
     Args:
         box: A box of the ladder.
@@ -1268,10 +1303,8 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     parameters: dict[str, dict[str, Any]] = {}
     for key, path in paths.items():
         with result.step(str(path)):
-            data = _read_input(path)
-            document = _parse_yaml(data, path)
-            texts = _mapping(yaml.load(data, Loader=_TextLoader), str(path))
-            modules = _mapping(texts.get("modules"), f"{path}: modules")
+            document = _parse_texts(_read_input(path), path)
+            modules = _mapping(document.get("modules"), f"{path}: modules")
             parameters[key] = _mapping(modules.get("parameters"), f"{path}: modules.parameters")
             if key != "shipped":
                 _mapping(document.get("output"), f"{path}: output")
@@ -1348,7 +1381,7 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
                 f"{paths['shipped'].name}"
                 + (f" and hubble_h {hubble_h}" if rule == "shipped_times_hubble_h" else "")
             )
-        if value is None or value != _plain_decimal(joined):
+        if _finite_decimal(text) is None or _finite_decimal(text) != _finite_decimal(joined):
             result.differences.append(
                 {"parameter": parameter, "join": str(joined), "join_control": str(text)}
             )

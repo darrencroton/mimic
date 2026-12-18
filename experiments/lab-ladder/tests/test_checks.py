@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import decimal
 import hashlib
 import io
 import json
@@ -38,6 +39,7 @@ REPO = LAB.parent.parent
 sys.path.insert(0, str(LAB))
 
 import checks  # noqa: E402  (the path is set just above)
+import generate  # noqa: E402  (only to show what the generator accepts)
 
 BOX = "demo-box"
 PACKAGES = ("sage16", "sage26")
@@ -1352,6 +1354,67 @@ class JoinControlTests(LadderCase):
                 replace_text(path, old, new)
                 self.fails(self.judge("mini-uchuu"), reason, 1)
 
+    def test_numbers_of_the_other_keys_are_compared_as_written(self) -> None:
+        # YAML reads 012 as the octal 10; Mimic reads 12.
+        replace_text(self.control(), "SubSteps: 10\n", "SubSteps: 012\n")
+        self.fails(self.judge(), r"^value of SubSteps is 012 in the join control's run file", 1)
+
+    def test_shipped_decimal_that_yaml_reads_as_text_is_read_as_the_generator_reads_it(
+        self,
+    ) -> None:
+        # 08 is no YAML number (it is neither octal nor decimal), and the generator takes it as 8.
+        self.assertEqual(generate.plain_decimal("08", "a value"), decimal.Decimal(8))
+        replace_text(
+            self.shipped("sage16"), "FeedbackReheatingEpsilon: 3.0", "FeedbackReheatingEpsilon: 08"
+        )
+        files = generate.build_runfiles(generate.load_ladder(self.ladder), self.root)
+        text = files[f"{BOXES[0]}/{JOIN_CONTROL}.yaml"]
+        self.assertIn("    FeedbackReheatingEpsilon: 08\n", text)
+        self.control().write_text(text)
+        result = self.judge()
+        self.passes(result)
+        self.assertEqual(
+            result.differences[0],
+            {"parameter": "FeedbackReheatingEpsilon", "join": "2.9", "join_control": "08"},
+        )
+        quoted = text.replace("FeedbackReheatingEpsilon: 08", "FeedbackReheatingEpsilon: '08'")
+        self.control().write_text(quoted)
+        self.fails(self.judge(), r"parameter FeedbackReheatingEpsilon is 08 .* gives 08 from", 1)
+
+    def test_join_value_equal_in_another_decimal_form_is_no_difference(self) -> None:
+        replace_text(self.rung(JOIN), "RadioModeEfficiency: 0.0584", "RadioModeEfficiency: 5.84e-2")
+        result = self.judge()
+        self.passes(result)
+        self.assertEqual(
+            [item["parameter"] for item in result.differences],
+            ["FeedbackReheatingEpsilon", "ReIncorporationFactor"],
+        )
+        replace_text(self.rung(JOIN), "RadioModeEfficiency: 5.84e-2", "RadioModeEfficiency: 5.8e-2")
+        self.assertIn(
+            {"parameter": "RadioModeEfficiency", "join": "5.8e-2", "join_control": "0.0584"},
+            self.judge().differences,
+        )
+
+    def test_expected_product_is_written_with_every_digit(self) -> None:
+        shipped, hubble_h = "0.123456789012345678", "0.678901234567890123"
+        with decimal.localcontext() as context:
+            context.prec = 60
+            product = decimal.Decimal(shipped) * decimal.Decimal(hubble_h)
+        wanted = format(product, "f").rstrip("0")
+        self.assertGreater(len(product.as_tuple().digits), 28)
+        replace_text(
+            self.shipped("sage16", "mini-uchuu"),
+            "RadioModeEfficiency: 0.08",
+            f"RadioModeEfficiency: {shipped}",
+        )
+        replace_text(self.info("mini-uchuu"), "hubble_h: 0.6774", f"hubble_h: {hubble_h}")
+        self.fails(
+            self.judge("mini-uchuu"),
+            rf"RadioModeEfficiency is 0\.054192 .* gives {re.escape(wanted)} from "
+            rf"sage16_mini-uchuu\.yaml and hubble_h {re.escape(hubble_h)}$",
+            1,
+        )
+
     def test_named_parameter_missing_fails(self) -> None:
         replace_text(self.control(), "    ReIncorporationFactor: 0.15\n", "")
         result = self.judge()
@@ -1423,6 +1486,10 @@ class JoinControlTests(LadderCase):
             (
                 lambda: self.edit_join_control("  name: sage26-00-join-control", "  name: 7"),
                 r"\.name is not a name",
+            ),
+            (
+                lambda: self.edit_join_control("    RadioModeEfficiency:", "    7:"),
+                r"join_control\.parameters: the key 7 is not a parameter's name",
             ),
             (
                 lambda: self.edit_join_control(": shipped_times_hubble_h", ": shipped_times_h"),
