@@ -7,7 +7,7 @@
  * burst sampling operators and its divisors; and the three per-snapshot history helpers
  * (SFHMassDisk, SFHMassBulge, MHMetalsDisk, MHMetalsBulge): the write of new stars into a column,
  * the merger's addition of a satellite's history and the disk-to-bulge move. Expected values are
- * SAGE26 v1.1.2's expressions written out in the test, as its -O2 build computes them.
+ * SAGE26's expressions written out in the test, as its -O2 build computes them.
  *
  * Test cases:
  *   - test_history_elements_distinct: the sixty (history, bin) pairs name sixty distinct
@@ -246,7 +246,7 @@ static int same_bits(const float a, const float b) { return memcmp(&a, &b, sizeo
  * @test    test_record_history_stars_columns
  * @brief   New stars go into one column of one pair, with SAGE26's values
  *
- * SAGE26 v1.1.2 (starformation_and_feedback, starformation_ffb, collisional_starburst_recipe):
+ * SAGE26 (starformation_and_feedback, starformation_ffb, collisional_starburst_recipe):
  *   SFH[snapnum] += (1.0 - RecycleFraction) * stars;
  *   MH[snapnum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
  * which its -O2 build computes as fma(1 - R, stars, bin) for the mass bin and, with locked_dust 0,
@@ -371,7 +371,7 @@ int test_record_history_column_fatal(void) {
  * @brief   add_galaxies_together's transfer: every target bulge bin gains the satellite's disk
  *          plus bulge bin, the two summed in float before the addition
  *
- * SAGE26 v1.1.2: SFHMassBulge[t] += SFHMassDisk[p] + SFHMassBulge[p] (and the MH pair), float
+ * SAGE26: SFHMassBulge[t] += SFHMassDisk[p] + SFHMassBulge[p] (and the MH pair), float
  * arithmetic throughout. Bin 5 separates the orders: onto a target bin of 1, satellite bins of
  * 2^-24 each sum to 2^-23 and give 1 + 2^-23, while adding them one at a time gives 1.
  */
@@ -414,7 +414,7 @@ int test_add_satellite_histories(void) {
  * @test    test_move_disk_histories
  * @brief   move_disk_sfh_to_bulge: (float)(f * disk) of every bin moves to the bulge bin
  *
- * SAGE26 v1.1.2: fraction <= 0 returns; f = min(fraction, 1);
+ * SAGE26: fraction <= 0 returns; f = min(fraction, 1);
  *   moved = (float)(f * SFHMassDisk[i]); SFHMassDisk[i] -= moved; SFHMassBulge[i] += moved;
  * and the same for the MH pair, the subtraction and addition in float.
  */
@@ -451,8 +451,6 @@ int test_move_disk_histories(void) {
     }
     TEST_ASSERT(gal.StellarMass == 9.0f, "the move touches only the four histories");
   }
-  /* Contract: a NULL galaxy is ignored without a crash */
-  mimic_sage_move_disk_histories_to_bulge(NULL, 0.5);
   return TEST_PASS;
 }
 

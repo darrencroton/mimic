@@ -6,7 +6,7 @@
  * rapid and static branches, the HotGas cap, the carried state process() writes on every call)
  * and the CGMrecipeOn 1 no-cooling transport. The shared CGMrecipeOn 1 helpers (clustering table,
  * cold streams, bulk CGM cooling) are tested in
- * models/sage26/shared/_tests/test_unit_sage_cooling_physics.c. The
+ * ../../../shared/_tests/test_unit_sage_cooling_physics.c. The
  * module's CGMrecipeOn refusals are asserted by test_unit_sage26_parameter_refusals.c.
  *
  * Test cases:
@@ -17,8 +17,9 @@
  *
  *   Suite 2: Module Lifecycle
  *     - test_module_initialization: the module initialises, cleans up and leaks nothing
- *     - test_init_warns_for_untabulated_omega: init() logs one warning for an Omega near neither
- *       clustering-mass table, and none for 0.25 or 0.3089
+ *     - test_init_warns_for_untabulated_omega: with CGMrecipeOn 1, init() logs one warning for an
+ *       Omega near neither clustering-mass table, and none for 0.25 or 0.3089; with CGMrecipeOn 0
+ *       it logs none
  *
  *   Suite 3: Hot-halo Budget and Carried State (SAGE26 cooling_recipe_hot)
  *     - test_outer_guard_writes_carried_state: HotGas 0 -> path 1, every carried entry
@@ -230,22 +231,34 @@ int test_module_initialization(void) {
 
 /**
  * @test    test_init_warns_for_untabulated_omega
- * @brief   init() warns once when Omega is within 0.01 of neither 0.3089 nor 0.25
+ * @brief   With CGMrecipeOn 1, init() warns once when Omega is within 0.01 of neither 0.3089 nor
+ *          0.25; with CGMrecipeOn 0, which never consults the table, it does not
  *
- * Expected: with Omega 0.27 (near neither table) the captured init log holds the warning exactly
- * once, naming the Omega and the Millennium (WMAP1) clustering-mass table selected for the cold
- * streams, and init succeeds (CGMrecipeOn 0: the warning is logged whatever CGMrecipeOn is); with
- * 0.25 and 0.3089 the log holds no warning.
+ * Expected: with CGMrecipeOn 1 and Omega 0.27 (near neither table) the captured init log holds the
+ * warning exactly once, naming the Omega and the Millennium (WMAP1) clustering-mass table selected
+ * for the cold streams, and init succeeds; with 0.25 and 0.3089, or with CGMrecipeOn 0 at 0.27, the
+ * log holds no warning.
  */
 int test_init_warns_for_untabulated_omega(void) {
   static const struct {
     double omega;
+    int cgm_recipe_on;
     int warns;
-  } rows[] = {{0.27, 1}, {0.25, 0}, {0.3089, 0}};
+  } rows[] = {{0.27, 1, 1}, {0.25, 1, 0}, {0.3089, 1, 0}, {0.27, 0, 0}};
   const char *marker = "matches neither tabulated cosmology";
+  init_memory_system(0);
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     reset_config();
-    add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+    if (rows[k].cgm_recipe_on) {
+      /* The configuration CGMrecipeOn 1 requires */
+      test_pre_timestep_add("sage26_determine_regime", PROCESSING_MODE_FULL_HALO);
+      test_phase_add("galaxy_physics", "sage26_calculate_cooling_budget",
+                     PROCESSING_MODE_BY_GALAXY);
+      test_phase_add("galaxy_physics", "sage26_regime_aware_cooling", PROCESSING_MODE_BY_GALAXY);
+      sage26_test_append_model_parameter("CGMrecipeOn", "1");
+    } else {
+      add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
+    }
     MimicConfig.Omega = rows[k].omega;
     FILE *capture = tmpfile();
     TEST_ASSERT(capture != NULL, "the log capture must open");
@@ -258,10 +271,14 @@ int test_init_warns_for_untabulated_omega(void) {
     const char *log = read_captured_log(capture);
     fclose(capture);
     sage26_calculate_cooling_budget_cleanup();
+    if (rows[k].cgm_recipe_on) {
+      test_free_substep_phases();
+      test_free_pre_timestep();
+    }
 
     char msg[128];
-    snprintf(msg, sizeof(msg), "Omega %.4f: %s", rows[k].omega,
-             rows[k].warns ? "one warning" : "no warning");
+    snprintf(msg, sizeof(msg), "Omega %.4f, CGMrecipeOn %d: %s", rows[k].omega,
+             rows[k].cgm_recipe_on, rows[k].warns ? "one warning" : "no warning");
     TEST_ASSERT(status == 0, "init succeeds whatever Omega is");
     const char *first = strstr(log, marker);
     if (rows[k].warns) {

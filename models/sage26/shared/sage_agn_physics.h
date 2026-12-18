@@ -104,7 +104,7 @@ struct MimicSageBlackHoleLocals {
   int coldgas_positive;      /**< 1 if ColdGas > 0.0 */
   int accretion_cap_binds;   /**< 1 if BHaccrete > ColdGas */
   int metals_floor_binds;    /**< 1 if MetalsColdGas < 0.0 after the debit */
-  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen clamp; tracks_h2
+  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen clamp; clamp_ran
                                                         is its guard, SFprescription != 0 && != 2 */
   struct MimicSageQuasarWindLocals wind;           /**< the wind the growth calls */
 };
@@ -251,7 +251,7 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
     locals->coldgas_positive = -1;
     locals->accretion_cap_binds = -1;
     locals->metals_floor_binds = -1;
-    locals->hydrogen_caps.tracks_h2 = -1;
+    locals->hydrogen_caps.clamp_ran = -1;
     locals->hydrogen_caps.max_h = NAN;
     locals->hydrogen_caps.h2_cap_binds = -1;
     locals->hydrogen_caps.h1_cap_binds = -1;
@@ -297,8 +297,8 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
   /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas;
    * SAGE26 writes the guard inline as SFprescription != 0 && != 2 */
   struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
-  hydrogen_caps.tracks_h2 = sf_prescription != 0 && sf_prescription != 2;
-  if (hydrogen_caps.tracks_h2) {
+  hydrogen_caps.clamp_ran = sf_prescription != 0 && sf_prescription != 2;
+  if (hydrogen_caps.clamp_ran) {
     mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
   }
 

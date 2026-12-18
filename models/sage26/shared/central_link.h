@@ -43,10 +43,10 @@ static inline int mimic_find_fof_central_index(const struct Halo *halos, int nga
  * SAGE26's mergeType > 0) is not output, so the FoF central becomes the target: a merged
  * Type 1's CentralHalo is itself, and the FoF's Type 0 never merges.
  *
- * There is no fallback to the FoF central for an invalid link: an index outside the
- * workspace returns -1, which the caller reports as an error instead of reading outside
- * the array. The core sets every CentralHalo inside its subhalo's slice
- * (set_local_centrals in src/core/inheritance.c), so a valid run never reaches it.
+ * An index outside the workspace is not replaced by the FoF central: it returns -1, which the
+ * caller reports as an error instead of reading outside the array. The core sets every CentralHalo
+ * inside its subhalo's slice (set_local_centrals in src/core/inheritance.c), so a valid run never
+ * reaches it.
  *
  * @param halos              FoF workspace halo array
  * @param ngal               Number of halos in the workspace

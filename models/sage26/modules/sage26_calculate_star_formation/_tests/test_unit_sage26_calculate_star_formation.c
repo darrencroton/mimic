@@ -702,7 +702,7 @@ int test_module_initialization(void) {
 
   /* Set required parameters — use full set since apply step is also initialized */
   set_test_model_parameters();
-  /* The module's required SFprescription and H2 parameters (and the apply step's SFprescription) */
+  /* The module's required SFprescription and H2 parameters */
   add_test_sf_prescription_parameters(SAGE26_TEST_KEYS_SF_MODULE);
   add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 

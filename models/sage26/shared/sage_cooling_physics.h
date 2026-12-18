@@ -548,7 +548,9 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
   l->cooling_precap = NAN;
   l->cap = MIMIC_SAGE_CAP_NOT_REACHED;
 
-  // SAGE parity: an orphan with CGM gas fails this guard and keeps the tcool and tff it last held
+  // SAGE parity: when this guard fails, the CGM recipe writes neither tcool nor tff, so they keep
+  // their earlier values; a hot call first (hot gas) zeroes tcool at its top (0 if Vvir <= 0), and
+  // with a positive hot tcool the regime-aware wrapper restores it and sets tff to -1
   if (galaxy->CGMgas > 0.0 && vvir > 0.0 && mvir > 0.0 && rvir > 0.0) {
     l->entered = 1;
     const double temp = SAGE_TVIR_K_PER_SQKMS * vvir * vvir; // T_vir in Kelvin

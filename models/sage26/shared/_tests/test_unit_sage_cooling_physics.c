@@ -59,6 +59,14 @@
 static int passed = 0;
 static int failed = 0;
 
+/** @brief Assert `cond`, naming the table row that failed in the failure message */
+#define ROW_ASSERT(cond, row, what)                                                                \
+  do {                                                                                             \
+    char row_msg[192];                                                                             \
+    snprintf(row_msg, sizeof(row_msg), "%s: %s", (row), (what));                                   \
+    TEST_ASSERT((cond), row_msg);                                                                  \
+  } while (0)
+
 /** @brief Load the cooling function tables the helpers read; 0 on success */
 static int load_cooling_tables(void) {
   memset(&MimicConfig, 0, sizeof(MimicConfig));
@@ -599,32 +607,33 @@ int test_hot_budget_rcool_ratio_reset_on_early_returns(void) {
   double cooling;
 
   for (int cgm_recipe_on = 0; cgm_recipe_on <= 1; cgm_recipe_on++) {
+    const char *row = cgm_recipe_on ? "CGMrecipeOn 1" : "CGMrecipeOn 0";
     setup_stream_galaxy(&halo, &gal, 3.0);
     gal.HotGas = 0.0f;
-    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-                "the outer guard returns 0");
-    TEST_ASSERT(l.path == SAGE_COOLING_PATH_OUTER_GUARD, "precondition: the outer guard");
-    TEST_ASSERT(gal.RcoolToRvir == -1.0f && gal.tff == -22.0f,
-                "the outer guard leaves RcoolToRvir -1 and tff as it was");
+    ROW_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                             cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
+               row, "the outer guard returns 0");
+    ROW_ASSERT(l.path == SAGE_COOLING_PATH_OUTER_GUARD, row, "precondition: the outer guard");
+    ROW_ASSERT(gal.RcoolToRvir == -1.0f && gal.tff == -22.0f, row,
+               "the outer guard leaves RcoolToRvir -1 and tff as it was");
 
     cooling_tables_cleanup(); /* unloaded tables return lambda 0 */
     setup_stream_galaxy(&halo, &gal, 3.0);
-    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-                "the lambda return returns 0");
-    TEST_ASSERT(l.path == SAGE_COOLING_PATH_LAMBDA && cooling == 0.0,
-                "precondition: the lambda <= 0 early return");
-    TEST_ASSERT(gal.RcoolToRvir == -1.0f, "the lambda <= 0 early return leaves RcoolToRvir -1");
+    ROW_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                             cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
+               row, "the lambda return returns 0");
+    ROW_ASSERT(l.path == SAGE_COOLING_PATH_LAMBDA && cooling == 0.0, row,
+               "precondition: the lambda <= 0 early return");
+    ROW_ASSERT(gal.RcoolToRvir == -1.0f, row, "the lambda <= 0 early return leaves RcoolToRvir -1");
 
-    TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+    ROW_ASSERT(load_cooling_tables() == 0, row, "the cooling tables must load");
     setup_stream_galaxy(&halo, &gal, 3.0);
-    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-                "the tail returns 0");
-    TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, "precondition: the tail");
-    TEST_ASSERT(gal.RcoolToRvir == (float)(l.rcool / 0.1f) && gal.RcoolToRvir > 0.0f,
-                "the tail writes rcool over the float Rvir");
+    ROW_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                             cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
+               row, "the tail returns 0");
+    ROW_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, row, "precondition: the tail");
+    ROW_ASSERT(gal.RcoolToRvir == (float)(l.rcool / 0.1f) && gal.RcoolToRvir > 0.0f, row,
+               "the tail writes rcool over the float Rvir");
     cooling_tables_cleanup();
   }
   return TEST_PASS;
@@ -872,12 +881,12 @@ int test_cgm_cooling_orphan_guard(void) {
     }
     gal.Cooling = 2.0;
     gal.CoolingRate = -44.0f;
-    const char *what = (which == 0) ? "Mvir 0" : "Rvir 0";
-    TEST_ASSERT(mimic_sage_cooling_recipe_cgm(&halo, &MimicConfig, 1.0e-4, &l) == 0.0 &&
-                    l.entered == 0 && l.lambda_positive == -1,
-                what);
-    TEST_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f, "tcool and tff keep their values");
-    TEST_ASSERT(gal.Cooling == 2.0 && gal.CoolingRate == 0.0f, "no Cooling; CoolingRate 0");
+    const char *row = (which == 0) ? "Mvir 0" : "Rvir 0";
+    ROW_ASSERT(mimic_sage_cooling_recipe_cgm(&halo, &MimicConfig, 1.0e-4, &l) == 0.0 &&
+                   l.entered == 0 && l.lambda_positive == -1,
+               row, "the recipe is not entered");
+    ROW_ASSERT(gal.tcool == -11.0f && gal.tff == -22.0f, row, "tcool and tff keep their values");
+    ROW_ASSERT(gal.Cooling == 2.0 && gal.CoolingRate == 0.0f, row, "no Cooling; CoolingRate 0");
   }
 
   cooling_tables_cleanup();
@@ -1189,7 +1198,7 @@ int test_hot_agn_radio_accretion_outputs(void) {
  *
  * The stream galaxy at z = 3 with a substep long enough that the pre-cap mass, cold + hot_halo,
  * exceeds HotGas 10, and Rheat half the recipe's rcool, so the AGN suppression keeps half the
- * capped mass. SAGE26 v1.1.2 multiplies each float rate by coolingGas / uncapped_cooling, both in
+ * capped mass. SAGE26 multiplies each float rate by coolingGas / uncapped_cooling, both in
  * double, and stores the float.
  *
  * Expected: the returned mass (1 - Rheat / rcool) * HotGas; mdot_cool =

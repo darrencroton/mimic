@@ -67,7 +67,6 @@ module:
       - MHMetalsDisk    # written: their locked metals, beside SFHMassDisk
     parameters:
       - RecycleFraction
-      - SFprescription  # required: 0 or 1
       - CGMrecipeOn     # required: 0 or 1
 
   tests:

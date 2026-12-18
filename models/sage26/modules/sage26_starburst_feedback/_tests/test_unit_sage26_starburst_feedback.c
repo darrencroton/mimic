@@ -36,8 +36,8 @@
  *     whole yield to the central
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
- *   - test_process_guards: process() on bad state (ngal != 1, NULL host or central galaxy, a
- *     non-positive event dt, a negative or non-finite MergerEventTime on the event's target,
+ *   - test_process_guards: process() on bad state (ngal != 1, a NULL host galaxy, a NULL central
+ * galaxy, a non-positive event dt, a negative or non-finite MergerEventTime on the event's target,
  *     invalid history bins, invalid and sentinel timesteps) returns the right status and writes
  *     nothing
  *   - test_recheck_quasar_burst_time: the post-minor-merger recheck's black-hole growth stores the
@@ -1118,10 +1118,10 @@ int test_per_event_zero_ratio_bursts(void) {
 /**
  * @test    test_process_guards
  * @brief   process() on bad state returns the right status and writes nothing: an ngal other than 1
- *          (-1), a NULL host or FoF-central galaxy (a silent 0), a merger event whose substep dt
- *          (value1) is not positive (-1) or whose target's MergerEventTime is negative or not
- *          finite (-1), a substep outside the history's bins (-1), an invalid
- *          non-boundary dT (-1) and the boundary sentinel dT (a 0 no-op)
+ *          (-1), a NULL FoF-central galaxy (-1: the core always supplies it), a NULL host galaxy
+ *          (a silent 0), a merger event whose substep dt (value1) is not positive (-1) or whose
+ *          target's MergerEventTime is negative or not finite (-1), a substep outside the history's
+ *          bins (-1), an invalid non-boundary dT (-1) and the boundary sentinel dT (a 0 no-op)
  *
  * Every row runs a satellite host with ColdGas 10 and a trigger of 0.5 (or a merger event of ratio
  * 0.3) beside its central; each error row must log its own message, which tells the guards that
@@ -1145,7 +1145,8 @@ int test_process_guards(void) {
   } rows[] = {
       {"by-galaxy: ngal 2", 0, 2, 0, 0, 63, 0.1, 0.0, 0, -1, "expects ngal=1", 0.0},
       {"by-galaxy: NULL host galaxy", 0, 1, 1, 0, 63, 0.1, 0.0, 0, 0, NULL, 0.0},
-      {"by-galaxy: NULL central galaxy", 0, 1, 0, 1, 63, 0.1, 0.0, 0, 0, NULL, 0.0},
+      {"by-galaxy: NULL central galaxy", 0, 1, 0, 1, 63, 0.1, 0.0, 0, -1,
+       "No FoF central available", 0.0},
       {"by-galaxy: invalid non-boundary dT", 0, 1, 0, 0, 63, -1.0, 0.0, 0, -1,
        "Invalid disk-instability dt", 0.0},
       {"by-galaxy: boundary sentinel dT", 0, 1, 0, 0, -1, -1.0, 0.0, 0, 0, NULL, 0.0},
@@ -1153,7 +1154,8 @@ int test_process_guards(void) {
        "Invalid disk-instability SFR history bin", 0.0},
       {"event: ngal 2", 1, 2, 0, 0, 63, 0.1, 0.1, 0, -1, "(process_per_event) expects ngal=1", 0.0},
       {"event: NULL host galaxy", 1, 1, 1, 0, 63, 0.1, 0.1, 0, 0, NULL, 0.0},
-      {"event: NULL central galaxy", 1, 1, 0, 1, 63, 0.1, 0.1, 0, 0, NULL, 0.0},
+      {"event: NULL central galaxy", 1, 1, 0, 1, 63, 0.1, 0.1, 0, -1, "No FoF central available",
+       0.0},
       {"event: zero substep dt", 1, 1, 0, 0, 63, 0.1, 0.0, 0, -1, "missing valid source dt", 0.0},
       {"event: negative substep dt", 1, 1, 0, 0, 63, 0.1, -0.1, 0, -1, "missing valid source dt",
        0.0},
@@ -1928,7 +1930,7 @@ int test_hydrogen_cap_recheck_growth(void) {
 
   recheck_growth_burst(1, &gal, &b);
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
-  TEST_ASSERT(b.recheck_bh_caps.tracks_h2 == 1,
+  TEST_ASSERT(b.recheck_bh_caps.clamp_ran == 1,
               "SFprescription 1: the recheck's growth evaluates the hydrogen cap");
   TEST_ASSERT(b.recheck_bh_caps.max_h > 0.0f, "the bound is the float 0.74 of the cold gas left");
   TEST_ASSERT(b.recheck_bh_caps.h2_cap_binds == 0, "H2gas 0 lies below the bound");
@@ -1937,7 +1939,7 @@ int test_hydrogen_cap_recheck_growth(void) {
 
   recheck_growth_burst(0, &gal, &b);
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
-  TEST_ASSERT(b.recheck_bh_caps.tracks_h2 == 0,
+  TEST_ASSERT(b.recheck_bh_caps.clamp_ran == 0,
               "SFprescription 0: the recheck's growth skips the hydrogen cap");
   TEST_ASSERT(isnan(b.recheck_bh_caps.max_h) && b.recheck_bh_caps.h1_cap_binds == -1,
               "no bound is formed and no cap evaluated");

@@ -46,6 +46,7 @@ Test cases:
       key and the value; the run file without it starts and completes
 """
 
+import functools
 import shutil
 import sys
 import tempfile
@@ -142,6 +143,12 @@ def edited_run(name, remove_modules=(), remove_keys=(), set_keys=None):
     return returncode, stdout + stderr
 
 
+@functools.cache
+def unedited_run():
+    """The package's unedited pipeline run once, the control of the cases that refuse one key."""
+    return edited_run("unedited")
+
+
 def test_module_left_out_with_key_kept_is_refused():
     """Each module removed with its switch kept: refused, the switch named as read by no module."""
     require_pair()
@@ -221,7 +228,7 @@ def test_parameter_of_a_refused_mode_is_refused():
     """A run file carrying a parameter only a refused mode reads is refused, naming the key and
     the value; the run file without them starts."""
     require_pair()
-    returncode, output = edited_run("without_refused_mode_parameters")
+    returncode, output = unedited_run()
     assert returncode == 0, f"the run file without them must start:\n{output[-1500:]}"
     assert "Mimic completed successfully" in output, output[-1500:]
     for key, value in REFUSED_MODE_PARAMETERS.items():
@@ -233,7 +240,7 @@ def test_unread_output_and_reader_keys_are_refused():
     refused at start-up naming the key and the value, each in its own run so one refusal cannot
     mask another; the run file without them starts."""
     require_pair()
-    returncode, output = edited_run("without_unread_keys")
+    returncode, output = unedited_run()
     assert returncode == 0, f"the run file without them must start:\n{output[-1500:]}"
     assert "Mimic completed successfully" in output, output[-1500:]
     for key, value in UNREAD_KEYS.items():
@@ -249,7 +256,7 @@ def test_halo_mass_definition_switch_is_refused():
     and the value the run file gave.
     """
     require_pair()
-    returncode, output = edited_run("without_UseM200c")
+    returncode, output = unedited_run()
     assert returncode == 0, f"the run file without UseM200c must start:\n{output[-1500:]}"
     assert "Mimic completed successfully" in output, output[-1500:]
     assert check_no_memory_leaks(output), "the run file without UseM200c: mimic reported a leak"

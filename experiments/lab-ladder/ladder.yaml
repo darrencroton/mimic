@@ -108,6 +108,7 @@ packages:
       SFprescription: 0
       FIREmodeOn: 0
       BulgeSizeOn: 0
+      RamPressureStrippingOn: 0
     rungs:
       - name: sage26-00-join
         restore: []
@@ -132,3 +133,6 @@ packages:
 
       - name: sage26-06-bursts
         restore: [EnhancedStarFormationOn]
+
+      - name: sage26-07-ram-pressure
+        restore: [RamPressureStrippingOn]

@@ -27,7 +27,7 @@
  * moves every regime and FFB classification.
  *
  * Header-only and private to models/sage26; it is not framework API. The reference vectors are
- * asserted bit for bit by shared/_tests/test_unit_sage_regime_draws.c.
+ * asserted bit for bit by _tests/test_unit_sage_regime_draws.c.
  *
  * Reference: Steele, Lea & Flood (2014), SplitMix64
  *

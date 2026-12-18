@@ -41,5 +41,5 @@ The shock mass is `Mshock = MShockMsun * Hubble_h / 1e10` in 1e10 Msun/h. A gala
 
 - `_tests/test_unit_sage26_determine_regime.c`: no writes at `CGMrecipeOn 0`, the no-draw branch for zero and negative masses and the draw for a NaN one, deviates either side of and equal to the sigmoid value, centrals classified while satellites and orphans keep their `Regime`, the first-sighting step (set once, unchanged when the halo's `MostBoundID` differs later) and the refusal of an unset draw.
 - `_tests/test_integration_sage26_determine_regime.py`: runs the module in Mimic and checks that it writes only `Regime` at `CGMrecipeOn 1` and that both regimes occur.
-- `halo_uniform` is tested by `shared/_tests/test_unit_sage_regime_draws.c`.
+- `halo_uniform` is tested by `../../shared/_tests/test_unit_sage_regime_draws.c`.
 - The placement checks are covered at package level by `../_tests/test_unit_sage_dependency_contracts.c`, and the parameter refusals also by `../_tests/test_unit_sage26_parameter_refusals.c`.

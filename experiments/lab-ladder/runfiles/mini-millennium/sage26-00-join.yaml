@@ -75,7 +75,7 @@ modules:
     FeedbackEjectionEfficiency: 0.3
     FIREmodeOn: 0
     ReIncorporationFactor: 0.19
-    RamPressureStrippingOn: 1
+    RamPressureStrippingOn: 0
     AGNrecipe: 2
     RadioModeEfficiency: 0.0584
     BlackHoleGrowthRate: 0.015

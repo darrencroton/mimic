@@ -186,7 +186,7 @@ struct MimicSageStarburstLocals {
   struct MimicSageBurstHydrogenRefreshLocals hydrogen_refresh; /**< the hydrogen refresh */
   struct MimicSageHydrogenCapLocals recheck_bh_caps; /**< the hydrogen cap of the recheck's
                                                           black-hole growth; all -1/NaN where
-                                                          that growth did not run, tracks_h2 0
+                                                          that growth did not run, clamp_ran 0
                                                           for SFprescription 0 */
   struct MimicSageBurstFireRecord fire;              /**< this burst's FIRE budget */
   struct MimicSageBurstFireRecord recheck_fire;      /**< the recheck burst's FIRE budget; not
@@ -228,7 +228,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   locals->bulge_clamp_binds = -1;
   locals->instability_recheck_ran = -1;
   locals->yield_minor_branch = -1;
-  locals->sf_caps.tracks_h2 = -1;
+  locals->sf_caps.clamp_ran = -1;
   locals->sf_caps.max_h = NAN;
   locals->sf_caps.h2_cap_binds = -1;
   locals->sf_caps.h1_cap_binds = -1;
@@ -238,7 +238,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   locals->hydrogen_refresh.f_ion = NAN;
   locals->hydrogen_refresh.h2_cap_binds = -1;
   locals->hydrogen_refresh.h1_floored = -1;
-  locals->recheck_bh_caps.tracks_h2 = -1;
+  locals->recheck_bh_caps.clamp_ran = -1;
   locals->recheck_bh_caps.max_h = NAN;
   locals->recheck_bh_caps.h2_cap_binds = -1;
   locals->recheck_bh_caps.h1_cap_binds = -1;
@@ -257,7 +257,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   locals->feedback.reheat_empties = -1;
   locals->feedback.ejected_cap_binds = -1;
   locals->feedback.metals_cap_binds = -1;
-  locals->feedback.hydrogen_caps.tracks_h2 = -1;
+  locals->feedback.hydrogen_caps.clamp_ran = -1;
   locals->feedback.hydrogen_caps.max_h = NAN;
   locals->feedback.hydrogen_caps.h2_cap_binds = -1;
   locals->feedback.hydrogen_caps.h1_cap_binds = -1;
@@ -300,9 +300,10 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  * @param locals                Optional (NULL in production): receives this burst's locals,
  *                              with the hydrogen cap of the recheck's black-hole growth and the
  *                              FIRE record of the recheck's own burst
- * @return 0; -1 when a FIREmodeOn 1 burst (this one or the recheck's) refuses the current
- *         snapshot, with an error logged; this burst then writes nothing (the recheck's
- *         refusal comes after this burst's commits)
+ * @return 0; -1, with an error logged, when an argument the contract requires is missing (the
+ *         burst writes nothing) or a FIREmodeOn 1 burst (this one or the recheck's) refuses the
+ *         current snapshot; this burst then writes nothing (the recheck's refusal comes after this
+ *         burst's commits)
  *
  * SAGE parity: each explicit fma but the bulge-metal update's is a multiply-add SAGE26's build
  * contracts into one rounding.
@@ -318,7 +319,9 @@ static inline int mimic_apply_collisional_starburst(
    * parameters */
   if (host_halo == NULL || host_halo->galaxy == NULL || central_halo == NULL ||
       central_halo->galaxy == NULL || ctx == NULL || ctx->params == NULL || p == NULL) {
-    return 0;
+    ERROR_LOG("collisional starburst: a host, central, galaxy, context, run parameters or bundle "
+              "is missing");
+    return -1;
   }
 
   struct GalaxyData *gal = host_halo->galaxy;
@@ -485,8 +488,9 @@ static inline int mimic_apply_collisional_starburst(
     hydrogen_refresh.f_ion = neutral.f_ion;
   }
 
-  /* SAGE parity: the post-minor-merger instability check, inside the burst before its yield, has
-   * no FFBRegime test, so it runs on a feedback-free-burst target the disk path skips */
+  /* The post-minor-merger instability check, inside the burst before its yield, has no FFBRegime
+   * test, so it runs on a feedback-free-burst target the disk path skips; SAGE26 documents this
+   * as intended */
   const int instability_recheck_ran =
       p->disk_instability_on && mode == 0 && mass_ratio <= p->threshold_major_merger;
   /* The recheck growth's hydrogen-cap locals, for tests only (no effect on the state): the cap

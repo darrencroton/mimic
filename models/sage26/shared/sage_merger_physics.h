@@ -160,7 +160,7 @@ struct MimicSageAddLocals {
                                     went to the target's CGM pair (target Regime 0), 0 if to
                                     its hot pair; -1 with CGMrecipeOn 0 */
   struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the clamp after the phases are added;
-                                                        tracks_h2 is its guard */
+                                                        clamp_ran is its guard */
 };
 
 /** @brief Mark every value of a merger locals record as not formed */
@@ -191,7 +191,7 @@ static inline void mimic_sage_add_locals_reset(struct MimicSageAddLocals *locals
   locals->central_disk_dominated = -1;
   locals->satellite_ics_positive = -1;
   locals->hot_to_cgm = -1;
-  locals->hydrogen_caps.tracks_h2 = -1;
+  locals->hydrogen_caps.clamp_ran = -1;
   locals->hydrogen_caps.max_h = NAN;
   locals->hydrogen_caps.h2_cap_binds = -1;
   locals->hydrogen_caps.h1_cap_binds = -1;
@@ -343,8 +343,8 @@ mimic_sage_add_galaxies_together(struct GalaxyData *target, struct GalaxyData *s
   target->H2gas += satellite->H2gas;
   target->H1gas += satellite->H1gas;
   struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
-  hydrogen_caps.tracks_h2 = mimic_sage_sf_prescription_tracks_h2(sf_prescription);
-  if (hydrogen_caps.tracks_h2) {
+  hydrogen_caps.clamp_ran = mimic_sage_sf_prescription_tracks_h2(sf_prescription);
+  if (hydrogen_caps.clamp_ran) {
     mimic_sage_clamp_phases_to_hydrogen(target, &hydrogen_caps);
   }
 

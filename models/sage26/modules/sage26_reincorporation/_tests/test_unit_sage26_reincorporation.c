@@ -16,7 +16,7 @@
  *     gas) rows: above, below and at the critical velocity, the factor scaling it up and down,
  *     a zero factor, the per-substep dt, and the cap at the ejected gas
  *   - test_physics_central_only: only Type 0 centrals reincorporate
- *   - test_physics_full_halo_nonzero_central_index: full-halo dispatch uses the true FOF central
+ *   - test_physics_full_halo_nonzero_central_index: full-halo dispatch uses the true FoF central
  *   - test_physics_metallicity_preservation: gas and metals move at the ejected metallicity, and
  *     total gas and metals are conserved
  *   - test_physics_zero_ejected_gas: no reincorporation when EjectedGas = 0

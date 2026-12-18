@@ -85,7 +85,8 @@ int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, i
   struct GalaxyData *galaxy = central->galaxy;
 
   // The FoF central's interval decides the share: one per substep over a positive interval, the
-  // whole budget once, on the first substep, at the first-snapshot boundary state
+  // whole budget once, on the first substep, at the first-snapshot boundary state. Only the
+  // status is used: the share is InfallingGas / num_substeps, not a function of dt
   double dt = 0.0;
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(central, ctx, &dt);
   double infallingGas = 0.0;

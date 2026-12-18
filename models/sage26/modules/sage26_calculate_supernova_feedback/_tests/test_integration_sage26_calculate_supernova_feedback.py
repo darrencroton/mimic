@@ -92,7 +92,7 @@ def feedback_params(epsilon, eta):
         "AGNrecipe": 2,
         "RadioModeEfficiency": 0.08,
         "BulgeSizeOn": 0,
-        # Required by the SF module (SFprescription also by the apply step)
+        # Required by the SF module
         "SFprescription": 0,
         "CGMrecipeOn": 0,  # required (the CGM recipe off)
         "H2RadialIntegrationOn": 1,

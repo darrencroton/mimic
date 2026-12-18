@@ -855,11 +855,11 @@ class LastRungTests(LadderCase):
         self.fails(self.judge("sage16"), r"key order of modules\.parameters", 1)
 
     def test_parameter_value_that_differs_fails(self) -> None:
-        replace_text(self.rung("sage26-06-bursts"), "EtaSN: 5.0e-3", "EtaSN: 5.1e-3")
+        replace_text(self.rung("sage26-07-ram-pressure"), "EtaSN: 5.0e-3", "EtaSN: 5.1e-3")
         self.fails(self.judge("sage26"), r"parameters\.EtaSN is 0\.0051", 1)
 
     def test_every_time_step_key_is_compared(self) -> None:
-        path = self.rung("sage26-06-bursts")
+        path = self.rung("sage26-07-ram-pressure")
         text = path.read_text()
         for line in (
             "SubSteps: 10\n",

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "7e475ca2e1bc85a8c112a6887805f51c",
+  "source_md5": "319786660cd739782a5785703dec4ec6",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -662,8 +662,8 @@
       "shape": [],
       "offset": 308,
       "size": 4,
-      "units": "Internal",
-      "description": "Cooling rate in Msun/Gyr - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s; CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass"
+      "units": "Msun/Gyr",
+      "description": "Cooling rate in Msun/Gyr, with no factor of h - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s; CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass"
     },
     {
       "name": "mdot_cool",

@@ -35,6 +35,10 @@ Test cases:
     output field names are the baseline's followed by the test fixtures' output
     fields (the tier runs a test build, which appends them; see
     check_output_names in tests/framework/harness.py)
+  - test_output_schema_matches_baseline: the fresh run's output schema equals the committed
+    baseline's in every top-level key and every field's every key (units, description, type,
+    offset, ...), apart from build provenance (`source_md5`) and what a test build adds (the
+    fixtures' fields and the record size they grow); a failure names each difference
   - test_output_names_reject_doctored_production_fields: that name check fails when
     a production field is added, removed, renamed or moved, or the fixture fields are
     missing (a production binary), shown on doctored name lists
@@ -104,6 +108,7 @@ from framework import (  # noqa: E402  (path set up above)
 from framework.harness import (  # noqa: E402
     check_output_names,
     check_output_names_reject_doctoring,
+    schema_differences,
 )
 
 # The package this file belongs to, from its own path (models/<package>/modules/_tests/), so a
@@ -162,7 +167,11 @@ def _fresh_output():
     global _fresh_run_done
     if not _fresh_run_done:
         assert INPUT.exists(), f"Full-physics input not found: {INPUT}"
-        # Always regenerate so a stale file cannot satisfy a check.
+        # Always regenerate so a stale file cannot satisfy a check; the run's schema is removed
+        # too, as run_mimic_fresh clears only the binary output
+        stale_schema = CURRENT.parent / "metadata" / "output_schema.json"
+        if stale_schema.exists():
+            stale_schema.unlink()
         run_mimic_fresh(INPUT, CURRENT)
         _fresh_run_done = True
     return CURRENT
@@ -261,6 +270,29 @@ def test_sage_physics_baseline():
     print(f"{GREEN}  ✓ SAGE galaxy-physics output matches committed baseline{NC}")
 
 
+def test_output_schema_matches_baseline():
+    """The fresh run's output schema equals the committed baseline's, naming each difference."""
+    _require_runnable()
+    _fresh_output()
+    fresh_schema = CURRENT.parent / "metadata" / "output_schema.json"
+    assert fresh_schema.exists(), f"Mimic wrote no output schema: {fresh_schema}"
+    with open(fresh_schema, encoding="utf-8") as handle:
+        fresh = json.load(handle)
+    with open(BASELINE_SCHEMA, encoding="utf-8") as handle:
+        baseline = json.load(handle)
+
+    differences = schema_differences(fresh, baseline)
+    # The runner reports a failure's first line, so the first difference leads
+    assert not differences, (
+        f"{RED}output schema differs from the committed baseline's: {differences[0]}"
+        f" ({len(differences)} difference(s) in all){NC}\n"
+        + "\n".join(differences)
+        + "\nIf this was a deliberate change to a property's metadata, refresh the baseline "
+        "(see this file's docstring)."
+    )
+    print(f"{GREEN}  ✓ output schema matches the committed baseline{NC}")
+
+
 def test_output_names_reject_doctored_production_fields():
     """The name check fails when a production field is added, removed, renamed or moved."""
     assert BASELINE.exists(), f"Committed baseline not found: {BASELINE}"
@@ -302,6 +334,7 @@ def main():
         [
             test_input_matches_run_file,
             test_sage_physics_baseline,
+            test_output_schema_matches_baseline,
             test_output_names_reject_doctored_production_fields,
             test_physics_output_finite_and_in_range,
         ],

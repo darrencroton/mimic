@@ -6,7 +6,7 @@
  *
  * The module runs process_by_galaxy (one satellite at a time, ngal=1),
  * as SAGE26 strips each Type 1 satellite in its galaxy loop, stripping it and depositing into
- * the FOF central via ctx->central_galaxy. Tests therefore call process with the single
+ * the FoF central via ctx->central_galaxy. Tests therefore call process with the single
  * satellite halo (&halos[1], 1) and the central supplied through ctx->central_galaxy.
  *
  * Test cases:
@@ -21,8 +21,8 @@
  *   - test_zero_hot_gas_no_stripping: no gas or metals move, and none turn non-finite, when the
  *     satellite has no hot gas but a positive demand
  *   - test_unstripped_types_skipped: a Type 0, 2 or 3 row is not stripped
- *   - test_null_galaxy_handling: a NULL satellite galaxy, NULL context, NULL central or central
- *     without a galaxy return 0 and move nothing; ngal != 1 is an error
+ *   - test_null_galaxy_handling: a NULL satellite galaxy returns 0; a NULL context, NULL central
+ *     or central without a galaxy is an error; none moves anything, and ngal != 1 is an error
  *   - test_cgm_stripping_source_and_destination: CGMrecipeOn 1, the satellite's regime selects
  *     the source and the FoF central's the destination, all four combinations with the gas cap
  *     binding and not, against CGMrecipeOn 0 on the same input; each unselected pair unchanged
@@ -352,7 +352,8 @@ static int test_unstripped_types_skipped(void) {
 
 /**
  * @test    test_null_galaxy_handling
- * @brief   Missing state returns 0 and moves nothing; ngal != 1 is an error
+ * @brief   A NULL satellite galaxy returns 0; a missing context, central or central galaxy is an
+ *          error; none moves anything, and ngal != 1 is an error
  *
  * A Type 1 satellite holding 5.0 hot gas (allowance 1.7) would be stripped if the module did
  * not return early on: a NULL satellite galaxy, a NULL context, a NULL central pointer or a
@@ -373,14 +374,20 @@ static int test_null_galaxy_handling(void) {
               "Should handle NULL galaxy gracefully");
   TEST_ASSERT(cen_gal.HotGas == 100.0f, "Central should not change when satellite has NULL galaxy");
 
-  TEST_ASSERT(sage26_satellite_stripping_process(NULL, &satellite, 1) == 0,
-              "Should handle a NULL context");
+  FILE *invariant_capture = tmpfile();
+  FILE *invariant_out = invariant_capture != NULL ? set_log_output(invariant_capture) : NULL;
+  const int null_ctx = sage26_satellite_stripping_process(NULL, &satellite, 1);
   ctx.central_galaxy = NULL;
-  TEST_ASSERT(sage26_satellite_stripping_process(&ctx, &satellite, 1) == 0,
-              "Should handle a NULL central");
+  const int null_central = sage26_satellite_stripping_process(&ctx, &satellite, 1);
   ctx.central_galaxy = &central_without_galaxy;
-  TEST_ASSERT(sage26_satellite_stripping_process(&ctx, &satellite, 1) == 0,
-              "Should handle a central without a galaxy");
+  const int empty_central = sage26_satellite_stripping_process(&ctx, &satellite, 1);
+  if (invariant_capture != NULL) {
+    set_log_output(invariant_out);
+    fclose(invariant_capture);
+  }
+  TEST_ASSERT(null_ctx == -1, "A NULL context should be an error");
+  TEST_ASSERT(null_central == -1, "A NULL central should be an error");
+  TEST_ASSERT(empty_central == -1, "A central without a galaxy should be an error");
   TEST_ASSERT(sat_gal.HotGas == 5.0f && sat_gal.MetalsHotGas == 0.1f,
               "Without a central to give to, the satellite should keep its gas");
   TEST_ASSERT(cen_gal.HotGas == 100.0f && cen_gal.MetalsHotGas == 2.0f,

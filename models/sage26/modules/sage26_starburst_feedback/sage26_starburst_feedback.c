@@ -330,8 +330,14 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
       central_gal = central_halo->galaxy;
     }
 
-    if (gal == NULL || central_gal == NULL) {
+    if (gal == NULL) {
       return 0;
+    }
+    /* The core always supplies the FoF central, whose galaxy exists */
+    if (central_gal == NULL) {
+      ERROR_LOG("No FoF central available for the merger starburst (halo %lld)",
+                event_halo->HaloNr);
+      return -1;
     }
 
     /* Subscription routing (see module_info.yaml events.consumes) ensures
@@ -407,8 +413,14 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
     central_gal = central_halo->galaxy;
   }
 
-  if (gal == NULL || central_gal == NULL) {
+  if (gal == NULL) {
     return 0;
+  }
+  /* The core always supplies the FoF central, whose galaxy exists */
+  if (central_gal == NULL) {
+    ERROR_LOG("No FoF central available for the disk-instability starburst (halo %lld)",
+              halo->HaloNr);
+    return -1;
   }
 
   /* The instability's trigger, never positive on an FFB row: SAGE26 runs no instability check

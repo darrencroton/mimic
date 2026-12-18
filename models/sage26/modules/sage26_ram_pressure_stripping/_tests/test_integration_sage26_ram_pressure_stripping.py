@@ -96,10 +96,12 @@ ON_RUN = run_config(INFALL + STRIPPING + COOLING, {**PARAMETERS, "RamPressureStr
 #:   - micro-uchuu (309156 galaxies): the module falls 1.95e-3 short (0.33 of the cold gas lost),
 #:     96 per cent of it in Type 1 and Type 2 galaxies, and a deleting module 5.48e-3; 3.3e-3 is
 #:     1.7 times the first and 1.7 times below the second.
-#: On both, the module's shortfall falls below 5e-10 when sage26_apply_infall is kept from taking a
-#: negative budget from hot gas, so the shortfall is that removal acting on stripped gas, taken
-#: while its galaxy was a central. micro-uchuu-hdf5 and micro-uchuu-ascii hold the micro-uchuu
-#: halo catalogue in other formats and take its bound unmeasured.
+#:   - micro-uchuu-hdf5 (189221 galaxies) and micro-uchuu-ascii (279053 galaxies): the module
+#:     falls 2.01e-3 and 2.00e-3 short (0.32 and 0.34 of the cold gas lost), both under the
+#:     micro-uchuu bound they take, 3.3e-3, by a factor of 1.6; a deleting module was not run.
+#: On mini-millennium and micro-uchuu, the module's shortfall falls below 5e-10 when
+#: sage26_apply_infall is kept from taking a negative budget from hot gas, so the shortfall is
+#: that removal acting on stripped gas, taken while its galaxy was a central.
 COLD_PLUS_HOT_TOLERANCES = {
     "mini-millennium": 6e-4,
     "micro-uchuu": 3.3e-3,

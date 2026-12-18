@@ -1,6 +1,6 @@
 # The Ladder
 
-The ladder builds galaxy formation up one step at a time: each rung is a Mimic run that adds one group of physics modules, or restores one group of switches, to the rung before it, until the last rung is the shipped model. It is climbed with two model packages (`sage16`, then `sage26`) on three boxes: mini-Millennium, Millennium and mini-Uchuu. This directory holds everything needed to make its run files, runs, tables and figures again.
+The ladder builds galaxy formation up one step at a time: each rung is a Mimic run that adds one group of physics modules, or restores one group of switches, to the rung before it, until the last rung is the shipped model. It is climbed with two model packages (`sage16`, then `sage26`) on three boxes: mini-Millennium, Millennium and mini-Uchuu. The `sage26` rungs run the shipped pipeline whole: the join and classic rungs hold its newer switches at their classic values, ram-pressure stripping among them, and each later rung restores one group, ram-pressure stripping last. This directory holds everything needed to make its run files, runs, tables and figures again.
 
 Every command below is run from the repository root.
 
@@ -44,7 +44,7 @@ python experiments/lab-ladder/drive.py link --work "$WORK" --replace
 **Enough disk and time.** To measure what a whole-box ladder takes of each on your own machine, run one rung on one tree file first (the work link and that pair's build must be there); `drive.py status` then shows its time, memory and output size, and `ladder.py` gives the work directory's free space in the heading of its `run` step:
 
 ```bash
-python experiments/lab-ladder/drive.py run --box millennium --rung sage26-06-bursts \
+python experiments/lab-ladder/drive.py run --box millennium --rung sage26-07-ram-pressure \
     --first-file 0 --last-file 0 --tag first
 python experiments/lab-ladder/drive.py status
 ```

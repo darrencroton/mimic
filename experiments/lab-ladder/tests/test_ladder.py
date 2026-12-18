@@ -460,9 +460,9 @@ class RealCheckTests(Rig):
     def test_a_run_file_without_a_run_directory_is_an_error(self) -> None:
         done = self.mini()
         self.assertEqual(done.returncode, 1)
-        self.assertIn("stopped at step 6 of 8, check-runs: 23 of 23 checks", done.stderr)
+        self.assertIn("stopped at step 6 of 8, check-runs: 24 of 24 checks", done.stderr)
         verdicts = self.verdicts()
-        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 23)
+        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 24)
         self.assertEqual(
             {Path(v["subject"]["run_dir"]).name for v in verdicts if v["check"] == "verify_run"},
             {*SAGE16, *SAGE26, *CONTROLS},
@@ -711,14 +711,14 @@ class ChangedLadderTests(RefusalRig):
         path = self.lab / "ladder.yaml"
         path.write_text(
             path.read_text().rstrip("\n")
-            + "\n\n      - name: sage26-07-extra\n        restore: []\n"
+            + "\n\n      - name: sage26-08-extra\n        restore: []\n"
         )
         done = self.mini()
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("stopped at step 2 of 8, check-runfiles", done.stderr)
         failed = [v for v in self.verdicts() if v["verdict"] != "pass"]
         self.assertEqual([v["check"] for v in failed], ["one_group_apart"], failed)
-        self.assertIn("sage26-07-extra", json.dumps(failed[0]))
+        self.assertIn("sage26-08-extra", json.dumps(failed[0]))
 
     def test_a_package_the_reducer_does_not_know_is_refused_before_the_first_step(self) -> None:
         # A copy of sage26 under another name: the run files can be made, and no table can.
@@ -756,7 +756,7 @@ class ExistingRunTests(RefusalRig):
             self.add_run(f"{MINI}/{name}")
         done = self.mini("--dry-run")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn(f"3 of 20 on {MINI}", done.stdout)
+        self.assertIn(f"3 of {len(SAGE16) + len(SAGE26) + len(CONTROLS)} on {MINI}", done.stdout)
 
     def test_a_run_the_driver_would_refuse(self) -> None:
         for message, changes in (
@@ -841,7 +841,7 @@ class ExistingRunTests(RefusalRig):
         self.assertIn("name its box too", warnings[0])
         self.assertEqual(self.printed(done), flat({**self.expected_calls(MINI), "build": []}))
         self.assertEqual(self.mini().returncode, 0)
-        self.assertEqual(len(self.verdicts()), 4 + 23, "the set of checks is that of the box named")
+        self.assertEqual(len(self.verdicts()), 4 + 24, "the set of checks is that of the box named")
 
     def add_stray(self, state: str) -> Path:
         """Put a run directory that no run file has the name of beside the runs of a box."""
@@ -1075,7 +1075,7 @@ class DryRunTests(Rig):
         expected["build"] = []
         self.assertEqual(self.printed(done), flat(expected))
         self.assertEqual(entries(self.base), before)
-        self.assertIn(f"1 of 20 on {MINI}", done.stdout)
+        self.assertIn(f"1 of {len(SAGE16) + len(SAGE26) + len(CONTROLS)} on {MINI}", done.stdout)
 
     def test_it_says_how_much_space_the_work_directory_has(self) -> None:
         done = self.mini("--dry-run")

@@ -18,7 +18,7 @@ Immediately after, the bulge radii are synchronised (`shared/sage_bulge_size_phy
 
 ## Ordering
 
-`init()` refuses only a missing or unsupported `BulgeSizeOn` or `DarkSAGEMode`; it makes no placement or partner check, and no other module requires it. Advisory:
+`init()` refuses only a missing or unsupported `BulgeSizeOn` or `DarkSAGEMode`; it makes no placement or partner check. Only `sage26_ram_pressure_stripping` with `RamPressureStrippingOn 1` requires it, and refuses a pipeline without it. Advisory:
 
 - Run in `pre_timestep`, before the substep phases, where star formation and the disk instability read `DiskScaleRadius`.
 - The shipped run files place it after `sage26_initialise_merger_clock` and before `sage26_reionization` and `sage26_prepare_infall_budget`, SAGE26's order (radius and merger clock during progenitor joining, then the infall budget).

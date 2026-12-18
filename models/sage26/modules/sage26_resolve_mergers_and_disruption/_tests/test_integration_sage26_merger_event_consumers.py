@@ -67,7 +67,7 @@ MERGER_MODEL_PARAMS = {
     "FracZleaveDisk": 0.0,
     "ThresholdMajorMerger": 0.3,
     "ThresholdSatDisruption": 1.0,
-    # Required by the SF module, the apply step and the burst module, with SFprescription 0
+    # Required by the SF module and the burst module, with SFprescription 0
     "SFprescription": 0,
     "H2RadialIntegrationOn": 1,
     "H2RadialNBins": 25,
@@ -271,10 +271,8 @@ def merger_bulge_bound_holds(stellar, bulge):
     and the copy shows the bound is attained, so it cannot be tightened. With the
     merger-event burst in the pipeline MetalsBulgeMass can exceed MetalsStellarMass by
     roundings that grow with the number of burst writes (the burst clamps BulgeMass to
-    StellarMass, not the bulge metals), and with the instability BulgeMass can exceed
-    StellarMass (test_integration_sage26_starburst_feedback.py, bulge_upper_bound); the
-    number of merger bursts a galaxy receives has no limit the run's configuration fixes, so
-    this test isolates the merger writes.
+    StellarMass, not the bulge metals); the number of merger bursts a galaxy receives has no
+    limit the run's configuration fixes, so this test isolates the merger writes.
     """
     stellar = np.asarray(stellar, dtype=np.float32)
     bulge = np.asarray(bulge, dtype=np.float32)

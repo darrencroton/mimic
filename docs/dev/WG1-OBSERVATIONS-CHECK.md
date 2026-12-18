@@ -69,7 +69,7 @@ The paper displays its three errors "added linearly" and gives no combined sigma
 
 ### O8. The decisions of step 2 that follow from these
 
-Your step 2 of the paper results plan stays yours: the amendment of decision 5 (the floor without the substep residual; recommended), WF7 as decided on 2026-12-04 (recommended), the `sage26` numerics axis (one fixed-scheme template per point, as the manual recommends), and the standard of a fit, which you write first and keep outside every repository. The findings above add one input to the floor: every table's errors are statistical only, and Muzzin's leave out the systematics its paper calls dominant.
+Your step 2 of the paper results plan stays yours: the amendment of decision 5 (the floor without the substep residual; recommended), WF7 as decided on 2026-12-04 (recommended), the `sage26` numerics axis (one fixed-scheme template per point, as the manual recommends), and the standard of a fit: since 2026-12-17 you write none in advance and step 3 does not wait for one; the Campaign Manager records its own before its runs and never loosens it, and you judge it when the results are in (this replaced the earlier rule that you write one first and keep it outside every repository). The findings above add one input to the floor: every table's errors are statistical only, and Muzzin's leave out the systematics its paper calls dominant.
 
 ---
 

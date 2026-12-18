@@ -34,7 +34,7 @@
  *     and does not change with the context's dt (the response is not linear in dT)
  *   - test_boundary_sentinel_stripping_noop: SnapNum<0,dT<=0 strips nothing
  *
- *   INFALL (THE FOF CENTRAL'S INTERVAL):
+ *   INFALL (THE FoF CENTRAL'S INTERVAL):
  *   - test_infall_reads_central_interval: the infall share follows the FoF central's interval
  *     alone (the amount does not depend on dT): the whole budget once on the first substep when
  *     the central is at SnapNum<0,dT<=0 beside a satellite with a positive dT under a positive
@@ -727,7 +727,7 @@ int test_boundary_sentinel_stripping_noop(void) {
 }
 
 /* ========================================================================== */
-/* INFALL: THE FOF CENTRAL'S INTERVAL                                         */
+/* INFALL: THE FoF CENTRAL'S INTERVAL                                         */
 /* ========================================================================== */
 
 /**

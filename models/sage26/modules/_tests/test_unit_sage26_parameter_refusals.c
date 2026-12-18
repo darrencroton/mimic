@@ -169,8 +169,7 @@ READERS(YIELD_AND_FRAC_Z, M(ffb_star_formation), M(starburst_feedback), M(apply_
 READERS(SFR_EFFICIENCY, M(calculate_star_formation));
 READERS(STAR_FORMING_DISK_FACTOR, M(ffb_star_formation), M(calculate_star_formation),
         M(disk_instability), M(starburst_feedback));
-READERS(SF_PRESCRIPTION, M(ffb_star_formation), M(calculate_star_formation),
-        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback),
+READERS(SF_PRESCRIPTION, M(calculate_star_formation), M(quasar_mode), M(starburst_feedback),
         M(resolve_mergers_and_disruption));
 READERS(H2_RADIAL, M(calculate_star_formation));
 READERS(STARBURST_COLD_GAS, M(starburst_feedback));

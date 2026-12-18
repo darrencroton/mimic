@@ -125,8 +125,9 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
     *mass_loading = 0.0f;
   }
 
-  /* SAGE parity: stars plus reheated mass is not rebalanced against the cold gas, and the
-   * ejection below is formed from the unclamped reheated mass (the caller clamps it later) */
+  /* Stars plus reheated mass is not rebalanced against the cold gas, and the ejection below is
+   * formed from the unclamped reheated mass (the caller clamps it later); SAGE26 documents this
+   * as intended */
   l.stars_cap_binds = stars > cold_gas;
   if (stars > cold_gas) {
     stars = cold_gas;

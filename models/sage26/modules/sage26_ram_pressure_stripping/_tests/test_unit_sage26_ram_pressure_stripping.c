@@ -72,7 +72,8 @@
  *   - test_central_rvir_narrowed_to_float: with the central's Rvir 0.1 in double (0.10000000149 as
  *     a float) and the satellite at r = 0.10000000125, between the two, the satellite is stripped,
  *     as SAGE26's comparison with its float Rvir gives
- *   - test_null_and_ngal: ngal != 1 is an error; a NULL galaxy, context or central strips nothing
+ *   - test_null_and_ngal: ngal != 1 is an error; a NULL galaxy is skipped; a missing context,
+ *     central or central galaxy is an error and strips nothing
  *
  * The RamPressureStrippingOn and CGMrecipeOn refusals of the module are asserted by
  * test_unit_sage26_parameter_refusals.c.
@@ -148,8 +149,13 @@ static void setup_config(void) {
   MimicConfig.AA[TEST_PROGENITOR_SNAPSHOT] = 1.0;
 }
 
-/** @brief Initialise the module with the two parameters it reads */
+/** @brief Initialise the module with its two parameters, beside its disk-radius producer */
 static int init_module(const char *ram_pressure_stripping_on, const char *cgm_recipe_on) {
+  static char producer_name[] = "sage26_set_disk_scale_radius";
+  static struct PhaseModuleConfig producer = {.module_name = producer_name,
+                                              .processing_mode = PROCESSING_MODE_FULL_HALO};
+  MimicConfig.pre_timestep = &producer;
+  MimicConfig.num_pre_timestep = 1;
   MimicConfig.NumModelParams = 0;
   sage26_test_append_model_parameter("RamPressureStrippingOn", ram_pressure_stripping_on);
   sage26_test_append_model_parameter("CGMrecipeOn", cgm_recipe_on);
@@ -894,9 +900,13 @@ static int test_strip_reads_central_after_its_update(void) {
     sage26_test_append_model_parameter("RamPressureStrippingOn", "1");
     sage26_test_append_model_parameter("CGMrecipeOn", rows[k].cgm_recipe_on);
     sage26_test_append_model_parameter("GlobalBaryonFraction", "0.1");
+    sage26_test_append_model_parameter("DarkSAGEMode", "0");
+    sage26_test_append_model_parameter("BulgeSizeOn", "0");
+    test_pre_timestep_add("sage26_set_disk_scale_radius", PROCESSING_MODE_FULL_HALO);
     test_phase_add("galaxy_physics", "sage26_ram_pressure_stripping", PROCESSING_MODE_BY_GALAXY);
     test_phase_add("galaxy_physics", "sage26_satellite_stripping", PROCESSING_MODE_BY_GALAXY);
     if (module_system_init() != 0) {
+      test_free_pre_timestep();
       test_free_substep_phases();
       TEST_ASSERT(0, "the two-module pipeline should initialise");
     }
@@ -1011,7 +1021,8 @@ static int test_central_rvir_narrowed_to_float(void) {
 
 /**
  * @test    test_null_and_ngal
- * @brief   ngal other than 1 is an error; a missing galaxy, context or central strips nothing
+ * @brief   ngal other than 1 is an error; a missing galaxy is skipped; a missing context, central
+ *          or central galaxy is an error, and the satellite is unchanged
  */
 static int test_null_and_ngal(void) {
   TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
@@ -1026,25 +1037,24 @@ static int test_null_and_ngal(void) {
   TEST_ASSERT(capture != NULL, "the log capture file should open");
   FILE *old_out = set_log_output(capture);
   const int two = sage26_ram_pressure_stripping_process(&ctx, &satellite, 2);
-  set_log_output(old_out);
-  fclose(capture);
-  TEST_ASSERT(two != 0, "ngal = 2 should be an error");
-
   struct Halo no_galaxy = satellite;
   no_galaxy.galaxy = NULL;
-  TEST_ASSERT(sage26_ram_pressure_stripping_process(&ctx, &no_galaxy, 1) == 0,
-              "a row without a galaxy should be skipped");
-  TEST_ASSERT(sage26_ram_pressure_stripping_process(NULL, &satellite, 1) == 0,
-              "a NULL context should strip nothing");
+  const int skipped = sage26_ram_pressure_stripping_process(&ctx, &no_galaxy, 1);
+  const int null_ctx = sage26_ram_pressure_stripping_process(NULL, &satellite, 1);
   struct ModuleContext no_central = ctx;
   no_central.central_galaxy = NULL;
-  TEST_ASSERT(sage26_ram_pressure_stripping_process(&no_central, &satellite, 1) == 0,
-              "a NULL central should strip nothing");
+  const int null_central = sage26_ram_pressure_stripping_process(&no_central, &satellite, 1);
   struct Halo galaxyless_central = central;
   galaxyless_central.galaxy = NULL;
   struct ModuleContext empty_central = context_for(&galaxyless_central);
-  TEST_ASSERT(sage26_ram_pressure_stripping_process(&empty_central, &satellite, 1) == 0,
-              "a central without a galaxy should strip nothing");
+  const int empty = sage26_ram_pressure_stripping_process(&empty_central, &satellite, 1);
+  set_log_output(old_out);
+  fclose(capture);
+  TEST_ASSERT(two != 0, "ngal = 2 should be an error");
+  TEST_ASSERT(skipped == 0, "a row without a galaxy should be skipped");
+  TEST_ASSERT(null_ctx == -1, "a NULL context should be an error");
+  TEST_ASSERT(null_central == -1, "a NULL central should be an error");
+  TEST_ASSERT(empty == -1, "a central without a galaxy should be an error");
   TEST_ASSERT(memcmp(&sat_gal, &before, sizeof(before)) == 0,
               "none of these calls should change the satellite");
   return TEST_PASS;

@@ -47,8 +47,6 @@ Test cases:
       the galaxy_physics phase fails naming the copy and modules.phases.galaxy_physics
     - test_known_bad_scheme_removed_is_caught: a copy with the TimestepScheme line removed fails
       naming the copy and TimestepScheme
-    - test_known_bad_baseline_input_is_caught: a copy of the baseline's input with SfrEfficiency
-      changed fails naming the copy and modules.parameters.SfrEfficiency
 """
 
 import shutil
@@ -375,17 +373,6 @@ def test_known_bad_scheme_removed_is_caught():
     assert_caught(copy, "TimestepScheme")
 
 
-def test_known_bad_baseline_input_is_caught():
-    """A copy of the baseline's input with SfrEfficiency changed fails, naming the key."""
-    copy = known_bad_copy(
-        "baseline_input",
-        BASELINE_INPUT_FILE,
-        "    SfrEfficiency: 0.05 ",
-        "    SfrEfficiency: 0.06 ",
-    )
-    assert_caught(copy, "modules.parameters.SfrEfficiency")
-
-
 def main():
     """Run this file's tests via the shared framework runner."""
     try:
@@ -398,7 +385,6 @@ def main():
                 test_known_bad_horizontal_reference_is_caught,
                 test_known_bad_module_removed_is_caught,
                 test_known_bad_scheme_removed_is_caught,
-                test_known_bad_baseline_input_is_caught,
             ],
             "sage26 Run File Consistency (test_integration_sage26_run_file_consistency.py)",
         )

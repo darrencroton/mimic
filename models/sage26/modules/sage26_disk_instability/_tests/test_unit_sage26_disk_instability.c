@@ -559,7 +559,7 @@ int test_ffb_row_bypassed(void) {
  * @test    test_unstable_disk_moves_history
  * @brief   The moved stars take their share of every per-snapshot disk bin to the bulge
  *
- * SAGE26 v1.1.2's check_disk_instability, when unstable_stars > 0:
+ * SAGE26's check_disk_instability, when unstable_stars > 0:
  *   disk_stars = StellarMass - BulgeMass;            (the float difference)
  *   if(disk_stars > 0.0) move_disk_sfh_to_bulge(p, unstable_stars / disk_stars);
  *   BulgeMass += unstable_stars; ...

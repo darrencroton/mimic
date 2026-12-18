@@ -18,7 +18,7 @@ module:
       - FFBDraw         # read, and written once when still unset (EnhancedStarFormationOn 1 only)
       - FFBRegime       # written (EnhancedStarFormationOn 1 only)
     parameters:
-      - EnhancedStarFormationOn # required: 0 (no classification) or 1 (Li et al. 2024 classifier)
+      - EnhancedStarFormationOn # required: 0 (no classification) or 1 (Li et al. (2024) classifier)
 
   tests:
     unit: _tests/test_unit_sage26_determine_ffb_regime.c

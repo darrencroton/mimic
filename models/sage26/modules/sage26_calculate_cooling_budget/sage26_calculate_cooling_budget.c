@@ -87,8 +87,9 @@ static int validate_cgm_configuration(void) {
  * The clustering-mass table of the cold streams (CGMrecipeOn 1) is selected by Omega
  * (mimic_sage_interpolate_clustering_mass): Uchuu (Planck15) within 0.01 of 0.3089, Millennium
  * (WMAP1) otherwise. When Omega is within 0.01 of neither 0.3089 nor 0.25, the Millennium table
- * selected belongs to a different cosmology from the run's, and one warning says so, whatever
- * CGMrecipeOn is. Called from init(), so it warns once per run.
+ * selected belongs to a different cosmology from the run's, and one warning says so. Only
+ * CGMrecipeOn 1 consults the table, as in SAGE26, so only it warns. Called from init(), so it warns
+ * once per run.
  *
  * @param omega  The run's Omega
  */
@@ -115,7 +116,9 @@ int sage26_calculate_cooling_budget_init(void) {
   if (validate_cgm_configuration() != 0) {
     return -1;
   }
-  warn_untabulated_omega(MimicConfig.Omega);
+  if (CGM_RECIPE_ON == 1) {
+    warn_untabulated_omega(MimicConfig.Omega);
+  }
 
   if (cooling_tables_init(MIMIC_COMPILED_MODEL_PATH
                           "/modules/sage26_calculate_cooling_budget/CoolFunctions") != 0) {

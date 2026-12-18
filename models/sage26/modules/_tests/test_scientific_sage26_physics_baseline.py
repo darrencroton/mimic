@@ -24,13 +24,16 @@ Cross-platform floor: CI applies MIMIC_BASELINE_RTOL=1e-3 across platforms; loca
            ILL_CONDITIONED_RTOL (1e-2). tcool and CoolingRate are diagnostics of the last substep
            that scale as 1 / CGMgas and as CGMgas^2 where a galaxy's CGM is almost empty, so a
            rounding difference between builds is amplified in them. CGMgas and MetalsCGMgas are
-           amplified the same way: where a galaxy's CGM is almost empty, a last-bit difference in
-           the disk scale radius, which compilers that fuse float multiply-adds and compilers that
-           do not compute differently, moves the strip and the CGM by a large relative amount.
-           Measured against this baseline on Ubuntu 26.04 x86-64 with gcc: at snapshot 63 (4,196
-           rows) one row differs in CGMgas by 1.43e-3 and in MetalsCGMgas by 1.42e-3, one row in
-           CoolingRate by 1.12e-3 and in tcool by 5.6e-4, and every other property of every row
-           by at most 3.3e-4; at snapshot 16 every property is within 1.6e-5
+           masses, amplified through ram-pressure stripping: its hard cut-offs read the disk scale
+           radius, and a one-ulp difference in it (compilers that fuse float multiply-adds and
+           compilers that do not compute it differently) moves the strip, and so the CGM, by a
+           large relative amount where a galaxy's CGM is almost empty. The relaxation covers each
+           of the four fields at every row, not named rows.
+           Measured against this baseline on x86-64 Ubuntu 26.04 with gcc, the platform CI runs
+           on (no other platform is measured): at snapshot 63 (4,196 rows) one row differs in
+           CGMgas by 1.43e-3 and in MetalsCGMgas by 1.42e-3, one row in CoolingRate by 1.12e-3 and
+           in tcool by 5.6e-4, and every other property of every row by at most 3.3e-4; at
+           snapshot 16 every property is within 1.6e-5
 
 The repository-level baseline (tests/data/output/baseline/) is physics-free and belongs to the
 default package pair, so it cannot catch drift in sage26 galaxy formation. The core scientific
@@ -54,6 +57,10 @@ Test cases:
     every output snapshot, and the baseline covers the default pipeline's physics; the output
     field names are the baseline's followed by the test fixtures' output fields (the tier runs a
     test build, which appends them; see check_output_names in tests/framework/harness.py)
+  - test_output_schema_matches_baseline: the fresh run's output schema equals the committed
+    baseline's in every top-level key and every field's every key (units, description, type,
+    offset, ...), apart from build provenance (`source_md5`) and what a test build adds (the
+    fixtures' fields and the record size they grow); a failure names each difference
   - test_output_names_reject_doctored_production_fields: that name check fails when a
     production field is added, removed, renamed or moved, or the fixture fields are missing
     (a production binary), shown on doctored name lists
@@ -126,6 +133,7 @@ from framework import (  # noqa: E402  (path set up above)
 from framework.harness import (  # noqa: E402
     check_output_names,
     check_output_names_reject_doctoring,
+    schema_differences,
 )
 
 # The package pair the committed baseline belongs to: the package is the one this file sits in
@@ -366,6 +374,29 @@ def test_sage26_physics_baseline():
     print(f"{GREEN}  ✓ sage26 galaxy-physics output matches the committed baseline{NC}")
 
 
+def test_output_schema_matches_baseline():
+    """The fresh run's output schema equals the committed baseline's, naming each difference."""
+    _require_runnable()
+    _fresh_outputs()
+    fresh_schema = CURRENT_DIR / SCHEMA
+    assert fresh_schema.exists(), f"Mimic wrote no output schema: {fresh_schema}"
+    with open(fresh_schema, encoding="utf-8") as handle:
+        fresh = json.load(handle)
+    with open(BASELINE_SCHEMA, encoding="utf-8") as handle:
+        baseline = json.load(handle)
+
+    differences = schema_differences(fresh, baseline)
+    # The runner reports a failure's first line, so the first difference leads
+    assert not differences, (
+        f"{RED}output schema differs from the committed baseline's: {differences[0]}"
+        f" ({len(differences)} difference(s) in all){NC}\n"
+        + "\n".join(differences)
+        + "\nIf this was a deliberate change to a property's metadata, refresh the baseline "
+        "(see this file's docstring)."
+    )
+    print(f"{GREEN}  ✓ output schema matches the committed baseline{NC}")
+
+
 def test_output_names_reject_doctored_production_fields():
     """The name check fails when a production field is added, removed, renamed or moved."""
     baseline = BASELINE_DIR / OUTPUT_FILES[63]
@@ -414,6 +445,7 @@ def main():
         [
             test_input_matches_run_file,
             test_sage26_physics_baseline,
+            test_output_schema_matches_baseline,
             test_output_names_reject_doctored_production_fields,
             test_physics_output_finite_and_in_range,
         ],

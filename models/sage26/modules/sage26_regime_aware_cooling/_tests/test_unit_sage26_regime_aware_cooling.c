@@ -369,7 +369,7 @@ int test_stream_rates_stored_raw(void) {
  * The logistic row of test_stream_rates_stored_raw (Mvir 1) with a substep twice the one that would
  * empty HotGas 10, so the reservoir cap binds, Rheat half the hot rcool, so the AGN suppression
  * keeps half the capped mass, and a black hole of 1e-6 (Bondi accretion, AGNrecipe 2). SAGE26
- * v1.1.2 multiplies each float rate by coolingGas / uncapped_cooling in double and stores the
+ * multiplies each float rate by coolingGas / uncapped_cooling in double and stores the
  * float.
  *
  * Expected: the hot recipe returns (1 - Rheat / rcool) * HotGas; mdot_cool_raw =
@@ -633,7 +633,7 @@ int test_cgm_regime_cooling_ignores_black_hole(void) {
  * With AGN off and a long dt both masses equal their whole reservoirs. HotGas 0.7 carries metals
  * 0.2, a metallicity not exact in double, so metallicity * HotGas would differ from MetalsHotGas
  * and leave a residual; CGMgas 0.25 carries metals 0.4, above the gas, where the capped
- * metallicity (get_metallicity) would move only 0.25 of them. SAGE26 v1.1.2 moves MetalsCGMgas and
+ * metallicity (get_metallicity) would move only 0.25 of them. SAGE26 moves MetalsCGMgas and
  * MetalsHotGas whole when cgm_cooling >= CGMgas and hot_cooling >= HotGas.
  *
  * Expected: both reservoirs and their metals 0; the cold credits, CGM then hot, are SAGE26's

@@ -86,9 +86,10 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
     return 0;
   }
 
+  // The core always supplies the FoF central, whose galaxy exists
   if (ctx == NULL || ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FoF central available for stripping target");
-    return 0;
+    ERROR_LOG("No FoF central available for stripping target (halo %lld)", halo->HaloNr);
+    return -1;
   }
 
   struct GalaxyData *sat_gal = halo->galaxy;
@@ -124,7 +125,8 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   const float sat_mvir = (float)halo->Mvir;
   const double excess = sat_baryons - halo_baryon_frac * sat_mvir;
 
-  // SAGE parity: t_strip uses the Rvir and Vvir of the last snapshot at which Mvir grew
+  // t_strip uses the stored Rvir and Vvir, which the core refreshes only when Mvir grows, as
+  // SAGE26 does
   const float sat_rvir = (float)halo->Rvir;
   const float sat_vvir = (float)halo->Vvir;
 
@@ -139,10 +141,8 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   if (stripped_gas > 0.0) {
     /* The source pair follows the satellite's regime and the destination pair the central's,
      * chosen independently */
-    const int take_from_cgm =
-        (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON && sat_gal->Regime == MIMIC_SAGE_REGIME_CGM);
-    const int give_to_cgm =
-        (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON && cen_gal->Regime == MIMIC_SAGE_REGIME_CGM);
+    const int take_from_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, sat_gal->Regime);
+    const int give_to_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, cen_gal->Regime);
 
     float *const sat_gas = take_from_cgm ? &sat_gal->CGMgas : &sat_gal->HotGas;
     float *const sat_metals = take_from_cgm ? &sat_gal->MetalsCGMgas : &sat_gal->MetalsHotGas;

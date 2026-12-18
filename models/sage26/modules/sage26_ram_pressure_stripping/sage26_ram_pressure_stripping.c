@@ -19,7 +19,8 @@
  * gas left. Every Type 0 row's RamPressureRadius is reset to -1 (untruncated) at its turn.
  *
  * The required parameter RamPressureStrippingOn (0 or 1) switches the stripping; at 0 the module
- * strips nothing. CGMrecipeOn (0 or 1) selects the destination.
+ * strips nothing, and at 1 init refuses a pipeline without sage26_set_disk_scale_radius in
+ * pre_timestep. CGMrecipeOn (0 or 1) selects the destination.
  *
  * Reference: Gunn & Gott (1972); Stevens et al. (2016)
  *
@@ -30,6 +31,7 @@
 #include <math.h>
 
 #include "error.h"
+#include "globals.h"
 #include "module_system/parameter_helpers.h"
 #include "shared/metallicity.h"
 #include "shared/sage_cgm_routing.h"
@@ -100,6 +102,16 @@ int sage26_ram_pressure_stripping_init(void) {
     return -1;
   }
 
+  // Every DiskScaleRadius is 0 without its producer, and then nothing is stripped
+  if (RAM_PRESSURE_STRIPPING_ON == 1 &&
+      !module_configured_in_phase("sage26_set_disk_scale_radius", MimicConfig.pre_timestep,
+                                  MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO)) {
+    ERROR_LOG("%s: RamPressureStrippingOn 1 requires sage26_set_disk_scale_radius in pre_timestep "
+              "as process_full_halo: every DiskScaleRadius would be 0 and nothing stripped",
+              MODULE_NAME);
+    return -1;
+  }
+
   VERBOSE_LOG("SAGE ram-pressure stripping module initialized");
   VERBOSE_LOG("  RamPressureStrippingOn = %d", RAM_PRESSURE_STRIPPING_ON);
   VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
@@ -136,16 +148,17 @@ int sage26_ram_pressure_stripping_process(struct ModuleContext *ctx, struct Halo
     return 0;
   }
 
+  // The core always supplies the run parameters and the FoF central, whose galaxy exists
   if (ctx == NULL || ctx->params == NULL || ctx->central_galaxy == NULL ||
       ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FoF central available for ram-pressure stripping");
-    return 0;
+    ERROR_LOG("No FoF central or run parameters available for ram-pressure stripping (halo %lld)",
+              halo->HaloNr);
+    return -1;
   }
 
   const struct Halo *central_halo = ctx->central_galaxy;
   const struct GalaxyData *cen = central_halo->galaxy;
   const float cen_rvir = (float)central_halo->Rvir;
-  const double r_d = sat->DiskScaleRadius;
 
   if (sat->ColdGas <= 0.0 || cen->HotGas + cen->CGMgas <= 0.0 || cen_rvir <= 0.0) {
     return 0;
@@ -171,6 +184,7 @@ int sage26_ram_pressure_stripping_process(struct ModuleContext *ctx, struct Halo
   }
 
   // The restoring pressure of the exponential disc, truncated at x_t once ram pressure has acted
+  const double r_d = sat->DiskScaleRadius;
   if (r_d <= 0.0) {
     return 0;
   }
@@ -222,8 +236,7 @@ int sage26_ram_pressure_stripping_process(struct ModuleContext *ctx, struct Halo
   *hot_metals += metals;
 
   // H2gas and H1gas fitted into the hydrogen of the cold gas left, under every prescription
-  struct MimicSageHydrogenCapLocals hydrogen_caps = {.tracks_h2 = 1};
-  mimic_sage_clamp_phases_to_hydrogen(sat, &hydrogen_caps);
+  mimic_sage_clamp_phases_to_hydrogen(sat, NULL);
 
   return 0;
 }

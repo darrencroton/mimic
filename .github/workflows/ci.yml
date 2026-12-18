@@ -248,8 +248,9 @@ jobs:
 
     - name: Run scientific tests
       # The sage26 baseline is generated on macOS; Linux reproduces it within this relaxed
-      # gate apart from two ill-conditioned cooling diagnostics, which the baseline test
-      # holds to 1e-2 (its docstring gives the measurements). Strict 1e-6 applies locally.
+      # gate apart from four ill-conditioned fields (two cooling diagnostics and two CGM
+      # masses), which the baseline test holds to 1e-2 (its docstring gives the measurements).
+      # Strict 1e-6 applies locally.
       env:
         MIMIC_BASELINE_RTOL: "1e-3"
       run: |

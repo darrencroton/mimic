@@ -39,7 +39,8 @@ static int CGM_RECIPE_ON;
 
 /* SN ejecta leave the disk at V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s (eta_SN = 5e-3 per Msun,
  * E_SN = 1e51 erg); a halo retains them when its escape velocity sqrt(2) * Vvir exceeds V_SN,
- * i.e. when Vvir > V_SN / sqrt(2) = 354.53 km/s, scaled by ReIncorporationFactor. */
+ * i.e. when Vvir > V_SN / sqrt(2) = 354.53 km/s, scaled by ReIncorporationFactor. The constant is
+ * fixed, as in SAGE26: it does not follow the EtaSN and EnergySN parameters. */
 static const double REINC_VCRIT_KMS = 354.53;
 
 // ============================================================================
@@ -80,7 +81,7 @@ int sage26_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos
   struct Halo *central_halo;
   struct GalaxyData *gal;
 
-  // Acts on the FOF central only, as SAGE26 calls reincorporate_gas for the central galaxy
+  // Acts on the FoF central only, as SAGE26 calls reincorporate_gas for the central galaxy
   if (ctx == NULL || halos == NULL || ngal <= 0 || ctx->central_galaxy == NULL) {
     return 0;
   }

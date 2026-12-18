@@ -8,6 +8,7 @@
  */
 
 #include "../framework/test_framework.h"
+#include "../../src/include/constants.h"
 #include "../../src/util/error.h"
 #include "../../src/util/version.h"
 
@@ -47,11 +48,15 @@ static const char *compiler_field(const char *json, char *value, size_t size) {
  */
 int test_metadata_names_the_building_compiler(void) {
   /* ===== SETUP ===== */
-  char dir[] = "/tmp/mimic_version_metadata_XXXXXX";
+  /* The writer takes an output directory of up to MAX_STRING_LEN - 1 characters, and each file
+   * below adds at most a 32-character suffix to it; an overlong $TMPDIR leaves dir empty, which
+   * mkdtemp rejects */
+  char dir[MAX_STRING_LEN];
+  test_temp_template(dir, sizeof dir, "mimic_version_metadata_XXXXXX");
   TEST_ASSERT(mkdtemp(dir) != NULL, "temporary directory must be created");
-  char param_path[256];
-  char json_path[256];
-  char metadata_dir[256];
+  char param_path[MAX_STRING_LEN + 32];
+  char json_path[MAX_STRING_LEN + 32];
+  char metadata_dir[MAX_STRING_LEN + 32];
   snprintf(param_path, sizeof(param_path), "%s/run.yaml", dir);
   snprintf(metadata_dir, sizeof(metadata_dir), "%s/metadata", dir);
   snprintf(json_path, sizeof(json_path), "%s/version_info.json", metadata_dir);

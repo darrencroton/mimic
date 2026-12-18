@@ -14,8 +14,8 @@ One run of the clock and recorder pipeline (file 0) serves the case.
 Test cases:
   - test_infall_recorded_at_joining: the pipeline runs without a memory leak and every output
     value is finite; every satellite and every orphan on the real trees holds the snapshot number
-    it left the central's role at as TimeOfInfall, which only the clock writes. The MergerTimeFactor refusals are in
-    test_unit_sage26_parameter_refusals.c
+    it left the central's role at as TimeOfInfall, which only the clock writes. The MergerTimeFactor
+    refusals are in test_unit_sage26_parameter_refusals.c
 """
 
 import sys
@@ -84,9 +84,10 @@ def test_infall_recorded_at_joining():
     assert np.any(halos["Type"] == 2), "the trees should hold orphans"
     infall_time = satellites["TimeOfInfall"]
     assert np.all(infall_time == np.round(infall_time)), "TimeOfInfall is a whole snapshot number"
-    assert np.all(
-        (infall_time >= 1) & (infall_time <= LAST_SNAPSHOT)
-    ), f"TimeOfInfall should lie in [1, {LAST_SNAPSHOT}], got [{infall_time.min()}, {infall_time.max()}]"
+    assert np.all((infall_time >= 1) & (infall_time <= LAST_SNAPSHOT)), (
+        f"TimeOfInfall should lie in [1, {LAST_SNAPSHOT}], "
+        f"got [{infall_time.min()}, {infall_time.max()}]"
+    )
 
     centrals = halos[halos["Type"] == 0]
     assert np.all(centrals["TimeOfInfall"] == 0), "a Type 0 row writes TimeOfInfall 0"

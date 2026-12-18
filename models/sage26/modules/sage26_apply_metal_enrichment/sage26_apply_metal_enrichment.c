@@ -129,7 +129,7 @@ int sage26_apply_metal_enrichment_process(struct ModuleContext *ctx, struct Halo
   }
 
   if (ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for metal ejection destination");
+    DEBUG_LOG("No FoF central available for metal ejection destination");
     return 0;
   }
 

@@ -76,11 +76,8 @@ static int ENHANCED_STAR_FORMATION_ON = MIMIC_SAGE_FFB_OFF;
 /* SAGE26's EnhancedSFEfficiency, epsilon_FFB, required, finite and within [0, 1] */
 static double ENHANCED_SF_EFFICIENCY;
 
-/* The existing keys the transaction reads, each with its existing validation; SFprescription is
- * read and validated as by every reader in the package, and selects nothing here: the commits
- * clamp the hydrogen phases under both values */
+/* The existing keys the transaction reads, each with its existing validation */
 static double STAR_FORMING_DISK_FACTOR;
-static int SF_PRESCRIPTION;
 static double RECYCLE_FRACTION;
 static int CGM_RECIPE_ON;
 static int FIRE_MODE_ON;
@@ -346,10 +343,6 @@ int sage26_ffb_star_formation_init(void) {
   }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("StarFormingDiskFactor", STAR_FORMING_DISK_FACTOR, 0.0, 10.0,
                                     "star forming disk factor");
-  LOAD_PARAM_INT("SFprescription", SF_PRESCRIPTION);
-  if (mimic_sage_validate_sf_prescription(MODULE_NAME, SF_PRESCRIPTION) != 0) {
-    return -1;
-  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RecycleFraction", RECYCLE_FRACTION, 0.0, 1.0,
                                     "recycle fraction");
   LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);

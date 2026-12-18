@@ -627,7 +627,7 @@ class TestRefusals(ReduceCase):
 class TestLadderFile(ReduceCase):
     """The boxes and rungs are those of the ladder file, and nothing else."""
 
-    NEW = "sage26-07-extra"
+    NEW = "sage26-08-extra"
 
     def setUp(self):
         super().setUp()
@@ -685,7 +685,7 @@ class TestLadderFile(ReduceCase):
 
     def test_the_run_of_a_rung_the_ladder_does_not_name_is_refused(self):
         self.use(self.with_added_rung())
-        directory = self.add_run("sage26-08-unnamed")
+        directory = self.add_run("sage26-09-unnamed")
         for status, errors in (self.call_all(), self.call_run(directory)):
             self.assertEqual(status, 2)
             self.assertIn("is not a ladder rung", errors)

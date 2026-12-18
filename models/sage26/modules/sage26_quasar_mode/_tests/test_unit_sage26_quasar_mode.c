@@ -788,7 +788,7 @@ int test_hydrogen_clamp_within_hydrogen(void) {
   /* The bound depends only on the accretion, which does not read the hydrogen */
   const float cold_after = grow_with_hydrogen(&gal, 300.0, 0.0f, 0.0f, 1, &bh);
   const float bound = hydrogen_bound(cold_after);
-  TEST_ASSERT(bh.hydrogen_caps.tracks_h2 == 1, "SFprescription 1 runs the clamp");
+  TEST_ASSERT(bh.hydrogen_caps.clamp_ran == 1, "SFprescription 1 runs the clamp");
   TEST_ASSERT(bh.hydrogen_caps.max_h == bound, "the recorded bound is the float 0.74 * ColdGas");
   TEST_ASSERT(bh.wind.ejects_cold == 0, "this galaxy's wind keeps its cold gas");
 
@@ -829,7 +829,7 @@ int test_hydrogen_cap_off_prescription_zero(void) {
   struct GalaxyData gal;
   struct MimicSageBlackHoleLocals bh;
   (void)grow_with_hydrogen(&gal, 300.0, 9.0f, 9.0f, 0, &bh);
-  TEST_ASSERT(bh.hydrogen_caps.tracks_h2 == 0, "SFprescription 0 skips the cap");
+  TEST_ASSERT(bh.hydrogen_caps.clamp_ran == 0, "SFprescription 0 skips the cap");
   TEST_ASSERT(isnan(bh.hydrogen_caps.max_h), "no bound is formed");
   TEST_ASSERT(gal.H2gas == 9.0f && gal.H1gas == 9.0f, "the hydrogen is unchanged");
   return TEST_PASS;
@@ -859,7 +859,7 @@ int test_emptying_wind_zeroes_hydrogen(void) {
     (void)grow_with_hydrogen(&gal, 50.0, cases[c].h2, cases[c].h1, cases[c].sf_prescription, &bh);
     TEST_ASSERT(bh.wind.ejects_cold == 1, "the wind ejects the cold gas");
     TEST_ASSERT(gal.ColdGas == 0.0f && gal.MetalsColdGas == 0.0f, "no cold gas is left");
-    TEST_ASSERT(bh.hydrogen_caps.tracks_h2 == cases[c].sf_prescription,
+    TEST_ASSERT(bh.hydrogen_caps.clamp_ran == cases[c].sf_prescription,
                 "the clamp before the wind runs for SFprescription 1 only");
     if (cases[c].sf_prescription == 1) {
       float h2_before_wind, h1_before_wind;

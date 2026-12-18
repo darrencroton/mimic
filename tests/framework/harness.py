@@ -241,6 +241,56 @@ def check_output_names_reject_doctoring(names_ref):
     return len(doctored)
 
 
+def schema_differences(fresh, baseline):
+    """Return one line per difference between a fresh output schema and the committed baseline's.
+
+    The schema's own content is compared: every top-level key, and every field's every key (type,
+    offset, units, description, ...), so a changed unit or description is a difference. Three
+    things are not content: ``source_md5``, a digest of the generator's build inputs; the test
+    fixtures' fields, which a test build appends; and the record's byte size those fields grow.
+    A key present on one side and absent on the other is a difference, even where the present value
+    is null.
+    """
+    fixtures = set(fixture_output_field_names())
+
+    class Absent:
+        """Stand-in for a missing key, which no schema value (null included) equals."""
+
+        def __repr__(self):
+            return "<absent>"
+
+    absent = Absent()
+
+    def content(schema):
+        top = {key: value for key, value in schema.items() if key not in ("source_md5", "fields")}
+        top["record"] = {k: v for k, v in top["record"].items() if k != "binary_record_size"}
+        fields = {f["name"]: f for f in schema["fields"] if f["name"] not in fixtures}
+        return top, fields
+
+    def line(where, then, now):
+        return f"{where}: baseline {then!r}, fresh {now!r}"[:240]
+
+    fresh_top, fresh_fields = content(fresh)
+    base_top, base_fields = content(baseline)
+    found = [
+        line(key, base_top.get(key, absent), fresh_top.get(key, absent))
+        for key in sorted(set(base_top) | set(fresh_top))
+        if base_top.get(key, absent) != fresh_top.get(key, absent)
+    ]
+    for name in sorted(set(base_fields) | set(fresh_fields)):
+        then, now = base_fields.get(name), fresh_fields.get(name)
+        if then is None or now is None:
+            side = "the baseline" if then is None else "the fresh schema"
+            found.append(f"field {name}: absent from {side}")
+            continue
+        found.extend(
+            line(f"field {name} {key}", then.get(key, absent), now.get(key, absent))
+            for key in sorted(set(then) | set(now))
+            if then.get(key, absent) != now.get(key, absent)
+        )
+    return found
+
+
 def not_applicable_to_non_default_baseline():
     """Raise TestNotApplicable for default-package baseline regressions.
 

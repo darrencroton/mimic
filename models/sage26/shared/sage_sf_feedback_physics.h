@@ -162,15 +162,14 @@ static inline int mimic_sage_validate_feedback_ejection_efficiency(const char *m
  * @brief The locals of one hydrogen cap, for tests that inspect the intermediate values
  *
  * One record per cap site: update_from_star_formation's, update_from_feedback's,
- * ram_pressure_strip_cold_gas's (sage26_ram_pressure_stripping), grow_black_hole's
- * (sage_agn_physics.h) and add_galaxies_together's (sage_merger_physics.h), each of which applies
- * mimic_sage_clamp_phases_to_hydrogen. The two commits and the ram-pressure strip clamp under every
+ * grow_black_hole's (sage_agn_physics.h) and add_galaxies_together's (sage_merger_physics.h), each
+ * of which applies mimic_sage_clamp_phases_to_hydrogen. The two commits clamp under every
  * prescription; the black-hole accretion and the merger clamp only for a prescription that tracks
- * H2. max_h is NAN, and the two flags -1, where the guard is false.
+ * H2. max_h is NAN, and the two flags -1, where the clamp did not run. The ram-pressure strip
+ * (sage26_ram_pressure_stripping) clamps under every prescription too, but keeps no record.
  */
 struct MimicSageHydrogenCapLocals {
-  int tracks_h2;    /**< whether the site clamps: 1 at the two commits and the ram-pressure
-                         strip, which have no guard;
+  int clamp_ran;    /**< whether the site's clamp ran: 1 at the two commits, which have no guard;
                          sf_prescription_tracks_h2 at the merger; SFprescription != 0 && != 2 at
                          the black-hole accretion */
   float max_h;      /**< (ColdGas > 0.0f) ? ColdGas * 0.74 : 0.0f, narrowed to float */
@@ -187,24 +186,28 @@ struct MimicSageHydrogenCapLocals {
  * sum does not exceed max_h beyond the rounding of that remainder. A phase that fits is
  * unchanged. The two commits and the ram-pressure strip apply it under every prescription; the
  * black-hole accretion and the merger only for a prescription that tracks H2. The caller sets
- * `caps->tracks_h2` itself.
+ * `caps->clamp_ran` itself.
  *
  * @param gal   Galaxy whose H2gas and H1gas are fitted to its ColdGas
- * @param caps  Receives max_h and the two flags (required)
+ * @param caps  Optional, may be NULL: receives max_h and the two flags
  */
 static inline void mimic_sage_clamp_phases_to_hydrogen(struct GalaxyData *gal,
                                                        struct MimicSageHydrogenCapLocals *caps) {
   const float max_h =
       (float)((gal->ColdGas > 0.0f) ? gal->ColdGas * SAGE_HYDROGEN_MASS_FRAC : 0.0f);
-  caps->max_h = max_h;
-  caps->h2_cap_binds = gal->H2gas > max_h;
-  if (caps->h2_cap_binds) {
+  const int h2_cap_binds = gal->H2gas > max_h;
+  if (h2_cap_binds) {
     gal->H2gas = max_h;
   }
   const float max_h1 = max_h - gal->H2gas;
-  caps->h1_cap_binds = gal->H1gas > max_h1;
-  if (caps->h1_cap_binds) {
+  const int h1_cap_binds = gal->H1gas > max_h1;
+  if (h1_cap_binds) {
     gal->H1gas = (max_h1 > 0.0f) ? max_h1 : 0.0f;
+  }
+  if (caps != NULL) {
+    caps->max_h = max_h;
+    caps->h2_cap_binds = h2_cap_binds;
+    caps->h1_cap_binds = h1_cap_binds;
   }
 }
 

@@ -2,7 +2,7 @@
 
 This document describes every table that `experiments/lab-ladder/reduce.py` writes: what each column means, its unit and h scaling, and which galaxies it takes. The values are computed by `experiments/lab-ladder/ladder_tables.py`.
 
-A ladder is a sequence of `sage16` and `sage26` pipelines, each a rung, run on the same three boxes: `mini-millennium`, `millennium` and `mini-uchuu`. There are 18 rungs, from `sage16-00-empty` to `sage16-10-radio-mode` and from `sage26-00-join` to `sage26-06-bursts`; the part of a name before its first hyphen is the rung's model package.
+A ladder is a sequence of `sage16` and `sage26` pipelines, each a rung, run on the same three boxes: `mini-millennium`, `millennium` and `mini-uchuu`. There are 19 rungs, from `sage16-00-empty` to `sage16-10-radio-mode` and from `sage26-00-join` to `sage26-07-ram-pressure`; the part of a name before its first hyphen is the rung's model package.
 
 ## Layout
 
@@ -270,7 +270,7 @@ Runs made side by side share the machine, so compare elapsed times only between 
 
 ## `gaps.csv`
 
-What is missing. One row per table of the full grid that was not written; the header stands alone when nothing is missing. The full grid is the tables of 18 rungs on three boxes, with the join and observed tables of each box.
+What is missing. One row per table of the full grid that was not written; the header stands alone when nothing is missing. The full grid is the tables of 19 rungs on three boxes, with the join and observed tables of each box.
 
 The order is by box as in `run_costs.csv`, then along the ladder with the box's join and observed tables last, then `smf.csv`, `baryon_hmf.csv`, `shmr.csv`, `reservoirs.csv`, `density.csv`, `counts.csv`, `join_match.csv`, `join_match_bins.csv`, `observed_smf.csv`.
 

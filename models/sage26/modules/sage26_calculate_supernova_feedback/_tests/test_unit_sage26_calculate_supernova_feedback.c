@@ -248,8 +248,6 @@ int test_module_initialization(void) {
   set_test_model_parameters();
   /* The module's required FIREmodeOn */
   sage26_test_append_model_parameter("FIREmodeOn", "0");
-  /* sage26_apply_star_formation_supernova's required SFprescription */
-  add_test_sf_prescription_parameters(SAGE26_TEST_KEYS_APPLY_MODULE);
   add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 
   /* ===== EXECUTE ===== */

@@ -46,10 +46,6 @@
 
 static double RECYCLE_FRACTION;
 
-/* SAGE26's SFprescription: 0 (Kauffmann) or 1 (BR06), read and validated as by every reader in
- * the package; it selects nothing here, since the commits clamp the hydrogen phases under both */
-static int SF_PRESCRIPTION;
-
 /* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and checked at
  * init, which with the FoF central's Regime selects the feedback's pair */
 static int CGM_RECIPE_ON;
@@ -88,11 +84,6 @@ static int sample_disk_history(const struct ModuleContext *ctx, const struct Hal
 int sage26_apply_star_formation_supernova_init(void) {
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RecycleFraction", RECYCLE_FRACTION, 0.0, 1.0,
                                     "recycle fraction");
-  LOAD_PARAM_INT("SFprescription", SF_PRESCRIPTION);
-  if (mimic_sage_validate_sf_prescription("sage26_apply_star_formation_supernova",
-                                          SF_PRESCRIPTION) != 0) {
-    return -1;
-  }
   /* Required, no default: a missing key fails here */
   LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
   if (mimic_sage_validate_cgm_recipe_on("sage26_apply_star_formation_supernova", CGM_RECIPE_ON) !=
@@ -144,7 +135,6 @@ int sage26_apply_star_formation_supernova_init(void) {
 
   VERBOSE_LOG("SAGE SF/SN apply step module initialized");
   VERBOSE_LOG("  RecycleFraction = %.3f", RECYCLE_FRACTION);
-  VERBOSE_LOG("  SFprescription = %d", SF_PRESCRIPTION);
   VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
 
   return 0;

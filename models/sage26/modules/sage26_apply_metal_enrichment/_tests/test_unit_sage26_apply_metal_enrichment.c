@@ -4,14 +4,14 @@
  *
  * Validates the instantaneous-recycling disk-SF metal yield in isolation using
  * minimal mocks. The module runs process_by_galaxy (one galaxy at a time, ngal=1)
- * and ejects metals into the FOF central supplied through ctx->central_galaxy, so
+ * and ejects metals into the FoF central supplied through ctx->central_galaxy, so
  * physics tests process a satellite (&halos[1], 1) with a distinct central.
  *
  * Test cases:
  *   - test_physics_cold_gas_above_threshold: yield split between disk and ejected reservoirs by
  *     the Krumholz & Dekel factor of a non-zero FracZleaveDisk
  *   - test_zero_event_still_adds_yield: a zero yield is still added, turning -0.0 metals into +0.0
- *   - test_invalid_inputs: a NULL galaxy, a missing FOF central and ngal != 1 leave the state
+ *   - test_invalid_inputs: a NULL galaxy, a missing FoF central and ngal != 1 leave the state
  *     unchanged, the last with an error
  *   - test_cgm_yield_destination: CGMrecipeOn 1 against 0 on the same input: the escaping
  *     metals of both branches (retained, ColdGas > 1e-8; all metals, ColdGas <= 1e-8, with
@@ -162,7 +162,7 @@ int test_zero_event_still_adds_yield(void) {
 
 /**
  * @test    test_invalid_inputs
- * @brief   A halo with no galaxy and a missing FOF central are no-ops that leave every field
+ * @brief   A halo with no galaxy and a missing FoF central are no-ops that leave every field
  *          unchanged, and process_by_galaxy's ngal != 1 is an error that does the same
  *
  * The missing-central row keeps NewStellarMass unconsumed: the module returns before consuming
@@ -190,7 +190,7 @@ int test_invalid_inputs(void) {
   TEST_ASSERT(memcmp(&cen_gal, &central_in, sizeof(cen_gal)) == 0,
               "NULL galaxy: the central is unchanged");
 
-  /* No FOF central */
+  /* No FoF central */
   struct GalaxyData sat_gal;
   memset(&sat_gal, 0, sizeof(sat_gal));
   sat_gal.ColdGas = 5.0;

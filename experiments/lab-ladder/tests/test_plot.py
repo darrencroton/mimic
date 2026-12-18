@@ -198,7 +198,7 @@ class TestTables(PlotTestCase):
 
     def test_rungs_come_from_ladder_yaml(self):
         self.assertEqual(len(SAGE16), 11)
-        self.assertEqual(len(SAGE26), 7)
+        self.assertEqual(len(SAGE26), 8)
         self.assertEqual(plot.short_name("sage16-03-star-formation"), "03 star formation")
 
     def test_unreadable_tables_are_errors(self):

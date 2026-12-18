@@ -130,7 +130,7 @@ parameters:
     reason: "sage16's range and scale (second-package check: no range is claimed)"
 
   - name: RadioModeEfficiency
-    description: Radio-mode AGN heating efficiency
+    description: Radio-mode AGN heating efficiency; the Bondi normalisation is RadioModeEfficiency / h, so a value calibrated at one h does not carry to a box of another h at the same number
     range: [0.016, 0.4]
     scale: log
     searched: true

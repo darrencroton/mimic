@@ -19,7 +19,7 @@
  * The module's placement (post_timestep, once, as process_full_halo) and its requirement of
  * sage26_initialise_merger_clock in pre_timestep as process_full_halo are refused, with
  * diagnostics, by test_unit_sage_dependency_contracts.c. The divisor a zero substep count falls
- * back to is asserted in shared/_tests/test_unit_sage_sfr_history.c.
+ * back to is asserted in ../../../shared/_tests/test_unit_sage_sfr_history.c.
  */
 
 #include "../../../../tests/framework/test_framework.h"

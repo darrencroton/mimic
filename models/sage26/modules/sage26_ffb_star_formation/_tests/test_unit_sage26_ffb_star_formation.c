@@ -46,9 +46,6 @@
  *   the same pair
  * - test_reheat_clamp_wiring: the reheated mass is clamped to the remaining cold gas before the
  *   feedback commit
- * - test_sf_prescription_zero_probe: SFprescription 0: the commits clamp the hydrogen phases as
- *   under 1, so H1gas, which the H I block forms from the cold gas before the burst, is capped
- *   at what the commit leaves
  * - test_history_disk_bins: the stars and their locked metals go into the per-snapshot DISK bins
  *   (SFHMassDisk, MHMetalsDisk) of the snapshot being evolved to (41), not the stored SnapNum's
  *   (40), and no bulge bin changes; the written-out transaction carries the same writes, so every
@@ -163,11 +160,10 @@ static void set_run(void) {
 
 /** The parameters a test initialises with; NULL leaves a key out */
 struct test_params {
-  const char *enhanced_on, *efficiency, *sf_prescription, *cgm_recipe_on, *fire_mode_on,
-      *frac_z_leave;
+  const char *enhanced_on, *efficiency, *cgm_recipe_on, *fire_mode_on, *frac_z_leave;
 };
 
-static const struct test_params FFB_PARAMS = {"1", "0.2", "1", "1", "1", "0.0"};
+static const struct test_params FFB_PARAMS = {"1", "0.2", "1", "1", "0.0"};
 
 /* SAGE26's EnergySN [erg] and EtaSN, the values the run files carry; the module and the
  * written-out reference both form their codes from the current values */
@@ -191,7 +187,6 @@ static int init_with(const struct test_params *p) {
     sage26_test_append_model_parameter("EnhancedSFEfficiency", p->efficiency);
   }
   sage26_test_append_model_parameter("StarFormingDiskFactor", "3.0");
-  sage26_test_append_model_parameter("SFprescription", p->sf_prescription);
   sage26_test_append_model_parameter("RecycleFraction", "0.43");
   sage26_test_append_model_parameter("CGMrecipeOn", p->cgm_recipe_on);
   sage26_test_append_model_parameter("FIREmodeOn", p->fire_mode_on);
@@ -659,12 +654,12 @@ static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *
                      nan_f32(c->selected_gas_at_cap) && nan_f32(c->selected_metals_at_cap) &&
                      c->reservoir_cgm == -1 && c->reheat_clamp_binds == -1 &&
                      c->reheat_empties == -1 && c->ejected_cap_binds == -1 &&
-                     c->metals_cap_binds == -1 && c->hydrogen_caps.tracks_h2 == -1 &&
+                     c->metals_cap_binds == -1 && c->hydrogen_caps.clamp_ran == -1 &&
                      nan_f32(c->hydrogen_caps.max_h) && c->hydrogen_caps.h2_cap_binds == -1 &&
                      c->hydrogen_caps.h1_cap_binds == -1;
   const int others = nan_f64(t->reheated_from_budget) && t->reheat_clamp_binds == -1 &&
                      nan_f64(t->reheated_to_commit) && nan_f64(t->feedback_metallicity) &&
-                     t->yield.coldgas_above_threshold == -1 && t->sf_caps.tracks_h2 == -1;
+                     t->yield.coldgas_above_threshold == -1 && t->sf_caps.clamp_ran == -1;
   return budget && commit && others;
 }
 
@@ -785,7 +780,7 @@ static void chain_cleanup(const int init_status) {
  *          is not written at 1: the whole galaxy is unchanged and the observer is not called
  */
 int test_off_writes_nothing(void) {
-  static const struct test_params off = {"0", "0.2", "1", "1", "1", "0.0"};
+  static const struct test_params off = {"0", "0.2", "1", "1", "0.0"};
   const struct {
     const char *label;
     const struct test_params *params;
@@ -946,8 +941,9 @@ int test_burst_feedback_order(void) {
   TEST_ASSERT(same_f32(gal.H2gas, 0.0f) && !signbit(gal.H2gas), "H2gas is zeroed");
   TEST_ASSERT(same_f32(gal.H2DepletionTime_Gyr, 1.5f), "H2DepletionTime_Gyr is not written");
   TEST_ASSERT(same_f32(gal.H1gas, 0.0f), "H1gas fits into the hydrogen of no cold gas");
-  TEST_ASSERT(observed.sf_caps.tracks_h2 == 1 && observed.sf_caps.h1_cap_binds == 1,
+  TEST_ASSERT(observed.sf_caps.clamp_ran == 1 && observed.sf_caps.h1_cap_binds == 1,
               "the commit's clamp binds on H1gas");
+  TEST_ASSERT(observed.commit.hydrogen_caps.clamp_ran == 1, "the feedback commit clamps too");
 
   /* The input discriminates: the balance, and the budget after the commit (the stars formed
    * committed, the budget balanced against the cold gas left, the yield from its balanced stars,
@@ -1219,25 +1215,6 @@ int test_reheat_clamp_wiring(void) {
   return TEST_PASS;
 }
 
-int test_sf_prescription_zero_probe(void) {
-  struct test_params p = FFB_PARAMS;
-  p.sf_prescription = "0";
-  TEST_ASSERT(init_with(&p) == 0, "init with SFprescription 0");
-  struct Halo row;
-  struct GalaxyData gal, expected;
-  make_row(&row, &gal, 0, 80.0);
-  gal.H1gas = 9.0f;
-  TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
-              "SFprescription 0: the end state equals SAGE26's written-out transaction");
-  TEST_ASSERT(observed.sf_caps.tracks_h2 == 1 && observed.sf_caps.h1_cap_binds == 1,
-              "SFprescription 0: the star-formation commit's clamp caps H1gas");
-  TEST_ASSERT(observed.commit.hydrogen_caps.tracks_h2 == 1,
-              "SFprescription 0: the feedback commit clamps too");
-  TEST_ASSERT((double)gal.H1gas <= (double)gal.ColdGas * 0.74,
-              "H1gas ends within the hydrogen of the cold gas left");
-  return TEST_PASS;
-}
-
 /**
  * @test    test_history_disk_bins
  * @brief   The burst's stars go into the per-snapshot DISK bins of the snapshot being evolved to
@@ -1425,7 +1402,6 @@ int main(void) {
   TEST_RUN(test_guards_and_tdyn);
   TEST_RUN(test_satellite_routing);
   TEST_RUN(test_reheat_clamp_wiring);
-  TEST_RUN(test_sf_prescription_zero_probe);
   TEST_RUN(test_history_disk_bins);
   TEST_RUN(test_no_central);
   TEST_RUN(test_chain_leaves_trigger);

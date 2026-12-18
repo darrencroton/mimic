@@ -154,6 +154,26 @@ def dead_pid() -> int:
     return child.pid
 
 
+def ps_reads_own_start() -> bool:
+    """Return whether ``ps -o lstart=`` can read this process's start, as the driver does."""
+    try:
+        done = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(os.getpid())],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and bool(done.stdout.strip())
+
+
+needs_ps = unittest.skipUnless(
+    ps_reads_own_start(), "ps cannot read a process's start (denied, as in a sandbox)"
+)
+
+
 class Rig(unittest.TestCase):
     """A stand-in repository with a work directory and stand-in executables."""
 
@@ -2028,6 +2048,7 @@ class BesideTests(Rig):
         self.assertEqual(self.counts("r2"), (1, 1))
         self.assertEqual(self.counts("r1"), (0, 1), "the short run began and ended between counts")
 
+    @needs_ps
     def test_a_process_start_does_not_depend_on_the_time_zone(self) -> None:
         readings = []
         for zone in ("UTC", "Australia/Melbourne", "America/Los_Angeles"):
@@ -2090,6 +2111,7 @@ class BesideTests(Rig):
         self.assertEqual(results[0][0], "complete", results)
         self.assertEqual(self.counts("r1"), (0, 1))
 
+    @needs_ps
     def test_markers_that_name_no_live_driver_of_this_host_are_not_counted(self) -> None:
         here = socket.gethostname()
         self.other_run("r2", pid=dead_pid(), host=here, phase="running", mimic_pid=None)
@@ -2110,6 +2132,7 @@ class BesideTests(Rig):
         self.assertIn("mini-millennium/r2: ", out)
         self.assertIn("is running; move it to archive/", out, "a run left by a killed driver")
 
+    @needs_ps
     def test_status_says_whether_the_driver_of_a_running_run_is_alive(self) -> None:
         here = socket.gethostname()
         gone = dead_pid()

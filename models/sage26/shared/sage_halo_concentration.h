@@ -1,7 +1,7 @@
 /**
  * @file    sage_halo_concentration.h
  * @brief   SAGE26's NFW halo concentration for ConcentrationOn 0 and 3: the Vmax/Vvir inversion,
- *          the mode-3 velocity pair and the ConcentrationOn validator
+ *          the dispatch on the galaxy's current Vmax and Vvir and the ConcentrationOn validator
  *
  * Implements SAGE26's concentration_from_vmax_vvir, which inverts
  * (Vmax / Vvir)^2 = A c / mu(c), mu(c) = ln(1 + c) - c / (1 + c), by a fixed 60-step bisection on
@@ -193,27 +193,10 @@ mimic_sage_concentration_from_vmax_vvir(const double vmax, const double vvir,
 }
 
 /**
- * @brief SAGE26's ConcentrationOn 3 velocity pair in get_halo_concentration at progenitor joining
- *
- * SAGE26 sets Type = 0 before the call, so its Type 0 branch is the one taken: the galaxy's
- * current Vmax and Vvir, for every new FoF central, a former satellite included.
- *
- * @param vmax  The galaxy's float Vmax
- * @param vvir  The galaxy's float Vvir
- * @return The pair, each float widened to double separately
- */
-static inline struct MimicSageConcentrationPair
-mimic_sage_concentration_mode3_pair(const float vmax, const float vvir) {
-  struct MimicSageConcentrationPair pair;
-  pair.vmax = vmax;
-  pair.vvir = vvir;
-  return pair;
-}
-
-/**
  * @brief SAGE26's get_halo_concentration for ConcentrationOn 0 and 3
  *
- * The redshift SAGE26 passes is not read by either mode. Any other mode returns NaN: the caller
+ * Mode 3 inverts the galaxy's current Vmax and Vvir, each float widened to double separately. The
+ * redshift SAGE26 passes is not read by either mode. Any other mode returns NaN: the caller
  * validates ConcentrationOn first (mimic_sage_validate_concentration_on).
  *
  * @param concentration_on  ConcentrationOn, 0 or 3
@@ -241,12 +224,12 @@ mimic_sage_get_halo_concentration(const int concentration_on, const float vmax, 
     return NAN;
   }
 
-  const struct MimicSageConcentrationPair pair = mimic_sage_concentration_mode3_pair(vmax, vvir);
   if (locals != NULL) {
     locals->pair_absent = 0;
-    locals->pair = pair;
+    locals->pair.vmax = vmax;
+    locals->pair.vvir = vvir;
   }
-  return mimic_sage_concentration_from_vmax_vvir(pair.vmax, pair.vvir, inversion);
+  return mimic_sage_concentration_from_vmax_vvir(vmax, vvir, inversion);
 }
 
 #endif /* MIMIC_SHARED_SAGE_HALO_CONCENTRATION_H */

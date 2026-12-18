@@ -12,7 +12,7 @@ The satellite's cold gas and disc stars are exponential discs with the common sc
 
 The metals go with the gas at the cold gas's metallicity (all of them when all the gas goes), capped at `MetalsColdGas`. With `CGMrecipeOn` 1 and the satellite's `Regime` 0 the gas and metals join the satellite's `CGMgas` and `MetalsCGMgas`; otherwise its `HotGas` and `MetalsHotGas`. Then `H2gas` and `H1gas` are fitted into the hydrogen `0.74 ColdGas` of the cold gas left (`mimic_sage_clamp_phases_to_hydrogen`, under every star-formation prescription, as SAGE26 applies it here).
 
-SAGE26 returns without stripping when the satellite has no cold gas, the central has no hot plus CGM gas, the central's `Rvir` is not positive, `r` is not in `(0, Rvir]`, `P_ram` is not positive, `DiskScaleRadius` is not positive, `m(x_t)` is not positive, `x_s >= x_t` for a truncated disc, or the gas to strip is not positive; the module returns at each of them, in that order.
+SAGE26 returns without stripping when the satellite has no cold gas, the central has no hot plus CGM gas, the central's `Rvir` is not positive, `r` is not in `(0, Rvir]`, `P_ram` is not positive, `DiskScaleRadius` is not positive, `m(x_t)` is not positive, `x_s >= x_t` for a truncated disc, or the gas to strip is not positive; the module returns at each of them.
 
 Two SAGE26 behaviours are mirrored and marked `SAGE parity:` in the source:
 
@@ -33,11 +33,10 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn, whatever the 
 
 ## Ordering
 
-`init()` checks only its two parameters and refuses no placement or partner. Advisory:
+`init()` checks its two parameters, and with `RamPressureStrippingOn 1` refuses a pipeline without `sage26_set_disk_scale_radius` in `pre_timestep` as `process_full_halo`, since every `DiskScaleRadius` would be 0 and nothing stripped. Advisory:
 
-- In the by-galaxy pass the rows run in workspace order, SAGE26's order, which puts the central ahead of every Type 1 satellite, so the module reads the central's hot and CGM gas after the central's own update in the substep and after the credits of galaxies earlier in the order, as SAGE26 does. An orphan can come before its central: its feedback can then change the central's hot-phase or ejected gas after Mimic's infall and reincorporation and before SAGE26's, so the gas a later satellite reads can differ from SAGE26's; the effect of that order is not measured. A full-halo placement is refused at start-up, since the module supports only `process_by_galaxy`. A by-galaxy placement in a phase before `galaxy_physics` would read the central before those updates.
+- In the by-galaxy pass the rows run in workspace order, SAGE26's order, which puts the central ahead of every Type 1 satellite, so the module reads the central's hot and CGM gas after the central's own update in the substep and after the credits of galaxies earlier in the order, as SAGE26 does. An orphan can come before its central: its feedback can then change the central's hot-phase or ejected gas after Mimic's infall and reincorporation and before SAGE26's, so the gas a later satellite reads can differ from SAGE26's. Such a group occurs in 18 of 20,960,121 FoF group builds on Millennium tree files 0 to 15 and in none on mini-Millennium, micro-Uchuu or mini-Uchuu tree files 0 to 3 (the counts are in the [package README](../../README.md)); the effect of that order on those groups is not measured. A full-halo placement is refused at start-up, since the module supports only `process_by_galaxy`. A by-galaxy placement in a phase before `galaxy_physics` would read the central before those updates.
 - Placed before `sage26_satellite_stripping`, the gas a satellite loses here joins its own hot gas or CGM, from which that module passes the baryon excess to the central in the same substep.
-- Without `sage26_set_disk_scale_radius` every `DiskScaleRadius` keeps its creation value 0 and nothing is stripped.
 - `CGMrecipeOn 1` without `sage26_determine_regime` is not refused: every `Regime` keeps its creation value -1, so the gas goes to the hot gas.
 
 ## Properties
@@ -71,7 +70,7 @@ A missing key fails initialisation with an error naming the key; any other value
   - `test_switch_off_strips_nothing`: the switch at 0.
   - `test_central_reset_and_orphan_untouched`: the Type 0 reset and an untouched Type 2.
   - `test_central_rvir_narrowed_to_float`: a satellite at a distance between the central's double `Rvir` and its float `Rvir` is stripped, as SAGE26's comparison with the float gives.
-  - `test_null_and_ngal`: `ngal` other than 1 is an error; a NULL galaxy, context or central strips nothing.
+  - `test_null_and_ngal`: `ngal` other than 1 is an error; a NULL galaxy is skipped; a missing context, central or central galaxy is an error and strips nothing.
   - `test_strip_reads_central_after_its_update`: through the core's by-galaxy pass, with the central first, a later satellite's strip reads the central's hot gas or CGM after `sage26_satellite_stripping` has credited it with an earlier satellite's baryon excess in the same substep, and the central's `RamPressureRadius` is reset to -1 at its own turn.
 - `_tests/test_integration_sage26_ram_pressure_stripping.py`: an infall, disc and cooling pipeline run on the trees of the simulation package the tier is built for (mini-Millennium, or micro-Uchuu in one of its three formats), without the module, with it at 0 and with it at 1.
   - `test_switch_off_matches_the_pipeline_without_the_module`: the three runs complete without a memory leak and with finite values, and at 0 every output field equals the run without the module.

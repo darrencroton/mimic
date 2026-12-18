@@ -41,9 +41,9 @@
  *     central with MetalsColdGas / reheated * reheated whatever metallicity it is passed; a
  *     reheating that leaves gas debits metallicity * reheated; a zero reheating of no cold gas is
  *     not an emptying one
- *   - test_sf_prescription_zero_hydrogen_clamp: the module at SFprescription 0 fits an H1gas, and
- *     an H2gas, above the hydrogen of the cold gas into it after each commit, and never touches
- *     the central's
+ *   - test_hydrogen_fits_after_both_commits: the module's final state, after both commits, has an
+ *     H1gas, and an H2gas, that were above the hydrogen of the cold gas fitted into it, and the
+ *     central's untouched (each commit's own clamp is asserted by the two commit tests above)
  *   - test_disk_history_sampled_every_call: SfrDisk[bin] += stars / dt and the cold-gas samples on
  *     every call over a 13-substep snapshot, zero-star calls included
  *   - test_disk_history_without_central: the Mimic-only no-central path still samples
@@ -104,7 +104,7 @@ extern int sage26_apply_star_formation_supernova_cleanup(void);
 /**
  * @brief   Setup module parameters for testing
  *
- * Sets RecycleFraction plus the module's required SFprescription (0) and CGMrecipeOn (0).
+ * Sets RecycleFraction plus the module's required CGMrecipeOn (0).
  *
  * @param   recycle     RecycleFraction [0,1]
  */
@@ -114,8 +114,6 @@ static void setup_test_parameters(double recycle) {
   snprintf(MimicConfig.ModelParams[0].value, MAX_STRING_LEN, "%.6f", recycle);
   MimicConfig.NumModelParams = 1;
 
-  /* The module's required SFprescription and CGMrecipeOn */
-  add_test_sf_prescription_parameters(SAGE26_TEST_KEYS_APPLY_MODULE);
   add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 }
 
@@ -217,8 +215,6 @@ int test_module_initialization(void) {
                  PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
   set_test_model_parameters();
-  /* the module's required SFprescription */
-  add_test_sf_prescription_parameters(SAGE26_TEST_KEYS_APPLY_MODULE);
   add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 
   /* ===== EXECUTE ===== */
@@ -408,8 +404,8 @@ static int run_hydrogen_clamp_rows(const struct hydrogen_clamp_row *rows, const 
     ok &= expect_bits(name, "H1gas", gal.H1gas, rows[r].x_h1);
 
     /* The commits have no prescription guard: the clamp runs on every row */
-    if (caps.tracks_h2 != 1) {
-      printf("\n  row %s: tracks_h2 = %d, expected 1", name, caps.tracks_h2);
+    if (caps.clamp_ran != 1) {
+      printf("\n  row %s: clamp_ran = %d, expected 1", name, caps.clamp_ran);
       ok = 0;
     }
     ok &= expect_bits(name, "max_h", caps.max_h, rows[r].x_max_h);
@@ -575,7 +571,8 @@ int test_feedback_emptying_reheat_moves_all_cold_metals(void) {
   }
   TEST_ASSERT(ok, "every row must follow SAGE26's emptying branch");
 
-  /* The rows that pin the change: the debit would leave a residue; the argument is not carried */
+  /* The first check shows the metallicity debit would leave a residue in an emptied reservoir; the
+   * second shows an emptying reheating carries the cold metals, not the metallicity passed in */
   const double z = (double)0x1.3335d4p-2f;
   const double residue_metallicity = (double)0x1.5424aep-8f / z;
   TEST_ASSERT((float)fma(-residue_metallicity, z, (double)0x1.5424aep-8f) == -0x1.f96dp-62f,
@@ -594,19 +591,23 @@ int test_feedback_emptying_reheat_moves_all_cold_metals(void) {
 }
 
 /**
- * @test    test_sf_prescription_zero_hydrogen_clamp
- * @brief   The module at SFprescription 0 fits H2gas and H1gas into the hydrogen of the cold gas
- *          left after each commit
+ * @test    test_hydrogen_fits_after_both_commits
+ * @brief   After both commits the module's H2gas and H1gas fit into the hydrogen of the cold gas
+ *          left
  *
- * SFprescription 0 forms no H2gas, but sets H1gas from the cold gas before the stars deplete it,
- * so H1gas can lie above the hydrogen the commits leave; SAGE26's commits clamp it under every
- * prescription. One substep, RecycleFraction 0.25, no supernova calculator: cold gas 2.0 locks
+ * Only the final state is read: the feedback commit's clamp applies the last bound, so these rows
+ * do not tell whether the star-formation commit clamped (test_sf_commit_hydrogen_clamp asserts
+ * that commit's own clamp).
+ *
+ * An H1gas set from the cold gas before the stars deplete it (as SFprescription 0 does) can lie
+ * above the hydrogen the commits leave; SAGE26's commits clamp it under every prescription. One
+ * substep, RecycleFraction 0.25, no supernova calculator: cold gas 2.0 locks
  * 0.75 of 1.0 stars (cold gas 1.25, bound float(1.25 * 0.74) = 0.925000012), then reheats 0.25
  * (cold gas 1.0, bound float(1.0 * 0.74) = 0.74000001). Rows: H1gas 1.4 alone above the bound
  * (capped to 0.925000012, then to 0.74000001), and an inherited H2gas 1.0 with H1gas 0.5 (H2gas
  * capped to each bound, H1gas to the remainder 0). The central's own phases are not touched.
  */
-int test_sf_prescription_zero_hydrogen_clamp(void) {
+int test_hydrogen_fits_after_both_commits(void) {
   static const struct {
     const char *name;
     float h2, h1;     /* before the call */
@@ -620,7 +621,7 @@ int test_sf_prescription_zero_hydrogen_clamp(void) {
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     const char *name = rows[r].name;
     reset_config();
-    setup_test_parameters(0.25); /* SFprescription 0, CGMrecipeOn 0 */
+    setup_test_parameters(0.25); /* CGMrecipeOn 0 */
     TEST_ASSERT(sage26_apply_star_formation_supernova_init() == 0, "init should succeed");
 
     struct Halo central_halo, halo;
@@ -651,7 +652,7 @@ int test_sf_prescription_zero_hydrogen_clamp(void) {
     ok &= expect_bits(name, "central HotGas", central.HotGas, 10.25f);
     sage26_apply_star_formation_supernova_cleanup();
   }
-  TEST_ASSERT(ok, "SFprescription 0 must fit H2gas and H1gas into the hydrogen after each commit");
+  TEST_ASSERT(ok, "H2gas and H1gas must fit into the hydrogen after both commits");
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -661,10 +662,10 @@ int test_sf_prescription_zero_hydrogen_clamp(void) {
 // ============================================================================
 //
 // One forming galaxy and one separate FoF central, one substep (SubSteps 1, so the substep's dt is
-// the row's dT), no supernova calculator configured (so the cold-gas cap is live), CGMrecipeOn 0
-// and SFprescription 0. Every value is a float: the inputs and expectations that are binary
-// fractions are exact, the rest are the nine-digit literals of the floats they round to.
-// RecycleFraction is 0.25, so the locked fraction 1 - R = 0.75 is not the recycled one.
+// the row's dT), no supernova calculator configured (so the cold-gas cap is live) and CGMrecipeOn
+// 0. Every value is a float: the inputs and expectations that are binary fractions are exact, the
+// rest are the nine-digit literals of the floats they round to. RecycleFraction is 0.25, so the
+// locked fraction 1 - R = 0.75 is not the recycled one.
 
 /** @brief Whether two floats are equal; reports the row and field if not */
 static int expect_float(const char *row, const char *field, const float actual,
@@ -1275,7 +1276,7 @@ int test_ffb_row_bypassed(void) {
  * @brief   The per-snapshot disk histories take the committed stars at the snapshot being
  *          evolved to, never at the row's stored (progenitor's) SnapNum
  *
- * SAGE26 v1.1.2's starformation_and_feedback, after update_from_star_formation:
+ * SAGE26's starformation_and_feedback, after update_from_star_formation:
  *   SFHMassDisk[SnapNum] += (1.0 - RecycleFraction) * stars;
  *   MHMetalsDisk[SnapNum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
  * where evolve_galaxies has already set SnapNum to the halo's snapshot (the one being evolved
@@ -1377,7 +1378,7 @@ int main(void) {
   TEST_RUN(test_sf_commit_hydrogen_clamp);
   TEST_RUN(test_feedback_commit_hydrogen_clamp);
   TEST_RUN(test_feedback_emptying_reheat_moves_all_cold_metals);
-  TEST_RUN(test_sf_prescription_zero_hydrogen_clamp);
+  TEST_RUN(test_hydrogen_fits_after_both_commits);
 
   /* Run disk star-formation history sampling tests */
   TEST_RUN(test_disk_history_sampled_every_call);

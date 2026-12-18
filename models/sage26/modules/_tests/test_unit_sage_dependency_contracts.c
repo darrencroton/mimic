@@ -368,6 +368,14 @@ static const struct dependency_case CASES[] = {
      .refuser = "sage26_set_halo_concentration",
      .needle = "ConcentrationOn = 3 requires sage26_record_transition_state"},
 
+    /* Ram-pressure stripping */
+    {.name = "ram_pressure_stripping without set_disk_scale_radius",
+     .pipeline = {GAL("sage26_ram_pressure_stripping")},
+     .set = {{"RamPressureStrippingOn", "1"}},
+     .outcome = REFUSED,
+     .refuser = "sage26_ram_pressure_stripping",
+     .needle = "requires sage26_set_disk_scale_radius in pre_timestep"},
+
     /* Feedback-free bursts */
     {.name = "determine_ffb_regime in a substep phase",
      .pipeline = {PRE("sage26_determine_ffb_regime"), GAL_FH("sage26_determine_ffb_regime")},
@@ -609,6 +617,10 @@ static const struct dependency_case CASES[] = {
      .direct_init = sage26_record_transition_state_init},
 
     /* Configurations a guard must not refuse */
+    {.name = "ram_pressure_stripping without set_disk_scale_radius at RamPressureStrippingOn 0",
+     .pipeline = {GAL("sage26_ram_pressure_stripping")},
+     .set = {{"RamPressureStrippingOn", "0"}},
+     .outcome = ACCEPTED},
     {.name = "finalize_sfr_histories before finalize_cooling_heating",
      .pipeline = {PRE("sage26_initialise_merger_clock"), POST("sage26_finalize_sfr_histories"),
                   POST("sage26_finalize_cooling_heating")},

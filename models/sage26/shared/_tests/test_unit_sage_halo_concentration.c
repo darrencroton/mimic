@@ -15,9 +15,9 @@
  *     steps, the root of A c / mu(c) = 1 on the bracket's rising branch, about 2.1906: above the
  *     lower bound 2.1626 (where f is below 1, so c_lo leaves it) and the smallest result for
  *     finite velocities
- *   - test_continuous_near_lower_bound: two adjacent ratios near f(2.5546875), about 1.00503,
- *     each give SAGE26's inline result and concentrations within 1e-9 of each other, both
- *     between the ratio-1 result and 2.6
+ *   - test_adjacent_ratios_give_adjacent_concentrations: two adjacent ratios near f(2.5546875),
+ *     about 1.00503, each give SAGE26's inline result and concentrations within 1e-9 of each
+ *     other, both between the ratio-1 result and 2.6
  *   - test_tie_at_visited_midpoint: a ratio_sq equal, at run time, to f at a midpoint the
  *     bisection visits (step 3 or later): the strict f_mid < ratio_sq moves c_hi (the final c_hi
  *     is at most the midpoint, where <= ends with c_lo at least it), and the helper equals
@@ -26,10 +26,9 @@
  *     inline loop bit for bit: 1.5 (typical), 10 (saturates at exactly 200, c_hi at its bound)
  *     and a NaN Vmax (it passes the guards, so ratio_sq is NaN, c_hi falls at every step and the
  *     result is the double just above the lower bound 2.1626)
- *   - test_mode3_pair_is_current: the pair is the galaxy's current float Vmax and Vvir, each
- *     widened exactly
- *   - test_get_halo_concentration: mode 0 returns 0 forming nothing; mode 3 inverts the current
- *     pair (SAGE26's inline result); an unsupported mode (1, 2, -1 or 4) returns NaN
+ *   - test_get_halo_concentration: mode 0 returns 0 forming nothing; mode 3 inverts the galaxy's
+ *     current float Vmax and Vvir, each widened exactly (SAGE26's inline result); an unsupported
+ *     mode (1, 2, -1 or 4) returns NaN
  *   - test_validator: 0 and 3 accepted; 1, 2, -1 and 4 refused naming ConcentrationOn
  */
 
@@ -211,12 +210,12 @@ int test_ratio_exactly_one(void) {
 }
 
 /**
- * @test    test_continuous_near_lower_bound
+ * @test    test_adjacent_ratios_give_adjacent_concentrations
  * @brief   Two adjacent ratios near f(2.5546875), about 1.00503, with Vvir 1: each gives SAGE26's
  *          inline result, and the two concentrations lie within 1e-9 of each other and between the
  *          ratio-1 result and 2.6, as the bracket holds only the rising branch of the relation
  */
-int test_continuous_near_lower_bound(void) {
+int test_adjacent_ratios_give_adjacent_concentrations(void) {
   const double q_low = 1.0025106939461708;
   const double q_high = nextafter(q_low, 2.0);
   struct MimicSageConcentrationLocals l;
@@ -373,19 +372,6 @@ int test_typical_and_saturated_ratios(void) {
 // ============================================================================
 
 /**
- * @test    test_mode3_pair_is_current
- * @brief   The mode-3 pair is the galaxy's current float Vmax and Vvir, each widened exactly
- */
-int test_mode3_pair_is_current(void) {
-  const float vmax = 220.3f, vvir = 180.7f;
-  const struct MimicSageConcentrationPair p = mimic_sage_concentration_mode3_pair(vmax, vvir);
-  printf("\n  pair %.9g / %.9g", p.vmax, p.vvir);
-  TEST_ASSERT(p.vmax == (double)vmax && p.vvir == (double)vvir,
-              "the pair must be the current float pair, widened");
-  return TEST_PASS;
-}
-
-/**
  * @test    test_get_halo_concentration
  * @brief   Mode 0 returns 0 forming nothing; mode 3 inverts the current pair; an unsupported mode
  *          returns NaN
@@ -460,12 +446,11 @@ int main(void) {
   TEST_RUN(test_velocity_guards);
   TEST_RUN(test_ratio_below_one);
   TEST_RUN(test_ratio_exactly_one);
-  TEST_RUN(test_continuous_near_lower_bound);
+  TEST_RUN(test_adjacent_ratios_give_adjacent_concentrations);
   TEST_RUN(test_tie_at_visited_midpoint);
   TEST_RUN(test_typical_and_saturated_ratios);
 
   printf("\n%s--- The Dispatch and the Validator ---%s\n", BLUE, NC);
-  TEST_RUN(test_mode3_pair_is_current);
   TEST_RUN(test_get_halo_concentration);
   TEST_RUN(test_validator);
 

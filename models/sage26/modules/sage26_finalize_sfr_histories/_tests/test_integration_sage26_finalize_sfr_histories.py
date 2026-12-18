@@ -98,7 +98,7 @@ MODEL_PARAMS = {
     "Yield": 0.025,
     "FracZleaveDisk": 0.0,
     "BulgeSizeOn": 0,
-    # Required by the SF module (SFprescription also by the apply step)
+    # Required by the SF module
     "SFprescription": 0,
     "H2RadialIntegrationOn": 1,
     "H2RadialNBins": 25,

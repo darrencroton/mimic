@@ -224,6 +224,7 @@ UNIT_REGISTRY = {
     "erg/s": {"dimension": "luminosity", "cgs": 1.0, "h_convention": "none"},
     "log10(erg/s)": {"dimension": "luminosity_log", "cgs": 1.0, "h_convention": "none"},
     "Msun/yr": {"dimension": "mass_rate", "cgs": 1.989e33 / 3.155e7, "h_convention": "free"},
+    "Msun/Gyr": {"dimension": "mass_rate", "cgs": 1.989e33 / 3.155e16, "h_convention": "free"},
     "erg cm^3/s": {"dimension": "cooling_rate", "cgs": 1.0, "h_convention": "none"},
     "Mpc/h km/s": {
         "dimension": "specific_angular_momentum",
