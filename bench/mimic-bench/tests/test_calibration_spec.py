@@ -680,6 +680,9 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
                 self.assert_refused(self.without("substeps"), "substeps:", "SubSteps")
 
     def test_the_real_spec_holds_its_ranges_held_parameter_and_its_switch(self):
+        """Three held values, in the template's order: GlobalBaryonFraction and RecycleFraction,
+        the two sage16's ranges hold, at the run file's 0.17 and 0.43, and the switch AGNrecipe
+        at the template's 2."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
         self.assertEqual(
             spec.held_fixed,
@@ -1011,6 +1014,7 @@ class TestSage16Spec(LoaderCase):
         )
         self.assertEqual(spec.inert_control, InertControl("InertControl", (0.1, 10.0), "log"))
         self.assertEqual(spec.switches, (Switch("AGNrecipe", 2),))
+        # sage16's ranges hold 14 entries, 2 of them held, so 12 are searched.
         self.assertEqual(len(spec.parameters.searched), 12)
         self.assertEqual(
             [p.name for p in spec.parameters.held], ["GlobalBaryonFraction", "RecycleFraction"]

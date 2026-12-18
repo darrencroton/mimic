@@ -2746,6 +2746,8 @@ class TestHeldFixed(StoreCase):
     def test_run_prints_the_held_keys(self):
         status, out, _ = self.command()
         self.assertEqual(status, 0, out)
+        # 3 keys: GlobalBaryonFraction and RecycleFraction, held by the ranges, and the switch
+        # AGNrecipe.
         self.assertIn("3 key(s)", out)
         self.assertIn("modules.parameters.AGNrecipe = 2", out)
         self.assertIn("modules.parameters.GlobalBaryonFraction = 0.17", out)
@@ -2756,6 +2758,9 @@ class TestHeldFixed(StoreCase):
         del raw["substeps"], raw["switches"]
         status, out, err = self.command(spec=self.write_spec(raw, "held.yaml"))
         self.assertEqual(status, 0, out + err)
+        # 4 keys: SubSteps at the template's 10 (the spec has no substeps), GlobalBaryonFraction
+        # and RecycleFraction held by the ranges, and AGNrecipe, which the ranges do not list and
+        # which, with no switches entry, is held at the template's value.
         self.assertIn("4 key(s)", out)
         self.assertIn("SubSteps = 10", out)
         self.assertIn("modules.parameters.AGNrecipe = 2", out)
