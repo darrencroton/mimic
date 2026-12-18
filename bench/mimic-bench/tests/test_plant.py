@@ -471,12 +471,15 @@ class TestCommand(unittest.TestCase):
     def test_the_mappings_give_the_same_candidates_and_differ_where_they_map(self):
         one, two = (plant.points_document(self.spec, self.rule_read, 7, m) for m in (1, 2))
         self.assertEqual((one["mapping"], two["mapping"]), (1, 2))
+        linear_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "linear"]
+        log_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "log"]
+        self.assertTrue(linear_scaled)
         for left, right in zip(one["points"], two["points"], strict=True):
             self.assertEqual(left["candidate_index"], right["candidate_index"])
             self.assertEqual(left["unit"], right["unit"])
             self.assertNotEqual(left["u_numerics_drawn"], right["u_numerics_drawn"])
-            self.assertEqual(left["physical"]["Yield"], right["physical"]["Yield"])  # linear
-        log_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "log"]
+            for name in linear_scaled:  # a linear parameter maps the same under both mappings
+                self.assertEqual(left["physical"][name], right["physical"][name], name)
         self.assertTrue(
             any(
                 left["physical"][name] != right["physical"][name]

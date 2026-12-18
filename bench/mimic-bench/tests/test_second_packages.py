@@ -3,9 +3,12 @@ function and the whole-box rule of a horizontal tree type.
 
 Each shipped spec and fit definition (``specs/sage26-calibration.yaml``, ``sage26-fit-core.yaml``,
 ``sham-calibration.yaml``, ``sham-fit.yaml``) is loaded against this repository, its parameters,
-switches and statistics checked as the specs state them; ``models/sage26/parameter_ranges.yaml``
-is checked against the rule that made it from ``models/sage16/parameter_ranges.yaml``, and
-``models/sham/parameter_ranges.yaml``'s searched ranges against their stated centres and widths.
+switches and statistics checked as the specs state them. ``models/sage26/parameter_ranges.yaml``'s
+five shared entries of ``SAGE26_OWN_RANGES`` are checked against that constant's literals, its
+other nine shared entries against their rule from ``models/sage16/parameter_ranges.yaml``, and its
+entries sage16 lacks as held, with the fixed reason and the ranges ``models/sage26/README.md``'s
+domains give; ``models/sham/parameter_ranges.yaml``'s searched ranges are checked against their
+stated centres and widths.
 The extension ``specs/extensions/double_schechter.py`` reproduces ``models/sham/README.md``'s
 micro-Uchuu conversion and hand-worked values, and a wrong ``h_sim`` changes its value. A partial
 box on a ``horizontal_hdf5`` simulation is refused, at load and through ``with_box`` (which
@@ -155,7 +158,10 @@ def load_extension_module():
 
 
 class TestSage26Ranges(unittest.TestCase):
-    """``models/sage26/parameter_ranges.yaml`` follows its rule from sage16's ranges."""
+    """``models/sage26/parameter_ranges.yaml``: its five shared entries of
+    :data:`SAGE26_OWN_RANGES` as that constant writes them, its other nine shared entries by their
+    rule from sage16's ranges, and its entries sage16 lacks held, with the fixed reason and the
+    ranges the README's domains give."""
 
     @classmethod
     def setUpClass(cls):
