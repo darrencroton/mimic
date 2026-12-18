@@ -3,12 +3,19 @@
  * @brief   SAGE26 satellite stripping module - environmental gas stripping from satellites
  *
  * Implements SAGE26's strip_from_satellite: each substep a live Type 1 satellite gives the FoF
- * central 1/N of its baryon excess over HaloBaryonFraction * Mvir. HaloBaryonFraction is the
+ * central excess * (1 - exp(-dt / t_strip)) of its baryon excess over HaloBaryonFraction * Mvir,
+ * where dt is the satellite's own interval dT over the substep count and t_strip = Rvir / Vvir its
+ * dynamical time (the whole excess when Rvir or Vvir is not positive). The excess is recomputed
+ * every substep, so while stripping alone changes it over the interval and no gas cap binds, the
+ * fractions compose to 1 - exp(-dT / t_strip) whatever the substep count; anything else that
+ * changes the excess between substeps, or a binding gas cap, breaks that. A binding metal cap
+ * leaves the gas composing and lowers only the metals moved. HaloBaryonFraction is the
  * satellite's own reionization_modifier * BaryonFrac, carried from sage26_reionization. The
  * required parameter CGMrecipeOn selects the reservoirs: with CGMrecipeOn 1 the gas is taken from
  * the satellite's CGM pair if the satellite is in the CGM regime (its own Regime 0) and given to
  * the central's CGM pair if the central is (the central's Regime 0), each independently, and from
- * or to the hot pair otherwise; with CGMrecipeOn 0 both are the hot pair.
+ * or to the hot pair otherwise; with CGMrecipeOn 0 both are the hot pair. The central is credited
+ * the metals the satellite is debited.
  *
  * Reference: Gnedin (2000), Kravtsov et al. (2004), Croton et al. (2006, 2016)
  *
@@ -16,10 +23,13 @@
  * models/sage26/LICENSE-SAGE26.
  */
 
+#include <math.h>
+
 #include "error.h"
 #include "module_system/parameter_helpers.h"
 #include "shared/metallicity.h"
 #include "shared/sage_cgm_routing.h"
+#include "shared/time_parity.h"
 #include "module_interface.h"
 #include "module_registry.h"
 #include "types.h"
@@ -58,8 +68,8 @@ int sage26_satellite_stripping_init(void) {
 }
 
 /**
- * SAGE parity: Mvir and the satellite's baryon sum (its CGM term included) are float values and
- * float arithmetic, as SAGE26 holds them; the sum is rounded once to double.
+ * SAGE parity: Mvir, Rvir, Vvir and the satellite's baryon sum (its CGM term included) are float
+ * values and float arithmetic, as SAGE26 holds them; the sum and Rvir / Vvir are widened to double.
  */
 int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
   // Stripping runs by galaxy, so a Type 1 is stripped just before it cools, as in SAGE26's galaxy
@@ -77,12 +87,27 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
   }
 
   if (ctx == NULL || ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for stripping target");
+    DEBUG_LOG("No FoF central available for stripping target");
     return 0;
   }
 
   struct GalaxyData *sat_gal = halo->galaxy;
   struct GalaxyData *cen_gal = ctx->central_galaxy->galaxy;
+
+  // dt is the satellite's own interval over the substep count
+  double dt = 0.0;
+  const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt);
+  if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+    // No interval at the first snapshot, where SAGE26 runs no substep physics
+    return 0;
+  }
+  if (dt_status != MIMIC_OBJECT_TIME_OK) {
+    ERROR_LOG("Invalid satellite-stripping dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, "
+              "status=%s)",
+              halo->HaloNr, halo->SnapNum, halo->dT, ctx->num_substeps,
+              mimic_object_time_status_str(dt_status));
+    return -1;
+  }
 
   /* The satellite's evaluated reionization_modifier * BaryonFrac, used as SAGE26
    * uses it even when zero. Only the -1.0 sentinel
@@ -92,17 +117,26 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
       (sat_gal->HaloBaryonFraction == -1.0) ? GLOBAL_BARYON_FRAC : sat_gal->HaloBaryonFraction;
 
   /* The baryon sum is float arithmetic, rounded once to double */
-  const double satBaryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
-                            sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
-                            sat_gal->ICS;
+  const double sat_baryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
+                             sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
+                             sat_gal->ICS;
 
-  const float sat_Mvir = (float)halo->Mvir;
+  const float sat_mvir = (float)halo->Mvir;
+  const double excess = sat_baryons - halo_baryon_frac * sat_mvir;
 
-  /* SAGE parity: the recomputed excess is divided by the substep count every substep, so one
-   * interval strips 1-(1-1/N)^N */
-  double strippedGas = -1.0 * (halo_baryon_frac * sat_Mvir - satBaryons) / ctx->num_substeps;
+  // SAGE parity: t_strip uses the Rvir and Vvir of the last snapshot at which Mvir grew
+  const float sat_rvir = (float)halo->Rvir;
+  const float sat_vvir = (float)halo->Vvir;
 
-  if (strippedGas > 0.0) {
+  // With no dynamical time to wait for, the whole excess goes
+  double strip_fraction = 1.0;
+  if (sat_rvir > 0.0 && sat_vvir > 0.0) {
+    const double t_strip = sat_rvir / sat_vvir;
+    strip_fraction = 1.0 - exp(-dt / t_strip);
+  }
+  double stripped_gas = excess * strip_fraction;
+
+  if (stripped_gas > 0.0) {
     /* The source pair follows the satellite's regime and the destination pair the central's,
      * chosen independently */
     const int take_from_cgm =
@@ -116,25 +150,24 @@ int sage26_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *h
     // The double metallicity of the source pair, and the metals of the uncapped gas, formed
     // before the gas cap
     const double metallicity = mimic_get_metallicity(*sat_gas, *sat_metals);
-    double strippedGasMetals = strippedGas * metallicity;
+    double stripped_gas_metals = stripped_gas * metallicity;
 
     // The gas and the source metal debit are capped independently
-    if (strippedGas > *sat_gas)
-      strippedGas = *sat_gas;
-    if (strippedGasMetals > *sat_metals)
-      strippedGasMetals = *sat_metals;
+    if (stripped_gas > *sat_gas)
+      stripped_gas = *sat_gas;
+    if (stripped_gas_metals > *sat_metals)
+      stripped_gas_metals = *sat_metals;
 
-    *sat_gas -= strippedGas;
-    *sat_metals -= strippedGasMetals;
+    *sat_gas -= stripped_gas;
+    *sat_metals -= stripped_gas_metals;
 
-    /* SAGE parity: asymmetric metal transfer: the debit is capped at the satellite's metals, the
-     * credit is the clamped gas times the original metallicity */
+    // The central is credited exactly the metals the satellite is debited
     if (give_to_cgm) {
-      cen_gal->CGMgas += strippedGas;
-      cen_gal->MetalsCGMgas += strippedGas * metallicity;
+      cen_gal->CGMgas += stripped_gas;
+      cen_gal->MetalsCGMgas += stripped_gas_metals;
     } else {
-      cen_gal->HotGas += strippedGas;
-      cen_gal->MetalsHotGas += strippedGas * metallicity;
+      cen_gal->HotGas += stripped_gas;
+      cen_gal->MetalsHotGas += stripped_gas_metals;
     }
   }
 

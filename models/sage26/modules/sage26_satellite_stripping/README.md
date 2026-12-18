@@ -4,14 +4,15 @@ Strips excess gas from Type 1 satellites and transfers it to the FoF central, fo
 
 ## Physics
 
-Every live Type 1 satellite is called, whatever its gas. Each substep it gives `-(HaloBaryonFraction * Mvir - baryons) / N` of gas to the central when that is positive, where `HaloBaryonFraction` is the satellite's own (from `sage26_reionization`, used even when zero) and `baryons` is the sum of its stars, cold, hot, CGM, ejected, black-hole and ICS mass. A satellite's CGM is zero when the CGM recipe is off; with it on, a satellite keeps its CGM (`sage26_prepare_infall_budget`), so the term counts. The stripped gas is capped at the source reservoir and carries metals at the source's metallicity.
+Every live Type 1 satellite is called, whatever its gas. Each substep it gives `excess * (1 - exp(-dt / t_strip))` of gas to the central when that is positive, where `excess = baryons - HaloBaryonFraction * Mvir`, `HaloBaryonFraction` is the satellite's own (from `sage26_reionization`, used even when zero) and `baryons` is the sum of its stars, cold, hot, CGM, ejected, black-hole and ICS mass. A satellite's CGM is zero when the CGM recipe is off; with it on, a satellite keeps its CGM (`sage26_prepare_infall_budget`), so the term counts. Cold gas a satellite lost to ram pressure earlier in the same substep (`sage26_ram_pressure_stripping`, placed before this module) joins its CGM or hot gas, the reservoir this module strips from, so it can be passed to the central in the same substep (it was already counted in `baryons` as cold gas). The stripped gas is capped at the source reservoir; the metals of the uncapped gas at the source's metallicity are capped at the source's metals, and the central is credited exactly the metals the satellite is debited.
+
+The excess is recomputed every substep, so while stripping alone changes it over the interval and no gas cap binds, the fractions compose to `1 - exp(-dT / t_strip)` of the initial excess per interval, whatever the substep count; anything else that changes the satellite's excess between substeps, or a binding gas cap, breaks that composition. A binding metal cap leaves the gas composing and lowers only the metals moved. `t_strip = Rvir / Vvir` is the satellite's own dynamical time in code time units (the unit of `dT`), the float quotient of the float `Rvir` and `Vvir`, as SAGE26 stores them; when `Rvir` or `Vvir` is not positive the fraction is 1 and the whole excess goes. The core updates a satellite's `Rvir` and `Vvir` only at a snapshot where its `Mvir` grows, as SAGE26 does, so `t_strip` belongs to the subhalo as it was at the last snapshot its mass grew.
+
+The substep `dt` is the satellite's own `dT` divided by the substep count (`shared/time_parity.h`). At the core's first-snapshot boundary state (stored `SnapNum` below 0 with `dT` not positive) the module strips nothing; any other non-positive `dT` makes `process()` fail with an error naming the halo, its `SnapNum` and its `dT`.
 
 With `CGMrecipeOn 1` the source is the satellite's CGM if the satellite is in `Regime` 0 and its hot gas otherwise, and the destination is the central's CGM if the FoF central is in `Regime` 0 and its hot gas otherwise, chosen independently. A satellite keeps the `Regime` it had (`sage26_determine_regime` classifies centrals only), so its gas sits in the reservoir that regime names and stripping takes from that one. With `CGMrecipeOn 0` both are the hot gas.
 
-Two SAGE26 behaviours are kept deliberately (`SAGE parity:` in the source, which also marks the float `Mvir` and baryon sum):
-
-- **Asymmetric metal transfer**, on whichever pairs are selected. The satellite is debited the metals of the uncapped gas, capped at its own metals, while the central is credited the capped gas times the original metallicity; when the gas cap engages with metals above gas (the metallicity capped at 1), the two differ and metals are not conserved.
-- **Substep-dependent stripped fraction.** The excess is recomputed and divided by the substep count every substep, not a fixed budget partitioned once as in `sage26_apply_infall`, so one snapshot interval strips `1 - (1 - 1/N)^N` of the initial excess rather than a fixed fraction: all of it at `N = 1`, converging to about 63% (`1 - 1/e`) as `N` grows. SAGE26's own comment says the per-snapshot fraction does not depend on `N`; this recurrence is what its code implements.
+The float `Mvir`, `Rvir`, `Vvir` and baryon sum, and the `Rvir` and `Vvir` of the last growth, are marked `SAGE parity:` in the source.
 
 Because the FoF central is normally processed earlier in the galaxy loop, it has already cooled before its satellites strip, so the stripped gas reaches the central's selected reservoir (its hot gas, or its CGM with `CGMrecipeOn 1` and the central's `Regime` 0) and cools on the next substep, not the current one.
 
@@ -30,7 +31,7 @@ Because the FoF central is normally processed earlier in the galaxy loop, it has
 
 ## Properties
 
-- Reads: `Type`, `Mvir`, `HaloBaryonFraction`, `HotGas`, `MetalsHotGas`, `StellarMass`, `ColdGas`, `CGMgas`, `MetalsCGMgas`, `EjectedGas`, `BlackHoleMass`, `ICS`, `Regime` (the satellite's and the central's, with `CGMrecipeOn 1`)
+- Reads: `HaloNr`, `SnapNum`, `Type`, `Mvir`, `Rvir`, `Vvir`, `dT`, `HaloBaryonFraction`, `HotGas`, `MetalsHotGas`, `StellarMass`, `ColdGas`, `CGMgas`, `MetalsCGMgas`, `EjectedGas`, `BlackHoleMass`, `ICS`, `Regime` (the satellite's and the central's, with `CGMrecipeOn 1`)
 - Writes: `HotGas`, `MetalsHotGas`, and with `CGMrecipeOn 1` `CGMgas` and `MetalsCGMgas` (the satellite's source and the central's destination)
 
 ## Parameters
@@ -42,6 +43,18 @@ A missing key or a value outside the accepted range fails initialisation naming 
 
 ## Tests
 
-- `_tests/test_unit_sage26_satellite_stripping.c`: the stripping threshold, the `1 - (1 - 1/N)^N` fraction, mass conservation, the asymmetric metal transfer, and the four regime source/destination combinations.
-- `_tests/test_integration_sage26_satellite_stripping.py`: the infall pipeline run without and with the module, checking that satellites and orphans hold less hot gas, centrals more, and the total hot gas is conserved to within the infall budget's rebalancing.
+- `_tests/test_unit_sage26_satellite_stripping.c`:
+  - `test_no_stripping_when_below_threshold`: a satellite under its baryon allowance neither loses nor gives gas or metals.
+  - `test_stripped_fraction_follows_elapsed_time`: the stripped fraction at stated `dT`, substep counts, `Rvir` and `Vvir` (and the whole excess at a non-positive `Rvir` or `Vvir`), with the satellite's loss equal to the central's gain.
+  - `test_metal_transfer_all_regimes`: the metal credit equal to the debit where a cap binds.
+  - `test_zero_hot_gas_no_stripping`: a satellite with no hot gas moves nothing and turns nothing non-finite.
+  - `test_unstripped_types_skipped`: a Type 0, 2 or 3 row is not stripped.
+  - `test_null_galaxy_handling`: a NULL satellite galaxy, context or central, or a central without a galaxy, moves nothing; `ngal` other than 1 is an error.
+  - `test_interval_ok_strips`, `test_interval_skip_initial_strips_nothing` and `test_interval_invalid_is_an_error`: the three interval states (a positive interval, the first-snapshot sentinel stripping nothing, and an invalid interval failing with an error naming the halo).
+  - `test_cgm_stripping_source_and_destination`: the four regime source and destination combinations at `CGMrecipeOn 1`, against `CGMrecipeOn 0`.
+  - `test_cgm_stripping_metals_above_gas`: the same combinations with source metals above source gas and both caps binding.
+  - `test_strip_time_is_a_float_division`: the stripping time is a float division, as SAGE26 computes it.
+  - `test_halo_baryon_fraction_sentinel`: `HaloBaryonFraction` -1 selects `GlobalBaryonFraction`; any other value, zero included, is the satellite's own.
+- `../_tests/test_unit_mixed_dt_parity.c`: the stripped gas follows the satellite's own `dT` against the closed form, not the context's substep `dt`.
+- `_tests/test_integration_sage26_satellite_stripping.py` (`test_stripping_moves_gas_to_centrals`): the infall pipeline run without and with the module, checking that satellites and orphans hold less hot gas, centrals more, and the total hot gas is conserved to within the infall budget's rebalancing.
 - The `CGMrecipeOn` refusals are covered at package level by `../_tests/test_unit_sage26_parameter_refusals.c`.

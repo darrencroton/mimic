@@ -25,10 +25,11 @@ Do NOT use for:
 4. Baseline invocation, always with `--verbose` when anything is unclear (skips are silent without it):
 
 ```bash
-python plot/mimic-plot/mimic-plot.py --param-file=models/sage16/input/sage16_mini-millennium.yaml --verbose
+python plot/mimic-plot/mimic-plot.py \
+  --param-file=models/sage16/input/sage16_mini-millennium.yaml --verbose
 ```
 
-4. Before editing a figure, read `models/<model>/plots/figures/__init__.py` (the registry) and one existing figure of the same kind (snapshot: `stellar_mass_function.py` is the reference implementation).
+5. Before editing a figure, read `models/<model>/plots/figures/__init__.py` (the registry) and one existing figure of the same kind (snapshot: `stellar_mass_function.py` is the reference implementation).
 
 ## 1. Running the engine
 
@@ -65,7 +66,8 @@ One Python module per figure in `models/<model>/plots/figures/`. Signatures:
 
 ```python
 # snapshot figure
-def plot(galaxies, volume, metadata, params, output_dir="plots", output_format=".png", verbose=False):
+def plot(galaxies, volume, metadata, params, output_dir="plots", output_format=".png",
+         verbose=False):
     ...
     return plot_path, None          # exactly one of (path, skip_message) is non-None
 
@@ -77,7 +79,7 @@ def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=Fa
 
 Validation-first pattern (the house style — see `stellar_mass_function.py`): `check_required_fields` → `check_field_has_values` → filter → `validate_filtered_data` (or `validate_evolution_snapshot` per snapshot) → only then `setup_figure()` → draw → `save_and_close_figure()`. Helpers live in `plot/mimic-plot/output_utils.py` (including `calculate_mass_function` for the standard φ = N/V/Δlog M) and the model `figures` package (fonts, legends, labels). Observational overlays that the bench also uses come from `observations/` (`read_table`, with the h and IMF conversion written at the call site from `observations/mimic_observations.py`, as each table's sidecar states it; see `observations/README.md`); other overlays are still inline arrays in the figure modules.
 
-**A figure draws what its labels say.** Its title, axis labels and legend state the quantity, the selection and the unit, and the code draws exactly that, whatever the plotting script of the model it is modelled on did: a figure never mirrors an upstream script's presentation mistake (a raw mass on a `log10 Z` axis, every Type under a "Centrals" title, an h left in a unit), and only a deliberate physics quirk is mirrored, marked `SAGE parity:`. `sage26`'s figures follow this: `cooling_rate_vs_mvir` draws the cooling rate in Msun/Gyr (the stored value times h) of centrals, and `cgm_fraction_vs_mvir`, `metallicity_evolution` and `sfr_vs_halo_accretion_rate` draw what their labels name.
+**A figure draws what its labels say.** Its title, axis labels and legend state the quantity, the selection and the unit, and the code draws exactly that, whatever the plotting script of the model it is modelled on did: a figure never mirrors an upstream script's presentation mistake (a raw mass on a `log10 Z` axis, every Type under a "Centrals" title, an h left in a unit), and only a deliberate physics quirk is mirrored, marked `SAGE parity:`. `sage26`'s figures follow this: `cooling_rate_vs_mvir` draws the stored cooling rate of centrals, in Msun/Gyr, `sfr_vs_halo_accretion_rate` draws the cooling plus cold-stream supply as applied after the reservoir cap and the AGN suppression, and `cgm_fraction_vs_mvir` and `metallicity_evolution` draw what their labels name.
 
 **Binned figures**: derive the bin range from the same `get_profile_axes()` values used for the display axis (not a second hardcoded literal), so a profile override actually reaches the computed line, not just the canvas — see `halo_occupation.py`. Build the bin edges with `make_bin_edges(min, max, width)`, not `np.arange(min, max, width)`: `arange` silently excludes the stop value, dropping up to one bin width of data at the top of the range.
 
@@ -117,11 +119,14 @@ Verified against the live repo 2026-07-04; registry counts and the clustering he
 
 ```bash
 grep -n '"--' plot/mimic-plot/mimic-plot.py | head -20                    # CLI flags
-grep -n "SNAPSHOT_PLOTS\s*=\|EVOLUTION_PLOTS\s*=" models/sage16/plots/figures/__init__.py   # repeat for sage26, hod, sham, halos-only
+# repeat for sage26, hod, sham, halos-only
+grep -n "SNAPSHOT_PLOTS\s*=\|EVOLUTION_PLOTS\s*=" models/sage16/plots/figures/__init__.py
 grep -n "^def periodic_pair_counts\|^def correlation_function" plot/mimic-plot/output_utils.py
 sed -n '305,352p' plot/mimic-plot/mimic-plot.py                            # profile stack order
-sed -n '308,341p' plot/mimic-plot/output_utils.py                          # axis keys (xmin/xmax/ymin/ymax)
-grep -rn "xlim:\|ylim:" models/*/plots/profiles/*.yaml simulations/*/plot_profile.yaml | head -5   # every hit should be under spatial_distribution
+# axis keys (xmin/xmax/ymin/ymax)
+sed -n '308,341p' plot/mimic-plot/output_utils.py
+# every hit should be under spatial_distribution
+grep -rn "xlim:\|ylim:" models/*/plots/profiles/*.yaml simulations/*/plot_profile.yaml | head -5
 ls plot/mimic-plot/tests/
 ```
 

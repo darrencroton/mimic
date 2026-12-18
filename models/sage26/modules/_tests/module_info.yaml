@@ -9,7 +9,7 @@
 # To add a new shared module-system test:
 # 1. Create test file in this _tests/ directory
 # 2. Add filename to the tests list below
-# 3. Run: make MODEL=sage26 generate
+# 3. Run: make MODEL=sage26 SIMULATION=<name> generate-test-registry
 # 4. Tests auto-run with: make MODEL=sage26 tests-unit, make MODEL=sage26 tests-integration, make MODEL=sage26 tests-scientific
 #
 # Tests can be listed in block format or inline:

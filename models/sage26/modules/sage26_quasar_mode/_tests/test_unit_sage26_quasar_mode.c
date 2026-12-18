@@ -35,7 +35,9 @@
  *   - test_hydrogen_clamp_within_hydrogen: SFprescription 1 caps H2gas at the float 0.74 of the
  *     cold gas the accretion leaves and H1gas at what H2gas leaves of it, so their sum fits
  *   - test_hydrogen_cap_off_prescription_zero: SFprescription 0 leaves H2gas and H1gas alone
- *   - test_hydrogen_cap_then_wind_no_refresh: the clamp precedes the wind, which refreshes nothing
+ *   - test_emptying_wind_zeroes_hydrogen: a wind that ejects the whole cold gas sets H2gas and
+ *     H1gas to 0 under SFprescription 0 and 1, including a case whose clamp leaves both positive
+ *     before the wind
  *   - test_hydrogen_cap_module_wiring: each channel passes the module's SFprescription to the
  *     growth (0 leaves the hydrogen alone, 1 clamps it)
  *   - test_cgm_wind_energy_tests: CGMrecipeOn 1 against 0 on the same input, through both channels
@@ -834,23 +836,49 @@ int test_hydrogen_cap_off_prescription_zero(void) {
 }
 
 /**
- * @test    test_hydrogen_cap_then_wind_no_refresh
- * @brief   The clamp runs before the quasar wind; a wind that ejects the whole cold gas
- *          leaves the clamped H2gas and H1gas behind (no refresh after it)
+ * @test    test_emptying_wind_zeroes_hydrogen
+ * @brief   A wind that ejects the whole cold gas sets H2gas and H1gas to 0 under SFprescription 1
+ *          (after the clamp has capped them at the bound of the cold gas before the wind) and
+ *          under SFprescription 0 (where no clamp runs and the hydrogen arrives above any bound)
+ *
+ * Cases: SFprescription 0 and 1 with H2gas 10 and H1gas 10, and SFprescription 1 with H2gas 1 and
+ * H1gas 10, where the clamp before the wind leaves H2gas at 1 and H1gas at bound - 1 > 0 (from the
+ * clamp's recorded bound, by the clamp written in the test), so a wind that cleared only H2gas, or
+ * neither, would leave a positive phase.
  */
-int test_hydrogen_cap_then_wind_no_refresh(void) {
-  struct GalaxyData gal;
-  struct MimicSageBlackHoleLocals bh;
-  /* A low Vvir: little accretion, and a cold binding energy the wind exceeds */
-  (void)grow_with_hydrogen(&gal, 50.0, 10.0f, 10.0f, 1, &bh);
-  TEST_ASSERT(bh.wind.ejects_cold == 1, "the wind ejects the cold gas");
-  TEST_ASSERT(gal.ColdGas == 0.0f, "no cold gas is left");
-  TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == 1 && bh.hydrogen_caps.h1_cap_binds == 1,
-              "both caps bound before the wind");
-  TEST_ASSERT(gal.H2gas == bh.hydrogen_caps.max_h && gal.H1gas == 0.0f,
-              "the hydrogen keeps the clamp of the cold gas before the wind: H2gas the bound, "
-              "H1gas the nothing it leaves");
-  TEST_ASSERT(gal.H2gas > 0.0f, "the wind does not refresh the hydrogen");
+int test_emptying_wind_zeroes_hydrogen(void) {
+  const struct {
+    int sf_prescription;
+    float h2, h1;
+    int h1_positive_before_wind; /* the clamp leaves H1gas positive (SFprescription 1 only) */
+  } cases[] = {{0, 10.0f, 10.0f, 0}, {1, 10.0f, 10.0f, 0}, {1, 1.0f, 10.0f, 1}};
+  for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+    struct GalaxyData gal;
+    struct MimicSageBlackHoleLocals bh;
+    /* A low Vvir: little accretion, and a cold binding energy the wind exceeds */
+    (void)grow_with_hydrogen(&gal, 50.0, cases[c].h2, cases[c].h1, cases[c].sf_prescription, &bh);
+    TEST_ASSERT(bh.wind.ejects_cold == 1, "the wind ejects the cold gas");
+    TEST_ASSERT(gal.ColdGas == 0.0f && gal.MetalsColdGas == 0.0f, "no cold gas is left");
+    TEST_ASSERT(bh.hydrogen_caps.tracks_h2 == cases[c].sf_prescription,
+                "the clamp before the wind runs for SFprescription 1 only");
+    if (cases[c].sf_prescription == 1) {
+      float h2_before_wind, h1_before_wind;
+      clamp_expected(bh.hydrogen_caps.max_h, cases[c].h2, cases[c].h1, &h2_before_wind,
+                     &h1_before_wind);
+      printf("\n  H2gas %g, H1gas %g: bound %.9g, before the wind H2gas %.9g, H1gas %.9g",
+             (double)cases[c].h2, (double)cases[c].h1, (double)bh.hydrogen_caps.max_h,
+             (double)h2_before_wind, (double)h1_before_wind);
+      TEST_ASSERT(bh.hydrogen_caps.max_h > 0.0f && h2_before_wind > 0.0f,
+                  "the clamp leaves H2gas positive before the wind");
+      if (cases[c].h1_positive_before_wind) {
+        TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == 0 && bh.hydrogen_caps.h1_cap_binds == 1 &&
+                        h1_before_wind > 0.0f,
+                    "the clamp leaves H1gas positive (bound - H2gas) before the wind");
+      }
+    }
+    TEST_ASSERT(gal.H2gas == 0.0f, "the emptying wind sets H2gas to 0");
+    TEST_ASSERT(gal.H1gas == 0.0f, "the emptying wind sets H1gas to 0");
+  }
   return TEST_PASS;
 }
 
@@ -1232,7 +1260,7 @@ int main(void) {
   /* Hydrogen clamp */
   TEST_RUN(test_hydrogen_clamp_within_hydrogen);
   TEST_RUN(test_hydrogen_cap_off_prescription_zero);
-  TEST_RUN(test_hydrogen_cap_then_wind_no_refresh);
+  TEST_RUN(test_emptying_wind_zeroes_hydrogen);
   TEST_RUN(test_hydrogen_cap_module_wiring);
 
   /* Wind pair selection and parameter refusals */

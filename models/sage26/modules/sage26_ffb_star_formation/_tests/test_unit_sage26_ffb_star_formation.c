@@ -32,18 +32,23 @@
  *   before the commit, the stars committed, sampled and given to the yield are the stars formed
  *   (no balance of stars plus reheated mass), and the clamped reheated mass is the cold gas the
  *   commit left, each checked against SAGE26's arithmetic written out here; H2gas is zeroed and
- *   H1gas is the H I block's under the prescription-1 clamp
- * - test_post_commit_metallicity: the feedback uses the metallicity of the cold gas the
- *   star-formation commit left
- * - test_invalid_fire_scaling: Vvir 0 or z < 0 gives no reheating or ejection and leaves
- *   MassLoading as it was
+ *   H1gas is the H I block's under the commits' clamp
+ * - test_post_commit_metallicity: on a burst whose reheating leaves cold gas, the feedback uses
+ *   the metallicity of the cold gas the star-formation commit left
+ * - test_invalid_fire_scaling: Vvir 0 or z < 0 gives no reheating or ejection and writes
+ *   MassLoading +0.0f over its seeded value
  * - test_guards_and_tdyn: the NaN/infinity guards, a zero dynamical time and a row with no cold
  *   gas form no stars
  * - test_satellite_routing: a Type 1 row's reheated gas and metals go to its FoF central's pair,
  *   selected by the CENTRAL's Regime
+ * - test_energy_and_eta_are_parameters: EnergySN and EtaSN set the module's supernova codes, so
+ *   the end state at SAGE26's values and at each doubled value is the written-out one formed from
+ *   the same pair
  * - test_reheat_clamp_wiring: the reheated mass is clamped to the remaining cold gas before the
  *   feedback commit
- * - test_sf_prescription_zero_probe: SFprescription 0 (the commits' caps off)
+ * - test_sf_prescription_zero_probe: SFprescription 0: the commits clamp the hydrogen phases as
+ *   under 1, so H1gas, which the H I block forms from the cold gas before the burst, is capped
+ *   at what the commit leaves
  * - test_history_disk_bins: the stars and their locked metals go into the per-snapshot DISK bins
  *   (SFHMassDisk, MHMetalsDisk) of the snapshot being evolved to (41), not the stored SnapNum's
  *   (40), and no bulge bin changes; the written-out transaction carries the same writes, so every
@@ -275,17 +280,16 @@ static double f_ion_of(const double cold, const double rs, const double h) {
   return f;
 }
 
-/** SAGE26's clamp_phases_to_hydrogen under the commits' guard, written out */
-static void cap_hydrogen(struct GalaxyData *g, const int sf_prescription) {
-  if (sf_prescription != 0 && sf_prescription != 2) {
-    const float max_h = (g->ColdGas > 0.0f) ? g->ColdGas * 0.74 : 0.0f;
-    if (g->H2gas > max_h) {
-      g->H2gas = max_h;
-    }
-    const float max_h1 = max_h - g->H2gas;
-    if (g->H1gas > max_h1) {
-      g->H1gas = (max_h1 > 0.0f) ? max_h1 : 0.0f;
-    }
+/** SAGE26's clamp_phases_to_hydrogen, which the commits run under every prescription, written
+ *  out */
+static void cap_hydrogen(struct GalaxyData *g) {
+  const float max_h = (g->ColdGas > 0.0f) ? g->ColdGas * 0.74 : 0.0f;
+  if (g->H2gas > max_h) {
+    g->H2gas = max_h;
+  }
+  const float max_h1 = max_h - g->H2gas;
+  if (g->H1gas > max_h1) {
+    g->H1gas = (max_h1 > 0.0f) ? max_h1 : 0.0f;
   }
 }
 
@@ -304,7 +308,7 @@ struct tx {
   float vvir;
   double z, dt, dT, efficiency, eta_sn, energy_sn, frac_z_leave;
   float central_mvir;
-  int bin, sf_prescription, cgm_recipe_on;
+  int bin, cgm_recipe_on;
 };
 
 /** SAGE26's compute_sn_feedback_ffb, written out; returns the reheated and ejected masses. With
@@ -331,6 +335,8 @@ static void budget(const struct tx *in, const float cold_gas, const int balance,
     eta = (eta > eta_max) ? eta_max : eta;
     *mass_loading = (float)eta;
     *reheated = eta * *stars;
+  } else {
+    *mass_loading = 0.0f;
   }
   if (balance) {
     if ((*stars + *reheated) > cold_gas && (*stars + *reheated) > 0.0) {
@@ -405,8 +411,8 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
   }
 
   *history(g, 0, in->bin) += stars / in->dt;
-  *history(g, 1, in->bin) = g->ColdGas;
-  *history(g, 2, in->bin) = g->MetalsColdGas;
+  *history(g, 1, in->bin) += g->ColdGas;
+  *history(g, 2, in->bin) += g->MetalsColdGas;
 
   /* compute_sn_feedback_ffb before the commit, against the cold gas not yet depleted */
   double commit_stars = stars, reheated = 0.0, ejected = 0.0;
@@ -424,7 +430,7 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
     g->StellarMass = (float)fma(locked, commit_stars, (double)g->StellarMass);
     g->MetalsColdGas = (float)fma(-metals_fraction, commit_stars, (double)g->MetalsColdGas);
     g->MetalsStellarMass = (float)fma(metals_fraction, commit_stars, (double)g->MetalsStellarMass);
-    cap_hydrogen(g, in->sf_prescription);
+    cap_hydrogen(g);
   }
   {
     /* SaveFullSFH and SaveFullMH: into the DISK bins of SnapNum, the snapshot being evolved to,
@@ -458,14 +464,22 @@ static void sage26_ffb_written_out(struct GalaxyData *g, struct GalaxyData *c, c
   if (reheated > g->ColdGas) {
     reheated = g->ColdGas;
   }
-  g->ColdGas -= reheated;
-  g->MetalsColdGas = (float)fma(-feedback_z, reheated, (double)g->MetalsColdGas);
-  cap_hydrogen(g, in->sf_prescription);
+  /* A reheating that takes all the cold gas takes all its metals, at their own metallicity */
+  double reheated_z = feedback_z;
+  if (reheated > 0.0 && reheated >= g->ColdGas) {
+    reheated_z = g->MetalsColdGas / reheated;
+    g->ColdGas = 0.0;
+    g->MetalsColdGas = 0.0;
+  } else {
+    g->ColdGas -= reheated;
+    g->MetalsColdGas = (float)fma(-feedback_z, reheated, (double)g->MetalsColdGas);
+  }
+  cap_hydrogen(g);
   const int to_cgm = in->cgm_recipe_on == 1 && dest->Regime == 0;
   float *gas = to_cgm ? &dest->CGMgas : &dest->HotGas;
   float *metals = to_cgm ? &dest->MetalsCGMgas : &dest->MetalsHotGas;
   *gas += reheated;
-  *metals = (float)fma(feedback_z, reheated, (double)*metals);
+  *metals = (float)fma(reheated_z, reheated, (double)*metals);
   if (ejected > *gas) {
     ejected = *gas;
   }
@@ -633,17 +647,18 @@ static int nan_f32(const float v) { return isnan(v); }
 static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *t) {
   const struct MimicSageFfbFeedbackLocals *f = &t->feedback;
   const struct MimicSageFeedbackLocals *c = &t->commit;
-  const int budget =
-      nan_f64(f->stars_in) && f->mass_loading_written == -1 && f->stars_cap_binds == -1 &&
-      nan_f64(f->stars_out) && nan_f64(f->reheated_out) && f->ejection_evaluated == -1 &&
-      nan_f64(f->ejected_pre_floor) && f->ejected_floored == -1 && nan_f64(f->ejected_out) &&
-      nan_f64(f->fire.redshift) && f->fire.scaling_valid == -1 && nan_f64(f->fire.scaling) &&
-      nan_f64(f->fire.eta) && nan_f64(f->fire.e_fb) && nan_f64(f->fire.e_lift);
-  const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->ejected_mass_capped) &&
-                     nan_f64(c->metallicity_selected) && nan_f64(c->metals_to_eject) &&
-                     nan_f64(c->metals_to_eject_capped) && nan_f32(c->selected_gas_at_cap) &&
-                     nan_f32(c->selected_metals_at_cap) && c->reservoir_cgm == -1 &&
-                     c->reheat_clamp_binds == -1 && c->ejected_cap_binds == -1 &&
+  const int budget = nan_f64(f->stars_in) && f->stars_cap_binds == -1 && nan_f64(f->stars_out) &&
+                     nan_f64(f->reheated_out) && f->ejection_evaluated == -1 &&
+                     nan_f64(f->ejected_pre_floor) && f->ejected_floored == -1 &&
+                     nan_f64(f->ejected_out) && nan_f64(f->fire.redshift) &&
+                     f->fire.scaling_valid == -1 && nan_f64(f->fire.scaling) &&
+                     nan_f64(f->fire.eta) && nan_f64(f->fire.e_fb) && nan_f64(f->fire.e_lift);
+  const int commit = nan_f64(c->reheated_mass_clamped) && nan_f64(c->reheated_metallicity) &&
+                     nan_f64(c->ejected_mass_capped) && nan_f64(c->metallicity_selected) &&
+                     nan_f64(c->metals_to_eject) && nan_f64(c->metals_to_eject_capped) &&
+                     nan_f32(c->selected_gas_at_cap) && nan_f32(c->selected_metals_at_cap) &&
+                     c->reservoir_cgm == -1 && c->reheat_clamp_binds == -1 &&
+                     c->reheat_empties == -1 && c->ejected_cap_binds == -1 &&
                      c->metals_cap_binds == -1 && c->hydrogen_caps.tracks_h2 == -1 &&
                      nan_f32(c->hydrogen_caps.max_h) && c->hydrogen_caps.h2_cap_binds == -1 &&
                      c->hydrogen_caps.h1_cap_binds == -1;
@@ -654,8 +669,8 @@ static int unformed_budget_and_commit(const struct Sage26FfbStarFormationTrace *
 }
 
 /** @brief The written-out call's inputs for a row with central mass `central_mvir` */
-static struct tx tx_for(const struct Halo *row, const double central_mvir, const int sfp,
-                        const int cgm, const double frac_z) {
+static struct tx tx_for(const struct Halo *row, const double central_mvir, const int cgm,
+                        const double frac_z) {
   struct tx in;
   in.vvir = (float)row->Vvir;
   in.z = MimicConfig.ZZ[evolved_to_snapshot];
@@ -667,7 +682,6 @@ static struct tx tx_for(const struct Halo *row, const double central_mvir, const
   in.frac_z_leave = frac_z;
   in.central_mvir = (float)central_mvir;
   in.bin = TEST_BIN;
-  in.sf_prescription = sfp;
   in.cgm_recipe_on = cgm;
   return in;
 }
@@ -680,10 +694,10 @@ static int galaxies_equal(const struct GalaxyData *a, const struct GalaxyData *b
  * @brief Run the module on a central row (the row its own FoF central) and compare with SAGE26's
  *        written-out transaction; `expected` receives the written-out end state
  */
-static int central_matches(struct Halo *row, const int sfp, const int cgm, const double frac_z,
+static int central_matches(struct Halo *row, const int cgm, const double frac_z,
                            struct GalaxyData *expected) {
   *expected = *row->galaxy;
-  const struct tx in = tx_for(row, row->Mvir, sfp, cgm, frac_z);
+  const struct tx in = tx_for(row, row->Mvir, cgm, frac_z);
   sage26_ffb_written_out(expected, expected, &in, VAR_NONE);
   if (run(row, row) != 0) {
     return 0;
@@ -695,7 +709,7 @@ static int central_matches(struct Halo *row, const int sfp, const int cgm, const
 static struct GalaxyData variant_of(const struct GalaxyData *input, const struct Halo *row,
                                     const int variant) {
   struct GalaxyData g = *input;
-  const struct tx in = tx_for(row, row->Mvir, 1, 1, 0.0);
+  const struct tx in = tx_for(row, row->Mvir, 1, 0.0);
   sage26_ffb_written_out(&g, &g, &in, variant);
   return g;
 }
@@ -870,7 +884,7 @@ int test_burst_feedback_order(void) {
   gal.H1gas = 9.0f;
   const double stars = (double)0.7f;
   const struct GalaxyData input = gal;
-  TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
+  TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
               "the end state equals SAGE26's written-out starformation_ffb byte for byte");
   TEST_ASSERT(observed.stars_cap_binds == 1 && same_f64(observed.stars_formed, stars),
               "the stars are capped at ColdGas = 0.7");
@@ -878,7 +892,7 @@ int test_burst_feedback_order(void) {
   /* The supernova masses, from the stars before the commit, written out: the FIRE scaling at
    * Vvir 30 (below 60 km/s, the -3.2 slope) and the redshift of the snapshot being evolved to,
    * the loading and its cap, and the coupling and its cap at 2 */
-  const struct tx in = tx_for(&row, row.Mvir, 1, 1, 0.0);
+  const struct tx in = tx_for(&row, row.Mvir, 1, 0.0);
   const double vc = 30.0;
   const double esn = in.eta_sn * in.energy_sn;
   const double scaling = pow(1.0 + in.z, 1.25) * pow(vc / 60.0, -3.2);
@@ -906,9 +920,9 @@ int test_burst_feedback_order(void) {
               "the committed stellar mass gains (1 - R) * the stars formed");
   TEST_ASSERT(same_f32(*history(&gal, 0, TEST_BIN), (float)(0.125 + stars / 0.125)),
               "the history samples the stars formed over dt: SfrDisk += 0.7 / 0.125");
-  TEST_ASSERT(same_f32(*history(&gal, 1, TEST_BIN), 0.7f) &&
-                  same_f32(*history(&gal, 2, TEST_BIN), 0.0123f),
-              "the history samples the cold gas before any commit");
+  TEST_ASSERT(same_f32(*history(&gal, 1, TEST_BIN), 0.5f + 0.7f) &&
+                  same_f32(*history(&gal, 2, TEST_BIN), 0.01f + 0.0123f),
+              "the history adds the cold gas before any commit to the seeded bin");
   TEST_ASSERT(same_f64(observed.metallicity, z_before),
               "the star-formation commit uses the metallicity before the commit");
 
@@ -933,7 +947,7 @@ int test_burst_feedback_order(void) {
   TEST_ASSERT(same_f32(gal.H2DepletionTime_Gyr, 1.5f), "H2DepletionTime_Gyr is not written");
   TEST_ASSERT(same_f32(gal.H1gas, 0.0f), "H1gas fits into the hydrogen of no cold gas");
   TEST_ASSERT(observed.sf_caps.tracks_h2 == 1 && observed.sf_caps.h1_cap_binds == 1,
-              "the prescription-1 clamp binds on H1gas after the commit");
+              "the commit's clamp binds on H1gas");
 
   /* The input discriminates: the balance, and the budget after the commit (the stars formed
    * committed, the budget balanced against the cold gas left, the yield from its balanced stars,
@@ -977,7 +991,7 @@ int test_energy_and_eta_are_parameters(void) {
     /* ample hot and CGM gas, so the ejection is not capped at the selected reservoir */
     gal.HotGas = 1.0e6f;
     gal.CGMgas = 1.0e6f;
-    const int matches = central_matches(&row, 1, 1, 0.0, &expected);
+    const int matches = central_matches(&row, 1, 0.0, &expected);
     TEST_ASSERT(matches, "the end state equals the written-out one formed from the parameters");
     end_state[i] = gal;
   }
@@ -994,9 +1008,13 @@ int test_post_commit_metallicity(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   struct Halo row;
   struct GalaxyData gal, expected;
-  make_row(&row, &gal, 0, 30.0);
+  /* A long dynamical time (DiskScaleRadius 40) and Vvir 100: the burst's reheating leaves cold
+   * gas, so the metallicity passed to the feedback commit is the one its metals move at (a
+   * reheating that empties the cold gas carries MetalsColdGas / reheated whatever it is passed) */
+  make_row(&row, &gal, 0, 100.0);
+  gal.DiskScaleRadius = 40.0f;
   gal.ColdGas = 0.7f;
-  gal.MetalsColdGas = 0.0123f;
+  gal.MetalsColdGas = 0.0151f;
   /* The input discriminates: the feedback with the metallicity before the commit gives a
    * different end state */
   const struct GalaxyData input = gal;
@@ -1004,13 +1022,13 @@ int test_post_commit_metallicity(void) {
   const struct GalaxyData pre_commit = variant_of(&input, &row, VAR_PRE_COMMIT_Z);
   TEST_ASSERT(!galaxies_equal(&plain, &pre_commit),
               "the metallicity before the commit would change the end state");
-  TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
+  TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
               "the end state equals SAGE26's, with the metallicity after the commit");
   TEST_ASSERT(same_f64(observed.feedback_metallicity, written_out_feedback_z) &&
                   !same_f64(observed.feedback_metallicity, observed.metallicity),
               "the feedback's metallicity is recomputed from the cold gas the commit left");
-  TEST_ASSERT(observed.commit.reheated_mass_clamped > 0.0,
-              "the feedback commit moves gas with that metallicity");
+  TEST_ASSERT(observed.commit.reheated_mass_clamped > 0.0 && observed.commit.reheat_empties == 0,
+              "the feedback commit moves gas with that metallicity and leaves cold gas");
   return TEST_PASS;
 }
 
@@ -1026,10 +1044,10 @@ int test_invalid_fire_scaling(void) {
       evolved_to_snapshot = 10;
       MimicConfig.ZZ[10] = -0.5; /* z < 0 with Vvir > 0 */
     }
-    TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
+    TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
                 "the end state equals SAGE26's written-out transaction");
-    TEST_ASSERT(same_f32(gal.MassLoading, SEEDED_MASS_LOADING),
-                "SAGE parity: an invalid FIRE scaling leaves MassLoading stale");
+    TEST_ASSERT(same_f32(gal.MassLoading, 0.0f) && !same_f32(SEEDED_MASS_LOADING, 0.0f),
+                "an invalid FIRE scaling writes MassLoading +0.0f over its seeded value");
     TEST_ASSERT(same_f64(observed.reheated_to_commit, 0.0) &&
                     same_f64(observed.ejected_to_commit, 0.0),
                 "no reheating and no ejection");
@@ -1055,7 +1073,7 @@ int test_guards_and_tdyn(void) {
     } else {
       gal.DiskScaleRadius = NAN;
     }
-    TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
+    TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
                 "a guarded input: the end state equals SAGE26's written-out transaction");
     TEST_ASSERT(observed.nonfinite_guard == 1 && same_f64(observed.stars_formed, 0.0),
                 "the NaN/infinity guard forms no stars");
@@ -1066,7 +1084,7 @@ int test_guards_and_tdyn(void) {
   for (int k = 0; k < 3; k++) {
     make_row(&row, &gal, 0, velocities[k]);
     gal.DiskScaleRadius = radii[k];
-    TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
+    TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
                 "tdyn 0: the end state equals SAGE26's written-out transaction");
     TEST_ASSERT(same_f64(observed.tdyn, 0.0) && observed.tdyn_gas_positive == 0 &&
                     same_f64(observed.stars_formed, 0.0),
@@ -1076,7 +1094,7 @@ int test_guards_and_tdyn(void) {
    * central because the cold gas is below the threshold */
   make_row(&row, &gal, 0, 80.0);
   gal.ColdGas = 0.0f;
-  TEST_ASSERT(central_matches(&row, 1, 1, 0.0, &expected),
+  TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
               "no cold gas: the end state equals SAGE26's written-out transaction");
   TEST_ASSERT(observed.tdyn > 0.0 && observed.tdyn_gas_positive == 0 &&
                   same_f64(observed.stars_formed, 0.0) &&
@@ -1109,7 +1127,7 @@ int test_satellite_routing(void) {
     cgal.MetalsCGMgas = 0.6f;
     gal.MetalsColdGas = 0.0017f;
     struct GalaxyData exp_row = gal, exp_central = cgal;
-    const struct tx in = tx_for(&row, central.Mvir, 1, runs[k].cgm[0] - '0', 0.0);
+    const struct tx in = tx_for(&row, central.Mvir, runs[k].cgm[0] - '0', 0.0);
     sage26_ffb_written_out(&exp_row, &exp_central, &in, VAR_NONE);
     struct GalaxyData to_row = gal, to_row_central = cgal;
     sage26_ffb_written_out(&to_row, &to_row_central, &in, VAR_FEEDBACK_TO_ROW);
@@ -1136,15 +1154,8 @@ int test_satellite_routing(void) {
   return TEST_PASS;
 }
 
-/** @brief A float from its IEEE-754 bit pattern */
-static float f32_bits(const uint32_t bits) {
-  float v;
-  memcpy(&v, &bits, sizeof(v));
-  return v;
-}
-
 /** @brief A double from its IEEE-754 bit pattern */
-static double f64_bits(const uint64_t bits) {
+static double f64_from_bits(const uint64_t bits) {
   double v;
   memcpy(&v, &bits, sizeof(v));
   return v;
@@ -1158,36 +1169,36 @@ int test_reheat_clamp_wiring(void) {
   struct Halo row, central;
   struct GalaxyData gal, cgal;
   make_row(&central, &cgal, 0, 0.0);
-  central.Vvir = f32_bits(0x434610f4u); /* 198.066223 */
-  central.Mvir = f32_bits(0x41725c66u); /* 15.1475582 */
+  central.Vvir = f32_from_bits(0x434610f4u); /* 198.066223 */
+  central.Mvir = f32_from_bits(0x41725c66u); /* 15.1475582 */
   central.SnapNum = 15;
-  central.dT = f64_bits(0x3f0db75a67b0d059ull);
+  central.dT = f64_from_bits(0x3f0db75a67b0d059ull);
   cgal.FFBRegime = 0;
   cgal.Regime = 0;
-  cgal.CGMgas = f32_bits(0x3dddfef8u);
-  cgal.MetalsCGMgas = f32_bits(0x39b58f05u);
-  cgal.EjectedGas = f32_bits(0x39fef7ddu);
-  cgal.MetalsEjectedGas = f32_bits(0x35d08660u);
-  make_row(&row, &gal, 1, f32_bits(0x2edbe6ffu)); /* Vvir 1.00000001e-10 */
+  cgal.CGMgas = f32_from_bits(0x3dddfef8u);
+  cgal.MetalsCGMgas = f32_from_bits(0x39b58f05u);
+  cgal.EjectedGas = f32_from_bits(0x39fef7ddu);
+  cgal.MetalsEjectedGas = f32_from_bits(0x35d08660u);
+  make_row(&row, &gal, 1, f32_from_bits(0x2edbe6ffu)); /* Vvir 1.00000001e-10 */
   row.SnapNum = 15;
   evolved_to_snapshot = 16;
-  row.dT = f64_bits(0x3f0db75a67b0d059ull); /* 5.667919773380608e-05 */
+  row.dT = f64_from_bits(0x3f0db75a67b0d059ull); /* 5.667919773380608e-05 */
   gal.Regime = 0;
-  gal.DiskScaleRadius = f32_bits(0x398ca070u);   /* 0.000268224161 */
-  gal.ColdGas = f32_bits(0x3fa072b0u);           /* 1.25349998 */
-  gal.MetalsColdGas = f32_bits(0x3943accau);     /* 0.000186610181 */
-  gal.StellarMass = f32_bits(0x3f5675b9u);       /* 0.837733805 */
-  gal.MetalsStellarMass = f32_bits(0x3b289430u); /* 0.00257230923 */
-  gal.CGMgas = f32_bits(0x3fcd161bu);            /* 1.60223711 */
-  gal.MetalsCGMgas = f32_bits(0x3b3a67e7u);      /* 0.00284432783 */
-  gal.H1gas = f32_bits(0x3b9c9812u);
-  gal.H2gas = f32_bits(0x3a83126fu);
-  gal.MassLoading = f32_bits(0x4120bc7fu);
+  gal.DiskScaleRadius = f32_from_bits(0x398ca070u);   /* 0.000268224161 */
+  gal.ColdGas = f32_from_bits(0x3fa072b0u);           /* 1.25349998 */
+  gal.MetalsColdGas = f32_from_bits(0x3943accau);     /* 0.000186610181 */
+  gal.StellarMass = f32_from_bits(0x3f5675b9u);       /* 0.837733805 */
+  gal.MetalsStellarMass = f32_from_bits(0x3b289430u); /* 0.00257230923 */
+  gal.CGMgas = f32_from_bits(0x3fcd161bu);            /* 1.60223711 */
+  gal.MetalsCGMgas = f32_from_bits(0x3b3a67e7u);      /* 0.00284432783 */
+  gal.H1gas = f32_from_bits(0x3b9c9812u);
+  gal.H2gas = f32_from_bits(0x3a83126fu);
+  gal.MassLoading = f32_from_bits(0x4120bc7fu);
   MimicConfig.ZZ[16] = 1.0e8; /* the constructed redshift */
 
   /* SAGE26's transaction written out on the same inputs: 10 substeps, substep 3 (bin 3) */
   struct GalaxyData exp_row = gal, exp_central = cgal;
-  struct tx in = tx_for(&row, central.Mvir, 1, 1, 0.0);
+  struct tx in = tx_for(&row, central.Mvir, 1, 0.0);
   in.dt = row.dT / 10;
   in.bin = 3;
   sage26_ffb_written_out(&exp_row, &exp_central, &in, VAR_NONE);
@@ -1216,9 +1227,14 @@ int test_sf_prescription_zero_probe(void) {
   struct GalaxyData gal, expected;
   make_row(&row, &gal, 0, 80.0);
   gal.H1gas = 9.0f;
-  TEST_ASSERT(central_matches(&row, 0, 1, 0.0, &expected),
+  TEST_ASSERT(central_matches(&row, 1, 0.0, &expected),
               "SFprescription 0: the end state equals SAGE26's written-out transaction");
-  TEST_ASSERT(observed.sf_caps.tracks_h2 == 0, "the commits' caps are off");
+  TEST_ASSERT(observed.sf_caps.tracks_h2 == 1 && observed.sf_caps.h1_cap_binds == 1,
+              "SFprescription 0: the star-formation commit's clamp caps H1gas");
+  TEST_ASSERT(observed.commit.hydrogen_caps.tracks_h2 == 1,
+              "SFprescription 0: the feedback commit clamps too");
+  TEST_ASSERT((double)gal.H1gas <= (double)gal.ColdGas * 0.74,
+              "H1gas ends within the hydrogen of the cold gas left");
   return TEST_PASS;
 }
 
@@ -1282,8 +1298,9 @@ int test_no_central(void) {
   *history(&expected, 1, TEST_BIN) = *history(&gal, 1, TEST_BIN);
   *history(&expected, 2, TEST_BIN) = *history(&gal, 2, TEST_BIN);
   TEST_ASSERT(galaxies_equal(&gal, &expected) && same_f32(gal.H2gas, 0.0f) &&
-                  same_f32(*history(&gal, 1, TEST_BIN), 1.0f),
-              "only H2gas, H1gas and the history sample are written; nothing is committed");
+                  same_f32(*history(&gal, 1, TEST_BIN), 0.5f + 1.0f),
+              "only H2gas, H1gas and the history sample (the cold gas 1.0 added to the seeded "
+              "0.5) are written; nothing is committed");
   return TEST_PASS;
 }
 

@@ -15,7 +15,12 @@ temporary output directory.
 
 Six parameters that only a mode the package refuses would read (H2DiskAreaOption,
 ConcentrationScatter, DustSNIIYields, DustSNIaYields, DustBinaryFraction, DustGrowthMaxDtoZ) are
-not package parameters, so a run file that carries one is refused naming it.
+not package parameters, so a run file that carries one is refused naming it and its value.
+
+Six more keys of SAGE26's parameter files and reader have no counterpart in the package: the
+output switches SaveFullSFH, SaveFullMH, SaveFullICS and CompressOutputOn, and the reader keys
+NumSimulationTreeFiles and ExponentForestDistributionScheme. No module reads them, so a run file
+that carries one is refused at start-up naming the key and its value, each key in a run of its own.
 
 SAGE26's UseM200c, which selects its halo mass definition, is not a package parameter either:
 Mimic takes the definition from the simulation package, so a run file that carries the key is
@@ -32,7 +37,11 @@ Test cases:
       refused, naming the module, the key and the value: with the removal route for two switches,
       as unsupported for SupernovaRecipeOn
     - test_parameter_of_a_refused_mode_is_refused: each of the six parameters is refused naming
-      the key
+      the key and its value; the unedited run file starts
+    - test_unread_output_and_reader_keys_are_refused: each of SaveFullSFH, SaveFullMH,
+      SaveFullICS, CompressOutputOn, NumSimulationTreeFiles and ExponentForestDistributionScheme,
+      at a value SAGE26's parameter files give it, is refused naming the key and the value, each
+      in its own run; the unedited run file starts
     - test_halo_mass_definition_switch_is_refused: UseM200c at 1 and at 0 is refused naming the
       key and the value; the run file without it starts and completes
 """
@@ -75,6 +84,18 @@ REFUSED_MODE_PARAMETERS = {
     "DustSNIaYields": 0,
     "DustBinaryFraction": 0.0,
     "DustGrowthMaxDtoZ": 0.0,
+}
+
+# keys of SAGE26's parameter files and reader that the package has no counterpart for, with the
+# value its parameter files give each (input/millennium.par: SaveFullSFH, SaveFullMH, SaveFullICS
+# and CompressOutputOn at 0, NumSimulationTreeFiles at 8, ExponentForestDistributionScheme at 0.7)
+UNREAD_KEYS = {
+    "SaveFullSFH": 0,
+    "SaveFullMH": 0,
+    "SaveFullICS": 0,
+    "CompressOutputOn": 0,
+    "NumSimulationTreeFiles": 8,
+    "ExponentForestDistributionScheme": 0.7,
 }
 
 TEMP_DIRS = []
@@ -184,15 +205,39 @@ def test_switch_zero_refusal_names_the_route():
             ), output[-1500:]
 
 
+def assert_unread_key_refused(name, key, value):
+    """Run the package's pipeline carrying `key: value`: refused, naming the key and the value.
+
+    The core prints the run file's scalar text, which is `value` as the file spells it.
+    """
+    returncode, output = edited_run(name, set_keys={key: value})
+    assert returncode != 0, f"a run file carrying {key} = {value} must be refused"
+    assert (
+        f"'{key}' is not read by any configured module (value '{value}';" in output
+    ), f"the refusal of {key} = {value} must name the key and the value:\n{output[-1500:]}"
+
+
 def test_parameter_of_a_refused_mode_is_refused():
-    """A run file carrying a parameter only a refused mode reads is refused, naming the key."""
+    """A run file carrying a parameter only a refused mode reads is refused, naming the key and
+    the value; the run file without them starts."""
     require_pair()
+    returncode, output = edited_run("without_refused_mode_parameters")
+    assert returncode == 0, f"the run file without them must start:\n{output[-1500:]}"
+    assert "Mimic completed successfully" in output, output[-1500:]
     for key, value in REFUSED_MODE_PARAMETERS.items():
-        returncode, output = edited_run(f"carries_{key}", set_keys={key: value})
-        assert returncode != 0, f"a run file carrying {key} must be refused"
-        assert (
-            f"'{key}' is not read by any configured module" in output
-        ), f"the refusal must name {key}:\n{output[-1500:]}"
+        assert_unread_key_refused(f"carries_{key}", key, value)
+
+
+def test_unread_output_and_reader_keys_are_refused():
+    """Each key of SAGE26's parameter files and reader that the package has no counterpart for is
+    refused at start-up naming the key and the value, each in its own run so one refusal cannot
+    mask another; the run file without them starts."""
+    require_pair()
+    returncode, output = edited_run("without_unread_keys")
+    assert returncode == 0, f"the run file without them must start:\n{output[-1500:]}"
+    assert "Mimic completed successfully" in output, output[-1500:]
+    for key, value in UNREAD_KEYS.items():
+        assert_unread_key_refused(f"carries_{key}", key, value)
 
 
 def test_halo_mass_definition_switch_is_refused():
@@ -226,6 +271,7 @@ def main():
                 test_reionization_removed_without_its_redshifts_is_refused,
                 test_switch_zero_refusal_names_the_route,
                 test_parameter_of_a_refused_mode_is_refused,
+                test_unread_output_and_reader_keys_are_refused,
                 test_halo_mass_definition_switch_is_refused,
             ],
             "sage26 Physics Switch Refusals (test_integration_sage26_switch_refusals.py)",

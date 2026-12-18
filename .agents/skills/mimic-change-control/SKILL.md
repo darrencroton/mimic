@@ -72,7 +72,7 @@ Mimic compiles exactly one model package against one simulation package. Generat
 
 ### C. Failing tests are real problems — never weaken them to pass
 
-STYLE-GUIDE, verbatim: "Do not weaken errors into warnings merely to get a test or run to pass" and "Never simplify failing tests to make them pass." Incident basis: the precision-policy history showed that lenient float comparisons had masked a real inheritance comparison bug for some time (see the `mimic-failure-archaeology` skill for the full account), and commit `6cbeafe4` found a silently re-narrowed local float in `sage_reincorporation.c` only because the FULL suite ran with strict tolerances. A weakened test is worse than no test: it certifies broken behaviour. Legitimate escape hatches are `TEST_SKIP_WITH("reason")` (C) / `TestSkipped` (Python) for a test that applies but genuinely cannot run here, and `TEST_NA_WITH("reason")` / `TestNotApplicable` for one that does not apply to the selected pair — never for inconvenient failures.
+STYLE-GUIDE, verbatim: "Do not weaken errors into warnings merely to get a test or run to pass" and "Never simplify failing tests to make them pass." Lenient float comparisons can mask a real inheritance comparison bug (see the `mimic-failure-archaeology` skill for the account), and a silently re-narrowed local float is found only when the FULL suite runs with strict tolerances (the dated record is in Provenance and maintenance). A weakened test is worse than no test: it certifies broken behaviour. Legitimate escape hatches are `TEST_SKIP_WITH("reason")` (C) / `TestSkipped` (Python) for a test that applies but genuinely cannot run here, and `TEST_NA_WITH("reason")` / `TestNotApplicable` for one that does not apply to the selected pair — never for inconvenient failures.
 
 ### D. Respect package ownership boundaries
 
@@ -89,11 +89,11 @@ Baselines are byte-committed outputs of a known-good run, so hand-editing one is
 - sage16 full-physics baseline (`models/sage16/modules/_tests/baseline/physics-binary/`): the exact refresh procedure lives in the docstring of `models/sage16/modules/_tests/test_scientific_sage_physics_baseline.py` — run the test's own YAML, copy the output and its `output_schema.json`, and document why in the commit message.
 - sage26 full-physics baseline (`models/sage26/modules/_tests/baseline/physics-binary/`): the exact refresh procedure lives in the docstring of `models/sage26/modules/_tests/test_scientific_sage26_physics_baseline.py` — copy the run file's timestep keys (`SubSteps`, `TimestepScheme`, `MinDynamicSubsteps`, `MaxDynamicSubsteps`) and modules block into the input if the run file changed, rerun the input, copy both output files and the schema, and give the reason, the build's commit, compiler and platform and each file's SHA-256 in the commit message.
 
-Regeneration is legitimate only after a deliberate, validated change (e.g. commit `a646e7b4` regenerated all baselines after the parity campaign changed every baryonic property, and said so). Baseline regeneration and the code change that necessitates it belong in the same commit with the justification spelled out.
+Regeneration is legitimate only after a deliberate, validated change that moved the outputs, and the commit says so (a baseline refresh that follows a change to every baryonic property is the model case). Baseline regeneration and the code change that necessitates it belong in the same commit with the justification spelled out.
 
 ### G. sage16 preserves SAGE quirks deliberately — corrected physics means a new model package
 
-The 2026-06-11 parity campaign brought sage16 close to original SAGE (halo properties bit-identical, baryonic properties within 1e-6 for 90–100% of galaxies at z=0); the deliberate precision widening of 2026-07-01 loosened the per-galaxy agreement, and the owner accepted the result as scientifically close on 2026-10-23 (`mimic-failure-archaeology`, incident 1). That parity baseline is the package's validation anchor. Dozens of `SAGE parity:` comments, concentrated in `models/sage16/`, mark code that intentionally mirrors legacy SAGE behaviour, including behaviour you may recognise as physically wrong. Do NOT "fix" them in sage16 — any fix silently invalidates the parity baseline. Per `models/sage16/README.md`: create a new model family by copying the needed modules into a new `models/<model>/` package and reconciling properties, units, parameters, tests, and plots there. If a change to sage16 is genuinely intended to diverge from SAGE, it must be deliberate, measured (non-negotiable E), and accompanied by a physics-baseline refresh (non-negotiable F).
+sage16 is scientifically close to original SAGE, not identical: halo properties are bit-identical and baryonic properties agree to 1e-6 for most galaxies at z=0, a result the owner accepted after the precision widening loosened the per-galaxy agreement (`mimic-failure-archaeology`, incident 1; the dated record is in Provenance and maintenance). That parity baseline is the package's validation anchor. Dozens of `SAGE parity:` comments, concentrated in `models/sage16/`, mark code that intentionally mirrors legacy SAGE behaviour, including behaviour you may recognise as physically wrong. Do NOT "fix" them in sage16 — any fix silently invalidates the parity baseline. Per `models/sage16/README.md`: create a new model family by copying the needed modules into a new `models/<model>/` package and reconciling properties, units, parameters, tests, and plots there. If a change to sage16 is genuinely intended to diverge from SAGE, it must be deliberate, measured (non-negotiable E), and accompanied by a physics-baseline refresh (non-negotiable F).
 
 ### H. Git discipline (from AGENTS.md — restated, not replaced)
 
@@ -115,7 +115,7 @@ Complete all three steps for every commit and report the outcome:
 
 ## 4. The rename/refactor trap
 
-History: the `models/sage → models/sage16` rename (commit `3c40e2b5`) left stale references all over the repo. Commit `332153c7` later fixed the docs fallout — ~62 stale `models/sage/` references across guides, READMEs, and scripts, including a broken run-file path in `first_run.sh` that made fresh-clone setup fail. Worse, commit `a646e7b4` discovered that the sage16 physics baseline test had been **silently skipping since the rename** because its model-name guard and paths still said "sage", and test-harness model defaults were hardcoded to "sage" too. The fix derived harness defaults from the Makefile's `DEFAULT_MODEL` (see `tests/framework/harness.py` → `scripts/discovery.py:makefile_default`) so there is now one source of truth.
+A rename leaves stale references across the repo (guides, READMEs, scripts, a run-file path in `first_run.sh`), and worse, a guard that still names the old model **silently skips** its test (the sage16 physics baseline test did exactly that after the `models/sage → models/sage16` rename, because its model-name guard, its paths and the harness model defaults still said "sage"). The harness defaults derive from the Makefile's `DEFAULT_MODEL` (see `tests/framework/harness.py` → `scripts/discovery.py:makefile_default`), which is the one source of truth.
 
 Rule — after ANY rename or path move:
 
@@ -146,7 +146,7 @@ Job `test` (Build and Test), default selectors, steps in order:
 8. `make tests-ladder` (not part of `make tests`)
 9. `make tests-unit`
 10. `make tests-integration`
-11. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (up to 8.4e-4 relative for sage26, apart from `tcool` and `CoolingRate`, which its baseline test holds to 1e-2 under the relaxed gate; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
+11. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (on Linux (Ubuntu 26.04, x86-64, gcc) the sage26 baseline differs by at most 3.3e-4 relative apart from `tcool`, `CoolingRate`, `CGMgas` and `MetalsCGMgas`, which differ by up to 1.43e-3 in one or two galaxies at snapshot 63 and which its baseline test holds to 1e-2 under the relaxed gate, every other field to 1e-3; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
 
 Job `horizontal-v3` (45 min timeout), needs no real dataset:
 
@@ -156,7 +156,7 @@ Job `horizontal-v3` (45 min timeout), needs no real dataset:
 4. `make tests-distributed` with `MPIRUN="mpirun --oversubscribe"`
 5. `make tests-rate` with the same `MPIRUN` (the whole rate battery)
 
-Job `sage26`: `make MODEL=sage26 SIMULATION=mini-millennium` build, `check-generated` and `validate-modules`, the three tiers, with `make tests-scientific` at `MIMIC_BASELINE_RTOL=1e-3`, where the package's baseline test holds `tcool` and `CoolingRate` to 1e-2.
+Job `sage26`: `make MODEL=sage26 SIMULATION=mini-millennium` build, `check-generated` and `validate-modules`, the three tiers, with `make tests-scientific` at `MIMIC_BASELINE_RTOL=1e-3`, where the package's baseline test holds `tcool`, `CoolingRate`, `CGMgas` and `MetalsCGMgas` to 1e-2 and every other field to 1e-3.
 
 Notes: `make` runs `lint-parameters` automatically as pre-build validation, so CI's build step covers it. Memory-leak gating happens inside the test suites themselves (C unit tests call `check_memory_leaks()` in-process; integration tests assert against each run's captured output). If local validation followed section 1, CI holds no surprises except the Linux-vs-macOS tolerance band.
 
@@ -164,15 +164,19 @@ Notes: `make` runs `lint-parameters` automatically as pre-build validation, so C
 
 Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-12-16 (the ladder step added); the note on per-snapshot arrays added on 2026-12-10 and checked against `scripts/generate_properties.py` then. Re-verify before relying on volatile specifics:
 
+Dated records moved out of the rules above: commit `6cbeafe4` found a silently re-narrowed local float in `sage_reincorporation.c` only because the FULL suite ran with strict tolerances (rule C). Commit `a646e7b4` regenerated all baselines after the parity campaign changed every baryonic property, and said so (rule F). The parity campaign of 2026-06-11 brought sage16 close to original SAGE (halo properties bit-identical, baryonic properties within 1e-6 for 90–100% of galaxies at z=0), the deliberate precision widening of 2026-07-01 loosened the per-galaxy agreement, and the owner accepted the result as scientifically close on 2026-10-23 (rule G). The rename of `models/sage` to `models/sage16` (commit `3c40e2b5`) left stale references; commit `332153c7` fixed the docs fallout, about 62 stale `models/sage/` references across guides, READMEs and scripts, including a broken run-file path in `first_run.sh` that made fresh-clone setup fail; commit `a646e7b4` found that the sage16 physics baseline test had been silently skipping since the rename and derived the harness defaults from the Makefile's `DEFAULT_MODEL` (section 4).
+
 ```bash
 grep -n 'DEFAULT_MODEL\|DEFAULT_SIMULATION' Makefile             # current default selectors
-grep -n 'name:' .github/workflows/ci.yml                        # CI jobs and step list still as documented
+# CI jobs and step list still as documented
+grep -n 'name:' .github/workflows/ci.yml
 rg -n 'SAGE parity' models/sage16/ src/core/ | wc -l             # parity-comment count
 rg -n 'weaken errors into warnings|Never simplify failing' docs/STYLE-GUIDE.md
 rg -n 'Repository Boundaries' docs/STYLE-GUIDE.md
 git log --oneline -n1 3c40e2b5 a646e7b4 332153c7 6cbeafe4        # incident commits still resolvable
 sed -n '1,30p' scripts/regenerate_baseline.sh                    # HDF5 baseline procedure unchanged
-sed -n '1,30p' models/sage16/modules/_tests/test_scientific_sage_physics_baseline.py  # physics refresh
+# physics refresh
+sed -n '1,30p' models/sage16/modules/_tests/test_scientific_sage_physics_baseline.py
 make help | grep -E 'generate|check-|validate|lint|tests'         # target names still current
 ```
 

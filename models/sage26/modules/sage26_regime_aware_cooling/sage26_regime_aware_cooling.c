@@ -8,14 +8,15 @@
  * 1 sage26_calculate_cooling_budget writes only its no-cooling transport, so the radio and apply
  * modules write nothing, and this module owns every galaxy's cooling:
  *
- *   mdot_cool = mdot_stream = 0
+ *   mdot_cool = mdot_stream = 0, RcoolToRvir = -1
  *   Regime 0:    CGMgas > 0 ? cooling_recipe_cgm : reset_cgm_diagnostics
  *   otherwise:   HotGas > 0 ? cooling_recipe_hot, then save the float tcool
  *                             when Vvir > 0 && tcool > 0
  *                CGMgas > 0 ? cooling_recipe_cgm
  *                           : reset_cgm_diagnostics if the hot diagnostics are invalid
  *                valid hot diagnostics: tcool = saved, tff = -1
- *   apply CGM, capped to CGMgas, then hot, capped to the HotGas the hot AGN left
+ *   apply CGM, capped to CGMgas, then hot, capped to the HotGas the hot AGN left; a transfer that
+ *   empties its reservoir moves all of the reservoir's metals
  *   CoolingRate = rate(CGM + hot)
  *
  * The recipes are the shared composed ones (shared/sage_cooling_physics.h:
@@ -23,7 +24,8 @@
  * radio-mode AGN call; the CGM recipe, in either regime, leaves the black hole, Heating and Rheat
  * as they are. Cooling and Heating accumulate inside the recipes, before the application caps.
  * Every wrapper local is local to the call; nothing is carried between modules. The hot recipe's
- * float mdot stores go to the raw state properties mdot_cool_raw and mdot_stream_raw, which
+ * float mdot stores, scaled to the applied rate after the reservoir cap and the AGN suppression, go
+ * to the raw state properties mdot_cool_raw and mdot_stream_raw, which
  * sage26_finalize_cooling_heating converts to the output mdot fields.
  *
  * Reference: Croton et al. (2006, 2016); Dekel & Birnboim (2006); Carr et al. (2023)
@@ -174,9 +176,11 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   int hot_diagnostics_valid = 0;
 
   // The float mdot rates are reset on every call and assigned only on the hot recipe's cold-stream
-  // path below; here they are the raw state properties
+  // path below; here they are the raw state properties. RcoolToRvir is reset too: only the hot
+  // recipe forms a cooling radius, so it stays -1 in Regime 0 and without hot gas
   galaxy->mdot_cool_raw = 0.0f;
   galaxy->mdot_stream_raw = 0.0f;
+  galaxy->RcoolToRvir = -1.0f;
 
   if (galaxy->Regime == 0) {
     /* The CGM regime cools its CGM pair only */
@@ -198,7 +202,7 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       }
       t->hot_called = 1;
       if (t->hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS) {
-        /* The streams' float stores, before the cap and the AGN */
+        /* The streams' float stores, scaled to the applied rate after the cap and the AGN */
         galaxy->mdot_cool_raw = t->hot.stream.mdot_cool;
         galaxy->mdot_stream_raw = t->hot.stream.mdot_stream;
       }
@@ -233,8 +237,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // SAGE parity: a capped transfer moves metallicity * mass, not all the reservoir's metals as
-  // cool_gas_onto_galaxy does, so a rounding residue of metals can stay in an emptied reservoir.
+  // A transfer that empties its reservoir moves all of the reservoir's metals, as
+  // cool_gas_onto_galaxy does, leaving no rounding residue; otherwise metallicity * mass moves
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;
@@ -243,10 +247,12 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       t->cgm_apply = SAGE26_RAC_APPLY_CAPPED;
     }
     const double metallicity = mimic_get_metallicity(galaxy->CGMgas, galaxy->MetalsCGMgas);
+    const double cgm_metals =
+        (cgm_cooling >= galaxy->CGMgas) ? galaxy->MetalsCGMgas : metallicity * cgm_cooling;
     galaxy->ColdGas += cgm_cooling;
-    galaxy->MetalsColdGas += metallicity * cgm_cooling;
+    galaxy->MetalsColdGas += cgm_metals;
     galaxy->CGMgas -= cgm_cooling;
-    galaxy->MetalsCGMgas -= metallicity * cgm_cooling;
+    galaxy->MetalsCGMgas -= cgm_metals;
     t->cgm_metallicity = metallicity;
   }
 
@@ -258,10 +264,12 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       t->hot_apply = SAGE26_RAC_APPLY_CAPPED;
     }
     const double metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
+    const double hot_metals =
+        (hot_cooling >= galaxy->HotGas) ? galaxy->MetalsHotGas : metallicity * hot_cooling;
     galaxy->ColdGas += hot_cooling;
-    galaxy->MetalsColdGas += metallicity * hot_cooling;
+    galaxy->MetalsColdGas += hot_metals;
     galaxy->HotGas -= hot_cooling;
-    galaxy->MetalsHotGas -= metallicity * hot_cooling;
+    galaxy->MetalsHotGas -= hot_metals;
     t->hot_metallicity = metallicity;
   }
   t->cgm_applied = cgm_cooling;

@@ -63,12 +63,13 @@ struct Sage26RegimeAwareCoolingTrace {
  * @brief SAGE26's cooling_recipe_regime_aware on one galaxy
  *
  * The whole transaction with CGMrecipeOn 1, through the shared helpers
- * (shared/sage_cooling_physics.h): the mdot reset, the regime branch with the hot recipe and its
- * AGN, the saved hot diagnostics, the CGM recipe (no AGN: it leaves the black hole, Heating and
- * Rheat), the diagnostic reset or restoration, the CGM application capped to CGMgas then the hot
- * application capped to the HotGas the hot AGN left, each with its own metallicity, and the final
- * CoolingRate. The raw float mdot rates go to mdot_cool_raw and mdot_stream_raw. The cooling tables
- * must be loaded (sage26_calculate_cooling_budget_init).
+ * (shared/sage_cooling_physics.h): the mdot and RcoolToRvir reset, the regime branch with the hot
+ * recipe and its AGN, the saved hot diagnostics, the CGM recipe (no AGN: it leaves the black hole,
+ * Heating and Rheat), the diagnostic reset or restoration, the CGM application capped to CGMgas
+ * then the hot application capped to the HotGas the hot AGN left, each with its own metallicity
+ * (all of the reservoir's metals when the transfer empties it), and the final CoolingRate. The raw
+ * float mdot rates, scaled to the applied rate, go to mdot_cool_raw and mdot_stream_raw. The
+ * cooling tables must be loaded (sage26_calculate_cooling_budget_init).
  *
  * @param halo      Halo whose galaxy cools (galaxy not NULL)
  * @param params    Run configuration (units, Hubble_h, G, Omega, ZZ, Snaplistlen)

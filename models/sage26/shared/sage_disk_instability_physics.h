@@ -56,9 +56,10 @@ struct MimicSageInstabilityLocals {
  * Moves the fraction unstable_stars / (StellarMass - BulgeMass) of every per-snapshot disk
  * history bin into the bulge bins, then transfers the unstable disk stars and their metals into
  * BulgeMass, MetalsBulgeMass and InstabilityBulgeMass exactly as SAGE26 does, with no cap on the
- * transferred mass and no clamp of the bulge to the stellar totals, then updates the
- * instability-bulge radius from the disk radius saved before the transfer (a no-op in
- * BulgeSizeOn 0), and returns the unstable cold-gas fraction where SAGE26's gas branch is taken.
+ * transferred mass, BulgeMass clamped to StellarMass after its addition and MetalsBulgeMass not
+ * clamped, then updates the instability-bulge radius from the disk radius saved before the
+ * transfer (a no-op in BulgeSizeOn 0), and returns the unstable cold-gas fraction where SAGE26's
+ * gas branch is taken.
  *
  * @param halo                     Halo holding the galaxy (its own Vmax is read)
  * @param ctx                      Module context with the gravitational constant G
@@ -128,10 +129,15 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
         mimic_sage_move_disk_histories_to_bulge(gal, unstable_stars / disk_stars);
       }
 
-      /* SAGE parity: no cap on the transfer and no clamp of the bulge, so BulgeMass can end one
-       * float rounding above StellarMass */
+      /* SAGE parity: no cap on the transfer, so MetalsBulgeMass can end one float rounding above
+       * MetalsStellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
+      /* unstable_stars is at most the disk's stars, so the bulge exceeds StellarMass only by float
+       * rounding; it is clamped to it */
+      if (gal->BulgeMass > gal->StellarMass) {
+        gal->BulgeMass = gal->StellarMass;
+      }
       gal->MetalsBulgeMass = (float)fma(metallicity, unstable_stars, (double)gal->MetalsBulgeMass);
 
       /* The instability-bulge radius follows the three stores; with BulgeSizeOn 0 it

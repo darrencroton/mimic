@@ -14,8 +14,8 @@ Test cases:
     and the burst run in one pipeline that supplies cold gas. Some galaxies must burst (a
     positive StarFormationRate, which no other module in this pipeline writes), a bursting row
     must carry stars, bulge, instability-channel bulge and outflow, no row may carry
-    merger-channel bulge (the pipeline has no mergers), BulgeMass must stay within SAGE26's
-    rounding bound of StellarMass, and every written reservoir must be finite and non-negative.
+    merger-channel bulge (the pipeline has no mergers), BulgeMass must not exceed StellarMass, and
+    every written reservoir must be finite and non-negative.
     The run also reports no memory leak.
 
 Author: Mimic Development Team
@@ -26,7 +26,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 # Repository root and paths
 REPO_ROOT = Path(__file__).parent.parent.parent.parent.parent.parent
@@ -107,68 +106,6 @@ FULL_PIPELINE_PARAMS = {
 }
 
 
-def burst_write_limit(param_file):
-    """An upper limit on the bursts one galaxy can have in a run of this parameter file
-
-    sage26_starburst_feedback's process_by_galaxy channel bursts a galaxy at most once per
-    substep, and a galaxy lives at most one snapshot interval per entry of the simulation's
-    snapshot list, so the limit is the number of a_list entries times SubSteps. The
-    fixed timestep scheme is required: a dynamic scheme's substep count is not SubSteps.
-    """
-    with open(param_file) as handle:
-        params = yaml.safe_load(handle)
-    scheme = str(params.get("TimestepScheme", "fixed")).lower()
-    assert scheme == "fixed", f"bulge bound assumes the fixed timestep scheme, got {scheme}"
-    substeps = int(params.get("SubSteps", 1))
-    with open(params["simulation"]["config"]) as handle:
-        simulation = yaml.safe_load(handle)
-    a_list = Path(simulation["input"]["snapshot_list_file"])
-    if not a_list.is_absolute():
-        a_list = REPO_ROOT / a_list
-    snapshots = sum(1 for line in a_list.read_text().splitlines() if line.strip())
-    return snapshots * substeps
-
-
-def bulge_upper_bound(stellar_mass, bulge_mass, param_file):
-    """The largest BulgeMass SAGE26's arithmetic allows a row of these pipelines
-
-    BulgeMass <= StellarMass + (3 * B + 1) * D, where B = burst_write_limit(param_file)
-    and D = 2**-22 * max(StellarMass, BulgeMass) + 2**-148 (one float rounding of the
-    larger reservoir, with room for the double roundings, and the subnormal spacing).
-
-    Why it holds. These pipelines run sage26_disk_instability and this module's
-    process_by_galaxy burst, with no disk star formation, no mergers and no stellar
-    stripping, so a galaxy's StellarMass and BulgeMass start at 0 and change only through
-    its own bursts and instability transfers, and never decrease (stars, recycled_stars
-    and unstable_stars are non-negative). Let e = BulgeMass - StellarMass after b bursts.
-    By induction, -b * D <= e <= (3 * b + 1) * D:
-
-    - a burst adds the rounded double recycled_stars = (1 - RecycleFraction) * stars to
-      BulgeMass and the same product to StellarMass; each sum is rounded to double and then to
-      float, so e moves by at most one float rounding of each reservoir plus the product's
-      double rounding, at most D in either direction;
-    - the instability transfer adds unstable_stars to BulgeMass only when the star fraction is
-      positive, i.e. when the float disk StellarMass - BulgeMass is positive, so only from
-      e < 0, and it never lowers e. That disk is exactly -e (the two floats are within a factor
-      of two). The float disk mass ColdGas + (-e) exceeds ColdGas only if -e is at least half a
-      float spacing of ColdGas, so unstable_stars is at most -e plus one float spacing of the
-      disk mass plus double roundings, at most 3 * (-e), and the transfer leaves
-      e <= 2 * (-e) + D <= 3 * b * D + D.
-
-    The constants are generous (2**-22 for 2**-23 plus double terms, 3 for 2 plus 2**-25),
-    which also covers the double rounding of this bound's own evaluation. The bound is not
-    looser than SAGE26's arithmetic: the excess does grow with the number of bursts, as
-    test_unit_sage26_starburst_feedback.c::test_consecutive_bursts_bulge_excess_grows pins
-    with SAGE26's own bits (two floats above after three bursts), so no fixed number of
-    floats bounds it. These pipelines show no row above StellarMass at all.
-    """
-    stellar = np.asarray(stellar_mass, dtype=np.float32).astype(np.float64)
-    bulge = np.asarray(bulge_mass, dtype=np.float32).astype(np.float64)
-    bursts = burst_write_limit(param_file)
-    spacing = 2.0**-22 * np.maximum(stellar, bulge) + 2.0**-148
-    return stellar + (3 * bursts + 1) * spacing
-
-
 def test_full_pipeline_burst():
     """Disk-instability bursts happen in a pipeline that supplies gas, and credit one channel
 
@@ -187,6 +124,12 @@ def test_full_pipeline_burst():
     The outflow check skips a StarFormationRate below the smallest normal float: on micro-Uchuu 3
     orphans of 309,156 carry about 1e-44 with ColdGas 0 and an outflow rate of exactly 0
     (underflow). The stars, bulge and instability-channel checks still cover them.
+
+    BulgeMass <= StellarMass holds exactly. The pipeline has no disk star formation, no mergers
+    and no stellar stripping, so a galaxy's StellarMass and BulgeMass change only through its own
+    bursts and instability transfers, and each ends with BulgeMass clamped to StellarMass: the
+    burst after it adds its locked stars to both, the instability after its transfer (the
+    post-merger recheck does not run: the pipeline has no mergers).
     """
     if not MIMIC_EXE.exists():
         raise TestSkipped("Mimic not built")
@@ -253,12 +196,10 @@ def test_full_pipeline_burst():
         halos["MergerBulgeMass"] == 0.0
     ), "Without mergers no burst credits the merger channel"
 
-    # Bulge mass does not exceed stellar mass beyond SAGE26's float rounding
-    param_file = run.output_dir.parent / f"{run.output_dir.name}.yaml"
+    # Every burst and every instability transfer clamps BulgeMass to StellarMass
     assert np.all(
-        halos["BulgeMass"]
-        <= bulge_upper_bound(halos["StellarMass"], halos["BulgeMass"], param_file)
-    ), "BulgeMass should not exceed StellarMass beyond SAGE26's rounding bound"
+        halos["BulgeMass"] <= halos["StellarMass"]
+    ), "BulgeMass should not exceed StellarMass"
 
 
 def main():

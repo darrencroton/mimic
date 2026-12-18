@@ -7,11 +7,11 @@
  * accretion capped to ColdGas, the black-hole, cold-gas and cold-metal updates with the
  * negative-metal floor, for SFprescription 1 the hydrogen clamp (H2gas, then H1gas, fitted into the
  * hydrogen of the remaining cold gas), the wind against the cold and then the cold plus
- * selected-pair binding energies, the QuasarModeBHaccretionMass accumulation and, for a positive
- * accretion, TimeOfLastQuasarBurst. The wind's
- * second test selects the WIND HOST's CGM pair with CGMrecipeOn 1 and the host's own Regime 0,
- * its hot pair otherwise; the host is the galaxy that grows the black hole (the merger target or
- * the unstable galaxy), never the FoF central as such.
+ * selected-pair binding energies (a wind that ejects the cold gas sets H2gas and H1gas to 0 under
+ * every SFprescription), the QuasarModeBHaccretionMass accumulation and, for a positive
+ * accretion, TimeOfLastQuasarBurst. The wind's second test selects the WIND HOST's CGM pair with
+ * CGMrecipeOn 1 and the host's own Regime 0, its hot pair otherwise; the host is the galaxy that
+ * grows the black hole (the merger target or the unstable galaxy), never the FoF central as such.
  *
  * Trigger channels, each with the time its growth records (mimic_sage_substep_event_time):
  * - process_by_galaxy: the disk instability's gas branch (UnstableDiskGasFraction > 0,

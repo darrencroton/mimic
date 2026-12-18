@@ -30,9 +30,11 @@
  *   classifies no row
  * - test_empty_input_ignored: a NULL row array, no rows and a negative row count return 0 and
  *   write nothing
- * - test_types_classified_type3_kept: Types 0, 1 and 2 are classified (no Type restriction) with
- *   the same fraction whatever the CGM Regime (-1, 0, 1: SAGE26 applies no regime restriction); a
- *   Type 3 row and a galaxy-less row keep a seeded FFBRegime; an input FFBRegime is overwritten
+ * - test_centrals_classified_others_kept: only Type 0 rows are classified, with the same fraction
+ *   whatever the CGM Regime (-1, 0, 1: SAGE26 applies no regime restriction), and their input
+ *   FFBRegime is overwritten both ways; a satellite and an orphan keep a seeded FFBRegime that
+ *   their deviate would flip, as do a Type 3 row and a galaxy-less row; a satellite's unset draw
+ *   is still set
  * - test_reads_narrowed_mvir: the fraction is SAGE26's of the float Mvir, not the core's double
  * - test_reads_current_redshift: the fraction uses ctx->redshift, not the redshift of the row's
  *   stored snapshot
@@ -75,7 +77,7 @@ extern int sage26_determine_ffb_regime_process(struct ModuleContext *ctx, struct
                                                int ngal);
 extern int sage26_determine_ffb_regime_cleanup(void);
 
-#define MAX_ROWS 8
+#define MAX_ROWS 10
 
 /* The mini-Millennium Hubble_h */
 #define TEST_HUBBLE_H 0.73
@@ -489,50 +491,66 @@ int test_empty_input_ignored(void) {
 }
 
 /**
- * @test    test_types_classified_type3_kept
- * @brief   Types 0, 1 and 2 are each classified, with no Type restriction and, whatever their CGM
- *          Regime (-1, 0, 1), with the same fraction; Type 3 (SAGE26's mergeType > 0) and
- *          galaxy-less rows keep a seeded FFBRegime; an input FFBRegime is overwritten
+ * @test    test_centrals_classified_others_kept
+ * @brief   Only Type 0 rows are classified, whatever their CGM Regime (-1, 0, 1), with the same
+ *          fraction; a satellite and an orphan with the same Mvir and a deviate that would flip
+ *          them keep their FFBRegime, and so do Type 3 and galaxy-less rows; a satellite's unset
+ *          draw is still set at its first sighting
  */
-int test_types_classified_type3_kept(void) {
+int test_centrals_classified_others_kept(void) {
   TEST_ASSERT(init_ok("1") == 0, "init must succeed");
   const double z = 7.0;
   const float m = mvir_at_offset(z, 0.0);
   const double f = sage26_ffb_fraction(m, z, TEST_HUBBLE_H);
-  struct Halo halos[6];
-  struct GalaxyData gals[6];
-  make_row(&halos[0], &gals[0], 0, (double)m, 10, 0); /* deviate below f -> 1 */
-  make_row(&halos[1], &gals[1], 1, (double)m, 11, 0); /* satellite, deviate below f -> 1 */
-  make_row(&halos[2], &gals[2], 2, (double)m, 12, 0); /* Type 2 with a mass, below f -> 1 */
+  struct Halo halos[9];
+  struct GalaxyData gals[9];
+  make_row(&halos[0], &gals[0], 0, (double)m, 10, 0); /* central, deviate below f: 0 -> 1 */
+  make_row(&halos[1], &gals[1], 0, (double)m, 11, 0); /* central, CGM Regime 0 */
+  make_row(&halos[2], &gals[2], 0, (double)m, 12, 0); /* central, CGM Regime 1 */
   for (int i = 0; i < 3; i++) {
     gals[i].Regime = i - 1; /* SAGE26 applies no regime restriction: CGM Regime -1, 0, 1 */
   }
-  make_row(&halos[3], &gals[3], 2, 0.0, 13, 1);       /* orphan, Mvir 0: f 0 -> 0 */
-  make_row(&halos[4], &gals[4], 3, (double)m, 14, 7); /* merged: skipped, keeps 7 */
-  make_row(&halos[5], &gals[5], 0, (double)m, 15, 5); /* no galaxy: skipped */
-  halos[5].galaxy = NULL;
+  make_row(&halos[3], &gals[3], 0, (double)m, 13, 1); /* central, deviate 1 above f: 1 -> 0 */
+  make_row(&halos[4], &gals[4], 1, (double)m, 14, 0); /* satellite: keeps 0 */
+  make_row(&halos[5], &gals[5], 1, (double)m, 15, 1); /* satellite: keeps 1 */
+  make_row(&halos[6], &gals[6], 2, 0.0, 16, 1);       /* orphan, Mvir 0: keeps 1 */
+  make_row(&halos[7], &gals[7], 3, (double)m, 17, 7); /* merged: skipped, keeps 7 */
+  make_row(&halos[8], &gals[8], 0, (double)m, 18, 5); /* no galaxy: skipped */
+  halos[8].galaxy = NULL;
+  gals[4].FFBDraw = MIMIC_SAGE_DRAW_UNSET; /* a satellite's unset draw is set at first sighting */
 
   struct recording_seam s;
   observe_only(&s);
-  for (int i = 0; i < 5; i++) {
-    s.deviate_for_row[i] = 0.0; /* below every positive fraction */
+  for (int i = 0; i < 9; i++) {
+    s.deviate_for_row[i] = 0.0; /* below every positive fraction: FFB if classified */
   }
-  TEST_ASSERT(run_process(halos, 6, &s, 12, z) == 0, "process must succeed");
-  printf("\n  f %.17g; FFBRegime %d %d %d %d %d %d; rows classified %d", f, gals[0].FFBRegime,
-         gals[1].FFBRegime, gals[2].FFBRegime, gals[3].FFBRegime, gals[4].FFBRegime,
-         gals[5].FFBRegime, s.observed);
-  TEST_ASSERT(f > 0.0, "the chosen mass must have a positive fraction");
+  s.deviate_for_row[3] = 1.0; /* above every fraction: not FFB if classified */
+  s.deviate_for_row[5] = 1.0;
+  s.deviate_for_row[6] = 1.0;
+  TEST_ASSERT(run_process(halos, 9, &s, 12, z) == 0, "process must succeed");
+  printf("\n  f %.17g; FFBRegime %d %d %d %d %d %d %d %d %d; rows classified %d", f,
+         gals[0].FFBRegime, gals[1].FFBRegime, gals[2].FFBRegime, gals[3].FFBRegime,
+         gals[4].FFBRegime, gals[5].FFBRegime, gals[6].FFBRegime, gals[7].FFBRegime,
+         gals[8].FFBRegime, s.observed);
+  TEST_ASSERT(f > 0.0 && f < 1.0, "the chosen mass must have a fraction strictly inside (0, 1)");
   TEST_ASSERT(gals[0].FFBRegime == 1 && gals[1].FFBRegime == 1 && gals[2].FFBRegime == 1,
-              "Types 0, 1 and 2 with a positive fraction and a lower deviate must be FFB");
+              "a central with a deviate below its fraction must be reclassified as FFB");
   for (int i = 0; i < 3; i++) {
     TEST_ASSERT(double_bits(s.trace[i].f_ffb) == double_bits(f),
                 "the fraction must be SAGE26's whatever the row's CGM Regime");
   }
-  TEST_ASSERT(gals[3].FFBRegime == 0, "an orphan with Mvir 0 must be overwritten with 0");
-  TEST_ASSERT(gals[4].FFBRegime == 7 && gals[5].FFBRegime == 5,
+  TEST_ASSERT(gals[3].FFBRegime == 0,
+              "a central with a deviate above its fraction must be reclassified as not FFB");
+  TEST_ASSERT(gals[4].FFBRegime == 0 && gals[5].FFBRegime == 1,
+              "a satellite must keep its FFBRegime, which its deviate would flip");
+  TEST_ASSERT(gals[6].FFBRegime == 1, "an orphan must keep its FFBRegime");
+  TEST_ASSERT(gals[7].FFBRegime == 7 && gals[8].FFBRegime == 5,
               "the Type 3 and galaxy-less rows must keep their FFBRegime");
-  TEST_ASSERT(s.observed == 4 && !s.observed_row[4] && !s.observed_row[5],
-              "exactly the four rows that are not Type 3 and have a galaxy must be classified");
+  TEST_ASSERT(double_bits(gals[4].FFBDraw) != double_bits(MIMIC_SAGE_DRAW_UNSET),
+              "a satellite's unset draw must still be set at its first sighting");
+  TEST_ASSERT(s.observed == 4 && s.observed_row[0] && s.observed_row[1] && s.observed_row[2] &&
+                  s.observed_row[3],
+              "exactly the four Type 0 rows with a galaxy must be classified");
   return TEST_PASS;
 }
 
@@ -792,7 +810,7 @@ int main(void) {
   printf("\n%s--- Classifier Tests ---%s\n", BLUE, NC);
   TEST_RUN(test_off_writes_nothing);
   TEST_RUN(test_empty_input_ignored);
-  TEST_RUN(test_types_classified_type3_kept);
+  TEST_RUN(test_centrals_classified_others_kept);
   TEST_RUN(test_reads_narrowed_mvir);
   TEST_RUN(test_reads_current_redshift);
   TEST_RUN(test_first_sighting_keys);

@@ -4,9 +4,12 @@
  * CGM reservoir over substeps
  *
  * Distributes the infalling gas budget from sage26_prepare_infall_budget to the central's selected
- * reservoir, one share per substep, with metallicity tracking; negative infall (mass loss) removes
- * from the ejected reservoir first. CGMrecipeOn selects the reservoir: the CGM pair with
- * CGMrecipeOn 1 and Regime 0, the hot pair otherwise. Implements SAGE26's add_infall_to_hot.
+ * reservoir, with metallicity tracking; negative infall (mass loss) removes from the ejected
+ * reservoir first. The FoF central's interval decides the share: one share of the budget per
+ * substep when it is positive, the whole budget once on the first substep at the first-snapshot
+ * boundary state (SnapNum < 0, dT not positive), and an error at any other non-positive interval.
+ * CGMrecipeOn selects the reservoir: the CGM pair with CGMrecipeOn 1 and Regime 0, the hot pair
+ * otherwise. Implements SAGE26's add_infall_to_hot.
  *
  * Reference: Croton et al. (2006, 2016)
  *
@@ -20,6 +23,7 @@
 #include "shared/central_link.h"
 #include "shared/metallicity.h"
 #include "shared/sage_cgm_routing.h"
+#include "shared/time_parity.h"
 #include "module_system/parameter_helpers.h"
 #include "module_interface.h"
 #include "module_registry.h"
@@ -66,7 +70,7 @@ int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, i
     return 0;
   }
 
-  // No FOF central is a legal no-op (the tree build enforces centrals upstream)
+  // No FoF central is a legal no-op (the tree build enforces centrals upstream)
   const int central_idx = mimic_find_fof_central_index(halos, ngal);
   if (central_idx == -1) {
     return 0;
@@ -77,10 +81,27 @@ int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, i
     return -1;
   }
 
-  struct GalaxyData *galaxy = halos[central_idx].galaxy;
+  struct Halo *const central = &halos[central_idx];
+  struct GalaxyData *galaxy = central->galaxy;
 
-  // The per-substep share of the snapshot budget
-  double infallingGas = galaxy->InfallingGas / (double)ctx->num_substeps;
+  // The FoF central's interval decides the share: one per substep over a positive interval, the
+  // whole budget once, on the first substep, at the first-snapshot boundary state
+  double dt = 0.0;
+  const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(central, ctx, &dt);
+  double infallingGas = 0.0;
+  if (dt_status == MIMIC_OBJECT_TIME_OK) {
+    infallingGas = galaxy->InfallingGas / (double)ctx->num_substeps;
+  } else if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+    if (ctx->substep_number != 0) {
+      return 0;
+    }
+    infallingGas = galaxy->InfallingGas;
+  } else {
+    ERROR_LOG("Invalid infall dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, status=%s)",
+              central->HaloNr, central->SnapNum, central->dT,
+              (ctx != NULL) ? ctx->num_substeps : -1, mimic_object_time_status_str(dt_status));
+    return -1;
+  }
 
   // Mass loss removes from the ejected gas first, then from the selected (CGM or hot) reservoir.
   // SAGE parity: when the ejected gas runs out, the residual passed on is the negative EjectedGas
@@ -126,9 +147,9 @@ int sage26_apply_infall_process(struct ModuleContext *ctx, struct Halo *halos, i
     *metals = 0.0f;
   }
 
-  DEBUG_LOG("AddInfall: Mvir=%.3e, InfallingGas/step=%.3e, %s=%.3e, substep=%d/%d",
-            halos[central_idx].Mvir, infallingGas, to_cgm ? "CGMgas" : "HotGas", *gas,
-            ctx->substep_number + 1, ctx->num_substeps);
+  DEBUG_LOG("AddInfall: Mvir=%.3e, gas to reservoir=%.3e, %s=%.3e, substep=%d/%d", central->Mvir,
+            infallingGas, to_cgm ? "CGMgas" : "HotGas", *gas, ctx->substep_number + 1,
+            ctx->num_substeps);
 
   return 0;
 }

@@ -16,6 +16,9 @@
  *     scales the clock linearly
  *   - test_type0_to_type1: infall state recorded, TimeOfInfall the snapshot, clock
  *     estimated from the fresh FoF-central virial values
+ *   - test_type0_to_type2: a central the core's make_orphan turns into an orphan merges at once
+ *     and records infallStellarMass and TimeOfInfall (the snapshot), beside the infallMvir,
+ *     infallVvir and infallVmax the core records
  *   - test_transitions: a table of (new Type, previous Type, clock held) rows giving the clock
  *     and the infall state afterwards: a central's reset, a kept or re-estimated satellite
  *     clock (strict > 999), the orphan transitions, an untouched orphan, and the rows without
@@ -40,6 +43,7 @@
 #include "../../../../tests/framework/test_framework.h"
 #include "../../../../tests/framework/test_phase_config.h"
 
+#include "core/inheritance.h"
 #include "core/module_interface.h"
 #include "core/module_registry.h"
 #include "include/globals.h"
@@ -216,6 +220,43 @@ static int test_type0_to_type1(void) {
 }
 
 /**
+ * @test    test_type0_to_type2
+ * @brief   A central that loses its subhalo merges at once and records SAGE26's infall values
+ *
+ * The core's make_orphan turns the Type 0 row into a Type 2 and records infallMvir, infallVvir
+ * and infallVmax from its last halo values; the module then sets MergTime 0, infallStellarMass
+ * to the StellarMass and TimeOfInfall to the snapshot number, as SAGE26's joining does for a
+ * Type 0 that becomes a Type 2.
+ */
+static int test_type0_to_type2(void) {
+  TEST_ASSERT(init_clock(NULL) == 0, "init succeeds");
+  struct ModuleContext ctx = make_context();
+  struct Halo rows[2];
+  struct GalaxyData galaxies[2];
+  make_pair(rows, galaxies, 0, 0, SAGE_MERGTIME_UNSET);
+  rows[1].Mvir = 2.5;
+  rows[1].Vvir = 150.0;
+  rows[1].Vmax = 175.0;
+  make_orphan(&rows[1]);
+  TEST_ASSERT(rows[1].Type == 2, "the core's make_orphan makes the row an orphan");
+
+  TEST_ASSERT(sage26_initialise_merger_clock_process(&ctx, rows, 2) == 0, "process succeeds");
+  printf("\n  Type 0 to 2: MergTime %g infallStellarMass %g TimeOfInfall %g infall Mvir %g "
+         "Vvir %g Vmax %g",
+         (double)galaxies[1].MergTime, (double)galaxies[1].infallStellarMassState,
+         (double)galaxies[1].TimeOfInfallState, rows[1].infallMvir, rows[1].infallVvir,
+         rows[1].infallVmax);
+  TEST_ASSERT(galaxies[1].MergTime == 0.0f, "a central that becomes an orphan merges at once");
+  TEST_ASSERT(galaxies[1].infallStellarMassState == 0.8f, "infallStellarMass = StellarMass");
+  TEST_ASSERT(galaxies[1].TimeOfInfallState == (float)SNAPSHOT, "TimeOfInfall = the snapshot");
+  TEST_ASSERT(rows[1].infallMvir == 2.5 && rows[1].infallVvir == 150.0 &&
+                  rows[1].infallVmax == 175.0,
+              "the core's infallMvir, infallVvir and infallVmax are the central's last values");
+  finish_clock();
+  return TEST_PASS;
+}
+
+/**
  * @test    test_transitions
  * @brief   The clock and infall state after each joining transition, one row per transition
  *
@@ -224,9 +265,9 @@ static int test_type0_to_type1(void) {
  *   - a central's clock is 999.9f whatever it held, its infall state untouched
  *   - Type 1 from Type 1 keeps a clock up to and including 999 (strict >) and re-estimates a
  *     larger one without recording infall
- *   - an orphan's clock starts at 0 when it was a Type 0 or held an unset clock, with
- *     infallStellarMass recorded and TimeOfInfall kept; otherwise it is kept, and an orphan that
- *     was already one is copied unchanged
+ *   - an orphan's clock starts at 0 when it was a Type 0 or held an unset clock, otherwise it is
+ *     kept; only a former Type 0 records infallStellarMass and TimeOfInfall (the snapshot), and
+ *     an orphan that was already one is copied unchanged
  *   - with no previous Type (-1, no recorder) the clock half of each condition still runs
  * An estimated clock (NAN in the table) is compared with the independent formula.
  */
@@ -234,8 +275,6 @@ static int test_transitions(void) {
   TEST_ASSERT(init_clock(NULL) == 0, "init succeeds");
   struct ModuleContext ctx = make_context();
   const float kept_infall_mass = 0.6f, kept_time = 33.0f, recorded_infall_mass = 0.8f;
-  /* An unchecked expectation: the infall stellar mass of an orphan without the recorder */
-  const float unchecked = NAN;
   const struct {
     int type;
     int previous_type;
@@ -253,17 +292,17 @@ static int test_transitions(void) {
       {1, 1, 999.0f, 999.0f, kept_infall_mass, kept_time, "a clock of exactly 999 is kept"},
       {1, 1, SAGE_MERGTIME_UNSET, NAN, kept_infall_mass, kept_time,
        "a clock above 999 is re-estimated without recording infall"},
-      {2, 0, SAGE_MERGTIME_UNSET, 0.0f, recorded_infall_mass, kept_time,
+      {2, 0, SAGE_MERGTIME_UNSET, 0.0f, recorded_infall_mass, (float)SNAPSHOT,
        "a Type 0 that becomes an orphan"},
       {2, 1, 1.25f, 1.25f, kept_infall_mass, kept_time, "a Type 1 that becomes an orphan"},
-      {2, 1, SAGE_MERGTIME_UNSET, 0.0f, recorded_infall_mass, kept_time,
-       "a Type 1 that becomes an orphan with an unset clock"},
+      {2, 1, SAGE_MERGTIME_UNSET, 0.0f, kept_infall_mass, kept_time,
+       "a Type 1 that becomes an orphan with an unset clock keeps its infall values"},
       {2, 2, SAGE_MERGTIME_UNSET, SAGE_MERGTIME_UNSET, kept_infall_mass, kept_time,
        "an orphan that stays an orphan is copied unchanged"},
       {1, -1, SAGE_MERGTIME_UNSET, NAN, kept_infall_mass, kept_time,
        "an unset satellite clock is estimated without the recorder, and no infall is recorded"},
-      {2, -1, SAGE_MERGTIME_UNSET, 0.0f, unchecked, kept_time,
-       "an orphan with an unset clock starts at 0 without the recorder"},
+      {2, -1, SAGE_MERGTIME_UNSET, 0.0f, kept_infall_mass, kept_time,
+       "an orphan with an unset clock starts at 0 without the recorder, recording no infall"},
   };
 
   for (size_t k = 0; k < sizeof(rows_table) / sizeof(rows_table[0]); k++) {
@@ -294,11 +333,8 @@ static int test_transitions(void) {
     } else {
       TEST_ASSERT(clock == rows_table[k].clock_out, msg);
     }
-    if (!isnan(rows_table[k].infall_stellar_mass)) {
-      snprintf(msg, sizeof(msg), "%s: infallStellarMass", rows_table[k].what);
-      TEST_ASSERT(galaxies[target].infallStellarMassState == rows_table[k].infall_stellar_mass,
-                  msg);
-    }
+    snprintf(msg, sizeof(msg), "%s: infallStellarMass", rows_table[k].what);
+    TEST_ASSERT(galaxies[target].infallStellarMassState == rows_table[k].infall_stellar_mass, msg);
     snprintf(msg, sizeof(msg), "%s: TimeOfInfall", rows_table[k].what);
     TEST_ASSERT(galaxies[target].TimeOfInfallState == rows_table[k].time_of_infall, msg);
   }
@@ -430,6 +466,7 @@ int main(void) {
 
   TEST_RUN(test_merger_time_factor);
   TEST_RUN(test_type0_to_type1);
+  TEST_RUN(test_type0_to_type2);
   TEST_RUN(test_transitions);
   TEST_RUN(test_history_reset);
   TEST_RUN(test_missing_central);

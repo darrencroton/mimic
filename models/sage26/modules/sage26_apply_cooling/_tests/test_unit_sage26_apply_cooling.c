@@ -11,7 +11,7 @@
  *   - test_module_initialization: the module initialises with its predecessor placed and leaks
  *     nothing
  *   - test_physics_cooling_transfer: partial cooling (hot and cold metallicity differ or agree),
- *     complete depletion and the coolingGas == HotGas boundary, gas and metals
+ *     complete depletion and the coolingGas == HotGas boundary
  *   - test_physics_cooling_energy_tracking: Cooling accumulates 0.5 m Vvir^2 undivided
  *   - test_cooling_rate_diagnostic: CoolingRate is SAGE26's conversion of mass / dt, with
  *     dt = dT / num_substeps
@@ -54,7 +54,8 @@ extern int sage26_apply_cooling_process(struct ModuleContext *ctx, struct Halo *
  * @brief Module context with the run configuration and one substep (num_substeps 1)
  *
  * The module derives its substep dt from halo->dT / num_substeps and reads
- * Hubble_h and UnitTime_in_s for the CoolingRate diagnostic.
+ * UnitTime_in_s for the CoolingRate diagnostic; Hubble_h is set so that a rate depending on it
+ * would show.
  */
 static struct ModuleContext create_test_context(void) {
   struct ModuleContext ctx;
@@ -240,12 +241,12 @@ int test_physics_cooling_energy_tracking(void) {
 
 /**
  * @test    test_cooling_rate_diagnostic
- * @brief   CoolingRate is SAGE26's float (m / dt) * 1e10 / Hubble_h * SEC_PER_GIGAYEAR /
- *          UnitTime_in_s, with the substep dt = dT / num_substeps
+ * @brief   CoolingRate is SAGE26's float (m / dt) * 1e10 * SEC_PER_GIGAYEAR / UnitTime_in_s, in
+ *          Msun/Gyr with no factor of h, with the substep dt = dT / num_substeps
  *
  * Expected: dT 0.02 over 1 substep, 0.04 over 2 and 0.08 over 4 all give dt = 0.02 (each division
  * is exact), so one expected value covers every row; a module that used dT undivided would
- * write a rate 2 and 4 times too small.
+ * write a rate 2 and 4 times too small, and one that divided by Hubble_h 0.73 a different value.
  */
 int test_cooling_rate_diagnostic(void) {
   static const struct {
@@ -255,7 +256,10 @@ int test_cooling_rate_diagnostic(void) {
 
   init_memory_system(0);
   const float expected =
-      (float)((3.0 / 0.02) * 1.0e10 / TEST_HUBBLE_H * SAGE_SEC_PER_GIGAYEAR / TEST_UNIT_TIME_IN_S);
+      (float)((3.0 / 0.02) * 1.0e10 * SAGE_SEC_PER_GIGAYEAR / TEST_UNIT_TIME_IN_S);
+  TEST_ASSERT(expected != (float)((3.0 / 0.02) * 1.0e10 / TEST_HUBBLE_H * SAGE_SEC_PER_GIGAYEAR /
+                                  TEST_UNIT_TIME_IN_S),
+              "precondition: a factor 1/h is visible");
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     struct Halo test_halo = create_test_halo(0, 100.0, 160.0);
     test_halo.dT = rows[k].dT;

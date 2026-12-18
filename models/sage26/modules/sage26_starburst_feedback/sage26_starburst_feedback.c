@@ -107,9 +107,9 @@ static double POST_MERGER_QUASAR_MODE_EFFICIENCY;
  * radius update and of the recheck's */
 static int BULGE_SIZE_ON;
 
-/* SAGE26's SFprescription: 0 or 1 (BR06), which the burst's star-formation and feedback commits
- * test for their hydrogen caps, the burst for its hydrogen refresh and the recheck's black-hole
- * growth for its accretion cap */
+/* SAGE26's SFprescription: 0 or 1 (BR06), which the burst tests for its hydrogen refresh and the
+ * recheck's black-hole growth for its accretion cap; the burst's star-formation and feedback
+ * commits clamp the hydrogen under both */
 static int SF_PRESCRIPTION;
 
 /* SAGE26's StarburstColdGasOn: 1, every burst uses the cold gas; 0, the H2 burst fuel, is not
@@ -134,8 +134,8 @@ static int AGN_RECIPE_ON;
 
 static double ENERGY_SN_ERG;
 static double ETA_SN_PER_MSUN;
-static double energy_sn_code;
-static double eta_sn_code;
+static double ENERGY_SN_CODE;
+static double ETA_SN_CODE;
 static bool POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED;
 static bool POST_MERGER_QUASAR_FOLLOWUP_ENABLED;
 
@@ -255,7 +255,7 @@ int sage26_starburst_feedback_init(void) {
    * sage26_calculate_supernova_feedback and sage26_ffb_star_formation also use */
   if (mimic_sage_derive_sn_codes("sage26_starburst_feedback", ENERGY_SN_ERG, ETA_SN_PER_MSUN,
                                  MimicConfig.UnitEnergy_in_cgs, MimicConfig.UnitMass_in_g,
-                                 MimicConfig.Hubble_h, &energy_sn_code, &eta_sn_code) != 0) {
+                                 MimicConfig.Hubble_h, &ENERGY_SN_CODE, &ETA_SN_CODE) != 0) {
     return -1;
   }
 
@@ -269,8 +269,8 @@ int sage26_starburst_feedback_init(void) {
   VERBOSE_LOG("  StarburstColdGasOn = %d", STARBURST_COLD_GAS_ON);
   VERBOSE_LOG("  FIREmodeOn = %d", FIRE_MODE_ON);
   VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
-  VERBOSE_LOG("  EnergySN = %.6e, energy_sn_code = %.6e", ENERGY_SN_ERG, energy_sn_code);
-  VERBOSE_LOG("  EtaSN = %.6e, eta_sn_code = %.6e", ETA_SN_PER_MSUN, eta_sn_code);
+  VERBOSE_LOG("  EnergySN = %.6e, ENERGY_SN_CODE = %.6e", ENERGY_SN_ERG, ENERGY_SN_CODE);
+  VERBOSE_LOG("  EtaSN = %.6e, ETA_SN_CODE = %.6e", ETA_SN_PER_MSUN, ETA_SN_CODE);
   VERBOSE_LOG("  post-minor-merger disk instability follow-up = %s",
               POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED ? "enabled" : "disabled");
   VERBOSE_LOG("  post-minor-merger quasar follow-up = %s",
@@ -291,8 +291,8 @@ int sage26_starburst_feedback_process(struct ModuleContext *ctx, struct Halo *ha
       .yield = YIELD,
       .frac_z_leave_disk = FRAC_Z_LEAVE_DISK,
       .threshold_major_merger = THRESHOLD_MAJOR_MERGER,
-      .energy_sn_code = energy_sn_code,
-      .eta_sn_code = eta_sn_code,
+      .energy_sn_code = ENERGY_SN_CODE,
+      .eta_sn_code = ETA_SN_CODE,
       /* The post-minor-merger recheck: SAGE26's DiskInstabilityOn is this run's configuration
        * of sage26_disk_instability, and its AGNrecipeOn > 0 that of the quasar event consumer
        * with a positive AGNrecipe */

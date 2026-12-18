@@ -76,7 +76,9 @@ static int ENHANCED_STAR_FORMATION_ON = MIMIC_SAGE_FFB_OFF;
 /* SAGE26's EnhancedSFEfficiency, epsilon_FFB, required, finite and within [0, 1] */
 static double ENHANCED_SF_EFFICIENCY;
 
-/* The existing keys the transaction reads, each with its existing validation */
+/* The existing keys the transaction reads, each with its existing validation; SFprescription is
+ * read and validated as by every reader in the package, and selects nothing here: the commits
+ * clamp the hydrogen phases under both values */
 static double STAR_FORMING_DISK_FACTOR;
 static int SF_PRESCRIPTION;
 static double RECYCLE_FRACTION;
@@ -282,7 +284,6 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
   /* compute_sn_feedback_ffb's locals */
   mimic_sage_fire_locals_init(&t->feedback.fire);
   t->feedback.stars_in = NAN;
-  t->feedback.mass_loading_written = -1;
   t->feedback.stars_cap_binds = -1;
   t->feedback.stars_out = NAN;
   t->feedback.reheated_out = NAN;
@@ -298,6 +299,7 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
 
   /* update_from_feedback's locals */
   t->commit.reheated_mass_clamped = NAN;
+  t->commit.reheated_metallicity = NAN;
   t->commit.ejected_mass_capped = NAN;
   t->commit.metallicity_selected = NAN;
   t->commit.metals_to_eject = NAN;
@@ -306,6 +308,7 @@ static void trace_init(struct Sage26FfbStarFormationTrace *t) {
   t->commit.selected_metals_at_cap = NAN;
   t->commit.reservoir_cgm = -1;
   t->commit.reheat_clamp_binds = -1;
+  t->commit.reheat_empties = -1;
   t->commit.ejected_cap_binds = -1;
   t->commit.metals_cap_binds = -1;
   t->commit.hydrogen_caps = (struct MimicSageHydrogenCapLocals){-1, NAN, -1, -1};
@@ -503,7 +506,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
    * H2gas, H1gas and the history sample and commits nothing, the convention of
    * sage26_apply_star_formation_supernova (which samples, then returns before its commits) */
   if (ctx->central_galaxy == NULL || ctx->central_galaxy->galaxy == NULL) {
-    DEBUG_LOG("No FOF central available for the FFB feedback and yield destination");
+    DEBUG_LOG("No FoF central available for the FFB feedback and yield destination");
     t.path = SAGE26_FFB_PATH_NO_CENTRAL;
     observe(&t);
     return 0;
@@ -534,8 +537,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
 
   const double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   t.metallicity = metallicity;
-  mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, SF_PRESCRIPTION,
-                                        &t.sf_caps);
+  mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, &t.sf_caps);
 
   /* The per-snapshot DISK histories take the burst's stars, after the commit and with the
    * metallicity from before it, in the bin of the snapshot being evolved to */
@@ -574,7 +576,7 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair
    * with CGMrecipeOn 1 */
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass,
-                                  feedback_metallicity, SF_PRESCRIPTION, CGM_RECIPE_ON, &t.commit);
+                                  feedback_metallicity, CGM_RECIPE_ON, &t.commit);
 
   // ========================================================================
   // 11. The yield from the stars committed

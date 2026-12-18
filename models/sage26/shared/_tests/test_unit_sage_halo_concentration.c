@@ -11,18 +11,24 @@
  *   - test_velocity_guards: Vvir +0, -0 and negative, and Vmax +0, -0 and negative, each on its
  *     own, return +0 with nothing formed
  *   - test_ratio_below_one: Vmax < Vvir returns +0 after forming ratio_sq
- *   - test_ratio_exactly_one: Vmax == Vvir returns exactly 1.0 after exactly 60 steps, c_lo stays
- *     at its bound 1.0 and c_hi ends at SAGE26's inline value (the double just above 1)
- *   - test_jump: the last ratio below f(2.5546875) returns exactly 1.0, the next SAGE26's inline
- *     result, 2.5546875 or more
- *   - test_tie_at_visited_midpoint: a ratio_sq equal to f at the visited midpoint 7.21875 (the
- *     strict f_mid < ratio_sq moves c_hi) gives SAGE26's inline result
+ *   - test_ratio_exactly_one: Vmax == Vvir returns SAGE26's inline result after exactly 60
+ *     steps, the root of A c / mu(c) = 1 on the bracket's rising branch, about 2.1906: above the
+ *     lower bound 2.1626 (where f is below 1, so c_lo leaves it) and the smallest result for
+ *     finite velocities
+ *   - test_continuous_near_lower_bound: two adjacent ratios near f(2.5546875), about 1.00503,
+ *     each give SAGE26's inline result and concentrations within 1e-9 of each other, both
+ *     between the ratio-1 result and 2.6
+ *   - test_tie_at_visited_midpoint: a ratio_sq equal, at run time, to f at a midpoint the
+ *     bisection visits (step 3 or later): the strict f_mid < ratio_sq moves c_hi (the final c_hi
+ *     is at most the midpoint, where <= ends with c_lo at least it), and the helper equals
+ *     SAGE26's inline loop
  *   - test_typical_and_saturated_ratios: a table of Vmax / Vvir ratios, each equal to SAGE26's
  *     inline loop bit for bit: 1.5 (typical), 10 (saturates at exactly 200, c_hi at its bound)
- *     and a NaN Vmax (it passes the guards, so ratio_sq is NaN and the result is exactly 1.0)
- *   - test_dispatch_selects_by_type: Type 0 takes the current pair, 1, 2 and -1 the infall pair,
- *     each float widened exactly
- *   - test_get_halo_concentration: mode 0 returns 0 forming nothing; mode 3 inverts the selected
+ *     and a NaN Vmax (it passes the guards, so ratio_sq is NaN, c_hi falls at every step and the
+ *     result is the double just above the lower bound 2.1626)
+ *   - test_mode3_pair_is_current: the pair is the galaxy's current float Vmax and Vvir, each
+ *     widened exactly
+ *   - test_get_halo_concentration: mode 0 returns 0 forming nothing; mode 3 inverts the current
  *     pair (SAGE26's inline result); an unsupported mode (1, 2, -1 or 4) returns NaN
  *   - test_validator: 0 and 3 accepted; 1, 2, -1 and 4 refused naming ConcentrationOn
  */
@@ -80,7 +86,8 @@ sage26_inline_inversion(const double vmax_in, const double vvir_in, struct inlin
     return 0.0;
   const double ratio_sq = (Vmax / Vvir) * (Vmax / Vvir);
   const double A = 0.21621;
-  double c_lo = 1.0, c_hi = 200.0;
+  const double NFW_C_MIN = 2.1626;
+  double c_lo = NFW_C_MIN, c_hi = 200.0;
   if (ratio_sq < 1.0)
     return 0.0;
   for (int iter = 0; iter < 60; iter++) {
@@ -176,23 +183,27 @@ int test_ratio_below_one(void) {
 
 /**
  * @test    test_ratio_exactly_one
- * @brief   Vmax == Vvir: every visited f_mid is at least 1, so c_lo stays 1.0, c_hi falls to the
- *          double just above 1 in exactly 60 steps (another step count ends elsewhere), and the
- *          return rounds to exactly 1.0
+ * @brief   Vmax == Vvir: f at the lower bound 2.1626 is below 1 (about 0.99997), so c_lo leaves
+ *          the bound and the bisection converges in exactly 60 steps on the root of
+ *          A c / mu(c) = 1, about 2.1906, SAGE26's inline result bit for bit: the smallest
+ *          concentration finite velocities produce
  */
 int test_ratio_exactly_one(void) {
   const double vv[2] = {200.0, 1.0};
+  const double c_min = 2.1626;
+  const double f_at_c_min = 0.21621 * c_min / (log(1.0 + c_min) - c_min / (1.0 + c_min));
+  TEST_ASSERT(f_at_c_min < 1.0, "f at the lower bound must be below 1, so a ratio of 1 has a root");
   for (int k = 0; k < 2; k++) {
     struct MimicSageConcentrationLocals l;
     const double c = helper(vv[k], vv[k], &l);
-    printf("\n  Vmax = Vvir = %g: %a, ratio_sq %a, bracket [%a, %a], steps %d", vv[k], c,
+    printf("\n  Vmax = Vvir = %g: %.17g, ratio_sq %a, bracket [%a, %a], steps %d", vv[k], c,
            l.ratio_sq, l.c_lo, l.c_hi, l.iterations);
-    TEST_ASSERT(c == 1.0, "Vmax == Vvir must return exactly 1.0");
     TEST_ASSERT(l.ratio_sq == 1.0 && l.below_one == 0, "ratio_sq must be exactly 1");
-    TEST_ASSERT(l.c_lo == MIMIC_SAGE_CONCENTRATION_C_LO && l.c_lo == 1.0,
-                "c_lo must stay at its bound 1.0");
-    TEST_ASSERT(l.c_hi == nextafter(1.0, 2.0),
-                "c_hi must end at the double just above 1 after exactly 60 steps");
+    TEST_ASSERT(MIMIC_SAGE_CONCENTRATION_C_LO == c_min, "the lower bound must be 2.1626");
+    TEST_ASSERT(c > 2.19 && c < 2.191, "Vmax == Vvir must return about 2.1906");
+    TEST_ASSERT(l.c_lo > c_min, "c_lo must leave its bound");
+    const double f_c = 0.21621 * c / (log(1.0 + c) - c / (1.0 + c));
+    TEST_ASSERT(fabs(f_c - 1.0) < 1e-12, "the result must be the root of A c / mu(c) = 1");
     TEST_ASSERT(l.iterations == 60, "the bisection must take exactly 60 steps");
     TEST_ASSERT(differs_from_inline(vv[k], vv[k], "ratio 1") == 0, INLINE_MESSAGE);
   }
@@ -200,35 +211,117 @@ int test_ratio_exactly_one(void) {
 }
 
 /**
- * @test    test_jump
- * @brief   Either side of the jump at f(2.5546875), about 1.00503 (the non-monotonic quirk): with
- *          Vvir 1, the last Vmax returning exactly 1.0 and the next double, which returns SAGE26's
- *          inline result (2.5546875)
+ * @test    test_continuous_near_lower_bound
+ * @brief   Two adjacent ratios near f(2.5546875), about 1.00503, with Vvir 1: each gives SAGE26's
+ *          inline result, and the two concentrations lie within 1e-9 of each other and between the
+ *          ratio-1 result and 2.6, as the bracket holds only the rising branch of the relation
  */
-int test_jump(void) {
-  const double q_last = 1.0025106939461708;
-  const double q_first = nextafter(q_last, 2.0);
+int test_continuous_near_lower_bound(void) {
+  const double q_low = 1.0025106939461708;
+  const double q_high = nextafter(q_low, 2.0);
   struct MimicSageConcentrationLocals l;
-  const double below = helper(q_last, 1.0, &l);
-  printf("\n  Vmax %.17g: %a (ratio_sq %.17g)", q_last, below, l.ratio_sq);
-  TEST_ASSERT(below == 1.0, "the last ratio below the jump must return exactly 1.0");
-  TEST_ASSERT(l.c_lo == 1.0, "c_lo must stay at its bound below the jump");
-  const double above = helper(q_first, 1.0, &l);
-  printf("\n  Vmax %.17g: %.17g (ratio_sq %.17g)", q_first, above, l.ratio_sq);
-  TEST_ASSERT(above >= 2.5546875, "the first ratio above the jump must return 2.5546875 or more");
-  TEST_ASSERT(differs_from_inline(q_last, 1.0, "below the jump") == 0, INLINE_MESSAGE);
-  TEST_ASSERT(differs_from_inline(q_first, 1.0, "above the jump") == 0, INLINE_MESSAGE);
+  const double at_one = helper(1.0, 1.0, &l);
+  const double low = helper(q_low, 1.0, &l);
+  printf("\n  Vmax %.17g: %.17g (ratio_sq %.17g)", q_low, low, l.ratio_sq);
+  const double high = helper(q_high, 1.0, &l);
+  printf("\n  Vmax %.17g: %.17g (ratio_sq %.17g)", q_high, high, l.ratio_sq);
+  TEST_ASSERT(low > at_one && low < 2.6 && high > at_one && high < 2.6,
+              "both ratios must give a concentration between the ratio-1 result and 2.6");
+  TEST_ASSERT(fabs(high - low) < 1e-9, "adjacent ratios must give adjacent concentrations");
+  TEST_ASSERT(differs_from_inline(q_low, 1.0, "the lower ratio") == 0, INLINE_MESSAGE);
+  TEST_ASSERT(differs_from_inline(q_high, 1.0, "the higher ratio") == 0, INLINE_MESSAGE);
   return TEST_PASS;
 }
 
 /**
+ * @brief SAGE26's loop with <= in place of its strict f_mid < ratio_sq: where a tie moves c_lo, for
+ *        test_tie_at_visited_midpoint; reports the final bracket
+ */
+static CONCENTRATION_TEST_NOINLINE void inline_inversion_tie_moves_c_lo(const double vmax_in,
+                                                                        const double vvir_in,
+                                                                        double *c_lo_out,
+                                                                        double *c_hi_out) {
+  volatile double vmax_runtime = vmax_in;
+  volatile double vvir_runtime = vvir_in;
+  const double ratio_sq = (vmax_runtime / vvir_runtime) * (vmax_runtime / vvir_runtime);
+  const double A = 0.21621;
+  double c_lo = 2.1626, c_hi = 200.0;
+  for (int iter = 0; iter < 60; iter++) {
+    const double c_mid = 0.5 * (c_lo + c_hi);
+    const double f_mid = A * c_mid / (log(1.0 + c_mid) - c_mid / (1.0 + c_mid));
+    if (f_mid <= ratio_sq) {
+      c_lo = c_mid;
+    } else {
+      c_hi = c_mid;
+    }
+  }
+  *c_lo_out = c_lo;
+  *c_hi_out = c_hi;
+}
+
+/** @brief SAGE26's f(c) = A c / mu(c) at c, evaluated at run time with the runtime libm */
+static CONCENTRATION_TEST_NOINLINE double runtime_f(const double c_in) {
+  volatile double c_runtime = c_in;
+  const double c = c_runtime;
+  return 0.21621 * c / (log(1.0 + c) - c / (1.0 + c));
+}
+
+/**
  * @test    test_tie_at_visited_midpoint
- * @brief   ratio_sq equal to f at the visited midpoint 7.21875 (the inline loop reports the tie):
- *          the strict f_mid < ratio_sq moves c_hi, and the result is SAGE26's inline one
- *          (7.2187499999999947; <= would give 7.21875)
+ * @brief   ratio_sq equal to f at a midpoint the bisection visits: the strict f_mid < ratio_sq
+ *          moves c_hi, and the helper equals SAGE26's inline loop bit for bit
+ *
+ * The tie is constructed at run time, so it holds on any libm. The bisection whose c_hi moves at
+ * every step visits the midpoints m_k = 0.5 * (2.1626 + c_hi) with c_hi halving towards 2.1626;
+ * from step 3 on, the first m_k whose f(m_k), formed with the runtime log, is the exact square of
+ * a double Vmax (Vvir 1) gives ratio_sq == f(m_k). The inline loop must report its first tie at
+ * step k; the helper must equal the inline loop (return, final bracket, 60 steps); and the
+ * helper's final c_hi must be at most m_k (the tie moved c_hi to m_k and nothing later moved it
+ * above), where the same loop with <= (the tie moving c_lo) ends with c_lo at least m_k. The final
+ * bracket is asserted, not the returned midpoint: once c_hi sits at m_k, c_lo climbs to within an
+ * ulp of it and their midpoint can round to m_k itself.
  */
 int test_tie_at_visited_midpoint(void) {
-  TEST_ASSERT(differs_from_inline(1.1273365592411466, 1.0, "tie at 7.21875") == 0, INLINE_MESSAGE);
+  double c_hi = MIMIC_SAGE_CONCENTRATION_C_HI;
+  int tie_step = -1;
+  double tie_mid = NAN, tie_vmax = NAN;
+  for (int k = 0; k < 40 && tie_step < 0; k++) {
+    const double c_mid = 0.5 * (MIMIC_SAGE_CONCENTRATION_C_LO + c_hi);
+    if (k >= 3) {
+      const double f = runtime_f(c_mid);
+      double v = sqrt(f);
+      for (int n = 0; n < 64; n++) {
+        v = nextafter(v, 0.0);
+      }
+      for (int n = 0; n < 129; n++, v = nextafter(v, INFINITY)) {
+        if (v * v == f) {
+          tie_step = k;
+          tie_mid = c_mid;
+          tie_vmax = v;
+          break;
+        }
+      }
+    }
+    c_hi = c_mid;
+  }
+  printf("\n  tie at step %d: midpoint %.17g, Vmax %.17g", tie_step, tie_mid, tie_vmax);
+  TEST_ASSERT(tie_step >= 3, "a visited midpoint whose f is the square of a double must exist");
+
+  struct inline_result r;
+  (void)sage26_inline_inversion(tie_vmax, 1.0, &r);
+  TEST_ASSERT(r.first_tie_step == tie_step, "the inline loop must tie f at that step's midpoint");
+  TEST_ASSERT(differs_from_inline(tie_vmax, 1.0, "tie at a visited midpoint") == 0, INLINE_MESSAGE);
+  struct MimicSageConcentrationLocals l;
+  (void)helper(tie_vmax, 1.0, &l);
+  double le_c_lo, le_c_hi;
+  inline_inversion_tie_moves_c_lo(tie_vmax, 1.0, &le_c_lo, &le_c_hi);
+  printf("\n  strict bracket [%.17g, %.17g], <= bracket [%.17g, %.17g]", l.c_lo, l.c_hi, le_c_lo,
+         le_c_hi);
+  TEST_ASSERT(l.bracket_absent == 0 && l.c_hi <= tie_mid,
+              "the strict comparison must move c_hi at the tie: the final c_hi is at most the "
+              "midpoint");
+  TEST_ASSERT(le_c_lo >= tie_mid, "with <= the tie moves c_lo: its final c_lo is the midpoint or "
+                                  "more, so the case separates the two comparisons");
   return TEST_PASS;
 }
 
@@ -240,7 +333,10 @@ int test_tie_at_visited_midpoint(void) {
  * Vmax / Vvir 1.5 is the typical path. Vmax / Vvir 10 (ratio_sq 100, far beyond f(200) ~ 10.04)
  * has no upper rejection: c_lo rises every step, c_hi stays at its bound 200 and the return is
  * exactly 200. A NaN Vmax passes both velocity guards (every comparison with NaN is false), so
- * ratio_sq is NaN, f_mid < ratio_sq never holds and c_hi falls onto c_lo = 1: exactly 1.0.
+ * ratio_sq is NaN, f_mid < ratio_sq never holds and c_hi falls onto c_lo = 2.1626: the result is
+ * the double just above 2.1626. Neither literal depends on how log rounds: every f_mid on [2.1626,
+ * 200] lies far below 100, and no comparison with NaN holds, so both follow from the bracket's
+ * arithmetic alone; the typical row is compared with the inline loop only.
  */
 int test_typical_and_saturated_ratios(void) {
   static const struct {
@@ -252,7 +348,8 @@ int test_typical_and_saturated_ratios(void) {
   } rows[] = {
       {"typical ratio 1.5", 300.0, 200.0, 2.25, 0.0},
       {"ratio 10 saturates at 200", 2000.0, 200.0, 100.0, 200.0},
-      {"a NaN Vmax passes the guards and returns 1.0", NAN, 200.0, NAN, 1.0},
+      {"a NaN Vmax passes the guards and returns just above 2.1626", NAN, 200.0, NAN,
+       2.1626000000000003},
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     struct MimicSageConcentrationLocals l;
@@ -276,64 +373,46 @@ int test_typical_and_saturated_ratios(void) {
 // ============================================================================
 
 /**
- * @test    test_dispatch_selects_by_type
- * @brief   Type 0 takes Vmax and Vvir; 1, 2 and -1 take infallVmax and infallVvir, each float
- *          widened exactly
+ * @test    test_mode3_pair_is_current
+ * @brief   The mode-3 pair is the galaxy's current float Vmax and Vvir, each widened exactly
  */
-int test_dispatch_selects_by_type(void) {
-  const float vmax = 220.3f, vvir = 180.7f, infall_vmax = 260.1f, infall_vvir = 199.9f;
-  const int types[4] = {0, 1, 2, -1};
-  for (int k = 0; k < 4; k++) {
-    const struct MimicSageConcentrationPair p =
-        mimic_sage_concentration_mode3_pair(types[k], vmax, vvir, infall_vmax, infall_vvir);
-    printf("\n  Type %d: infall %d, pair %.9g / %.9g", types[k], p.infall, p.vmax, p.vvir);
-    if (types[k] == 0) {
-      TEST_ASSERT(p.infall == 0 && p.vmax == (double)vmax && p.vvir == (double)vvir,
-                  "Type 0 must take the current float pair, widened");
-    } else {
-      TEST_ASSERT(p.infall == 1 && p.vmax == (double)infall_vmax && p.vvir == (double)infall_vvir,
-                  "any other Type must take the infall float pair, widened");
-    }
-  }
+int test_mode3_pair_is_current(void) {
+  const float vmax = 220.3f, vvir = 180.7f;
+  const struct MimicSageConcentrationPair p = mimic_sage_concentration_mode3_pair(vmax, vvir);
+  printf("\n  pair %.9g / %.9g", p.vmax, p.vvir);
+  TEST_ASSERT(p.vmax == (double)vmax && p.vvir == (double)vvir,
+              "the pair must be the current float pair, widened");
   return TEST_PASS;
 }
 
 /**
  * @test    test_get_halo_concentration
- * @brief   Mode 0 returns 0 forming nothing; mode 3 inverts the pair its Type selects, where the
- *          two pairs give different results; an unsupported mode returns NaN
+ * @brief   Mode 0 returns 0 forming nothing; mode 3 inverts the current pair; an unsupported mode
+ *          returns NaN
  */
 int test_get_halo_concentration(void) {
   struct MimicSageHaloConcentrationLocals l;
-  /* current pair ratio 1.5, infall pair ratio below 1 */
-  const float vmax = 300.0f, vvir = 200.0f, infall_vmax = 100.0f, infall_vvir = 200.0f;
+  /* ratio 1.5 */
+  const float vmax = 300.0f, vvir = 200.0f;
   struct inline_result r;
   const double current = sage26_inline_inversion((double)vmax, (double)vvir, &r);
 
-  double c = mimic_sage_get_halo_concentration(0, 0, vmax, vvir, infall_vmax, infall_vvir, &l);
-  printf("\n  mode 0: %a, selected %d", c, l.selected_infall);
-  TEST_ASSERT(double_bits(c) == double_bits(0.0) && l.selected_infall == -1 && l.pair_absent == 1,
-              "mode 0 must return 0 with no pair selected");
+  double c = mimic_sage_get_halo_concentration(0, vmax, vvir, &l);
+  printf("\n  mode 0: %a, pair absent %d", c, l.pair_absent);
+  TEST_ASSERT(double_bits(c) == double_bits(0.0) && l.pair_absent == 1,
+              "mode 0 must return 0 with no pair formed");
   TEST_ASSERT(l.inversion.ratio_sq_absent == 1 && l.inversion.bracket_absent == 1,
               "mode 0 must form nothing");
 
-  c = mimic_sage_get_halo_concentration(3, 0, vmax, vvir, infall_vmax, infall_vvir, &l);
-  printf("\n  mode 3, Type 0: %.17g (inline %.17g)", c, current);
-  TEST_ASSERT(double_bits(c) == double_bits(current) && l.selected_infall == 0,
-              "Type 0 must invert the current pair");
-  c = mimic_sage_get_halo_concentration(3, 1, vmax, vvir, infall_vmax, infall_vvir, &l);
-  printf("\n  mode 3, Type 1: %a", c);
-  TEST_ASSERT(double_bits(c) == double_bits(0.0) && l.selected_infall == 1 &&
-                  l.inversion.below_one == 1,
-              "Type 1 must invert the infall pair (ratio below 1)");
-  c = mimic_sage_get_halo_concentration(3, 1, infall_vmax, infall_vvir, vmax, vvir, &l);
-  TEST_ASSERT(double_bits(c) == double_bits(current),
-              "Type 1 must invert the infall pair (ratio 1.5)");
+  c = mimic_sage_get_halo_concentration(3, vmax, vvir, &l);
+  printf("\n  mode 3: %.17g (inline %.17g)", c, current);
+  TEST_ASSERT(double_bits(c) == double_bits(current) && l.pair_absent == 0 &&
+                  l.pair.vmax == (double)vmax && l.pair.vvir == (double)vvir,
+              "mode 3 must invert the current pair");
 
   const int unsupported[4] = {1, 2, -1, 4};
   for (int k = 0; k < 4; k++) {
-    c = mimic_sage_get_halo_concentration(unsupported[k], 0, vmax, vvir, infall_vmax, infall_vvir,
-                                          &l);
+    c = mimic_sage_get_halo_concentration(unsupported[k], vmax, vvir, &l);
     TEST_ASSERT(isnan(c), "an unsupported mode must return NaN");
   }
   return TEST_PASS;
@@ -381,12 +460,12 @@ int main(void) {
   TEST_RUN(test_velocity_guards);
   TEST_RUN(test_ratio_below_one);
   TEST_RUN(test_ratio_exactly_one);
-  TEST_RUN(test_jump);
+  TEST_RUN(test_continuous_near_lower_bound);
   TEST_RUN(test_tie_at_visited_midpoint);
   TEST_RUN(test_typical_and_saturated_ratios);
 
   printf("\n%s--- The Dispatch and the Validator ---%s\n", BLUE, NC);
-  TEST_RUN(test_dispatch_selects_by_type);
+  TEST_RUN(test_mode3_pair_is_current);
   TEST_RUN(test_get_halo_concentration);
   TEST_RUN(test_validator);
 

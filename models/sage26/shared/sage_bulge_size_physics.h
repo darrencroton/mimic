@@ -9,7 +9,7 @@
  *
  * - mimic_sage_get_bulge_radius(): mode 0 zeroes the three radii and returns 0. Mode 3 sums the
  *   two channel masses; a non-positive sum zeroes the three radii and returns 0; otherwise a
- *   component radius is zeroed only when its channel mass is exactly zero, a positive channel
+ *   component radius is zeroed when its channel mass is zero or negative, a positive channel
  *   mass with a non-positive radius takes a fallback (Shen et al. 2003 eq. 33 for the merger
  *   channel; 0.2 * DiskScaleRadius, or Shen when the disk radius is not positive, for the
  *   instability channel), and the channel-mass-weighted average is stored in BulgeRadius and
@@ -98,22 +98,22 @@ static inline int mimic_sage_validate_bulge_size_on(const char *module_name, con
  * call does not form it; each flag is -1 where the call does not evaluate it.
  */
 struct MimicSageBulgeRadiusLocals {
-  double M_merger;           /**< the float MergerBulgeMass widened */
-  double M_instability;      /**< the float InstabilityBulgeMass widened */
-  double M_total;            /**< M_merger + M_instability */
-  double M_merger_sun;       /**< M_merger * 1e10 / h, merger fallback */
-  double log_R_merger_kpc;   /**< 0.56 * log10(M_merger_sun) - 5.54 */
-  double R_merger;           /**< the merger radius the average uses */
-  double R_disc;             /**< the float DiskScaleRadius widened, instability fallback */
-  double M_inst_sun;         /**< M_instability * 1e10 / h, Shen instability fallback */
-  double log_R_inst_kpc;     /**< 0.56 * log10(M_inst_sun) - 5.54 */
-  double R_instability;      /**< the instability radius the average uses */
-  double R_bulge;            /**< the weighted average */
-  int total_nonpositive;     /**< M_total <= 0.0 */
-  int merger_mass_zero;      /**< M_merger == 0.0: MergerBulgeRadius zeroed */
-  int instability_mass_zero; /**< M_instability == 0.0: InstabilityBulgeRadius zeroed */
-  int merger_fallback;       /**< M_merger > 0 && R_merger <= 0: the Shen fallback ran */
-  int instability_fallback;  /**< 0 none, 1 the disk fallback, 2 Shen */
+  double M_merger;                  /**< the float MergerBulgeMass widened */
+  double M_instability;             /**< the float InstabilityBulgeMass widened */
+  double M_total;                   /**< M_merger + M_instability */
+  double M_merger_sun;              /**< M_merger * 1e10 / h, merger fallback */
+  double log_R_merger_kpc;          /**< 0.56 * log10(M_merger_sun) - 5.54 */
+  double R_merger;                  /**< the merger radius the average uses */
+  double R_disc;                    /**< the float DiskScaleRadius widened, instability fallback */
+  double M_inst_sun;                /**< M_instability * 1e10 / h, Shen instability fallback */
+  double log_R_inst_kpc;            /**< 0.56 * log10(M_inst_sun) - 5.54 */
+  double R_instability;             /**< the instability radius the average uses */
+  double R_bulge;                   /**< the weighted average */
+  int total_nonpositive;            /**< M_total <= 0.0 */
+  int merger_mass_nonpositive;      /**< M_merger <= 0.0: MergerBulgeRadius zeroed */
+  int instability_mass_nonpositive; /**< M_instability <= 0.0: InstabilityBulgeRadius zeroed */
+  int merger_fallback;              /**< M_merger > 0 && R_merger <= 0: the Shen fallback ran */
+  int instability_fallback;         /**< 0 none, 1 the disk fallback, 2 Shen */
 };
 
 /**
@@ -153,8 +153,8 @@ static inline void mimic_sage_bulge_radius_locals_reset(struct MimicSageBulgeRad
   locals->R_instability = NAN;
   locals->R_bulge = NAN;
   locals->total_nonpositive = -1;
-  locals->merger_mass_zero = -1;
-  locals->instability_mass_zero = -1;
+  locals->merger_mass_nonpositive = -1;
+  locals->instability_mass_nonpositive = -1;
   locals->merger_fallback = -1;
   locals->instability_fallback = -1;
 }
@@ -222,14 +222,13 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
     return 0.0;
   }
 
-  /* SAGE parity: a component radius is zeroed only when its channel mass is EXACTLY zero, so a
-   * stale radius beside a negative channel mass survives */
-  const int merger_mass_zero = M_merger == 0.0;
-  const int instability_mass_zero = M_instability == 0.0;
-  if (merger_mass_zero) {
+  // A component radius is zeroed when its channel mass is gone (zero or negative)
+  const int merger_mass_nonpositive = M_merger <= 0.0;
+  const int instability_mass_nonpositive = M_instability <= 0.0;
+  if (merger_mass_nonpositive) {
     gal->MergerBulgeRadius = 0.0f;
   }
-  if (instability_mass_zero) {
+  if (instability_mass_nonpositive) {
     gal->InstabilityBulgeRadius = 0.0f;
   }
 
@@ -283,8 +282,8 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
     locals->R_merger = R_merger;
     locals->R_instability = R_instability;
     locals->R_bulge = R_bulge;
-    locals->merger_mass_zero = merger_mass_zero;
-    locals->instability_mass_zero = instability_mass_zero;
+    locals->merger_mass_nonpositive = merger_mass_nonpositive;
+    locals->instability_mass_nonpositive = instability_mass_nonpositive;
     locals->merger_fallback = merger_fallback;
     locals->instability_fallback = instability_fallback;
   }

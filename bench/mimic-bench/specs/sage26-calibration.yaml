@@ -10,7 +10,7 @@
 # (simulations/mini-millennium/simulation_info.yaml and the scale-factor list it names) and the
 # tables under observations/. Scalars follow YAML 1.2 (only true/false are booleans).
 #
-# The statistics and targets are specs/sage16-calibration.yaml's, unchanged: mini-Millennium's
+# The statistics and targets are specs/sage16-calibration.yaml's: mini-Millennium's
 # scale-factor list (simulations/mini-millennium/mini-millennium.a_list) is Millennium's, line for
 # line, so the snapshot numbers are the same (line n is snapshot n - 1): 63 is z = 0, 58 is
 # z = 0.116, 48 is z = 0.509, 41 is z = 0.989, 37 is z = 1.386, 32 is z = 2.070 and 27 is
@@ -59,6 +59,7 @@ switches:
   H2RadialRMaxFactor: 5.0
   StarburstColdGasOn: 1
   FIREmodeOn: 1
+  RamPressureStrippingOn: 1
   AGNrecipe: 2
   BulgeSizeOn: 3
   ReionizationOn: 1

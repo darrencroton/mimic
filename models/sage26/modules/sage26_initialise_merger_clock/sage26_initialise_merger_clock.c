@@ -14,8 +14,9 @@
  *                           TimeOfInfallState = this snapshot's number;
  *                           previous Type 0 or MergTime > 999: MergTime =
  *                           estimate_merging_time(this halo, FoF's first)
- *   new Type 2 (orphan)     MergTime > 999 or previous Type 0: MergTime = 0 and
- *                           infallStellarMassState = StellarMass
+ *   new Type 2 (orphan)     MergTime > 999 or previous Type 0: MergTime = 0;
+ *                           previous Type 0: infallStellarMassState = StellarMass and
+ *                           TimeOfInfallState = this snapshot's number
  *
  * A galaxy the core created this snapshot (PreviousType -1) is a Type 0 whose clock is already
  * 999.9f and whose histories are already zero, so it is left unchanged. Without the recorder
@@ -159,11 +160,15 @@ static int join_galaxy(struct Halo *halos, const int i, const int fof_central_id
     break;
 
   case 2:
-    /* SAGE parity: a galaxy becoming an orphan records infallStellarMass but not TimeOfInfall, so a
-     * Type 0 that skips the Type 1 stage keeps TimeOfInfall -1 or an earlier infall's value */
+    // A galaxy with no clock, or a central that lost its subhalo, merges at once
     if (gal->MergTime > (double)MERGTIME_UNSET_ABOVE || previous_type == 0) {
       gal->MergTime = 0.0f;
+    }
+    /* A central becoming an orphan takes the infall values a central becoming a satellite takes; a
+     * Type 1 keeps those of its own infall */
+    if (previous_type == 0) {
       gal->infallStellarMassState = gal->StellarMass;
+      gal->TimeOfInfallState = (float)ctx->snapshot_number;
     }
     break;
 

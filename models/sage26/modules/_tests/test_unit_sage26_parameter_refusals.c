@@ -12,11 +12,12 @@
  * run file (models/sage26/modules/_tests/input/test_physics_binary.yaml), and lists the modules
  * that must refuse it, in pipeline order. A row asserts that
  *
- *   - module_system_init() fails, the log names the parameter, and the module that refused is the
- *     first listed (the first module in pipeline order that reads the parameter at that value);
+ *   - module_system_init() fails, the log names the parameter and the value the row gives it, and
+ *     the module that refused is the first listed (the first module in pipeline order that reads
+ *     the parameter at that value);
  *   - each listed module's own init() fails when called with the changed configuration, naming the
- *     parameter, so a module that stopped validating a parameter an earlier module also validates
- *     is still caught.
+ *     parameter and the value, so a module that stopped validating a parameter an earlier module
+ *     also validates is still caught.
  *
  * The rows cover, for every parameter, a missing key where the key is required, every value that is
  * out of range or unsupported, and each distinct bound a parameter has. A second table holds the
@@ -60,6 +61,7 @@
   X(sage26_determine_ffb_regime)                                                                   \
   X(sage26_apply_infall)                                                                           \
   X(sage26_reincorporation)                                                                        \
+  X(sage26_ram_pressure_stripping)                                                                 \
   X(sage26_satellite_stripping)                                                                    \
   X(sage26_calculate_cooling_budget)                                                               \
   X(sage26_radio_mode_heating)                                                                     \
@@ -114,6 +116,7 @@ static const struct entry PIPELINE[] = {
     PRE("sage26_determine_ffb_regime"),
     GAL_FH("sage26_apply_infall"),
     GAL_FH("sage26_reincorporation"),
+    GAL("sage26_ram_pressure_stripping"),
     GAL("sage26_satellite_stripping"),
     GAL("sage26_calculate_cooling_budget"),
     GAL("sage26_radio_mode_heating"),
@@ -152,10 +155,11 @@ READERS(REIONIZATION_REDSHIFT, M(reionization));
 READERS(SUPERNOVA_PARAMETER, M(ffb_star_formation), M(calculate_supernova_feedback),
         M(starburst_feedback));
 READERS(CGM_RECIPE_ON, M(determine_regime), M(prepare_infall_budget), M(apply_infall),
-        M(reincorporation), M(satellite_stripping), M(calculate_cooling_budget),
-        M(regime_aware_cooling), M(ffb_star_formation), M(apply_star_formation_supernova),
-        M(quasar_mode), M(starburst_feedback), M(apply_metal_enrichment),
-        M(resolve_mergers_and_disruption));
+        M(reincorporation), M(ram_pressure_stripping), M(satellite_stripping),
+        M(calculate_cooling_budget), M(regime_aware_cooling), M(ffb_star_formation),
+        M(apply_star_formation_supernova), M(quasar_mode), M(starburst_feedback),
+        M(apply_metal_enrichment), M(resolve_mergers_and_disruption));
+READERS(RAM_PRESSURE_STRIPPING_ON, M(ram_pressure_stripping));
 READERS(MSHOCK_MSUN, M(determine_regime), M(regime_aware_cooling));
 READERS(RADIO_MODE_EFFICIENCY, M(radio_mode_heating), M(regime_aware_cooling));
 READERS(AGN_RECIPE, M(radio_mode_heating), M(regime_aware_cooling), M(quasar_mode),
@@ -231,6 +235,11 @@ static const struct parameter_case REFUSALS[] = {
     /* validated whether or not the CGM recipe is on */
     {"MShockMsun", NULL, "CGMrecipeOn", "0", MSHOCK_MSUN},
     {"MShockMsun", "0.0", "CGMrecipeOn", "0", MSHOCK_MSUN},
+
+    /* Ram-pressure stripping, 0 or 1 */
+    {"RamPressureStrippingOn", NULL, NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
+    {"RamPressureStrippingOn", "2", NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
+    {"RamPressureStrippingOn", "-1", NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
 
     /* AGN recipe, 0 or 2, and the radio-mode efficiency, [0, 1] */
     {"AGNrecipe", NULL, NULL, NULL, AGN_RECIPE},
@@ -395,6 +404,7 @@ static const struct parameter_case REFUSALS[] = {
 static const struct parameter_case ACCEPTED[] = {
     {NULL, NULL, NULL, NULL, NULL},
     {"CGMrecipeOn", "0", NULL, NULL, NULL},
+    {"RamPressureStrippingOn", "0", NULL, NULL, NULL},
     {"EnhancedStarFormationOn", "0", NULL, NULL, NULL},
     {"ConcentrationOn", "0", NULL, NULL, NULL},
     {"SFprescription", "0", NULL, NULL, NULL},
@@ -410,6 +420,7 @@ static const struct parameter_case ACCEPTED[] = {
     {"DarkSAGEMode", "0", NULL, NULL, NULL},
     {"DustySAGEMode", "0", NULL, NULL, NULL},
     {"CGMrecipeOn", "1", NULL, NULL, NULL},
+    {"RamPressureStrippingOn", "1", NULL, NULL, NULL},
     {"EnhancedStarFormationOn", "1", NULL, NULL, NULL},
     {"ConcentrationOn", "3", NULL, NULL, NULL},
     {"SFprescription", "1", NULL, NULL, NULL},
@@ -555,17 +566,36 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
 /**
  * @brief Whether a refusal of `row` names the value as well as the key
  *
- * Checked for the supernova, ejection-efficiency and reionization parameters, for every switch and
- * for the radial-grid settings H2RadialNBins and H2RadialRMaxFactor, whose messages state both
- * ("EnergySN = -1e+51", "SFprescription = 7", "H2RadialNBins = 24"): the check prints the value
- * with %g, as the supernova, ejection-efficiency and reionization validators print it, and the
- * switches' and H2RadialNBins' %d and H2RadialRMaxFactor's %.17g give the same text for the whole
- * numbers and short decimals the cases use; a nan or inf, which the run-file loader refuses first,
- * is quoted as read.
- * A missing key has no value to name.
+ * Checked for every parameter whose refusal row changes it: the open-ended numbers, the
+ * supernova, ejection-efficiency and reionization parameters, every switch and the radial-grid
+ * settings. The messages state the value ("EnergySN = -1e+51", "SFprescription = 7",
+ * "H2RadialNBins = 24", "Yield = 1.5"). Two printing families produce them: the range helper in
+ * parameter_helpers.h ("%s = %.4g out of valid range") and the modules' own validators, whose
+ * format is "KEY = %g" for the doubles and %d for the integers. The check prints the value with
+ * %g, which gives the text of %.4g only for a value of at most four significant digits whose
+ * absolute value is below 1e4 or at least 1e6 (between them %.4g switches to exponent form: 1e+04
+ * for 10000), and the text of %d and of H2RadialRMaxFactor's %.17g for the whole numbers and short
+ * decimals the cases use; every value a row uses meets that condition. A nan or inf, which the
+ * run-file loader refuses first, is quoted as read. A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
-  static const char *const VALUE_NAMING[] = {"EnergySN",
+  static const char *const VALUE_NAMING[] = {"GlobalBaryonFraction",
+                                             "MShockMsun",
+                                             "RadioModeEfficiency",
+                                             "ReIncorporationFactor",
+                                             "Yield",
+                                             "FracZleaveDisk",
+                                             "RecycleFraction",
+                                             "SfrEfficiency",
+                                             "StarFormingDiskFactor",
+                                             "FeedbackReheatingEpsilon",
+                                             "ThresholdMajorMerger",
+                                             "ThresholdSatDisruption",
+                                             "MergerTimeFactor",
+                                             "BlackHoleGrowthRate",
+                                             "QuasarModeEfficiency",
+                                             "EnhancedSFEfficiency",
+                                             "EnergySN",
                                              "EtaSN",
                                              "FeedbackEjectionEfficiency",
                                              "Reionization_z0",
@@ -573,6 +603,7 @@ static int names_value(const struct parameter_case *row, const char *log) {
                                              "SFprescription",
                                              "AGNrecipe",
                                              "CGMrecipeOn",
+                                             "RamPressureStrippingOn",
                                              "FIREmodeOn",
                                              "EnhancedStarFormationOn",
                                              "ConcentrationOn",

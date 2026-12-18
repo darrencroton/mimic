@@ -168,7 +168,7 @@ A record a module creates is a full struct copy of its host (through `make_orpha
 - Memory: module-owned allocations via `mymalloc_cat(size, MEM_UTILITY)` and freed in `cleanup()` — the leak checker reports what you forget.
 - Treat all `ctx` fields as read-only (`ctx->substep_dt`, `ctx->central_galaxy`, `ctx->params`, ...).
 - Style: 2-space indent, 100-column, warning-clean under `-Wall -Wextra -Wshadow -Wformat-security -Wundef`; comments explain *why*, one line; mark a deliberately mirrored quirk (behaviour that looks wrong) or an arithmetic form that is deliberate (a fused multiply-add, a float rounding) with `// SAGE parity:`, in one or two lines, once per function or file when the same note would repeat (the long explanation belongs in the module README); comments say what the code does, not how it came to be.
-- First-snapshot state: the core gives a galaxy created at the first snapshot of the list no preceding interval (`SnapNum < 0`, `dT` not positive), and a module that evolves a galaxy over an interval returns early for it (`mimic_object_substep_dt()` in `models/sage26/shared/time_parity.h` reports `MIMIC_OBJECT_TIME_SKIP_INITIAL`; every `sage26` module that uses it returns on that status, and `sage26_quasar_mode` does not read `MergerEventTime` when `AGNrecipe` is 0).
+- First-snapshot state: the core gives a galaxy created at the first snapshot of the list no preceding interval (`SnapNum < 0`, `dT` not positive), and a module that evolves a galaxy over an interval returns early for it (`mimic_object_substep_dt()` in `models/sage26/shared/time_parity.h` reports `MIMIC_OBJECT_TIME_SKIP_INITIAL`; every `sage26` module that uses it returns on that status except `sage26_apply_infall`, which adds the FoF central's whole infall once, on the first substep, and returns on later ones; and `sage26_quasar_mode` does not read `MergerEventTime` when `AGNrecipe` is 0).
 - Model-local shared helpers (`models/<model>/shared/*.h`) are the home for calculations several modules need; they are model-private, not framework API.
 
 ## 10. Checklists
@@ -200,15 +200,20 @@ Verified against the live repo 2026-07-04; processing-mode and lifecycle section
 ```bash
 grep -n "^#define LOAD\|^#define VALIDATE" src/module_system/parameter_helpers.h   # macro set
 grep -n "module_precedes_in_substep_phase\|modules_in_same_substep_phase" src/core/module_registry.h
-sed -n '1,45p' src/module_system/generated/event_contracts.h                      # ID naming pattern
-grep -n "PROCESSING_MODES\|STANDALONE_FALLBACK_MODES" scripts/module_modes.py          # mode descriptors
+# ID naming pattern
+sed -n '1,45p' src/module_system/generated/event_contracts.h
+# mode descriptors
+grep -n "PROCESSING_MODES\|STANDALONE_FALLBACK_MODES" scripts/module_modes.py
 grep -n "processing_mode_descriptors" -A6 src/core/processing_modes.c              # C mode table
 grep -n "VALID_COMPILATION_FEATURES" scripts/validate_modules.py
-grep -n "standalone" scripts/generate_module_registry.py | head -5                # prototype semantics
+# prototype semantics
+grep -n "standalone" scripts/generate_module_registry.py | head -5
 ls src/module_system/template/                                                    # template files
-cat models/sage16/modules/sage_apply_cooling/module_info.yaml                     # reference metadata
+# reference metadata
+cat models/sage16/modules/sage_apply_cooling/module_info.yaml
 grep -rn "MAX_SUBSTEP_PHASES" src/ | head -3                                      # phase cap (32)
-grep -n "module_create_record" src/core/module_interface.h src/core/module_registry.c  # creation API
+# creation API
+grep -n "module_create_record" src/core/module_interface.h src/core/module_registry.c
 ```
 
 The schema tables (sections 3–6) drift only when the generator/validator scripts change; the ordering law and lifecycle contract are architectural and durable (see `mimic-architecture-contract`).

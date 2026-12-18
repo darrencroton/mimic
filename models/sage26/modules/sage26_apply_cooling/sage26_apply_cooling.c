@@ -38,7 +38,7 @@
  * @param vvir        SAGE26's float Vvir
  * @param dt          Substep interval, SAGE26's deltaT / effective_steps
  * @param coolingGas  The AGN-suppressed cooling mass
- * @param params      Run configuration (Hubble_h, UnitTime_in_s)
+ * @param params      Run configuration (UnitTime_in_s)
  */
 static void cooling_recipe_tail(struct GalaxyData *galaxy, const float vvir, const double dt,
                                 const double coolingGas, const struct MimicConfig *params) {

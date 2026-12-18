@@ -6,19 +6,20 @@ SAGE26 Cooling Rate Against Halo Mass Plot
 The cooling rate of central galaxies against halo mass, on a logarithmic axis, the
 circumgalactic-medium regime in blue and the hot regime in red; a central of any other regime is
 drawn coloured by virial temperature, with a colour bar, only where there is one. The legend is
-titled "Centrals".
+titled "Centrals". SAGE26's own counterpart is the cooling_rate_vs_mvir figure of its
+allresults-local.py.
 
 Requires: CoolingRate, Mvir, Rvir, Regime, Vvir, Type
 
 Fields read (units): CoolingRate (the mass the galaxy cooled onto its cold gas over its last
-substep, per unit time, in Msun/Gyr over h as models/sage26/model_properties.yaml declares it: the
-true rate in Msun/Gyr is the stored value times hubble_h; the figure draws that product, in
-Msun/Gyr), Mvir (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h), Rvir (Mpc/h, only to select),
-Type (0 central; only centrals are drawn), Regime (0 circumgalactic medium, 1 hot) and Vvir (km/s;
-the virial temperature is 35.9 Vvir^2 K). Regime is set each snapshot for a central; a satellite or
-an orphan keeps the value it had at its last snapshot as a central, which describes its halo at
-infall, not the halo its point stands at, and a galaxy that was never a central keeps -1, the
-property's init_value (models/sage26/model_properties.yaml).
+substep, per unit time, in Msun/Gyr with no factor of h, as models/sage26/model_properties.yaml
+describes it; the figure draws the stored value), Mvir (1e10 Msun/h, converted to Msun: x 1e10 /
+hubble_h), Rvir (Mpc/h, only to select), Type (0 central; only centrals are drawn), Regime (0
+circumgalactic medium, 1 hot) and Vvir (km/s; the virial temperature is 35.9 Vvir^2 K). Regime is
+set each snapshot for a central; a satellite or an orphan keeps the value it had at its last
+snapshot as a central, which describes its halo at infall, not the halo its point stands at, and a
+galaxy that was never a central keeps -1, the property's init_value
+(models/sage26/model_properties.yaml).
 
 Skip: the figure is skipped, with a message, when no central has a positive cooling rate, halo
 mass and virial radius.
@@ -40,13 +41,6 @@ def virial_temperature(vvir):
     Return the virial temperature in Kelvin of each halo, 35.9 times the virial velocity squared.
     """
     return 35.9 * vvir**2
-
-
-def cooling_rate_msun_per_gyr(cooling_rate, hubble_h):
-    """
-    Return the cooling rate in Msun/Gyr from the stored CoolingRate, which is Msun/Gyr over h.
-    """
-    return cooling_rate * hubble_h
 
 
 def plot(
@@ -86,7 +80,7 @@ def plot(
 
     hubble_h = metadata["hubble_h"]
 
-    cooling_rate = cooling_rate_msun_per_gyr(galaxies.CoolingRate, hubble_h)
+    cooling_rate = galaxies.CoolingRate  # Msun/Gyr, drawn as stored
     Mvir = galaxies.Mvir * 1.0e10 / hubble_h  # Convert to solar masses
     Rvir = galaxies.Rvir
     Regime = galaxies.Regime

@@ -5,8 +5,8 @@
  * The tests build FoF workspaces by hand and run the module's init() and process(). Every
  * expected concentration is derived independently of the module and of
  * shared/sage_halo_concentration.h: SAGE26's inversion is written here
- * (sage26_inline_concentration) and fed the float pair SAGE26's mode-3 dispatch selects, or the
- * expectation is a literal.
+ * (sage26_inline_concentration) and fed the float pair SAGE26's joining has at the call (the
+ * current Vmax and Vvir, Type being set to 0 first), or the expectation is a literal.
  *
  * Software quality:
  * - test_module_lifecycle: module_system_init in pre_timestep with ConcentrationOn 0 (which needs
@@ -17,9 +17,9 @@
  * test_unit_sage_dependency_contracts.c.
  *
  * Behaviour (ConcentrationOn 3 unless stated):
- * - test_current_and_infall_pairs: a new Type 0 with PreviousType 0 takes the current pair and
- *   with PreviousType 1 the infall pair; each row's pairs give different results; a previous
- *   central whose current ratio is below 1 is overwritten with 0
+ * - test_current_pair_for_every_new_central: a new Type 0 with PreviousType 0 or 1 takes its
+ *   current pair; a former satellite's infall pair would give a different result; a new central
+ *   whose current ratio is below 1 is overwritten with 0, whatever its infall pair
  * - test_kept_rows: a new Type 0 with PreviousType -1, 2 or 3, and every new Type 1 or 2 whatever
  *   its PreviousType, keep a seeded non-zero Concentration; so does a row without a galaxy, and
  *   an empty or NULL workspace writes nothing
@@ -33,8 +33,8 @@
  * progenitor's PreviousType is its Type, as sage26_record_transition_state wrote it at the end of
  * its snapshot. The expectations are SAGE26's inversion written here, fed the float pair SAGE26's
  * joining has at the call, never the module's or the shared helper's result:
- * - test_join_type1_to_0_infall_pair: a Type 1 whose subhalo becomes its FoF's first halo takes
- *   its infall pair; its current pair's result differs
+ * - test_join_type1_to_0_current_pair: a Type 1 whose subhalo becomes its FoF's first halo takes
+ *   its current pair; its infall pair's result differs
  * - test_join_type0_to_0_updated_current_pair: a central whose halo grew takes the updated pair
  *   (the halo's Vmax and the new Vvir); its pre-join pair's result differs
  */
@@ -146,8 +146,8 @@ static uint32_t bits32(const float v) {
 #endif
 
 /**
- * @brief SAGE26's concentration_from_vmax_vvir, written here, on the float pair the dispatch
- *        selected (each widened)
+ * @brief SAGE26's concentration_from_vmax_vvir, written here, on the float pair at the call (each
+ *        widened)
  *
  * Never inlined, inputs through volatile locals: the expectation must use the runtime libm.
  */
@@ -155,19 +155,20 @@ static CONCENTRATION_TEST_NOINLINE double sage26_inline_concentration(const floa
                                                                       const float vvir_f) {
   volatile double vmax_runtime = vmax_f;
   volatile double vvir_runtime = vvir_f;
-  const double Vmax = vmax_runtime;
-  const double Vvir = vvir_runtime;
-  if (Vvir <= 0.0 || Vmax <= 0.0)
+  const double vmax = vmax_runtime;
+  const double vvir = vvir_runtime;
+  if (vvir <= 0.0 || vmax <= 0.0)
     return 0.0;
-  const double ratio_sq = (Vmax / Vvir) * (Vmax / Vvir);
-  const double A = 0.21621;
-  double c_lo = 1.0, c_hi = 200.0;
+  const double ratio_sq = (vmax / vvir) * (vmax / vvir);
+  const double a = 0.21621;
+  const double c_min = 2.1626;
+  double c_lo = c_min, c_hi = 200.0;
   if (ratio_sq < 1.0)
     return 0.0;
   for (int iter = 0; iter < 60; iter++) {
     const double c_mid = 0.5 * (c_lo + c_hi);
     const double mu = log(1.0 + c_mid) - c_mid / (1.0 + c_mid);
-    const double f_mid = A * c_mid / mu;
+    const double f_mid = a * c_mid / mu;
     if (f_mid < ratio_sq) {
       c_lo = c_mid;
     } else {
@@ -207,39 +208,43 @@ int test_module_lifecycle(void) {
 // ============================================================================
 
 /**
- * @test    test_current_and_infall_pairs
- * @brief   New Type 0 rows: PreviousType 0 takes the current pair, PreviousType 1 the infall pair
- *          (SAGE26 selects the pair at the Type before joining). The other pair of each row
- *          would give a different result (ratio below 1, so 0). A previous central whose own
- *          ratio is below 1 is overwritten with 0: the earlier value is not kept
+ * @test    test_current_pair_for_every_new_central
+ * @brief   New Type 0 rows reached by joining (PreviousType 0 or 1) take their current pair, since
+ *          SAGE26 sets Type = 0 before the call: a former central and a former satellite alike.
+ *          The former satellite's infall pair would give a different result (ratio below 1, so 0).
+ *          A new central whose current ratio is below 1 is overwritten with 0, whatever its
+ *          infall pair: the earlier value is not kept
  */
-int test_current_and_infall_pairs(void) {
+int test_current_pair_for_every_new_central(void) {
   TEST_ASSERT(init_ok("3") == 0, "init must succeed");
-  struct Halo halos[3];
-  struct GalaxyData gals[3];
-  /* previous central: current 300/200 (ratio 1.5), infall 100/200 (ratio 0.25 -> 0) */
+  struct Halo halos[4];
+  struct GalaxyData gals[4];
+  /* former central: current 300/200 (ratio 1.5), infall 100/200 (ratio 0.25 -> 0) */
   make_row(&halos[0], &gals[0], 0, 0, 300.0, 200.0, 100.0, 200.0);
-  /* returning satellite: current 100/200 (-> 0), infall 330/200 (ratio 1.65) */
-  make_row(&halos[1], &gals[1], 0, 1, 100.0, 200.0, 330.0, 200.0);
-  /* previous central, current 180/200 (ratio 0.81 -> 0); the infall pair would give a value */
+  /* former satellite: current 330/200 (ratio 1.65), infall 100/200 (-> 0) */
+  make_row(&halos[1], &gals[1], 0, 1, 330.0, 200.0, 100.0, 200.0);
+  /* former central, current 180/200 (ratio 0.81 -> 0); the infall pair would give a value */
   make_row(&halos[2], &gals[2], 0, 0, 180.0, 200.0, 330.0, 200.0);
+  /* former satellite, current 180/200 (-> 0); the infall pair would give a value */
+  make_row(&halos[3], &gals[3], 0, 1, 180.0, 200.0, 330.0, 200.0);
   struct ModuleContext ctx = make_context();
-  TEST_ASSERT(sage26_set_halo_concentration_process(&ctx, halos, 3) == 0, "process must succeed");
+  TEST_ASSERT(sage26_set_halo_concentration_process(&ctx, halos, 4) == 0, "process must succeed");
 
   const float expected0 = (float)sage26_inline_concentration(300.0f, 200.0f);
   const float expected1 = (float)sage26_inline_concentration(330.0f, 200.0f);
   printf("\n  PreviousType 0: %.9g (expected %.9g); PreviousType 1: %.9g (expected %.9g); "
-         "ratio below 1: %.9g",
+         "ratio below 1: %.9g and %.9g",
          (double)gals[0].Concentration, (double)expected0, (double)gals[1].Concentration,
-         (double)expected1, (double)gals[2].Concentration);
-  TEST_ASSERT(expected0 > 1.0f && expected1 > 1.0f && expected0 != expected1,
-              "the chosen pairs must give distinct non-trivial concentrations");
+         (double)expected1, (double)gals[2].Concentration, (double)gals[3].Concentration);
+  TEST_ASSERT(expected0 > 2.0f && expected1 > 2.0f && expected0 != expected1,
+              "the current pairs must give distinct non-trivial concentrations");
   TEST_ASSERT(bits32(gals[0].Concentration) == bits32(expected0),
-              "a previous central must take its current Vmax/Vvir");
+              "a former central must take its current Vmax/Vvir");
   TEST_ASSERT(bits32(gals[1].Concentration) == bits32(expected1),
-              "a returning satellite must take its infall Vmax/Vvir");
-  TEST_ASSERT(bits32(gals[2].Concentration) == bits32(0.0f),
-              "a ratio below 1 must overwrite the earlier value with +0");
+              "a former satellite must take its current Vmax/Vvir, not its infall pair");
+  TEST_ASSERT(bits32(gals[2].Concentration) == bits32(0.0f) &&
+                  bits32(gals[3].Concentration) == bits32(0.0f),
+              "a current ratio below 1 must overwrite the earlier value with +0");
   sage26_set_halo_concentration_cleanup();
   return TEST_PASS;
 }
@@ -294,24 +299,26 @@ int test_kept_rows(void) {
  * @test    test_float_store
  * @brief   The stored float is (float) of SAGE26's double, a visible rounding;
  *          each core double is narrowed to SAGE26's float before the inversion (Vvir 200.00001
- *          and the infall pair's doubles round to floats that change the result)
+ *          and Vmax 330.0000001 round to floats that change the result), for a former central and
+ *          a former satellite
  */
 int test_float_store(void) {
   TEST_ASSERT(init_ok("3") == 0, "init must succeed");
   struct Halo halos[2];
   struct GalaxyData gals[2];
-  const double vvir_core = 200.00001;          /* not a float */
-  const double infall_vmax_core = 330.0000001; /* not a float */
+  const double vvir_core = 200.00001;   /* not a float */
+  const double vmax_core = 330.0000001; /* not a float */
   make_row(&halos[0], &gals[0], 0, 0, 300.0, vvir_core, 1.0, 1.0);
-  make_row(&halos[1], &gals[1], 0, 1, 1.0, 1.0, infall_vmax_core, vvir_core);
+  make_row(&halos[1], &gals[1], 0, 1, vmax_core, vvir_core, 1.0, 1.0);
   struct ModuleContext ctx = make_context();
   TEST_ASSERT(sage26_set_halo_concentration_process(&ctx, halos, 2) == 0, "process must succeed");
 
   const double d0 = sage26_inline_concentration(300.0f, (float)vvir_core);
-  const double d1 = sage26_inline_concentration((float)infall_vmax_core, (float)vvir_core);
-  printf("\n  current: double %.17g, stored %.9g; infall: double %.17g, stored %.9g", d0,
-         (double)gals[0].Concentration, d1, (double)gals[1].Concentration);
-  TEST_ASSERT((float)vvir_core != vvir_core && (float)infall_vmax_core != infall_vmax_core,
+  const double d1 = sage26_inline_concentration((float)vmax_core, (float)vvir_core);
+  printf("\n  former central: double %.17g, stored %.9g; former satellite: double %.17g, "
+         "stored %.9g",
+         d0, (double)gals[0].Concentration, d1, (double)gals[1].Concentration);
+  TEST_ASSERT((float)vvir_core != vvir_core && (float)vmax_core != vmax_core,
               "the core doubles must not be floats");
   TEST_ASSERT(bits32(gals[0].Concentration) == bits32((float)d0) &&
                   bits32(gals[1].Concentration) == bits32((float)d1),
@@ -406,13 +413,13 @@ static int join_then_process(struct GalaxyPool *pool, struct Halo *workspace,
 }
 
 /**
- * @test    test_join_type1_to_0_infall_pair
- * @brief   A Type 1 whose subhalo becomes its FoF's first halo (Type 1 -> 0): SAGE26's call sits
- *          before Type = 0, so the dispatch sees Type 1 and inverts the infall pair. The halo did
- *          not grow, so the current pair at the call is the halo's Vmax 76 and the kept Vvir 70,
- *          whose result differs
+ * @test    test_join_type1_to_0_current_pair
+ * @brief   A Type 1 whose subhalo becomes its FoF's first halo (Type 1 -> 0): SAGE26 sets
+ *          Type = 0 before the call, so the dispatch inverts the current pair. The halo did not
+ *          grow, so the current pair at the call is the halo's Vmax 76 and the kept Vvir 70; the
+ *          infall pair's result differs
  */
-int test_join_type1_to_0_infall_pair(void) {
+int test_join_type1_to_0_current_pair(void) {
   TEST_ASSERT(init_ok("3") == 0, "init must succeed");
   struct GalaxyPool *pool = galaxy_pool_create(4);
   struct Halo source;
@@ -423,17 +430,17 @@ int test_join_type1_to_0_infall_pair(void) {
   const int end = join_then_process(pool, workspace, &d, &source);
   TEST_ASSERT(end == 1, "the join must keep one row, and process must succeed");
 
-  const float expected = (float)sage26_inline_concentration(95.0f, 75.0f);
-  const float current_pair = (float)sage26_inline_concentration(76.0f, 70.0f);
-  printf("\n  Type 1 -> 0: Type %d, Concentration %.9g (infall pair %.9g, current pair %.9g)",
+  const float expected = (float)sage26_inline_concentration(76.0f, 70.0f);
+  const float infall_pair = (float)sage26_inline_concentration(95.0f, 75.0f);
+  printf("\n  Type 1 -> 0: Type %d, Concentration %.9g (current pair %.9g, infall pair %.9g)",
          workspace[0].Type, (double)workspace[0].galaxy->Concentration, (double)expected,
-         (double)current_pair);
+         (double)infall_pair);
   TEST_ASSERT(workspace[0].Type == 0 && workspace[0].galaxy->PreviousType == 1,
               "the joined row must be the new FoF central with PreviousType 1");
-  TEST_ASSERT(expected > 1.0f && current_pair > 1.0f && expected != current_pair,
+  TEST_ASSERT(expected > 2.0f && infall_pair > 2.0f && expected != infall_pair,
               "the two pairs must give distinct non-trivial concentrations");
   TEST_ASSERT(bits32(workspace[0].galaxy->Concentration) == bits32(expected),
-              "a returning satellite must take its infall pair");
+              "a returning satellite must take its current pair");
   galaxy_pool_destroy(pool);
   sage26_set_halo_concentration_cleanup();
   return TEST_PASS;
@@ -487,13 +494,13 @@ int main(void) {
   TEST_RUN(test_module_lifecycle);
 
   printf("\n%s--- Assignment Tests ---%s\n", BLUE, NC);
-  TEST_RUN(test_current_and_infall_pairs);
+  TEST_RUN(test_current_pair_for_every_new_central);
   TEST_RUN(test_kept_rows);
   TEST_RUN(test_float_store);
   TEST_RUN(test_off_writes_nothing);
 
   printf("\n%s--- Joining Composition Tests ---%s\n", BLUE, NC);
-  TEST_RUN(test_join_type1_to_0_infall_pair);
+  TEST_RUN(test_join_type1_to_0_current_pair);
   TEST_RUN(test_join_type0_to_0_updated_current_pair);
 
   TEST_SUMMARY();

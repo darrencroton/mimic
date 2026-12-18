@@ -1,4 +1,7 @@
 # Mimic SAGE26 on Shin-Uchuu Run Configuration - horizontal HDF5
+#
+# Identical to sage26_shin-uchuu.yaml except for simulation.name and
+# output.output_directory.
 
 model:
   name: sage26
@@ -13,7 +16,7 @@ output:
   snapshot_list: [69, 48, 44, 37, 32, 30, 27, 24]
 
 SubSteps: 10
-TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme: each
+TimestepScheme: dynamic  # SAGE26 v1.1.2's adaptive substep rule as Mimic's dynamic scheme: each
 MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
 MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
 
@@ -42,6 +45,7 @@ modules:
       - sage26_reincorporation:         process_full_halo
 
       # Satellite stripping
+      - sage26_ram_pressure_stripping:  process_by_galaxy
       - sage26_satellite_stripping:     process_by_galaxy
 
       # Cooling and AGN suppression. With CGMrecipeOn 0 the hot path (budget, radio heating,
@@ -120,9 +124,12 @@ modules:
     # Gas Reincorporation
     ReIncorporationFactor: 0.19         # Reincorporation timescale factor
 
+    # Ram-pressure stripping
+    RamPressureStrippingOn: 1           # Satellites lose cold gas to the ram pressure of their central's hot gas and CGM (0=off, 1=on)
+
     # Cooling & AGN Feedback
     AGNrecipe: 2                        # AGN feedback mode (0=off, 2=Bondi-Hoyle; 1 and 3 not supported)
-    RadioModeEfficiency: 0.08           # Radio-mode AGN feedback efficiency
+    RadioModeEfficiency: 0.0584         # Radio-mode AGN feedback efficiency
 
     # Black Hole Growth
     BlackHoleGrowthRate: 0.015          # BH growth efficiency during mergers

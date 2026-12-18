@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "e56cf6d8b82ece7960c54f02fdbc4836",
+  "source_md5": "7e475ca2e1bc85a8c112a6887805f51c",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -387,7 +387,7 @@
       "offset": 204,
       "size": 4,
       "units": "1e10 Msun/h",
-      "description": "Metal mass in cold gas reservoir; a galaxy whose cold gas a feedback-free burst emptied can hold a rounding residue just below zero (down to about -7e-19), as SAGE26 does"
+      "description": "Metal mass in cold gas reservoir"
     },
     {
       "name": "MetalsHotGas",
@@ -507,7 +507,7 @@
       "offset": 256,
       "size": 4,
       "units": "Mpc/h",
-      "description": "Heating radius from past radio-mode AGN heating of the hot gas; it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius"
+      "description": "Radio-mode AGN heating radius, a ratchet used in the hot regime only (cooling is suppressed inside it); it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius"
     },
     {
       "name": "SupernovaOutflowRate",
@@ -542,7 +542,7 @@
       "shape": [],
       "offset": 268,
       "size": 4,
-      "units": "Myr",
+      "units": "Myr/h",
       "description": "Lookback time of the galaxy's last major merger (mass ratio strictly above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one"
     },
     {
@@ -554,7 +554,7 @@
       "shape": [],
       "offset": 272,
       "size": 4,
-      "units": "Myr",
+      "units": "Myr/h",
       "description": "Lookback time of the galaxy's last minor merger (every merger not above ThresholdMajorMerger), as SAGE26 writes it; -1 times the unit factor if it never had one"
     },
     {
@@ -626,8 +626,8 @@
       "shape": [],
       "offset": 296,
       "size": 4,
-      "units": "Internal",
-      "description": "Cooling-time diagnostic - h times the time in Gyr for the hot recipe's halo dynamical time Rvir/Vvir, h^2 times the time in Gyr for the CGM recipe's cooling time (CGMrecipeOn 1); 0 after the CGM reset; -1 until first set"
+      "units": "Gyr/h",
+      "description": "Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir), or with CGMrecipeOn 1 the CGM recipe's cooling time 1.5 mu x / rho_eff / Hubble_h; 0 after the CGM reset; -1 until first set"
     },
     {
       "name": "tff",
@@ -651,7 +651,7 @@
       "offset": 304,
       "size": 4,
       "units": "dimensionless",
-      "description": "Cooling radius over the float virial radius at the last hot cooling call that formed one (uncapped, can exceed 1); early returns and CGM cooling leave it; -1 if never evaluated or after the CGMrecipeOn 1 reset"
+      "description": "Cooling radius over the float virial radius at the last cooling call (uncapped, can exceed 1); -1 when that call formed no cooling radius (an early return of the hot recipe, no hot gas, or CGM cooling only) or before the first call"
     },
     {
       "name": "CoolingRate",
@@ -663,7 +663,7 @@
       "offset": 308,
       "size": 4,
       "units": "Internal",
-      "description": "Cooled mass over the substep times 1e10/Hubble_h * SEC_PER_GIGAYEAR/UnitTime_in_s (Msun/Gyr over h) - CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass"
+      "description": "Cooling rate in Msun/Gyr - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s; CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass"
     },
     {
       "name": "mdot_cool",
@@ -675,7 +675,7 @@
       "offset": 312,
       "size": 4,
       "units": "Msun/yr",
-      "description": "Hot-halo cooling rate of the hot regime's cold-stream recipe before the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
+      "description": "Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
     },
     {
       "name": "mdot_stream",
@@ -687,7 +687,7 @@
       "offset": 316,
       "size": 4,
       "units": "Msun/yr",
-      "description": "Cold-stream cooling rate of the hot regime's cold-stream recipe before the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
+      "description": "Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
     },
     {
       "name": "H2gas",
@@ -759,7 +759,7 @@
       "offset": 340,
       "size": 4,
       "units": "dimensionless",
-      "description": "Mean metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, averaged over the snapshot substeps"
+      "description": "Metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, gas-weighted over the samples within each substep bin and averaged over the bins"
     },
     {
       "name": "SfrBulgeZ",
@@ -963,7 +963,7 @@
       "offset": 1416,
       "size": 4,
       "units": "dimensionless",
-      "description": "NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's Vmax/Vvir inversion (ConcentrationOn 3; a former satellite's infall pair), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0"
+      "description": "NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's inversion of its current Vmax/Vvir (ConcentrationOn 3, a former satellite included), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0"
     }
   ]
 }

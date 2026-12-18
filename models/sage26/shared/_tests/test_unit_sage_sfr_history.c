@@ -7,14 +7,15 @@
  * burst sampling operators and its divisors; and the three per-snapshot history helpers
  * (SFHMassDisk, SFHMassBulge, MHMetalsDisk, MHMetalsBulge): the write of new stars into a column,
  * the merger's addition of a satellite's history and the disk-to-bulge move. Expected values are
- * SAGE26 v1.0.1's expressions written out in the test, as its -O2 build computes them.
+ * SAGE26 v1.1.2's expressions written out in the test, as its -O2 build computes them.
  *
  * Test cases:
  *   - test_history_elements_distinct: the sixty (history, bin) pairs name sixty distinct
  *     float members; anything else is NULL
  *   - test_step_bin_map_and_divisors: SAGE26's bin for 7, 10, 11, 13 and 30 substeps, and
  *     invalid input; the averaging divisors for SubstepsUsed -1, 0, 3, 10 and 13
- *   - test_disk_sampling_operators: rate +=, gas samples = (the last substep of a bin wins)
+ *   - test_disk_sampling_operators: rate, gas and metals all +=, so two substeps sampled in one
+ *     bin add their cold gas and metals
  *   - test_bulge_sampling_operators: rate, gas and metals all +=
  *   - test_rate_rounds_once: the rate is the float element plus the double quotient,
  *     rounded once to float, as SAGE26's float `+=` of a double
@@ -129,22 +130,25 @@ int test_step_bin_map_and_divisors(void) {
 
 /**
  * @test    test_disk_sampling_operators
- * @brief   SfrDisk += stars / dt; SfrDiskColdGas and SfrDiskColdGasMetals assigned
+ * @brief   SfrDisk += stars / dt, SfrDiskColdGas += ColdGas and SfrDiskColdGasMetals +=
+ *          MetalsColdGas: two substeps sampled in one bin accumulate
+ *
+ * Every value is a short binary fraction, so each float sum is exact.
  */
 int test_disk_sampling_operators(void) {
   static struct GalaxyData gal;
   memset(&gal, 0, sizeof(gal));
   gal.ColdGas = 2.0f;
-  gal.MetalsColdGas = 0.04f;
+  gal.MetalsColdGas = 0.0625f;
   TEST_ASSERT(mimic_sage_sample_disk_sfr(&gal, 6, 0.5, 0.25) == 0, "sampling succeeds");
   gal.ColdGas = 1.5f;
-  gal.MetalsColdGas = 0.03f;
+  gal.MetalsColdGas = 0.03125f;
   TEST_ASSERT(mimic_sage_sample_disk_sfr(&gal, 6, 0.25, 0.25) == 0, "sampling succeeds");
   TEST_ASSERT(element(&gal, MIMIC_SFR_HISTORY_DISK, 6) == 3.0f, "the rates add: 2 + 1");
-  TEST_ASSERT(element(&gal, MIMIC_SFR_HISTORY_DISK_COLD_GAS, 6) == 1.5f,
-              "the gas sample is the last substep's");
-  TEST_ASSERT(element(&gal, MIMIC_SFR_HISTORY_DISK_COLD_GAS_METALS, 6) == 0.03f,
-              "the metals sample is the last substep's");
+  TEST_ASSERT(element(&gal, MIMIC_SFR_HISTORY_DISK_COLD_GAS, 6) == 3.5f,
+              "the gas samples add: 2 + 1.5");
+  TEST_ASSERT(element(&gal, MIMIC_SFR_HISTORY_DISK_COLD_GAS_METALS, 6) == 0.09375f,
+              "the metals samples add: 0.0625 + 0.03125");
   for (int h = 0; h < MIMIC_SFR_HISTORY_COUNT; h++) {
     for (int k = 0; k < MIMIC_SAGE_SFR_STEPS; k++) {
       const int disk = h == MIMIC_SFR_HISTORY_DISK || h == MIMIC_SFR_HISTORY_DISK_COLD_GAS ||
@@ -242,7 +246,7 @@ static int same_bits(const float a, const float b) { return memcmp(&a, &b, sizeo
  * @test    test_record_history_stars_columns
  * @brief   New stars go into one column of one pair, with SAGE26's values
  *
- * SAGE26 v1.0.1 (starformation_and_feedback, starformation_ffb, collisional_starburst_recipe):
+ * SAGE26 v1.1.2 (starformation_and_feedback, starformation_ffb, collisional_starburst_recipe):
  *   SFH[snapnum] += (1.0 - RecycleFraction) * stars;
  *   MH[snapnum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
  * which its -O2 build computes as fma(1 - R, stars, bin) for the mass bin and, with locked_dust 0,
@@ -367,7 +371,7 @@ int test_record_history_column_fatal(void) {
  * @brief   add_galaxies_together's transfer: every target bulge bin gains the satellite's disk
  *          plus bulge bin, the two summed in float before the addition
  *
- * SAGE26 v1.0.1: SFHMassBulge[t] += SFHMassDisk[p] + SFHMassBulge[p] (and the MH pair), float
+ * SAGE26 v1.1.2: SFHMassBulge[t] += SFHMassDisk[p] + SFHMassBulge[p] (and the MH pair), float
  * arithmetic throughout. Bin 5 separates the orders: onto a target bin of 1, satellite bins of
  * 2^-24 each sum to 2^-23 and give 1 + 2^-23, while adding them one at a time gives 1.
  */
@@ -410,7 +414,7 @@ int test_add_satellite_histories(void) {
  * @test    test_move_disk_histories
  * @brief   move_disk_sfh_to_bulge: (float)(f * disk) of every bin moves to the bulge bin
  *
- * SAGE26 v1.0.1: fraction <= 0 returns; f = min(fraction, 1);
+ * SAGE26 v1.1.2: fraction <= 0 returns; f = min(fraction, 1);
  *   moved = (float)(f * SFHMassDisk[i]); SFHMassDisk[i] -= moved; SFHMassBulge[i] += moved;
  * and the same for the MH pair, the subtraction and addition in float.
  */
@@ -447,7 +451,8 @@ int test_move_disk_histories(void) {
     }
     TEST_ASSERT(gal.StellarMass == 9.0f, "the move touches only the four histories");
   }
-  mimic_sage_move_disk_histories_to_bulge(NULL, 0.5); /* a NULL galaxy is ignored */
+  /* Contract: a NULL galaxy is ignored without a crash */
+  mimic_sage_move_disk_histories_to_bulge(NULL, 0.5);
   return TEST_PASS;
 }
 

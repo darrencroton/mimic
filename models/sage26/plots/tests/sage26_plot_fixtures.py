@@ -58,7 +58,7 @@ OMEGA_LAMBDA = 0.75  # simulations/mini-millennium/simulation_info.yaml
 BOX_SIZE = 62.5  # Mpc/h
 VOLUME = BOX_SIZE**3  # (Mpc/h)^3
 
-# Mini-Millennium particle mass in 1e10 Msun/h (0.0860657), used for the Len column
+# Mini-Millennium particle mass in 1e10 Msun/h, used for the Len column
 PARTICLE_MASS = 0.0860657
 
 
@@ -164,7 +164,7 @@ def build_catalogue(seed=20261107, n_halos=1500, epoch=0.0):
     merger_bulge = bulge * merger_fraction
     instability_bulge = bulge - merger_bulge
     mass_loading = rng.uniform(0.5, 10.0, n)  # dimensionless, positive for every galaxy
-    # Cooling rate as stored, Msun/Gyr over h: positive for about 80% of the galaxies, zero for the rest
+    # Cooling rate as stored, Msun/Gyr: positive for about 80% of the galaxies, zero for the rest
     cooling_rate = np.where(rng.random(n) < 0.8, 10.0 ** rng.uniform(8.0, 10.5, n), 0.0)
     # Gas accretion, Msun/yr: cooling in 1-300 and cold streams in 0-5, each for a share of
     # the galaxies, so the logarithm of the sum falls inside the figure's 0 to 4 window

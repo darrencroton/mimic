@@ -35,10 +35,10 @@ output:
   output_filename: model
   output_directory: ./output/sage26-physics-binary/
   output_format: binary
-  snapshot_list: [63, 16]             # z=0, and snapshot 16 (z=7.27), the one among five of the package run file's eight output snapshots (16, 18, 20, 23 and 27) holding the most FFBRegime 1 rows on these trees
+  snapshot_list: [63, 16]             # z=0 and z=7.27; see FFB_SNAPSHOT in the baseline test
 
 SubSteps: 10
-TimestepScheme: dynamic  # SAGE26 v1.0.1's adaptive substep rule as Mimic's dynamic scheme: each
+TimestepScheme: dynamic  # SAGE26 v1.1.2's adaptive substep rule as Mimic's dynamic scheme: each
 MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
 MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
 
@@ -72,6 +72,7 @@ modules:
       - sage26_reincorporation:         process_full_halo
 
       # Satellite stripping
+      - sage26_ram_pressure_stripping:  process_by_galaxy
       - sage26_satellite_stripping:     process_by_galaxy
 
       # Cooling and AGN suppression: with CGMrecipeOn 0 the classic hot path (budget, radio,
@@ -135,7 +136,7 @@ modules:
     MShockMsun: 6.0e11                  # Dekel & Birnboim (2006) shock mass in physical Msun (SAGE26 default); used only with CGMrecipeOn 1, but always required and validated (positive, finite)
 
     # Feedback-free bursts
-    EnhancedStarFormationOn: 1          # FFB mode: 0 = off, FFBRegime keeps its creation value 0; 1 = SAGE26's Li+24 classifier and FFB star formation (SAGE26 default); 2 not supported; required
+    EnhancedStarFormationOn: 1          # FFB mode: 0 = off, FFBRegime keeps its creation value 0; 1 = SAGE26's Li et al. (2024) classifier and FFB star formation (SAGE26 default); 2 not supported; required
     EnhancedSFEfficiency: 0.2           # FFB star-formation efficiency epsilon_FFB of SAGE26's starformation_ffb (SAGE26 default); read only with EnhancedStarFormationOn 1, but always required and validated (finite, within [0, 1])
 
     # Halo concentration
@@ -161,9 +162,12 @@ modules:
     # Gas Reincorporation
     ReIncorporationFactor: 0.19         # Scales Vcrit = 354.53 km/s
 
+    # Ram-pressure stripping
+    RamPressureStrippingOn: 1           # Satellites lose cold gas to the ram pressure of their central's hot gas and CGM (0=off, 1=on)
+
     # Cooling & AGN Feedback
     AGNrecipe: 2                        # AGN feedback mode: 2 = Bondi-Hoyle radio-mode accretion; 0 = off; 1 and 3 not supported
-    RadioModeEfficiency: 0.08           # Radio-mode AGN feedback efficiency
+    RadioModeEfficiency: 0.0584         # Radio-mode AGN feedback efficiency
 
     # Black Hole Growth
     BlackHoleGrowthRate: 0.015          # BH growth efficiency during mergers
