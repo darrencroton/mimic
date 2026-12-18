@@ -295,7 +295,7 @@ The loader is strict: an unknown, missing, repeated or non-scalar key is refused
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
 | `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` in [10, 50], log | `design` 1280, `validation` 256 |
-| `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 13 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
+| `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
 The `sage26` and `sham` specs are checks that the bench works on other packages; each says in its header that no result from it is quoted.

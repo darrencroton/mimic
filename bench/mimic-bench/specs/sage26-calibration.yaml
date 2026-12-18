@@ -32,9 +32,8 @@ box:
 # does not vary: those keys reach every run as the template has them.
 
 # --- What is varied ----------------------------------------------------------------------
-# The searched parameters, their ranges and scales are models/sage26/parameter_ranges.yaml's (the
-# parameters sage26 shares with sage16, at sage16's ranges); the parameters it holds stay at the
-# template's values.
+# The searched parameters, their ranges and scales are models/sage26/parameter_ranges.yaml's, by
+# the rules its header states; the parameters it holds stay at the template's values.
 parameters:
   from_metadata: true
   overrides: []
