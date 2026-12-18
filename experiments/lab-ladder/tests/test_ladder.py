@@ -39,6 +39,7 @@ import checks  # noqa: E402  (the path is set just above)
 import drive  # noqa: E402
 import generate  # noqa: E402
 import ladder  # noqa: E402
+import reduce  # noqa: E402
 import test_drive  # noqa: E402
 
 LAB_REL = "experiments/lab-ladder"
@@ -62,6 +63,9 @@ BOXES = tuple(LADDER["boxes"])
 SAGE16 = [rung["name"] for rung in LADDER["packages"]["sage16"]["rungs"]]
 SAGE26 = [rung["name"] for rung in LADDER["packages"]["sage26"]["rungs"]]
 CONTROLS = ["shipped-sage16", "shipped-sage26"]
+JOIN_CONTROL = LADDER["join_control"]["name"]
+# Every run file of mini-Millennium, the one box with the shipped controls.
+MINI_RUNS = [*SAGE16, *SAGE26, *CONTROLS, JOIN_CONTROL]
 
 # A stand-in for any step's command. ``steps.json`` maps a script's name, or a script's name and
 # the start of its arguments, to what it does: an exit status, a verdict, text to print, or a file
@@ -124,6 +128,8 @@ class Rig(unittest.TestCase):
     """A stand-in repository; `REAL` names the scripts that are the real ones in it."""
 
     REAL: tuple[str, ...] = ()
+    # The join control's name, as the stand-in ladder states it; None when it has no join control.
+    join_control: str | None = JOIN_CONTROL
     maxDiff = None
 
     def setUp(self) -> None:
@@ -284,6 +290,7 @@ class Rig(unittest.TestCase):
         runs = f"{RUNS_REL}/{box}"
         controls = CONTROLS if box == MINI else ["", ""]
         names = [*SAGE16, *controls[:1], *SAGE26, *controls[1:]]
+        names.append(self.join_control or "")
         expected = [f"checks.py verify-run {runs}/{name}" for name in names if name]
         expected.append(f"checks.py no-stellar-mass {runs}/sage16-00-empty")
         if box == MINI:
@@ -460,12 +467,12 @@ class RealCheckTests(Rig):
     def test_a_run_file_without_a_run_directory_is_an_error(self) -> None:
         done = self.mini()
         self.assertEqual(done.returncode, 1)
-        self.assertIn("stopped at step 6 of 8, check-runs: 23 of 23 checks", done.stderr)
+        self.assertIn("stopped at step 6 of 8, check-runs: 24 of 24 checks", done.stderr)
         verdicts = self.verdicts()
-        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 23)
+        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 24)
         self.assertEqual(
             {Path(v["subject"]["run_dir"]).name for v in verdicts if v["check"] == "verify_run"},
-            {*SAGE16, *SAGE26, *CONTROLS},
+            set(MINI_RUNS),
         )
 
 
@@ -694,9 +701,7 @@ class ChangedLadderTests(RefusalRig):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("refused", done.stderr)
         self.assertIn(f"checks.py verify-run {runs}/{self.NEW}", self.printed(done))
-        self.assertIn(
-            f"0 of {len(SAGE16) + len(SAGE26) + len(CONTROLS) + 1} on {MINI}", done.stdout
-        )
+        self.assertIn(f"0 of {len(MINI_RUNS) + 1} on {MINI}", done.stdout)
 
         # The real generator and the real run-file verdicts; the steps after them are stand-ins,
         # and the run checks then find no run to verify.
@@ -727,6 +732,53 @@ class ChangedLadderTests(RefusalRig):
         failed = [v for v in self.verdicts() if v["verdict"] != "pass"]
         self.assertEqual([v["check"] for v in failed], ["one_group_apart"], failed)
         self.assertIn("sage26-08-extra", json.dumps(failed[0]))
+
+    def remove_the_join_control(self) -> None:
+        """Take ``join_control`` out of the stand-in ladder, and its run files out of runfiles/."""
+        path = self.lab / "ladder.yaml"
+        text = path.read_text()
+        start = text.index("join_control:\n")
+        end = text.index("\npackages:\n", start)
+        path.write_text(text[:start] + text[end + 1 :])
+        self.assertNotIn("join_control", yaml.safe_load(path.read_text()))
+        for box in BOXES:
+            aside = self.root / "archive" / box
+            aside.mkdir(parents=True)
+            (self.lab / "runfiles" / box / f"{JOIN_CONTROL}.yaml").rename(
+                aside / f"{JOIN_CONTROL}.yaml"
+            )
+        self.join_control = None
+
+    def test_a_ladder_without_a_join_control_is_generated_checked_planned_and_reduced(
+        self,
+    ) -> None:
+        self.remove_the_join_control()
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.printed(done), flat(self.expected_calls(MINI)))
+        self.assertIn(f"0 of {len(MINI_RUNS) - 1} on {MINI}", done.stdout)
+        self.assertNotIn(JOIN_CONTROL, done.stdout)
+
+        # The real generator writes no control and finds no extra file; the real run-file
+        # verdicts pass; the run checks are those of every rung and shipped control alone.
+        done = self.mini()
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("stopped at step 6 of 8, check-runs: 23 of 23 checks", done.stderr)
+        self.assertEqual(
+            sorted(path.name for path in (self.lab / "runfiles" / MINI).iterdir()),
+            sorted(f"{name}.yaml" for name in MINI_RUNS if name != JOIN_CONTROL),
+        )
+        verdicts = self.verdicts()
+        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 23)
+        self.assertEqual(
+            {Path(v["subject"]["run_dir"]).name for v in verdicts if v["check"] == "verify_run"},
+            {*SAGE16, *SAGE26, *CONTROLS},
+        )
+
+        # The reducer places the same grid as for the ladder with a join control.
+        without = generate.load_ladder(self.lab / "ladder.yaml")
+        with_control = generate.load_ladder(LAB / "ladder.yaml")
+        self.assertEqual(reduce.grid_of(without), reduce.grid_of(with_control))
 
     def test_a_package_the_reducer_does_not_know_is_refused_before_the_first_step(self) -> None:
         # A copy of sage26 under another name: the run files can be made, and no table can.
@@ -764,7 +816,7 @@ class ExistingRunTests(RefusalRig):
             self.add_run(f"{MINI}/{name}")
         done = self.mini("--dry-run")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn(f"3 of {len(SAGE16) + len(SAGE26) + len(CONTROLS)} on {MINI}", done.stdout)
+        self.assertIn(f"3 of {len(MINI_RUNS)} on {MINI}", done.stdout)
 
     def test_a_run_the_driver_would_refuse(self) -> None:
         for message, changes in (
@@ -849,7 +901,7 @@ class ExistingRunTests(RefusalRig):
         self.assertIn("name its box too", warnings[0])
         self.assertEqual(self.printed(done), flat({**self.expected_calls(MINI), "build": []}))
         self.assertEqual(self.mini().returncode, 0)
-        self.assertEqual(len(self.verdicts()), 4 + 23, "the set of checks is that of the box named")
+        self.assertEqual(len(self.verdicts()), 4 + 24, "the set of checks is that of the box named")
 
     def add_stray(self, state: str) -> Path:
         """Put a run directory that no run file has the name of beside the runs of a box."""
@@ -1083,7 +1135,7 @@ class DryRunTests(Rig):
         expected["build"] = []
         self.assertEqual(self.printed(done), flat(expected))
         self.assertEqual(entries(self.base), before)
-        self.assertIn(f"1 of {len(SAGE16) + len(SAGE26) + len(CONTROLS)} on {MINI}", done.stdout)
+        self.assertIn(f"1 of {len(MINI_RUNS)} on {MINI}", done.stdout)
 
     def test_it_says_how_much_space_the_work_directory_has(self) -> None:
         done = self.mini("--dry-run")
@@ -1175,7 +1227,9 @@ class InterruptionTests(Rig):
         self.assertEqual(final.returncode, 0, final.stderr)
         self.assertEqual([entries(path) for path in kept], before)
         self.assertEqual(
-            self.started(), [*SAGE16[:4], *SAGE16[3:], *SAGE26, *CONTROLS], "each run made once"
+            self.started(),
+            [*SAGE16[:4], *sorted({*MINI_RUNS} - {*SAGE16[:3]}, key=lambda name: f"{name}.yaml")],
+            "each run made once, in the order of the run files' names",
         )
         self.assertEqual(
             (self.root / "made").read_text().split(), [f"sage16:{MINI}", f"sage26:{MINI}"]

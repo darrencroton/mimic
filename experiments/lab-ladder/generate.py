@@ -12,7 +12,11 @@ the whole-box tree-file range from ``simulations/<box>/simulation_info.yaml``. A
 longer matches a shipped run file is refused, naming the offender, and nothing is written.
 
 Values are kept as the text the shipped file wrote (``6.0e11`` stays ``6.0e11``), never parsed
-and re-printed, so the generated files carry exactly the shipped values. Comments are not
+and re-printed, so the generated files carry exactly the shipped values. The one value written
+that no shipped file holds is the join control's (``join_control`` in ``ladder.yaml``, a copy of
+the join rung's run file on every box with parameters set from the first package's shipped
+values): a shipped value times the box's ``hubble_h``, computed in decimal arithmetic from the two
+texts and written as the shortest plain decimal equal to the product. Comments are not
 carried over. The output holds no absolute path, date, commit or host name, so it is the same
 text wherever and whenever it is generated.
 
@@ -24,6 +28,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import decimal
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -55,6 +61,18 @@ HEADER = (
 )
 
 NULL_TAG = "tag:yaml.org,2002:null"
+
+# The fields of the ladder's optional ``join_control``: the control's run name, the join rung it is
+# made from, the package whose shipped values it takes, and a rule for each parameter it sets.
+JOIN_CONTROL_FIELDS = ("name", "rung", "package", "parameters")
+
+# How the join control sets a parameter, from the package's shipped value for the box:
+# ``shipped`` writes that value's text as it is; ``shipped_times_hubble_h`` writes its decimal
+# product with the box's ``simulation.cosmology.hubble_h``.
+JOIN_CONTROL_RULES = ("shipped", "shipped_times_hubble_h")
+
+# A finite decimal written without an exponent: what a value the join control reads must be.
+PLAIN_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 
 # A parsed value is a dict (mapping, insertion-ordered), a list, a str (the scalar's own text)
 # or None (null).
@@ -350,7 +368,65 @@ def load_ladder(path: Path) -> dict[str, Value]:
             if name in seen or name.startswith("shipped-"):
                 raise LadderError(f"{path}: rung name {name!r} is repeated or reserved")
             seen.add(name)
+    if "join_control" in ladder:
+        _check_join_control(ladder, path)
     return ladder
+
+
+def _check_join_control(ladder: dict[str, Value], path: Path) -> None:
+    """Check the shape of the ladder's ``join_control`` against the ladder file alone.
+
+    The control's name begins with the second package's name and a hyphen, and is neither a
+    control's (``shipped-``) nor a rung's; ``rung`` is the join rung, the first rung of the second
+    package; ``package`` is the first package; each parameter has one of `JOIN_CONTROL_RULES`.
+
+    Raises:
+        LadderError: A field is missing, unknown or of the wrong shape, or the ladder does not have
+            two packages; the message names the key at fault.
+    """
+    where = f"{path}: join_control"
+    spec = _require_mapping(ladder["join_control"], where)
+    unknown = sorted(set(spec) - set(JOIN_CONTROL_FIELDS))
+    if unknown:
+        raise LadderError(
+            f"{where}: unknown field(s) {unknown}; the fields are {JOIN_CONTROL_FIELDS}"
+        )
+    for field in JOIN_CONTROL_FIELDS:
+        if field not in spec or spec[field] is None:
+            raise LadderError(f"{where}.{field} is missing")
+    for field in ("name", "rung", "package"):
+        if not isinstance(spec[field], str):
+            raise LadderError(f"{where}.{field} is not a name")
+    packages = list(ladder["packages"])
+    if len(packages) != 2:
+        raise LadderError(f"{where} needs a ladder of two packages, and it has {len(packages)}")
+    first, second = packages
+    rungs = {
+        package: [rung["name"] for rung in ladder["packages"][package]["rungs"]]
+        for package in packages
+    }
+    name = spec["name"]
+    if name.startswith("shipped-"):
+        raise LadderError(f"{where}.name {name!r} begins with `shipped-`, a shipped control's")
+    if not name.startswith(f"{second}-"):
+        raise LadderError(f"{where}.name {name!r} does not begin with {second}-, its package's")
+    if any(name in names for names in rungs.values()):
+        raise LadderError(f"{where}.name {name!r} is the name of a rung")
+    if not rungs[second]:
+        raise LadderError(f"{where}.rung: the package {second} has no rung to join")
+    if spec["rung"] != rungs[second][0]:
+        raise LadderError(f"{where}.rung {spec['rung']!r} is not the join rung, {rungs[second][0]}")
+    if spec["package"] != first:
+        raise LadderError(f"{where}.package {spec['package']!r} is not the first package, {first}")
+    parameters = _require_mapping(spec["parameters"], f"{where}.parameters")
+    if not parameters:
+        raise LadderError(f"{where}.parameters is empty")
+    for parameter, rule in parameters.items():
+        if rule not in JOIN_CONTROL_RULES:
+            raise LadderError(
+                f"{where}.parameters.{parameter}: unknown rule {rule!r}; the rules are "
+                f"{', '.join(JOIN_CONTROL_RULES)}"
+            )
 
 
 def empty_rungs(ladder: dict[str, Value]) -> list[str]:
@@ -605,6 +681,114 @@ def _switch_rungs(
     return built
 
 
+def plain_decimal(text: Value, where: str) -> decimal.Decimal:
+    """Read `text` as a finite decimal written without an exponent.
+
+    Raises:
+        LadderError: `text` is not such a decimal (``NaN``, ``.inf``, ``6.0e11``, a list, ...);
+            the message begins with `where`.
+    """
+    if not isinstance(text, str) or not PLAIN_DECIMAL.fullmatch(text):
+        raise LadderError(f"{where}: {text!r} is not a finite decimal written without an exponent")
+    return decimal.Decimal(text)
+
+
+def decimal_product(left: str, right: str) -> str:
+    """Multiply two decimal texts exactly and write the product as the shortest plain decimal.
+
+    The product is computed in decimal arithmetic, never in binary floating point, and written
+    with no exponent, no trailing zero and at least one digit after the point: ``0.08`` times
+    ``0.73`` is ``0.0584``, ``2`` times ``0.5`` is ``1.0`` and ``3`` times ``100`` is ``300.0``.
+
+    Raises:
+        LadderError: Either text is not a finite decimal written without an exponent.
+    """
+    a, b = plain_decimal(left, "a factor"), plain_decimal(right, "a factor")
+    digits = len(a.as_tuple().digits) + len(b.as_tuple().digits)
+    with decimal.localcontext() as context:
+        context.prec = digits + 1
+        context.traps[decimal.Inexact] = True
+        context.traps[decimal.Rounded] = True
+        text = format((a * b).normalize(), "f")
+    return text if "." in text else f"{text}.0"
+
+
+def box_hubble_h(root: Path, box: str) -> str:
+    """Read a box's ``simulation.cosmology.hubble_h`` text from its simulation_info.yaml.
+
+    Raises:
+        LadderError: The key is missing, or is not a positive finite decimal written without an
+            exponent; the message names the key and the file.
+    """
+    path = root / "simulations" / box / "simulation_info.yaml"
+    info = _require_mapping(load_yaml(path), str(path))
+    where = f"{path}: simulation.cosmology.hubble_h"
+    hubble_h: Value = info
+    for key in ("simulation", "cosmology", "hubble_h"):
+        hubble_h = hubble_h.get(key) if isinstance(hubble_h, dict) else None
+    if hubble_h is None:
+        raise LadderError(f"{where} is missing")
+    if plain_decimal(hubble_h, where) <= 0:
+        raise LadderError(f"{where} is {hubble_h}, which is not positive")
+    return hubble_h
+
+
+def join_control_doc(
+    ladder: dict[str, Value],
+    root: Path,
+    box: str,
+    join: dict[str, Value],
+    shipped: dict[str, Value],
+) -> tuple[str, dict[str, Value], str]:
+    """Build the join control's run file for a box from the join rung's.
+
+    The control is a copy of the join rung's run file with its output directory its own and each
+    parameter of ``join_control`` set by its rule from the package's shipped value for the box.
+
+    Args:
+        ladder: The ladder as returned by `load_ladder`, with a ``join_control``.
+        root: The repository root.
+        box: The box.
+        join: The join rung's run file for the box, as `build_runfiles` assembles it.
+        shipped: The shipped run file of ``join_control.package`` for the box.
+
+    Returns:
+        The control's name, its run file and its title line.
+
+    Raises:
+        LadderError: A parameter is absent from the join rung's or the shipped run file, a value
+            it reads is not a finite decimal written without an exponent, or the box's
+            ``hubble_h`` is missing or not positive; the message names the key at fault.
+    """
+    spec = ladder["join_control"]
+    name, package, rung = spec["name"], spec["package"], spec["rung"]
+    where = f"models/{package}/input/{package}_{box}.yaml"
+    doc = copy.deepcopy(join)
+    doc["output"]["output_directory"] = _output_directory(box, name)
+    parameters = doc["modules"]["parameters"]
+    shipped_params = shipped["modules"]["parameters"] or {}
+    hubble_h = None
+    described = []
+    for parameter, rule in spec["parameters"].items():
+        key = f"join_control.parameters.{parameter}"
+        if parameter not in parameters:
+            raise LadderError(f"{key}: absent from the join rung {rung}'s run file on {box}")
+        if parameter not in shipped_params:
+            raise LadderError(f"{key}: absent from {where}")
+        value = shipped_params[parameter]
+        plain_decimal(value, f"{key}: the shipped value in {where}")
+        if rule == "shipped_times_hubble_h":
+            hubble_h = hubble_h or box_hubble_h(root, box)
+            parameters[parameter] = decimal_product(value, hubble_h)
+            described.append(f"{parameter} times hubble_h")
+        else:
+            parameters[parameter] = value
+            described.append(parameter)
+    listed = ", ".join(described[:-1]) + " and " if len(described) > 1 else ""
+    title = f"{name} on {box}: {rung} with {package}'s shipped {listed}{described[-1]}"
+    return name, doc, title
+
+
 def build_runfiles(ladder: dict[str, Value], root: Path) -> dict[str, str]:
     """Build the text of every run file the ladder defines.
 
@@ -623,8 +807,11 @@ def build_runfiles(ladder: dict[str, Value], root: Path) -> dict[str, str]:
     for box, box_spec in ladder["boxes"].items():
         first, last = box_range(root, box)
         snapshots = _snapshot_value(box_spec["snapshots"])
+        docs: dict[str, dict[str, Value]] = {}
+        shipped_of: dict[str, dict[str, Value]] = {}
         for package, spec in ladder["packages"].items():
             shipped = load_shipped(root, package, box)
+            shipped_of[package] = shipped
             where = f"models/{package}/input/{package}_{box}.yaml"
             maker = _switch_rungs if "classic_switches" in spec else _group_rungs
             for name, modules, timestep in maker(spec, shipped, where, package):
@@ -638,6 +825,7 @@ def build_runfiles(ladder: dict[str, Value], root: Path) -> dict[str, str]:
                     snapshots=snapshots,
                     timestep=timestep,
                 )
+                docs[name] = doc
                 files[f"{box}/{name}.yaml"] = render(doc, f"{name} on {box}")
             if box in ladder["shipped_controls"]:
                 name = f"shipped-{package}"
@@ -647,6 +835,12 @@ def build_runfiles(ladder: dict[str, Value], root: Path) -> dict[str, str]:
                     control,
                     f"{name} on {box}: the shipped run file, with its output directory changed",
                 )
+        if "join_control" in ladder:
+            spec = ladder["join_control"]
+            name, doc, title = join_control_doc(
+                ladder, root, box, docs[spec["rung"]], shipped_of[spec["package"]]
+            )
+            files[f"{box}/{name}.yaml"] = render(doc, title)
     return files
 
 

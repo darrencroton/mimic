@@ -1041,6 +1041,11 @@ class TestEmptyRung(PlotTestCase):
             "  sage26:\n",
             "  sage27:\n    rungs:\n      - name: sage27-00-empty\n        entries: []\n\n  sage26:\n",
         )
+        # A ladder of three packages has no join control.
+        text = path.read_text(encoding="utf-8")
+        start = text.index("join_control:\n")
+        end = text.index("\npackages:\n", start) + 1
+        path.write_text(text[:start] + text[end:], encoding="utf-8")
         with self.assertRaisesRegex(plot.PlotError, "more than one empty rung"):
             plot.read_ladder(path)
 

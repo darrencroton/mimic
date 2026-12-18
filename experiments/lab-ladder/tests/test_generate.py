@@ -132,6 +132,20 @@ RUNG_NAMES = {
     "sage26": [name for name, _ in SAGE26_RUNGS],
 }
 
+# The join control: the join rung's run file with these parameters at sage16's shipped values,
+# RadioModeEfficiency times the box's hubble_h (0.73 for both Millennium boxes, 0.6774 for
+# mini-Uchuu: 0.08 x 0.73 = 0.0584 and 0.08 x 0.6774 = 0.054192).
+JOIN_CONTROL = "sage26-00-join-control"
+JOIN_RUNG = "sage26-00-join"
+JOIN_CONTROL_VALUES = {
+    box: {
+        "FeedbackReheatingEpsilon": "3.0",
+        "ReIncorporationFactor": "0.15",
+        "RadioModeEfficiency": "0.054192" if box == "mini-uchuu" else "0.0584",
+    }
+    for box in BOXES
+}
+
 
 def ordered(value):
     """Turn nested dicts into lists of items, so that equality also compares key order."""
@@ -205,13 +219,14 @@ class GeneratedOnce(unittest.TestCase):
 
     # --- criterion 1: the set of files, idempotence, --check -------------------------------
 
-    def test_writes_exactly_the_56_run_files(self) -> None:
+    def test_writes_exactly_the_59_run_files(self) -> None:
         self.assertEqual(self.status, 0)
         expected = {
             f"{box}/{name}.yaml" for box in BOXES for p in PACKAGES for name in RUNG_NAMES[p]
         }
         expected |= {f"mini-millennium/shipped-{p}.yaml" for p in PACKAGES}
-        self.assertEqual(len(expected), 56)
+        expected |= {f"{box}/{JOIN_CONTROL}.yaml" for box in BOXES}
+        self.assertEqual(len(expected), 59)
         self.assertEqual(generate.existing_files(self.out), expected)
 
     def test_second_invocation_leaves_every_byte_unchanged(self) -> None:
@@ -343,7 +358,7 @@ class GeneratedOnce(unittest.TestCase):
             "output.output_directory",
         )
         for (box, name), run in self.runs.items():
-            if name.startswith("shipped-"):
+            if name.startswith("shipped-") or name == JOIN_CONTROL:
                 continue
             ship = shipped(name[:6], box)
             drop = allowed + (TIMESTEP_KEYS if name == "sage26-00-join" else ())
@@ -391,6 +406,47 @@ class GeneratedOnce(unittest.TestCase):
             self.assertNotIn(
                 "input", control, "the shipped mini-Millennium file has no input section"
             )
+
+    def test_join_control_is_the_join_rung_with_sage16s_values(self) -> None:
+        for box in BOXES:
+            control, join = self.runs[(box, JOIN_CONTROL)], self.runs[(box, JOIN_RUNG)]
+            named = JOIN_CONTROL_VALUES[box]
+            drop = ("output.output_directory", *(f"modules.parameters.{key}" for key in named))
+            self.assertEqual(ordered(without(control, *drop)), ordered(without(join, *drop)), box)
+            self.assertEqual(
+                list(control["modules"]["parameters"]), list(join["modules"]["parameters"])
+            )
+            text = (self.out / box / f"{JOIN_CONTROL}.yaml").read_text()
+            for key, value in named.items():
+                self.assertIn(f"\n    {key}: {value}\n", text, (box, key))
+            changed = {
+                key
+                for key, value in control["modules"]["parameters"].items()
+                if value != join["modules"]["parameters"][key]
+            }
+            expected = {"FeedbackReheatingEpsilon", "ReIncorporationFactor"}
+            if box == "mini-uchuu":
+                expected.add("RadioModeEfficiency")
+            self.assertEqual(changed, expected, box)
+            self.assertEqual(
+                control["output"]["output_directory"],
+                f"experiments/lab-ladder/work/runs/{box}/{JOIN_CONTROL}/output",
+            )
+            join_text = (self.out / box / f"{JOIN_RUNG}.yaml").read_text().splitlines()
+            control_lines = text.splitlines()
+            self.assertEqual(control_lines[:2], join_text[:2], "the generated header")
+            self.assertTrue(control_lines[2].startswith(f"# {JOIN_CONTROL} on {box}: {JOIN_RUNG} "))
+            self.assertIn("RadioModeEfficiency times hubble_h", control_lines[2])
+
+    def test_join_control_values_follow_the_shipped_files_of_each_box(self) -> None:
+        for box in BOXES:
+            ship = shipped("sage16", box)["modules"]["parameters"]
+            self.assertEqual(ship["FeedbackReheatingEpsilon"], 3.0)
+            self.assertEqual(ship["ReIncorporationFactor"], 0.15)
+            self.assertEqual(ship["RadioModeEfficiency"], 0.08)
+            info = load(REPO / "simulations" / box / "simulation_info.yaml")
+            hubble_h = 0.6774 if box == "mini-uchuu" else 0.73
+            self.assertEqual(info["simulation"]["cosmology"]["hubble_h"], hubble_h)
 
     # --- criterion 8: nothing machine- or time-specific ------------------------------------
 
@@ -456,6 +512,53 @@ class EmptyRung(unittest.TestCase):
         self.assertEqual(generate.empty_rungs(ladder), ["sage16-00-empty", "sage27-00-empty"])
         with self.assertRaisesRegex(generate.LadderError, "more than one empty rung"):
             generate.empty_rung(ladder)
+
+
+class JoinControlSpec(unittest.TestCase):
+    """``ladder.yaml``'s ``join_control`` states structure only, and its product is decimal."""
+
+    def test_ladder_states_no_parameter_value(self) -> None:
+        spec = load(LAB / "ladder.yaml")["join_control"]
+        self.assertEqual(list(spec), ["name", "rung", "package", "parameters"])
+        self.assertEqual(
+            (spec["name"], spec["rung"], spec["package"]), (JOIN_CONTROL, JOIN_RUNG, "sage16")
+        )
+        self.assertEqual(
+            spec["parameters"],
+            {
+                "FeedbackReheatingEpsilon": "shipped",
+                "ReIncorporationFactor": "shipped",
+                "RadioModeEfficiency": "shipped_times_hubble_h",
+            },
+        )
+        for rule in spec["parameters"].values():
+            self.assertIn(rule, generate.JOIN_CONTROL_RULES)
+
+    def test_product_is_the_shortest_plain_decimal(self) -> None:
+        for left, right, product in (
+            ("0.08", "0.73", "0.0584"),
+            ("0.08", "0.6774", "0.054192"),
+            ("0.10", "0.5", "0.05"),
+            ("2", "0.5", "1.0"),
+            ("3", "100", "300.0"),
+            ("0", "0.73", "0.0"),
+            ("-0.5", "0.5", "-0.25"),
+        ):
+            with self.subTest(left=left, right=right):
+                self.assertEqual(generate.decimal_product(left, right), product)
+
+    def test_product_is_decimal_where_the_binary_product_prints_differently(self) -> None:
+        self.assertEqual(repr(0.08 * 0.6774), "0.054192000000000004")
+        self.assertEqual(generate.decimal_product("0.08", "0.6774"), "0.054192")
+        # 29 significant digits, beyond the decimal module's default precision of 28.
+        long = "1.23456789012345678901234567890"
+        self.assertEqual(generate.decimal_product(long, "3"), "3.7037036703703703670370370367")
+
+    def test_product_refuses_a_value_that_is_not_a_plain_decimal(self) -> None:
+        for text in ("NaN", ".nan", ".inf", "-.inf", "Infinity", "8.0e-2", "1_0", "", "0x10"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(generate.LadderError, "not a finite decimal"):
+                    generate.decimal_product(text, "0.5")
 
 
 class CheckMode(unittest.TestCase):
@@ -704,6 +807,184 @@ class Refusals(unittest.TestCase):
     def test_missing_shipped_file(self) -> None:
         (self.root / "models" / "sage16" / "input" / "sage16_millennium.yaml").unlink()
         self.assertIn("sage16_millennium.yaml", self.refused())
+
+    # --- the join control ---------------------------------------------------------------------
+
+    def edit_info(self, box: str, old: str, new: str) -> None:
+        path = self.root / "simulations" / box / "simulation_info.yaml"
+        text = path.read_text()
+        self.assertEqual(text.count(old), 1, (path, old))
+        path.write_text(text.replace(old, new))
+
+    def generated(self) -> Path:
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = generate.main(
+                ["--ladder", str(self.ladder), "--root", str(self.root), "--out", str(self.out)]
+            )
+        self.assertEqual(status, 0)
+        return self.out
+
+    def test_join_control_takes_each_box_values_as_texts(self) -> None:
+        self.edit_shipped(
+            "sage16", "FeedbackReheatingEpsilon: 3.0 ", "FeedbackReheatingEpsilon: 3.00 "
+        )
+        self.edit_shipped("sage16", "RadioModeEfficiency: 0.08 ", "RadioModeEfficiency: 0.10 ")
+        self.edit_info("millennium", "hubble_h: 0.73\n", "hubble_h: 0.5\n")
+        out = self.generated()
+        for box, radio in (
+            ("mini-millennium", "0.073"),
+            ("millennium", "0.05"),
+            ("mini-uchuu", "0.06774"),
+        ):
+            text = (out / box / f"{JOIN_CONTROL}.yaml").read_text()
+            self.assertIn("\n    FeedbackReheatingEpsilon: 3.00\n", text, box)
+            self.assertIn(f"\n    RadioModeEfficiency: {radio}\n", text, box)
+
+    def test_ladder_without_a_join_control_generates_as_before(self) -> None:
+        text = self.ladder.read_text()
+        start = text.index("join_control:\n")
+        self.ladder.write_text(text[:start] + text[text.index("\npackages:\n", start) + 1 :])
+        self.assertNotIn("join_control", load(self.ladder))
+        out = self.generated()
+        committed = LAB / "runfiles"
+        expected = {
+            rel
+            for rel in generate.existing_files(committed)
+            if not rel.endswith(f"/{JOIN_CONTROL}.yaml")
+        }
+        self.assertEqual(len(expected), 56)
+        self.assertEqual(generate.existing_files(out), expected)
+        for rel in sorted(expected):
+            self.assertEqual((out / rel).read_bytes(), (committed / rel).read_bytes(), rel)
+
+    def assert_join_control_refused(self, *messages: str) -> None:
+        message = self.refused()
+        for text in messages:
+            self.assertIn(text, message)
+
+    def test_join_control_with_an_unknown_rule(self) -> None:
+        self.edit_ladder(
+            "RadioModeEfficiency: shipped_times_hubble_h", "RadioModeEfficiency: halved"
+        )
+        self.assert_join_control_refused(
+            "join_control.parameters.RadioModeEfficiency", "unknown rule 'halved'"
+        )
+
+    def test_join_control_parameter_absent_from_the_join_rung(self) -> None:
+        self.edit_shipped("sage26", "ReIncorporationFactor: 0.19 ", "ReIncorporationFactorX: 0.19 ")
+        self.assert_join_control_refused(
+            "join_control.parameters.ReIncorporationFactor", "absent from the join rung"
+        )
+
+    def test_join_control_parameter_absent_from_the_package_shipped_file(self) -> None:
+        self.edit_ladder(
+            "    RadioModeEfficiency: shipped_times_hubble_h\n",
+            "    RadioModeEfficiency: shipped_times_hubble_h\n    MShockMsun: shipped\n",
+        )
+        self.assert_join_control_refused(
+            "join_control.parameters.MShockMsun", "absent from models/sage16/input/sage16_"
+        )
+
+    def test_join_control_rung_that_is_not_the_join_rung(self) -> None:
+        self.edit_ladder("  rung: sage26-00-join\n", "  rung: sage26-01-classic\n")
+        self.assert_join_control_refused("join_control.rung", "not the join rung, sage26-00-join")
+
+    def test_join_control_package_that_is_not_the_first(self) -> None:
+        self.edit_ladder("  package: sage16\n", "  package: sage26\n")
+        self.assert_join_control_refused("join_control.package", "not the first package, sage16")
+
+    def test_join_control_name_that_is_reserved_a_rung_or_of_another_package(self) -> None:
+        original = self.ladder.read_text()
+        for name, message in (
+            ("shipped-sage26", "begins with `shipped-`"),
+            ("sage26-01-classic", "is the name of a rung"),
+            ("sage26-00-join", "is the name of a rung"),
+            ("sage16-00-join-control", "does not begin with sage26-"),
+        ):
+            with self.subTest(name=name):
+                self.ladder.write_text(original)
+                self.edit_ladder(f"  name: {JOIN_CONTROL}\n", f"  name: {name}\n")
+                self.assert_join_control_refused("join_control.name", message)
+
+    def test_join_control_in_a_one_package_ladder(self) -> None:
+        text = self.ladder.read_text()
+        self.ladder.write_text(text[: text.index("  # An sage26 rung")])
+        self.assertEqual(list(load(self.ladder)["packages"]), ["sage16"])
+        self.assert_join_control_refused("join_control needs a ladder of two packages")
+
+    def test_join_control_in_a_three_package_ladder(self) -> None:
+        self.edit_ladder(
+            "  sage26:\n",
+            "  sage27:\n    rungs:\n      - name: sage27-00-empty\n        entries: []\n\n"
+            "  sage26:\n",
+        )
+        self.assertEqual(list(load(self.ladder)["packages"]), ["sage16", "sage27", "sage26"])
+        self.assert_join_control_refused(
+            "join_control needs a ladder of two packages, and it has 3"
+        )
+
+    def test_join_control_with_a_missing_or_unknown_field(self) -> None:
+        original = self.ladder.read_text()
+        for field, line in (
+            ("name", f"  name: {JOIN_CONTROL}\n"),
+            ("rung", "  rung: sage26-00-join\n"),
+            ("package", "  package: sage16\n"),
+            (
+                "parameters",
+                "  parameters:\n    FeedbackReheatingEpsilon: shipped\n"
+                "    ReIncorporationFactor: shipped\n"
+                "    RadioModeEfficiency: shipped_times_hubble_h\n",
+            ),
+        ):
+            with self.subTest(field=field):
+                self.ladder.write_text(original)
+                self.edit_ladder(line, "")
+                self.assert_join_control_refused(f"join_control.{field} is missing")
+        self.ladder.write_text(original)
+        self.edit_ladder("  package: sage16\n", "  package: sage16\n  box: millennium\n")
+        self.assert_join_control_refused("join_control: unknown field(s) ['box']")
+        self.ladder.write_text(original)
+        self.edit_ladder("  rung: sage26-00-join\n", "  rung: [sage26-00-join]\n")
+        self.assert_join_control_refused("join_control.rung is not a name")
+        self.ladder.write_text(original)
+        self.edit_ladder("    FeedbackReheatingEpsilon: shipped\n", "")
+        self.edit_ladder("    ReIncorporationFactor: shipped\n", "")
+        self.edit_ladder("    RadioModeEfficiency: shipped_times_hubble_h\n", "")
+        self.assert_join_control_refused("join_control.parameters is missing")
+
+    def test_join_control_shipped_value_that_is_not_a_plain_decimal(self) -> None:
+        path = self.root / "models" / "sage16" / "input" / "sage16_mini-uchuu.yaml"
+        original = path.read_text()
+        for key, old, new in (
+            ("RadioModeEfficiency", "RadioModeEfficiency: 0.08 ", "RadioModeEfficiency: 8.0e-2 "),
+            ("RadioModeEfficiency", "RadioModeEfficiency: 0.08 ", "RadioModeEfficiency: .nan "),
+            (
+                "FeedbackReheatingEpsilon",
+                "FeedbackReheatingEpsilon: 3.0 ",
+                "FeedbackReheatingEpsilon: .inf ",
+            ),
+        ):
+            with self.subTest(new=new):
+                path.write_text(original)
+                self.edit_shipped("sage16", old, new, "mini-uchuu")
+                self.assert_join_control_refused(
+                    f"join_control.parameters.{key}: the shipped value", "not a finite decimal"
+                )
+
+    def test_join_control_hubble_h_that_is_missing_not_positive_or_not_plain(self) -> None:
+        path = self.root / "simulations" / "mini-uchuu" / "simulation_info.yaml"
+        original = path.read_text()
+        for new, message in (
+            ("", "is missing"),
+            ("    hubble_h: 0.0\n", "not positive"),
+            ("    hubble_h: -0.6774\n", "not positive"),
+            ("    hubble_h: 6.774e-1\n", "not a finite decimal"),
+            ("    hubble_h: .nan\n", "not a finite decimal"),
+        ):
+            with self.subTest(new=new):
+                path.write_text(original)
+                self.edit_info("mini-uchuu", "    hubble_h: 0.6774\n", new)
+                self.assert_join_control_refused("simulation.cosmology.hubble_h", message)
 
 
 class InputRange(unittest.TestCase):

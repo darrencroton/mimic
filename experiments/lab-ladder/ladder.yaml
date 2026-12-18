@@ -24,6 +24,20 @@ boxes:
 shipped_controls:
   - mini-millennium
 
+# A control of the join, made on every box: the join rung's run file (`rung`, the first rung of
+# the second package) with each parameter below taken from the shipped run file of `package`
+# (the first package) for that box. `shipped` takes the shipped value as it is;
+# `shipped_times_hubble_h` takes it times the box's `simulation.cosmology.hubble_h`, because
+# sage26 divides RadioModeEfficiency by h and sage16 does not. No value is stated here.
+join_control:
+  name: sage26-00-join-control
+  rung: sage26-00-join
+  package: sage16
+  parameters:
+    FeedbackReheatingEpsilon: shipped
+    ReIncorporationFactor: shipped
+    RadioModeEfficiency: shipped_times_hubble_h
+
 packages:
 
   # An sage16 rung keeps the shipped pipeline's entries of its own and earlier groups, in the
