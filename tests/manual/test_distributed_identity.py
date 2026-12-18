@@ -19,7 +19,7 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
 
 1. The MPI control test ``tests/mpi/test_snapshot_collectives_mpi.c``: compiled with
    ``mpicc -DMPI -O2`` and the house warning set against ``src/core/snapshot_collectives.c`` and
-   the util sources only (none includes ``yaml.h``, so no libyaml flags), after refreshing
+   the util sources only (with libyaml's flags, since ``version.c`` records its version), after refreshing
    ``build/generated/git_version.h`` (the test file stubs the running-callback accessor as NONE;
    ``module_registry.c`` is not linked), and run at ``-np 3`` under a timeout; all
    ``CONTROL_CASES`` cases must pass, so a case removed from the test fails the gate.
@@ -115,6 +115,7 @@ import argparse
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -190,6 +191,25 @@ CONTROL_CASES = 9
 GIT_VERSION_H = REPO_ROOT / "build" / "generated" / "git_version.h"
 # The house warning set (AGENTS.md: compile clean under these on Clang and GCC).
 HOUSE_WARNINGS = ["-Wall", "-Wextra", "-Wshadow", "-Wformat-security", "-Wundef"]
+
+
+def libyaml_flags() -> list[str]:
+    """libyaml's compile and link flags from pkg-config, or ``-lyaml`` when pkg-config lacks it.
+
+    ``src/util/version.c`` records libyaml's run-time version, so the control test links it.
+    """
+    try:
+        result = subprocess.run(
+            ["pkg-config", "--cflags", "--libs", "yaml-0.1"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ["-lyaml"]
+    return shlex.split(result.stdout)
+
+
 CONTROL_SOURCES = [REPO_ROOT / "src" / "core" / "snapshot_collectives.c"] + sorted(
     (REPO_ROOT / "src" / "util").glob("*.c"), key=str
 )
@@ -263,7 +283,7 @@ class Gate(Battery):
         cmd = ["mpicc", "-DMPI", "-O2", *HOUSE_WARNINGS]
         cmd += [f"-I{path}" for path in CONTROL_INCLUDES]
         cmd += [str(REPO_ROOT / CONTROL_SOURCE), *map(str, CONTROL_SOURCES)]
-        cmd += ["-lm", "-o", str(CONTROL_BINARY)]
+        cmd += [*libyaml_flags(), "-lm", "-o", str(CONTROL_BINARY)]
         status, _ = self.run(cmd, "compile the MPI control test", timeout=BUILD_TIMEOUT)
         if not self.marker(status == 0, "mpi_control_test_build", f"mpicc exited {status}"):
             if status == TIMEOUT_STATUS:

@@ -34,8 +34,8 @@
  * Build and run by hand from the repository root after `make generate` (the gate
  * does this): compile this file, src/core/snapshot_collectives.c and every
  * src/util source with `mpicc -DMPI -O2`, the include paths of tests/unit/run_tests.sh
- * plus -Ibuild/generated, and -lm only (no libyaml); then run the binary under
- * `mpirun -np 3`.
+ * plus -Ibuild/generated, libyaml's flags (`pkg-config --cflags --libs yaml-0.1`) and -lm after
+ * the sources; then run the binary under `mpirun -np 3`.
  */
 
 #include <inttypes.h>
