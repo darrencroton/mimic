@@ -1197,6 +1197,331 @@ class OneGroupTests(LadderCase):
 # ---------------------------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------------------------
+# join_control
+# ---------------------------------------------------------------------------------------------
+
+JOIN = "sage26-00-join"
+JOIN_CONTROL = "sage26-00-join-control"
+RUNS = "experiments/lab-ladder/work/runs"
+
+# The parameters in which each box's join control differs from its join rung, with the join
+# rung's value and the control's, as the run files have them.
+JOIN_DIFFERENCES = {
+    "mini-millennium": [
+        ("FeedbackReheatingEpsilon", "2.9", "3.0"),
+        ("ReIncorporationFactor", "0.19", "0.15"),
+    ],
+    "millennium": [
+        ("FeedbackReheatingEpsilon", "2.9", "3.0"),
+        ("ReIncorporationFactor", "0.19", "0.15"),
+    ],
+    "mini-uchuu": [
+        ("FeedbackReheatingEpsilon", "2.9", "3.0"),
+        ("ReIncorporationFactor", "0.19", "0.15"),
+        ("RadioModeEfficiency", "0.0584", "0.054192"),
+    ],
+}
+
+
+class JoinControlTests(LadderCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for box in BOXES:
+            path = self.info(box)
+            path.parent.mkdir(parents=True)
+            shutil.copy(REPO / path.relative_to(self.root), path)
+
+    def info(self, box: str = BOXES[0]) -> Path:
+        return self.root / "simulations" / box / "simulation_info.yaml"
+
+    def judge(self, box: str = BOXES[0]) -> checks.Verdict:
+        return checks.join_control(box, self.root)
+
+    def control(self, box: str = BOXES[0]) -> Path:
+        return self.rung(JOIN_CONTROL, box)
+
+    def edit_join_control(self, old: str, new: str) -> None:
+        """Replace text in the ``join_control`` block of the ladder, which holds it once."""
+        text = self.ladder.read_text()
+        start, end = text.index("join_control:\n"), text.index("\npackages:\n")
+        block = text[start:end]
+        self.assertEqual(block.count(old), 1, old)
+        self.ladder.write_text(text[:start] + block.replace(old, new) + text[end:])
+
+    def test_every_box_passes_and_reports_the_parameters_that_differ_from_the_join(self) -> None:
+        for box, differences in JOIN_DIFFERENCES.items():
+            with self.subTest(box=box):
+                result = self.judge(box)
+                self.passes(result)
+                self.assertEqual(
+                    result.differences,
+                    [
+                        {"parameter": name, "join": join, "join_control": control}
+                        for name, join, control in differences
+                    ],
+                )
+
+    def test_fourth_parameter_changed_fails(self) -> None:
+        replace_text(self.control(), "SfrEfficiency: 0.05", "SfrEfficiency: 0.06")
+        self.fails(self.judge(), r"modules\.parameters\.SfrEfficiency is 0\.06 in the join cont", 1)
+
+    def test_parameter_not_at_the_shipped_value_fails(self) -> None:
+        for old, new, reason in (
+            (
+                "FeedbackReheatingEpsilon: 3.0",
+                "FeedbackReheatingEpsilon: 2.9",
+                r"parameter FeedbackReheatingEpsilon is 2\.9 .* rule shipped gives 3\.0 ",
+            ),
+            (
+                "ReIncorporationFactor: 0.15",
+                "ReIncorporationFactor: 0.19",
+                r"parameter ReIncorporationFactor is 0\.19 .* rule shipped gives 0\.15 ",
+            ),
+        ):
+            for box in BOXES:
+                with self.subTest(new, box=box):
+                    path = self.control(box)
+                    text = path.read_text()
+                    replace_text(path, old, new)
+                    result = self.judge(box)
+                    self.fails(result, reason, 1)
+                    name = old.split(":")[0]
+                    self.assertNotIn(name, [d["parameter"] for d in result.differences])
+                    path.write_text(text)
+
+    def test_radio_mode_efficiency_not_multiplied_by_hubble_h_fails(self) -> None:
+        replace_text(
+            self.control("mini-uchuu"), "RadioModeEfficiency: 0.054192", "RadioModeEfficiency: 0.08"
+        )
+        result = self.judge("mini-uchuu")
+        self.fails(
+            result,
+            r"parameter RadioModeEfficiency is 0\.08 .* rule shipped_times_hubble_h gives "
+            r"0\.054192 from sage16_mini-uchuu\.yaml and hubble_h 0\.6774$",
+            1,
+        )
+        self.assertIn(
+            {"parameter": "RadioModeEfficiency", "join": "0.0584", "join_control": "0.08"},
+            result.differences,
+        )
+
+    def test_product_follows_the_box_hubble_h(self) -> None:
+        # On mini-Millennium the product equals the join's value, so the join's value alone does
+        # not tell a control multiplied by h from one that is not.
+        replace_text(self.info(), "hubble_h: 0.73", "hubble_h: 0.5")
+        self.fails(
+            self.judge(),
+            r"parameter RadioModeEfficiency is 0\.0584 .* gives 0\.04 from .* 0\.5$",
+            1,
+        )
+
+    def test_values_are_compared_as_decimals(self) -> None:
+        path = self.control("mini-uchuu")
+        text = path.read_text()
+        for old, new in (
+            ("FeedbackReheatingEpsilon: 3.0", "FeedbackReheatingEpsilon: 3"),
+            ("FeedbackReheatingEpsilon: 3.0", "FeedbackReheatingEpsilon: 3.000"),
+            ("RadioModeEfficiency: 0.054192", "RadioModeEfficiency: 0.0541920"),
+        ):
+            with self.subTest(new):
+                path.write_text(text)
+                replace_text(path, old, new)
+                self.passes(self.judge("mini-uchuu"))
+        # 0.08 times 0.6774 in binary floating point is 0.054192000000000004.
+        self.assertNotEqual(0.08 * 0.6774, 0.054192)
+        for old, new, reason in (
+            (
+                "RadioModeEfficiency: 0.054192",
+                "RadioModeEfficiency: 0.054192000000000004",
+                r"RadioModeEfficiency is 0\.054192000000000004",
+            ),
+            (
+                "RadioModeEfficiency: 0.054192",
+                "RadioModeEfficiency: 5.4192e-2",
+                r"RadioModeEfficiency is 5\.4192e-2 ",  # a number not written as a plain decimal
+            ),
+            (
+                "ReIncorporationFactor: 0.15",
+                "ReIncorporationFactor: '0.15'",
+                r"ReIncorporationFactor is 0\.15 ",  # text, not a number
+            ),
+        ):
+            with self.subTest(new):
+                path.write_text(text)
+                replace_text(path, old, new)
+                self.fails(self.judge("mini-uchuu"), reason, 1)
+
+    def test_named_parameter_missing_fails(self) -> None:
+        replace_text(self.control(), "    ReIncorporationFactor: 0.15\n", "")
+        result = self.judge()
+        self.fails(result, r"has no parameter ReIncorporationFactor, which join_control sets", 1)
+        self.assertEqual([d["parameter"] for d in result.differences], ["FeedbackReheatingEpsilon"])
+
+    def test_output_directory_of_the_join_fails(self) -> None:
+        replace_text(self.control(), f"/{JOIN_CONTROL}/output", f"/{JOIN}/output")
+        self.fails(
+            self.judge(),
+            rf"output\.output_directory is .*/mini-millennium/{JOIN}/output in the join control's "
+            rf"run file, and its own is experiments/lab-ladder/work/runs/mini-millennium/"
+            rf"{JOIN_CONTROL}/output",
+            1,
+        )
+        replace_text(
+            self.control(), f"  output_directory: {RUNS}/mini-millennium/{JOIN}/output\n", ""
+        )
+        self.fails(self.judge(), r"output\.output_directory is \(absent\)", 1)
+
+    def test_other_content_that_differs_fails(self) -> None:
+        path = self.control()
+        text = path.read_text()
+        for old, new, reason in (
+            ("output_format: hdf5", "output_format: binary", r"output\.output_format is binary"),
+            ("SubSteps: 10\n", "SubSteps: 10\nExtra: 1\n", r"value of Extra is 1 in .* \(absent\)"),
+            (
+                "    FeedbackReheatingEpsilon: 3.0\n    FeedbackEjectionEfficiency: 0.3\n",
+                "    FeedbackEjectionEfficiency: 0.3\n    FeedbackReheatingEpsilon: 3.0\n",
+                r"key order of modules\.parameters",
+            ),
+        ):
+            with self.subTest(new):
+                path.write_text(text)
+                replace_text(path, old, new)
+                self.fails(self.judge(), reason, 1)
+
+    def test_model_and_simulation_must_be_the_join_rung_package_and_the_box(self) -> None:
+        for section, old, new in (
+            ("model", "name: sage26\n", "name: sage16\n"),
+            ("simulation", "name: mini-millennium\n", "name: millennium\n"),
+        ):
+            with self.subTest(section):
+                texts = {path: path.read_text() for path in (self.control(), self.rung(JOIN))}
+                replace_text(self.control(), old, new)
+                self.fails(self.judge(), rf"{section}\.name is .* in the join control's", 2)
+                # The same name in the join rung's run file too: the files agree, and are wrong.
+                replace_text(self.rung(JOIN), old, new)
+                self.fails(self.judge(), rf"^{section}\.name is {new.split()[1]} in the join", 1)
+                for path, text in texts.items():
+                    path.write_text(text)
+
+    def test_missing_or_malformed_join_control_is_an_error(self) -> None:
+        text = self.ladder.read_text()
+        start, end = text.index("join_control:\n"), text.index("\npackages:\n")
+        for change, reason in (
+            (lambda: self.ladder.write_text(text[:start] + text[end + 1 :]), "has no join_control"),
+            (
+                lambda: self.ladder.write_text(text[:start] + "join_control: [1]\n" + text[end:]),
+                r"join_control is not a mapping",
+            ),
+            (lambda: self.edit_join_control("  rung: sage26-00-join\n", ""), r"\.rung is missing"),
+            (
+                lambda: self.edit_join_control(
+                    "  package: sage16\n", "  package: sage16\n  x: 1\n"
+                ),
+                r"unknown field\(s\) \['x'\]",
+            ),
+            (
+                lambda: self.edit_join_control("  name: sage26-00-join-control", "  name: 7"),
+                r"\.name is not a name",
+            ),
+            (
+                lambda: self.edit_join_control(": shipped_times_hubble_h", ": shipped_times_h"),
+                r"RadioModeEfficiency: the rule 'shipped_times_h' is not one of",
+            ),
+            (
+                lambda: self.edit_join_control(
+                    "  parameters:\n    FeedbackReheatingEpsilon: shipped\n"
+                    "    ReIncorporationFactor: shipped\n"
+                    "    RadioModeEfficiency: shipped_times_hubble_h",
+                    "  parameters: {}",
+                ),
+                r"join_control\.parameters is empty",
+            ),
+            (
+                lambda: self.edit_join_control("rung: sage26-00-join", "rung: sage26-01-classic"),
+                r"\.rung 'sage26-01-classic' is not the join rung, sage26-00-join",
+            ),
+            (
+                lambda: self.edit_join_control("package: sage16", "package: sage26"),
+                r"\.package 'sage26' is not the first package, sage16",
+            ),
+            (
+                lambda: self.edit_join_control(f"name: {JOIN_CONTROL}", "name: sage26-01-classic"),
+                r"\.name 'sage26-01-classic' is the name of a rung",
+            ),
+            (
+                lambda: self.edit_join_control(f"name: {JOIN_CONTROL}", "name: shipped-sage26"),
+                r"\.name 'shipped-sage26' does not begin with sage26-",
+            ),
+        ):
+            with self.subTest(reason):
+                self.ladder.write_text(text)
+                change()
+                result = self.judge()
+                self.errors(result, reason)
+                self.assertEqual(len(result.reasons), 1, result.reasons)
+
+    def test_command_line_gives_each_verdict_its_exit_status(self) -> None:
+        def call(*args: str) -> tuple[int, dict[str, Any]]:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = checks.main(["join-control", *args, "--root", str(self.root)])
+            return status, json.loads(out.getvalue())
+
+        status, data = call("mini-uchuu")
+        self.assertEqual((status, data["check"], data["verdict"]), (0, "join_control", "pass"))
+        self.assertEqual(data["subject"], {"box": "mini-uchuu"})
+        self.assertEqual(
+            [item["parameter"] for item in data["differences"]],
+            [name for name, _, _ in JOIN_DIFFERENCES["mini-uchuu"]],
+        )
+        replace_text(self.control("mini-uchuu"), "SfrEfficiency: 0.05", "SfrEfficiency: 0.06")
+        self.assertEqual(call("mini-uchuu")[0], 1)
+        shutil.move(self.control("mini-uchuu"), self.base / "moved")
+        status, data = call("mini-uchuu")
+        self.assertEqual((status, data["verdict"]), (2, "error"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            checks.main(["join-control"])
+        self.assertEqual(stop.exception.code, 64)
+
+    def test_ladder_of_one_package_is_an_error(self) -> None:
+        text = self.ladder.read_text()
+        self.ladder.write_text(text[: text.index("\n  sage26:\n")] + "\n")
+        self.errors(self.judge(), r"join_control needs a ladder of two packages, and it has 1")
+
+    def test_absent_join_control_run_file_is_an_error(self) -> None:
+        shutil.move(self.control(), self.base / "moved")
+        result = self.judge()
+        self.errors(result, f"{re.escape(str(self.control()))} is absent")
+        self.assertEqual(len(result.reasons), 1, result.reasons)
+
+    def test_absent_or_unusable_input_is_an_error(self) -> None:
+        for path in (self.rung(JOIN), self.shipped("sage16"), self.info(), self.ladder):
+            with self.subTest(path.name):
+                shutil.move(path, self.base / "moved")
+                self.errors(self.judge(), f"{re.escape(str(path))} is absent")
+                shutil.move(self.base / "moved", path)
+        self.errors(self.judge("uchuu"), "no box 'uchuu'")
+        for old, new in (("hubble_h: 0.73", "hubble_h: 0"), ("hubble_h: 0.73", "hubble_h: 7.3e-1")):
+            with self.subTest(new):
+                text = self.info().read_text()
+                replace_text(self.info(), old, new)
+                self.errors(self.judge(), r"simulation\.cosmology\.hubble_h is .*not a positive")
+                self.info().write_text(text)
+        for path in (self.rung(JOIN), self.shipped("sage16")):
+            with self.subTest(f"{path.name} without the parameter"):
+                text = path.read_text()
+                replace_text(path, "    ReIncorporationFactor:", "    Other:")
+                self.errors(self.judge(), r"has no parameter ReIncorporationFactor, which join_c")
+                path.write_text(text)
+        replace_text(
+            self.shipped("sage16"),
+            "FeedbackReheatingEpsilon: 3.0",
+            "FeedbackReheatingEpsilon: .inf",
+        )
+        self.errors(self.judge(), r"parameter FeedbackReheatingEpsilon is \.inf, not a decimal")
+
+
 class NoStellarMassTests(RunCase):
     def set_mass(self, run: Path, value: float, file: str = "model_001.hdf5") -> None:
         """Give one galaxy of one file and snapshot a stellar mass."""

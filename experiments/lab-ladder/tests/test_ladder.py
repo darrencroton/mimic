@@ -279,12 +279,16 @@ class Rig(unittest.TestCase):
     # ---- what the command should call -----------------------------------------------------
 
     def runfile_checks(self, *boxes: str) -> list[str]:
-        return [
-            f"checks.py {check} {package} {box}"
-            for box in boxes
-            for package in ("sage16", "sage26")
-            for check in ("last-rung-is-shipped", "one-group-apart")
-        ]
+        expected = []
+        for box in boxes:
+            expected += [
+                f"checks.py {check} {package} {box}"
+                for package in ("sage16", "sage26")
+                for check in ("last-rung-is-shipped", "one-group-apart")
+            ]
+            if self.join_control:
+                expected.append(f"checks.py join-control {box}")
+        return expected
 
     def run_checks(self, box: str) -> list[str]:
         runs = f"{RUNS_REL}/{box}"
@@ -442,8 +446,27 @@ class CheckStepTests(Rig):
     def test_a_run_file_check_that_does_not_pass(self) -> None:
         self.check_stops("check-runfiles", f"checks.py one-group-apart sage16 {MINI}", 0)
 
+    def test_a_join_control_check_that_does_not_pass(self) -> None:
+        self.check_stops("check-runfiles", f"checks.py join-control {MINI}", 0)
+
     def test_a_run_check_that_does_not_pass(self) -> None:
-        self.check_stops("check-runs", f"checks.py verify-run {RUNS_REL}/{MINI}/{SAGE16[4]}", 4)
+        self.check_stops("check-runs", f"checks.py verify-run {RUNS_REL}/{MINI}/{SAGE16[4]}", 5)
+
+    def test_the_join_control_is_checked_on_every_box_named(self) -> None:
+        for boxes in ((MINI,), BOXES):
+            with self.subTest(boxes=boxes):
+                done = self.ladder("--box", *boxes, "--dry-run")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                printed = self.printed(done)
+                for box in boxes:
+                    last_package_check = f"checks.py one-group-apart sage26 {box}"
+                    position = printed.index(last_package_check) + 1
+                    self.assertEqual(printed[position], f"checks.py join-control {box}")
+                    self.assertIn(f"checks.py verify-run {RUNS_REL}/{box}/{JOIN_CONTROL}", printed)
+                self.assertEqual(
+                    sum(command.startswith("checks.py join-control") for command in printed),
+                    len(boxes),
+                )
 
     def test_every_verdict_is_printed_and_kept_in_order(self) -> None:
         done = self.mini()
@@ -469,7 +492,9 @@ class RealCheckTests(Rig):
         self.assertEqual(done.returncode, 1)
         self.assertIn("stopped at step 6 of 8, check-runs: 24 of 24 checks", done.stderr)
         verdicts = self.verdicts()
-        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 24)
+        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 5 + ["error"] * 24)
+        self.assertEqual(verdicts[4]["check"], "join_control")
+        self.assertEqual(verdicts[4]["subject"], {"box": MINI})
         self.assertEqual(
             {Path(v["subject"]["run_dir"]).name for v in verdicts if v["check"] == "verify_run"},
             set(MINI_RUNS),
@@ -901,7 +926,7 @@ class ExistingRunTests(RefusalRig):
         self.assertIn("name its box too", warnings[0])
         self.assertEqual(self.printed(done), flat({**self.expected_calls(MINI), "build": []}))
         self.assertEqual(self.mini().returncode, 0)
-        self.assertEqual(len(self.verdicts()), 4 + 24, "the set of checks is that of the box named")
+        self.assertEqual(len(self.verdicts()), 5 + 24, "the set of checks is that of the box named")
 
     def add_stray(self, state: str) -> Path:
         """Put a run directory that no run file has the name of beside the runs of a box."""

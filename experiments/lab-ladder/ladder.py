@@ -10,7 +10,7 @@ Usage::
 ``ladder.yaml``)::
 
     generate         generate.py            write the run files
-    check-runfiles   checks.py              last-rung-is-shipped and one-group-apart
+    check-runfiles   checks.py              last-rung-is-shipped, one-group-apart, join-control
     link             drive.py link          when the work link is absent
     build            drive.py build         the pairs whose build cannot be kept
     run              drive.py run           every run file of a box, one box after another
@@ -404,13 +404,21 @@ def inspect_other_runs(
 
 
 def runfile_checks(ladder: dict[str, Any], boxes: Iterable[str]) -> list[list[str]]:
-    """List the checks of the run files, as arguments to checks.py."""
-    return [
-        [check, package, box]
-        for box in boxes
-        for package in ladder["packages"]
-        for check in ("last-rung-is-shipped", "one-group-apart")
-    ]
+    """List the checks of the run files, as arguments to checks.py.
+
+    Each box has the two checks of each package, then, when the ladder has a join control, the
+    check of the join control's run file.
+    """
+    checks = []
+    for box in boxes:
+        checks += [
+            [check, package, box]
+            for package in ladder["packages"]
+            for check in ("last-rung-is-shipped", "one-group-apart")
+        ]
+        if "join_control" in ladder:
+            checks.append(["join-control", box])
+    return checks
 
 
 def run_checks(
