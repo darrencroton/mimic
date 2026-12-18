@@ -679,10 +679,10 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
                 self.with_substeps(text)
                 self.assert_refused(self.without("substeps"), "substeps:", "SubSteps")
 
-    def test_the_real_spec_holds_its_ranges_held_parameter_and_its_switch(self):
-        """Three held values, in the template's order: GlobalBaryonFraction and RecycleFraction,
-        the two sage16's ranges hold, at the run file's 0.17 and 0.43, and the switch AGNrecipe
-        at the template's 2."""
+    def test_the_real_spec_holds_its_ranges_held_parameters_and_its_switch(self):
+        """Three held values, in the template's order: GlobalBaryonFraction, held by sage16's
+        ranges at the run file's 0.17; the switch AGNrecipe at the template's 2; and
+        RecycleFraction, held by sage16's ranges at the run file's 0.43."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
         self.assertEqual(
             spec.held_fixed,
