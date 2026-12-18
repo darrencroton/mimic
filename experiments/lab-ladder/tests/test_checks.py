@@ -855,11 +855,11 @@ class LastRungTests(LadderCase):
         self.fails(self.judge("sage16"), r"key order of modules\.parameters", 1)
 
     def test_parameter_value_that_differs_fails(self) -> None:
-        replace_text(self.rung("sage26-07-ram-pressure"), "EtaSN: 5.0e-3", "EtaSN: 5.1e-3")
+        replace_text(self.rung("sage26-06-ram-pressure"), "EtaSN: 5.0e-3", "EtaSN: 5.1e-3")
         self.fails(self.judge("sage26"), r"parameters\.EtaSN is 0\.0051", 1)
 
     def test_every_time_step_key_is_compared(self) -> None:
-        path = self.rung("sage26-07-ram-pressure")
+        path = self.rung("sage26-06-ram-pressure")
         text = path.read_text()
         for line in (
             "SubSteps: 10\n",
@@ -1121,11 +1121,11 @@ class OneGroupTests(LadderCase):
         self.assertRegex(text, "sage16-03-star-formation already holds pre_timestep")
 
     def test_second_switch_restored_fails(self) -> None:
-        replace_text(self.rung("sage26-03-cgm"), "SFprescription: 0", "SFprescription: 1")
+        replace_text(self.rung("sage26-02-cgm"), "SFprescription: 0", "SFprescription: 1")
         self.fails(self.judge("sage26"), r"SFprescription", 2)  # too early, then not at all
 
     def test_switch_not_restored_fails(self) -> None:
-        replace_text(self.rung("sage26-05-fire"), "FIREmodeOn: 1", "FIREmodeOn: 0")
+        replace_text(self.rung("sage26-04-fire"), "FIREmodeOn: 1", "FIREmodeOn: 0")
         self.fails(self.judge("sage26"), "FIREmodeOn", 2)
 
     def test_join_differs_by_the_time_step_alone(self) -> None:

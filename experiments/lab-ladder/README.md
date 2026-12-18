@@ -44,7 +44,7 @@ python experiments/lab-ladder/drive.py link --work "$WORK" --replace
 **Enough disk and time.** To measure what a whole-box ladder takes of each on your own machine, run one rung on one tree file first (the work link and that pair's build must be there); `drive.py status` then shows its time, memory and output size, and `ladder.py` gives the work directory's free space in the heading of its `run` step:
 
 ```bash
-python experiments/lab-ladder/drive.py run --box millennium --rung sage26-07-ram-pressure \
+python experiments/lab-ladder/drive.py run --box millennium --rung sage26-06-ram-pressure \
     --first-file 0 --last-file 0 --tag first
 python experiments/lab-ladder/drive.py status
 ```

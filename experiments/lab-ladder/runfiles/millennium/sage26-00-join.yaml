@@ -60,7 +60,7 @@ modules:
     MShockMsun: 6.0e11
     EnhancedStarFormationOn: 0
     EnhancedSFEfficiency: 0.2
-    ConcentrationOn: 0
+    ConcentrationOn: 3
     SfrEfficiency: 0.05
     StarFormingDiskFactor: 3.0
     SFprescription: 0
@@ -86,7 +86,7 @@ modules:
     ThresholdMajorMerger: 0.3
     ThresholdSatDisruption: 1.0
     MergerTimeFactor: 2.0
-    BulgeSizeOn: 0
+    BulgeSizeOn: 3
     DiskInstabilityOn: 1
     DarkSAGEMode: 0
     DustySAGEMode: 0

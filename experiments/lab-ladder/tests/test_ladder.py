@@ -460,9 +460,9 @@ class RealCheckTests(Rig):
     def test_a_run_file_without_a_run_directory_is_an_error(self) -> None:
         done = self.mini()
         self.assertEqual(done.returncode, 1)
-        self.assertIn("stopped at step 6 of 8, check-runs: 24 of 24 checks", done.stderr)
+        self.assertIn("stopped at step 6 of 8, check-runs: 23 of 23 checks", done.stderr)
         verdicts = self.verdicts()
-        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 24)
+        self.assertEqual([v["verdict"] for v in verdicts], ["pass"] * 4 + ["error"] * 23)
         self.assertEqual(
             {Path(v["subject"]["run_dir"]).name for v in verdicts if v["check"] == "verify_run"},
             {*SAGE16, *SAGE26, *CONTROLS},
@@ -668,16 +668,24 @@ class ChangedLadderTests(RefusalRig):
     NEW = "sage26-02-bulge"
 
     def split_a_group(self) -> None:
-        """Split a switch group of the stand-in repository's ladder into two rungs of one switch."""
+        """Split a switch group of the stand-in repository's ladder into two rungs of one switch.
+
+        The group is hand-written: the stand-in ladder gains the classic switch ``BulgeSizeOn``,
+        restored with ``CGMrecipeOn`` by ``sage26-02-cgm``, and that rung is then split in two.
+        """
         path = self.lab / "ladder.yaml"
-        old = "      - name: sage26-02-structure\n        restore: [ConcentrationOn, BulgeSizeOn]\n"
-        new = (
-            "      - name: sage26-02-structure\n        restore: [ConcentrationOn]\n\n"
+        text = path.read_text()
+        switch = "      CGMrecipeOn: 0\n"
+        rung = "      - name: sage26-02-cgm\n        restore: [CGMrecipeOn]\n"
+        group = "      - name: sage26-02-cgm\n        restore: [CGMrecipeOn, BulgeSizeOn]\n"
+        split = (
+            "      - name: sage26-02-cgm\n        restore: [CGMrecipeOn]\n\n"
             f"      - name: {self.NEW}\n        restore: [BulgeSizeOn]\n"
         )
-        text = path.read_text()
-        self.assertIn(old, text)
-        path.write_text(text.replace(old, new))
+        for old in (switch, rung):
+            self.assertEqual(text.count(old), 1, old)
+        text = text.replace(switch, switch + "      BulgeSizeOn: 0\n").replace(rung, group)
+        path.write_text(text.replace(group, split))
 
     def test_a_rung_split_from_a_group_is_generated_checked_and_planned(self) -> None:
         self.split_a_group()
@@ -841,7 +849,7 @@ class ExistingRunTests(RefusalRig):
         self.assertIn("name its box too", warnings[0])
         self.assertEqual(self.printed(done), flat({**self.expected_calls(MINI), "build": []}))
         self.assertEqual(self.mini().returncode, 0)
-        self.assertEqual(len(self.verdicts()), 4 + 24, "the set of checks is that of the box named")
+        self.assertEqual(len(self.verdicts()), 4 + 23, "the set of checks is that of the box named")
 
     def add_stray(self, state: str) -> Path:
         """Put a run directory that no run file has the name of beside the runs of a box."""

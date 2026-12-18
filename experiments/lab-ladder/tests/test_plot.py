@@ -198,7 +198,7 @@ class TestTables(PlotTestCase):
 
     def test_rungs_come_from_ladder_yaml(self):
         self.assertEqual(len(SAGE16), 11)
-        self.assertEqual(len(SAGE26), 8)
+        self.assertEqual(len(SAGE26), 7)
         self.assertEqual(plot.short_name("sage16-03-star-formation"), "03 star formation")
 
     def test_unreadable_tables_are_errors(self):
@@ -504,9 +504,7 @@ class TestFigures(PlotTestCase):
         self.assertNotIn("curve:" + SAGE16[3], [line.get_gid() for line in ax.get_lines()])
         self.assertNotIn("baryon", [line.get_gid() for line in ax.get_lines()])
         budget = plot.figure_budget(data).figure.axes[1]
-        self.assertEqual(
-            [t.get_text() for t in budget.get_xticklabels()][2], "02 structure (no table)"
-        )
+        self.assertEqual([t.get_text() for t in budget.get_xticklabels()][2], "02 cgm (no table)")
         hot = self.line(budget, "reservoir:HotGas").get_ydata()
         self.assertTrue(math.isnan(hot[2]))
 

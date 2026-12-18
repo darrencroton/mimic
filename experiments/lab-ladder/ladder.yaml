@@ -104,10 +104,8 @@ packages:
     classic_switches:
       CGMrecipeOn: 0
       EnhancedStarFormationOn: 0
-      ConcentrationOn: 0
       SFprescription: 0
       FIREmodeOn: 0
-      BulgeSizeOn: 0
       RamPressureStrippingOn: 0
     rungs:
       - name: sage26-00-join
@@ -119,20 +117,17 @@ packages:
       - name: sage26-01-classic
         restore: []
 
-      - name: sage26-02-structure
-        restore: [ConcentrationOn, BulgeSizeOn]
-
-      - name: sage26-03-cgm
+      - name: sage26-02-cgm
         restore: [CGMrecipeOn]
 
-      - name: sage26-04-molecular
+      - name: sage26-03-molecular
         restore: [SFprescription]
 
-      - name: sage26-05-fire
+      - name: sage26-04-fire
         restore: [FIREmodeOn]
 
-      - name: sage26-06-bursts
+      - name: sage26-05-bursts
         restore: [EnhancedStarFormationOn]
 
-      - name: sage26-07-ram-pressure
+      - name: sage26-06-ram-pressure
         restore: [RamPressureStrippingOn]

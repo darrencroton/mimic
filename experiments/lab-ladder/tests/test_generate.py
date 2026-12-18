@@ -111,10 +111,8 @@ SAGE16_RUNGS = [
 CLASSIC = {
     "CGMrecipeOn": 0,
     "EnhancedStarFormationOn": 0,
-    "ConcentrationOn": 0,
     "SFprescription": 0,
     "FIREmodeOn": 0,
-    "BulgeSizeOn": 0,
     "RamPressureStrippingOn": 0,
 }
 
@@ -122,12 +120,11 @@ CLASSIC = {
 SAGE26_RUNGS = [
     ("sage26-00-join", []),
     ("sage26-01-classic", []),
-    ("sage26-02-structure", ["ConcentrationOn", "BulgeSizeOn"]),
-    ("sage26-03-cgm", ["CGMrecipeOn"]),
-    ("sage26-04-molecular", ["SFprescription"]),
-    ("sage26-05-fire", ["FIREmodeOn"]),
-    ("sage26-06-bursts", ["EnhancedStarFormationOn"]),
-    ("sage26-07-ram-pressure", ["RamPressureStrippingOn"]),
+    ("sage26-02-cgm", ["CGMrecipeOn"]),
+    ("sage26-03-molecular", ["SFprescription"]),
+    ("sage26-04-fire", ["FIREmodeOn"]),
+    ("sage26-05-bursts", ["EnhancedStarFormationOn"]),
+    ("sage26-06-ram-pressure", ["RamPressureStrippingOn"]),
 ]
 
 RUNG_NAMES = {
@@ -208,13 +205,13 @@ class GeneratedOnce(unittest.TestCase):
 
     # --- criterion 1: the set of files, idempotence, --check -------------------------------
 
-    def test_writes_exactly_the_59_run_files(self) -> None:
+    def test_writes_exactly_the_56_run_files(self) -> None:
         self.assertEqual(self.status, 0)
         expected = {
             f"{box}/{name}.yaml" for box in BOXES for p in PACKAGES for name in RUNG_NAMES[p]
         }
         expected |= {f"mini-millennium/shipped-{p}.yaml" for p in PACKAGES}
-        self.assertEqual(len(expected), 59)
+        self.assertEqual(len(expected), 56)
         self.assertEqual(generate.existing_files(self.out), expected)
 
     def test_second_invocation_leaves_every_byte_unchanged(self) -> None:
@@ -241,7 +238,7 @@ class GeneratedOnce(unittest.TestCase):
         for box in BOXES:
             for package, last in (
                 ("sage16", "sage16-10-radio-mode"),
-                ("sage26", "sage26-07-ram-pressure"),
+                ("sage26", "sage26-06-ram-pressure"),
             ):
                 run, ship = self.runs[(box, last)], shipped(package, box)
                 self.assertEqual(ordered(run["modules"]), ordered(ship["modules"]), (box, last))
@@ -252,7 +249,7 @@ class GeneratedOnce(unittest.TestCase):
                 )
 
     def test_shipped_value_text_is_kept(self) -> None:
-        text = (self.out / "mini-millennium" / "sage26-07-ram-pressure.yaml").read_text()
+        text = (self.out / "mini-millennium" / "sage26-06-ram-pressure.yaml").read_text()
         self.assertIn("    MShockMsun: 6.0e11\n", text)
         self.assertIn("    EnergySN: 1.0e51\n", text)
 
@@ -483,12 +480,12 @@ class CheckMode(unittest.TestCase):
         self.assertEqual(self.run_check()[0], 0)
 
     def test_differing_file_is_named_and_nothing_is_written(self) -> None:
-        target = self.out / "millennium" / "sage26-03-cgm.yaml"
+        target = self.out / "millennium" / "sage26-02-cgm.yaml"
         target.write_text(target.read_text().replace("CGMrecipeOn: 1", "CGMrecipeOn: 0"))
         before = self.snapshot()
         status, err = self.run_check()
         self.assertNotEqual(status, 0)
-        self.assertIn("differs: millennium/sage26-03-cgm.yaml", err)
+        self.assertIn("differs: millennium/sage26-02-cgm.yaml", err)
         self.assertEqual(before, self.snapshot())
 
     def test_missing_file_is_named_and_not_created(self) -> None:
