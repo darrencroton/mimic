@@ -1247,8 +1247,9 @@ class TestRefusals(ReportCase):
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
     def test_a_scale_only_override_keeps_the_ranges_tag(self):
-        """A spec overriding SfrEfficiency's scale only (its range still the ranges file's) and
-        Yield's range: the first range is tagged [ranges], the second [spec]."""
+        """A spec overriding SfrEfficiency's scale only (its range still the ranges file's,
+        [0.001, 0.25]) and Yield's range only (its scale still the ranges file's, log): the first
+        range is tagged [ranges], the second [spec]."""
         raw = yaml.safe_load(self.spec_path.read_text())
         raw["parameters"]["overrides"] = [
             {"name": "SfrEfficiency", "scale": "linear"},
@@ -1265,8 +1266,8 @@ class TestRefusals(ReportCase):
         )
         self.assertEqual(status, 0, err)
         markdown = (out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("| 0.01 [ranges] to 0.25 [ranges] | `linear` |", markdown)
-        self.assertIn("| 0.012 [spec] to 0.05 [spec] | `linear` |", markdown)
+        self.assertIn("| 0.001 [ranges] to 0.25 [ranges] | `linear` |", markdown)
+        self.assertIn("| 0.012 [spec] to 0.05 [spec] | `log` |", markdown)
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
     def test_known_bad_a_region_of_other_spec_bytes_than_the_report_cites(self):

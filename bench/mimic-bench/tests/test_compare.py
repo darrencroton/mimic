@@ -429,8 +429,8 @@ class TestSecondSpec(CompareCase):
         spec = load_calibration_spec(cls.b_spec, cls.root)
         cls.b_store = spec.store
         lines = []
-        with in_process_mimic():  # 12 searched parameters and SubSteps
-            write_proposed_design(spec, "train", np.random.default_rng(4).random((16, 13)).tolist())
+        with in_process_mimic():  # 11 searched parameters and SubSteps
+            write_proposed_design(spec, "train", np.random.default_rng(4).random((16, 12)).tolist())
             assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
             status = emulate_command(
                 cls.b_spec, cls.root, ["train"], restarts=0, report=lines.append

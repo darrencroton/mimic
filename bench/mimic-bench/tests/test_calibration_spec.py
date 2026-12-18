@@ -686,6 +686,7 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
             (
                 HeldValue("modules.parameters.GlobalBaryonFraction", 0.17, HELD_BY_RANGES),
                 HeldValue("modules.parameters.AGNrecipe", 2, HELD_SWITCH),
+                HeldValue("modules.parameters.RecycleFraction", 0.43, HELD_BY_RANGES),
             ),
         )
 
@@ -1010,8 +1011,10 @@ class TestSage16Spec(LoaderCase):
         )
         self.assertEqual(spec.inert_control, InertControl("InertControl", (0.1, 10.0), "log"))
         self.assertEqual(spec.switches, (Switch("AGNrecipe", 2),))
-        self.assertEqual(len(spec.parameters.searched), 13)
-        self.assertEqual([p.name for p in spec.parameters.held], ["GlobalBaryonFraction"])
+        self.assertEqual(len(spec.parameters.searched), 12)
+        self.assertEqual(
+            [p.name for p in spec.parameters.held], ["GlobalBaryonFraction", "RecycleFraction"]
+        )
         self.assertEqual(
             spec.design, Design(20261124, (DesignSet("design", 1280), DesignSet("validation", 256)))
         )

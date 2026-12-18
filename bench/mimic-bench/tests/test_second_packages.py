@@ -96,6 +96,33 @@ SAGE26_NEW = (
 )
 """The continuous sage26 parameters sage16 does not have."""
 
+SAGE26_OWN_RANGES = {
+    "SfrEfficiency": ((0.01, 0.25), "log", True),
+    "RadioModeEfficiency": ((0.016, 0.4), "log", True),
+    "QuasarModeEfficiency": ((0.001, 0.025), "log", True),
+    "RecycleFraction": ((0.2, 0.6), "linear", True),
+    "Yield": ((0.01, 0.05), "linear", True),
+}
+"""The shared sage26 entries whose range, scale or searched differs from sage16's, written out
+from ``models/sage26/parameter_ranges.yaml``: range, scale, searched."""
+
+SAGE26_SEARCHED = [
+    "SfrEfficiency",
+    "StarFormingDiskFactor",
+    "FeedbackReheatingEpsilon",
+    "FeedbackEjectionEfficiency",
+    "ReIncorporationFactor",
+    "RadioModeEfficiency",
+    "BlackHoleGrowthRate",
+    "QuasarModeEfficiency",
+    "RecycleFraction",
+    "Yield",
+    "FracZleaveDisk",
+    "ThresholdMajorMerger",
+    "ThresholdSatDisruption",
+]
+"""The 13 parameters the shipped sage26 spec searches, in the ranges file's order."""
+
 NO_RANGE_CLAIMED = "second-package check: no range is claimed"
 
 SHAM_SEARCHED = {
@@ -151,12 +178,22 @@ class TestSage26Ranges(unittest.TestCase):
         self.assertEqual(ranged, [name for name in parameters if name in ranged])  # file order
 
     def test_shared_parameters_take_sage16s_range_unless_held(self):
-        """A shared parameter whose value lies in sage16's range and that sage16 searches is
-        searched at sage16's range and scale; GlobalBaryonFraction, which sage16 holds, is held
-        at the smallest range holding sage16's and the value."""
+        """The five shared entries of :data:`SAGE26_OWN_RANGES` have the range, scale and searched
+        written there. Of the other nine shared entries, one whose value lies in sage16's range
+        and that sage16 searches is searched at sage16's range and scale; GlobalBaryonFraction,
+        which sage16 holds, is held at the smallest range holding sage16's and the value."""
         shared = [record for record in self.sage26 if record.name in self.sage16]
         self.assertEqual(len(shared), 14)
-        for record in shared:
+        own = [record for record in shared if record.name in SAGE26_OWN_RANGES]
+        self.assertEqual([record.name for record in own], list(SAGE26_OWN_RANGES))
+        for record in own:
+            with self.subTest(name=record.name):
+                self.assertEqual(
+                    (record.range, record.scale, record.searched), SAGE26_OWN_RANGES[record.name]
+                )
+        ruled = [record for record in shared if record.name not in SAGE26_OWN_RANGES]
+        self.assertEqual(len(ruled), 9)
+        for record in ruled:
             with self.subTest(name=record.name):
                 other = self.sage16[record.name]
                 inside = other.range[0] <= record.default <= other.range[1]
@@ -225,13 +262,11 @@ class TestSage26Spec(unittest.TestCase):
         self.assertEqual(spec.extensions, ())
 
     def test_parameters_and_switches(self):
-        """13 searched, the eight held by the ranges, every switch at the template's value."""
+        """The 13 of :data:`SAGE26_SEARCHED` searched, the eight held by the ranges, every switch
+        at the template's value."""
         spec = self.spec
         template = template_parameters(SAGE26_TEMPLATE)
-        self.assertEqual(
-            [p.name for p in spec.parameters.searched],
-            [p.name for p in self.sage16.parameters.searched],
-        )
+        self.assertEqual([p.name for p in spec.parameters.searched], SAGE26_SEARCHED)
         self.assertEqual(
             [p.name for p in spec.parameters.held],
             [
