@@ -8,8 +8,9 @@ be stable, and to change with a table's bytes, its sidecar's, the spec's target 
 definition itself. The optional ``validation`` block and ``wave_stop_change`` parse, enter the
 identity only when declared, and are refused naming their key when malformed; so does
 ``validation.substeps_bins``, also refused against a ``SubSteps`` range that leaves a bin empty.
-The shipped Baldry fit, ``specs/sage16-fit-core.yaml``, loads against the shipped spec, and the
-shipped spec's three held-back statistics cannot enter a fit.
+The shipped Baldry fit, ``specs/sage16-fit-core.yaml``, and the shipped Driver fit,
+``specs/sage16-fit-driver.yaml``, load against the shipped spec, and the shipped spec's four
+held-back statistics cannot enter a fit.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
 every matched row as its own point, refusing a fitted statistic, a weight, a cut, a validation block
@@ -88,6 +89,9 @@ REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 
 REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 """The shipped Baldry fit."""
+
+REAL_DRIVER_FIT = BENCH_DIR / "specs" / "sage16-fit-driver.yaml"
+"""The shipped Driver fit."""
 
 REAL_CHECK = BENCH_DIR / "specs" / "sage16-check-heldback.yaml"
 """The shipped check definition of the held-back statistics."""
@@ -1029,7 +1033,7 @@ class TestModelRunFit(HandStoreCase):
 
 
 class TestShippedDefinitions(unittest.TestCase):
-    """The shipped spec and the shipped Baldry fit."""
+    """The shipped spec and the shipped Baldry and Driver fits."""
 
     @classmethod
     def setUpClass(cls):
@@ -1075,6 +1079,29 @@ class TestShippedDefinitions(unittest.TestCase):
         assert_approx(smf["[10, 10.1)"].value, math.log10(0.0058246 * (0.73 / 0.7) ** 3))
         assert_approx(smf["[10, 10.1)"].sigma, 0.00012380 / (0.0058246 * LN10))
         self.assertEqual(fit.statistics[0].sigma_disc, 0.032638)
+        self.assertEqual(fit.validation, ValidationBlock(0.88, 0.05, 1.3, 200, None, 4))
+        self.assertEqual(fit.wave_stop_change, 0.1)
+
+    def test_the_driver_fit_definition_loads(self):
+        """smf_z0_driver alone, its 9 bins with declared centres 9.125 to 11.125
+        (9.0 <= log10 M < 11.3), labelled [9, 9.25) to [11, 11.25). Bin [10, 10.25) is Driver's
+        row 7 (log10_mass 10.125): log10_phi -2.274 at H0 = 70, so
+        -2.274 + 3 log10(0.73 / 0.7) = -2.274 + 0.054674 = -2.219326, and its err_log10_phi 0.009,
+        a log10 error the conversion leaves unchanged (the h factor cancels). Its sigma_disc is the
+        declared 0.032657, its validation block the manual's starting thresholds with four
+        SubSteps bins, and its wave_stop_change 0.1."""
+        fit = load_fit_definition(REAL_DRIVER_FIT, self.spec)
+        self.assertEqual(fit.name, "sage16-fit-driver")
+        self.assertEqual(fit.implausibility_cut, 3.0)
+        self.assertEqual([s.name for s in fit.statistics], ["smf_z0_driver"])
+        labels = [e.column.label for e in fit.observed("smf_z0_driver")]
+        self.assertEqual(len(labels), 9)
+        self.assertEqual(labels[0], "[9, 9.25)")
+        self.assertEqual(labels[-1], "[11, 11.25)")
+        smf = {e.column.label: e for e in fit.observed("smf_z0_driver")}
+        assert_approx(smf["[10, 10.25)"].value, -2.274 + 3 * math.log10(0.73 / 0.7))
+        assert_approx(smf["[10, 10.25)"].sigma, 0.009)
+        self.assertEqual(fit.statistics[0].sigma_disc, 0.032657)
         self.assertEqual(fit.validation, ValidationBlock(0.88, 0.05, 1.3, 200, None, 4))
         self.assertEqual(fit.wave_stop_change, 0.1)
 

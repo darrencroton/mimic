@@ -3,9 +3,9 @@ the golden outputs that catch an unbumped behavioural change, and what a version
 
 Every expected identity and digest here is a literal, never computed by the code under test. The
 scoring-code value is the one the bench's stored benchmark carries. The ``sage16`` reducer-set,
-fit-definition and check-definition values pin the shipped spec, fit definition and check
-definition; each moved when its file changed and the code did not, and a record stored under an
-earlier file carries the earlier value its docstring gives. The training value is
+fit-definition and check-definition values pin the shipped spec, Baldry and Driver fit definitions
+and check definition; each moved when its file changed and the code did not, and a record stored
+under an earlier file carries the earlier value its docstring gives. The training value is
 synthetic (an all-zero data digest), so no stored record carries it.
 The golden outputs and the ``sham`` fit identity were computed from
 the code before the table existed, when each identity still hashed its files' bytes. Those
@@ -78,6 +78,7 @@ from mimic_bench.training import column_id, training_identity  # noqa: E402
 SPECS = BENCH_DIR / "specs"
 SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
 SAGE16_FIT = SPECS / "sage16-fit-core.yaml"
+SAGE16_DRIVER_FIT = SPECS / "sage16-fit-driver.yaml"
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
 SAGE16_CHECK = SPECS / "sage16-check-heldback.yaml"
@@ -96,6 +97,10 @@ FIT_IDENTITY = "a93b5621de8f47f4ee6f71b60a7e98a39c09a778ff3f033c9833ee110e1a684a
 """The ``sage16-fit-core`` fit identity. Earlier:
 1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f; before that (the withdrawn
 benchmark parameter set's): 75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
+
+DRIVER_FIT_IDENTITY = "6b338f7e903ecd9b947bc19e9753f90e4e715909eaf7a58baf64c14d894bc864"
+"""The ``sage16-fit-driver`` fit identity, of ``specs/sage16-fit-driver.yaml`` against the shipped
+sage16 spec."""
 
 SYNTHETIC_TRAINING_IDENTITY = "bc0a7117d27207bbf1bd73c2c4f47f732fe7d156cf480cc7af626df47a083d6a"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code
@@ -325,6 +330,10 @@ class TestStoredIdentities(unittest.TestCase):
     def test_fit_identity_of_the_shipped_sage16_fit(self):
         self.assertEqual(list(self.fit.identity_document["code"].items()), FIT_CODE)
         self.assertEqual(self.fit.identity, FIT_IDENTITY)
+
+    def test_fit_identity_of_the_shipped_sage16_driver_fit(self):
+        fit = load_fit_definition(SAGE16_DRIVER_FIT, self.spec)
+        self.assertEqual(fit.identity, DRIVER_FIT_IDENTITY)
 
     def test_check_identity_of_the_shipped_sage16_check(self):
         """The held-back check definition's identity is built from the same fit code."""
