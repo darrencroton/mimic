@@ -124,8 +124,8 @@ def fit_of(centres, weight) -> dict:
 
 
 def at_substeps_10(rng, rows: int) -> list:
-    """``rows`` unit points of the 13 searched parameters, the drawn SubSteps coordinate 0 (10)."""
-    return [[*rng.random(13).tolist(), 0.0] for _ in range(rows)]
+    """``rows`` unit points of the 12 searched parameters, the drawn SubSteps coordinate 0 (10)."""
+    return [[*rng.random(12).tolist(), 0.0] for _ in range(rows)]
 
 
 class RescoreCase(unittest.TestCase):
@@ -190,7 +190,7 @@ class RescoreCase(unittest.TestCase):
         (cls.root / FAKE_MIMIC_MODE).unlink()
         # The training runs, at drawn SubSteps, and the emulator.
         drawn = [0.0] * 6 + rng.uniform(0.3, 1.0, 6).tolist()  # SubSteps 10, then 12 to 20
-        points = [[*rng.random(13).tolist(), u] for u in drawn]
+        points = [[*rng.random(12).tolist(), u] for u in drawn]
         outcome = run(spec, "train", points)
         assert outcome.status == 0
         with StoreLock(cls.store):

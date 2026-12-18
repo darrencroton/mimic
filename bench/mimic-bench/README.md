@@ -102,7 +102,7 @@ bench plant run --spec "$SPEC" --fit "$FIT" --rule "$RULE" --points "$WORK/point
     --train design --validate validation
 ```
 
-The first line states the cost: `plant run: 3 point(s), at most 9210 Mimic runs (...) and a posterior per point (region --posterior)`. The last line is the verdict: `plant run: PASS over 3 point(s); written to ...`. FAIL means the instrument did not recover a truth it was given: read the failed clauses in each `P<N>/plant-score.json` and do not trust a calibration made with these settings. `not tested` means a clause judged nothing (for example a vacuous agreement). A point whose posterior does not converge stops the control with exit 2; run it again with a larger `--max-steps` and another `--region-seed`, and it goes on from the finished steps. The `--out` directory belongs to this request (the spec, fit, rule and points files, the training and validation sets and the two stores): another control needs another `--out`.
+The first line states the cost: `plant run: 3 point(s), at most 9048 Mimic runs (...) and a posterior per point (region --posterior)`. The last line is the verdict: `plant run: PASS over 3 point(s); written to ...`. FAIL means the instrument did not recover a truth it was given: read the failed clauses in each `P<N>/plant-score.json` and do not trust a calibration made with these settings. `not tested` means a clause judged nothing (for example a vacuous agreement). A point whose posterior does not converge stops the control with exit 2; run it again with a larger `--max-steps` and another `--region-seed`, and it goes on from the finished steps. The `--out` directory belongs to this request (the spec, fit, rule and points files, the training and validation sets and the two stores): another control needs another `--out`.
 
 **3. Fit and validate the emulator.**
 
@@ -149,7 +149,7 @@ bench check --spec "$SPEC" --check "$CHECK" --benchmark <store>/benchmarks/<dir>
 bench confirm --spec "$SPEC" --benchmark <store>/benchmarks/<dir>/benchmark.json --box 0,511
 ```
 
-`benchmark` first prints `at most 3069 Mimic runs (648 in the swarms, 2421 in the polishes), fewer by those already stored` for 13 searched parameters at the defaults. Its verdict line reads, for example, `benchmark verdict: searches agree; best run: consistent`, followed by `posterior: converged` or `posterior: not converged (...)`. `check` prints one line per held-back statistic ending `passes` or `fails`; `confirm` prints the largest difference per statistic in sigma and both scores. [The benchmark's verdict](#the-benchmarks-verdict) says how to read each.
+`benchmark` first prints `at most 3015 Mimic runs (612 in the swarms, 2403 in the polishes), fewer by those already stored` for 12 searched parameters at the defaults. Its verdict line reads, for example, `benchmark verdict: searches agree; best run: consistent`, followed by `posterior: converged` or `posterior: not converged (...)`. `check` prints one line per held-back statistic ending `passes` or `fails`; `confirm` prints the largest difference per statistic in sigma and both scores. [The benchmark's verdict](#the-benchmarks-verdict) says how to read each.
 
 **8. Consequence.**
 
@@ -246,11 +246,11 @@ Only `run`, `adopt`, `benchmark`, `confirm`, `predict --confirm` and `plant run`
 | Command | Mimic runs |
 |---|---|
 | `run --set S` | At most the set's size; stored runs are reused. |
-| `adopt` | At most `2 d + 1` (`d` the design's searched coordinates): 27 for 13 searched parameters, 29 with a SubSteps range. Every invocation runs them again. |
-| `benchmark` | At most `3 x size x generations` in the swarms plus `3 x starts x min(polish-max-runs - 1 + 2 D + 4, polish-max-iterations x (2 D + 4))` in the polishes, `D` the searched parameters and `size` by default `ceil(10 + 2 sqrt(D))`; printed first. At the defaults with 13 searched parameters (size 18): 648 + 2,421 = 3,069. The polishes' run cap dominates, so `--starts` and `--polish-max-runs` move the bound far more than `D` does. |
+| `adopt` | At most `2 d + 1` (`d` the design's searched coordinates): 25 for 12 searched parameters, 27 with a SubSteps range. Every invocation runs them again. |
+| `benchmark` | At most `3 x size x generations` in the swarms plus `3 x starts x min(polish-max-runs - 1 + 2 D + 4, polish-max-iterations x (2 D + 4))` in the polishes, `D` the searched parameters and `size` by default `ceil(10 + 2 sqrt(D))`; printed first. At the defaults with 12 searched parameters (size 17): 612 + 2,403 = 3,015. The polishes' run cap dominates, so `--starts` and `--polish-max-runs` move the bound far more than `D` does. |
 | `confirm` | One. |
 | `predict --confirm K` | At most `K`. |
-| `plant run` | Per point one planted run and one benchmark's bound, printed first: 9,210 for the shipped rule's three points at the defaults. Plus one posterior per point. |
+| `plant run` | Per point one planted run and one benchmark's bound, printed first: 9,048 for the shipped rule's three points at the defaults. Plus one posterior per point. |
 
 Mimic's own time per run depends on the model, the box and the machine. In one measured case, `sage16` on mini-Millennium tree files 0-3 at fixed SubSteps with eight workers on the development machine, 128 runs took 29 s. Time a small set of your own before paying for a design.
 
@@ -258,7 +258,7 @@ Mimic's own time per run depends on the model, the box and the machine. In one m
 
 ### Sizing a design and a held-out set
 
-The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 13 parameters and a SubSteps range), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
+The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters and a SubSteps range), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
 
 - **Calibration runs**: a column's variance scale needs at least 30 runs of the calibration set with a value, or it keeps 1 (`too_few_rows`).
 - **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 rows cannot pass a criterion.
@@ -294,8 +294,8 @@ The loader is strict: an unknown, missing, repeated or non-scalar key is refused
 
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
-| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 13 parameters; `SubSteps` in [10, 50], log | `design` 1280, `validation` 256 |
-| `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 13 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
+| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` in [10, 50], log | `design` 1280, `validation` 256 |
+| `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
 The `sage26` and `sham` specs are checks that the bench works on other packages; each says in its header that no result from it is quoted.

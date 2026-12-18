@@ -19,12 +19,15 @@ parameters:
 
   - name: SfrEfficiency
     description: Star formation efficiency
-    range: [0.01, 0.25]
+    range: [0.001, 0.25]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the template's shipped 0.05.
-      This is a design choice about the shipped value, not a literature bound.
+      the range is a factor 5 above the template's shipped 0.05 and a factor 50 below it.
+      Its lower end lies a decade below a factor 5 because a calibration of this package at
+      ten substeps finds its best value at 0.01, a factor 5 below the shipped value; the wider
+      range keeps that value off the face of the search box. This is a design choice about the
+      shipped value, not a literature bound.
 
   - name: StarFormingDiskFactor
     description: Number of disc scale radii to form stars over
@@ -64,12 +67,15 @@ parameters:
 
   - name: RadioModeEfficiency
     description: Radio-mode AGN feedback efficiency
-    range: [0.016, 0.4]
+    range: [0.0016, 0.4]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the template's shipped 0.08.
-      This is a design choice about the shipped value, not a literature bound.
+      the range is a factor 5 above the template's shipped 0.08 and a factor 50 below it.
+      Its lower end lies a decade below a factor 5 because a calibration of this package at
+      ten substeps finds its best value at 0.016, a factor 5 below the shipped value; the wider
+      range keeps that value off the face of the search box. This is a design choice about the
+      shipped value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: BH growth efficiency during mergers
@@ -82,26 +88,43 @@ parameters:
 
   - name: QuasarModeEfficiency
     description: Quasar-mode AGN feedback efficiency
-    range: [0.001, 0.025]
+    range: [0.0001, 0.025]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the template's shipped 0.005.
-      This is a design choice about the shipped value, not a literature bound.
+      the range is a factor 5 above the template's shipped 0.005 and a factor 50 below it.
+      Its lower end lies a decade below a factor 5 because a calibration of this package at
+      ten substeps finds its best value at 0.001, a factor 5 below the shipped value; the wider
+      range keeps that value off the face of the search box. This is a design choice about the
+      shipped value, not a literature bound.
 
   - name: RecycleFraction
     description: Instantaneous recycling fraction
     range: [0.2, 0.6]
     scale: linear
-    searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    searched: false
+    reason: >-
+      held at the run file's 0.43, the fraction of the mass of stars formed that a Chabrier
+      (2003) initial mass function returns to the gas; the observations the bench compares with
+      are converted under that fixed initial mass function, so this fraction is not free. The
+      range, a design choice about the shipped value, is not searched.
 
   - name: Yield
     description: Metal yield per unit stellar mass
-    range: [0.01, 0.05]
-    scale: linear
+    range: [0.015, 0.040]
+    scale: log
     searched: true
-    reason: design choice exercised by the n02 and n03 probes (campaign calibration, D4 item 4)
+    reason: >-
+      the range spans the metal yields per unit mass of stars formed that the literature gives
+      for Chabrier-like initial mass functions, its ends just inside the two extremes: about
+      0.026 to 0.035 for the Romano et al. (2010) and Nomoto et al. (2013) yield sets, as
+      (1 - R) times the yield per unit mass locked up that Vincenzo et al. (2016, MNRAS 455,
+      4183) tabulate; about 0.037 from Krumholz & Dekel (2012, ApJ 753, 16), as y(1 - R) with
+      their y = 0.069 and R = 0.46; up to 0.041, the top of the core-collapse range Peeples et
+      al. (2014, ApJ 786, 54) consider (they adopt 0.030); and about 0.014 for core-collapse
+      yields with extensive black-hole formation, summed over the elements of Griffith et al.
+      (2021, ApJ 921, 73, a Kroupa initial mass function). Log scale, since the values span a
+      factor of about three.
 
   - name: FracZleaveDisk
     description: Fraction of metals leaving disk

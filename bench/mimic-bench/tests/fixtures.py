@@ -1100,7 +1100,7 @@ class ReportCase(unittest.TestCase):
         cls.store = spec.store
         rng = np.random.default_rng(3)
         write_proposed_design(
-            spec, "train", [[*rng.random(13).tolist(), u] for u in rng.random(16)]
+            spec, "train", [[*rng.random(12).tolist(), u] for u in rng.random(16)]
         )
         assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
         lines = []
@@ -1609,7 +1609,7 @@ class BenchmarkCase(unittest.TestCase):
 
     SEARCHED = 2
     """The parameters the fixture root's ``parameter_ranges.yaml`` searches: the first two. The
-    shipped file searches thirteen, and a polish over thirteen dimensions makes every benchmark
+    shipped file searches twelve, and a polish over twelve dimensions makes every benchmark
     several times slower for no gain here (``test_polish`` and :class:`TestBenchmarkWithMimic`
     cover the full dimension)."""
 
