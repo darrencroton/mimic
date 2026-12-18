@@ -952,6 +952,33 @@ class Refusals(unittest.TestCase):
         self.edit_ladder("    RadioModeEfficiency: shipped_times_hubble_h\n", "")
         self.assert_join_control_refused("join_control.parameters is missing")
 
+    def test_join_control_that_is_not_a_mapping(self) -> None:
+        text = self.ladder.read_text()
+        start = text.index("join_control:\n")
+        end = text.index("\npackages:\n", start) + 1
+        self.ladder.write_text(text[:start] + f"join_control: [{JOIN_CONTROL}]\n" + text[end:])
+        self.assertIsInstance(load(self.ladder)["join_control"], list)
+        self.assert_join_control_refused("join_control: expected a mapping")
+
+    def test_join_control_whose_second_package_has_no_rung(self) -> None:
+        text = self.ladder.read_text()
+        start = text.index("    rungs:\n      - name: sage26-00-join\n")
+        self.ladder.write_text(text[:start] + "    rungs: []\n")
+        self.assertEqual(load(self.ladder)["packages"]["sage26"]["rungs"], [])
+        self.assert_join_control_refused(
+            "join_control.rung: the package sage26 has no rung to join"
+        )
+
+    def test_join_control_with_empty_parameters(self) -> None:
+        self.edit_ladder(
+            "  parameters:\n    FeedbackReheatingEpsilon: shipped\n"
+            "    ReIncorporationFactor: shipped\n"
+            "    RadioModeEfficiency: shipped_times_hubble_h\n",
+            "  parameters: {}\n",
+        )
+        self.assertEqual(load(self.ladder)["join_control"]["parameters"], {})
+        self.assert_join_control_refused("join_control.parameters is empty")
+
     def test_join_control_shipped_value_that_is_not_a_plain_decimal(self) -> None:
         path = self.root / "models" / "sage16" / "input" / "sage16_mini-uchuu.yaml"
         original = path.read_text()
