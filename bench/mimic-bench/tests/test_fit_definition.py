@@ -8,8 +8,8 @@ be stable, and to change with a table's bytes, its sidecar's, the spec's target 
 definition itself. The optional ``validation`` block and ``wave_stop_change`` parse, enter the
 identity only when declared, and are refused naming their key when malformed; so does
 ``validation.substeps_bins``, also refused against a ``SubSteps`` range that leaves a bin empty.
-The shipped ``specs/sage16-fit-core.yaml`` loads against the shipped spec, and the shipped spec's
-three held-back statistics cannot enter a fit.
+The shipped Baldry fit, ``specs/sage16-fit-core.yaml``, loads against the shipped spec, and the
+shipped spec's three held-back statistics cannot enter a fit.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
 every matched row as its own point, refusing a fitted statistic, a weight, a cut, a validation block
@@ -61,6 +61,8 @@ from fixtures import (  # noqa: E402
 )
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.code_versions import FIT, code_digests  # noqa: E402
+from mimic_bench.component_contracts import ErrorModelUse, target_columns  # noqa: E402
+from mimic_bench.error_models import AssumedModel, TableErrorModel  # noqa: E402
 from mimic_bench.extensions import ExtensionError  # noqa: E402
 from mimic_bench.fit_definition import (  # noqa: E402
     CENTRE_TOLERANCE,
@@ -85,7 +87,7 @@ REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 """The shipped sage16 calibration spec."""
 
 REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
-"""The shipped provisional fit definition."""
+"""The shipped Baldry fit."""
 
 REAL_CHECK = BENCH_DIR / "specs" / "sage16-check-heldback.yaml"
 """The shipped provisional check definition of the held-back statistics."""
@@ -1027,7 +1029,7 @@ class TestModelRunFit(HandStoreCase):
 
 
 class TestShippedDefinitions(unittest.TestCase):
-    """The shipped spec and provisional fit definition."""
+    """The shipped spec and the shipped Baldry fit."""
 
     @classmethod
     def setUpClass(cls):
@@ -1053,30 +1055,63 @@ class TestShippedDefinitions(unittest.TestCase):
                 self.assertTrue(message.startswith(f"{path}: statistics[0].name: "), message)
                 self.assertIn(repr(name), message)
 
-    def test_the_provisional_fit_definition_loads(self):
-        """smf_z0 bin [10, 10.1) is Baldry's row 30: phi 0.0058246 and its Poisson error 0.00012380
-        per Mpc^3 per dex at H0 = 70, so log10(0.0058246 x (0.73 / 0.7)^3) = -2.180059 and
-        0.00012380 / (0.0058246 ln 10) = 0.0092308 (the h factor cancels); sfrd at snapshot 48 is
-        the Driver row 6: -1.73 + log10(0.73 / 0.7) = -1.711775, with 0.01 + 0.09 + 0.03 = 0.13."""
+    def test_the_baldry_fit_definition_loads(self):
+        """smf_z0 alone, its 23 bins with declared centres 9.05 to 11.25 (9.0 <= log10 M < 11.3),
+        labelled [9, 9.1) to [11.2, 11.3). Bin [10, 10.1) is Baldry's row 30: phi 0.0058246 and its
+        Poisson error 0.00012380 per Mpc^3 per dex at H0 = 70, so
+        log10(0.0058246 x (0.73 / 0.7)^3) = -2.180059 and 0.00012380 / (0.0058246 ln 10) =
+        0.0092308 (the h factor cancels). Its sigma_disc is the declared 0.032638, its validation
+        block the manual's starting thresholds with four SubSteps bins, and its wave_stop_change
+        0.1."""
         fit = load_fit_definition(REAL_FIT, self.spec)
+        self.assertEqual(fit.name, "sage16-fit-core")
         self.assertEqual(fit.implausibility_cut, 3.0)
-        self.assertEqual([s.name for s in fit.statistics], ["smf_z0", "bhbm_z0", "sfrd"])
+        self.assertEqual([s.name for s in fit.statistics], ["smf_z0"])
+        labels = [e.column.label for e in fit.observed("smf_z0")]
+        self.assertEqual(len(labels), 23)
+        self.assertEqual(labels[0], "[9, 9.1)")
+        self.assertEqual(labels[-1], "[11.2, 11.3)")
         smf = {e.column.label: e for e in fit.observed("smf_z0")}
-        self.assertEqual(len(smf), 20)
         assert_approx(smf["[10, 10.1)"].value, math.log10(0.0058246 * (0.73 / 0.7) ** 3))
         assert_approx(smf["[10, 10.1)"].sigma, 0.00012380 / (0.0058246 * LN10))
-        self.assertEqual(len(fit.observed("bhbm_z0")), 4)
-        sfrd = {e.column.label: e for e in fit.observed("sfrd")}
-        assert_approx(sfrd["snap048"].value, -1.73 + math.log10(0.73 / 0.7))
-        assert_approx(sfrd["snap048"].sigma, 0.13)
+        self.assertEqual(fit.statistics[0].sigma_disc, 0.032638)
+        self.assertEqual(fit.validation, ValidationBlock(0.88, 0.05, 1.3, 200, None, 4))
+        self.assertEqual(fit.wave_stop_change, 0.1)
+
+    def test_the_sfrd_target_is_read_through_its_target_kind(self):
+        """sfrd at snapshot 48 is the Driver row 6: -1.73 + log10(0.73 / 0.7) = -1.711775, with its
+        three log errors (Poisson, cosmic variance, AGN classification) added linearly,
+        0.01 + 0.09 + 0.03 = 0.13. The spec declares those error columns and no error model, so
+        the table_sum model over them is built here as ``TableSum.parse`` builds it, and the
+        column is read from the table target through its target kind."""
+        statistic = next(s for s in self.spec.statistics if s.name == "sfrd")
+        kind = self.spec.registry.target_kind(statistic.target_kind)
+        columns = ("err_poisson", "err_cosmic_variance", "err_agn")
+        model = TableErrorModel(
+            columns,
+            "log10",
+            "log10",
+            {"columns": list(columns), "rule": "summable log10 error components, added linearly"},
+        )
+        use = ErrorModelUse(
+            "table_sum",
+            "mimic_bench.error_models",
+            self.spec.registry.error_model("table_sum"),
+            model,
+        )
+        observed = kind.observed(statistic.target, target_columns(statistic), use)
+        entry = next(e for e in observed.columns if e.column.label == "snap048")
+        assert_approx(entry.value, -1.73 + math.log10(0.73 / 0.7), rel_tol=1e-12)
+        assert_approx(entry.sigma, 0.01 + 0.09 + 0.03, rel_tol=1e-12)
 
     def test_known_good_a_bhbm_bin_by_hand(self):
-        """bhbm_z0's bin [9.5, 10): its conversions are ``none``, so the observed value is the
-        raw median of log10_mbh over the table's objects whose log10_msph lies in the bin. The
-        bins are half-open, [lo, hi) (the last, [11, 11.5], closed), as
-        ``mimic_observations.binned_median`` takes the median and the target kind assigns rows
-        (``reducers._bin_index``); no log10_msph in the table is 9.5 or 10.0, so no value lies on
-        either edge. From observations/bhbm_davis19_sahu19.csv, the 20 rows asserted below:
+        """bhbm_z0's bin [9.5, 10), read from the table target through its target kind: its
+        conversions are ``none``, so the observed value is the raw median of log10_mbh over the
+        table's objects whose log10_msph lies in the bin. The bins are half-open, [lo, hi) (the
+        last, [11, 11.5], closed), as ``mimic_observations.binned_median`` takes the median and the
+        target kind assigns rows (``reducers._bin_index``); no log10_msph in the table is 9.5 or
+        10.0, so no value lies on either edge. From observations/bhbm_davis19_sahu19.csv, the 20
+        rows asserted below:
 
             log10_msph 9.89 9.63 9.90 9.96 9.90 9.76 9.98 9.92 9.81 9.74
                        9.89 9.55 9.86 9.67 9.94 9.89 9.91 9.77 9.87 9.97
@@ -1084,42 +1119,39 @@ class TestShippedDefinitions(unittest.TestCase):
                        6.78 6.07 7.02 7.63 8.65 6.84 7.84 7.28 7.15 7.36
 
         Twenty objects (at least min_count 10); the tenth and eleventh of the sorted log10_mbh are
-        6.95 and 6.97, so the median is 6.96."""
-        fit = load_fit_definition(REAL_FIT, self.spec)
-        bhbm = {e.column.label: e for e in fit.observed("bhbm_z0")}
-        entry = bhbm["[9.5, 10)"]
+        6.95 and 6.97, so the median is 6.96. A median and its rows do not depend on the error
+        model, so an assumed one is given and no sigma is asserted."""
+        statistic = next(s for s in self.spec.statistics if s.name == "bhbm_z0")
+        kind = self.spec.registry.target_kind(statistic.target_kind)
+        model = AssumedModel(0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "t"})
+        use = ErrorModelUse(
+            "assumed", "mimic_bench.error_models", self.spec.registry.error_model("assumed"), model
+        )
+        observed = kind.observed(statistic.target, target_columns(statistic), use)
+        entry = next(e for e in observed.columns if e.column.label == "[9.5, 10)")
         assert_approx(entry.value, 6.96, rel_tol=1e-12)
         rows = [1, 2, 3, 4, 5, 7, 13, 17, 19, 21, 29, 30, 36, 55, 56, 58, 60, 64, 66, 68]
         self.assertEqual(entry.provenance["rows"], rows)
         self.assertIsNone(entry.note)
 
     def test_known_bad_the_bhbm_bin_shifted_by_one_width(self):
-        """The shipped spec with bhbm_z0's edges shifted by one bin width (0.5), and a fit of its
-        first bin, the shifted [9.5, 10): [10, 10.5). It holds 27 objects, not 20 (rows 0, 6, 8,
-        11, ..., 79), and its median, 7.68, is not 6.96."""
+        """The shipped spec with bhbm_z0's edges shifted by one bin width (0.5), its first bin read
+        from the table target through its target kind: the shifted [9.5, 10), [10, 10.5). It holds
+        27 objects, not 20 (rows 0, 6, 8, 11, ..., 79), and its median, 7.68, is not 6.96."""
         raw = yaml.safe_load(REAL_SPEC.read_text())
         bhbm = next(entry for entry in raw["statistics"] if entry["name"] == "bhbm_z0")
         bhbm["bins"]["edges"] = [edge + 0.5 for edge in bhbm["bins"]["edges"]]
-        base = tmp_path(self)
-        spec_path = base / "spec.yaml"
+        spec_path = tmp_path(self) / "spec.yaml"
         spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
-        fit_path = base / "fit.yaml"
-        shifted_fit = {
-            "name": "shifted",
-            "statistics": [
-                {
-                    "name": "bhbm_z0",
-                    "weight": 1,
-                    "sigma_disc": 0,
-                    "error_model": {"kind": "bootstrap_median", "n_boot": 1000, "seed": 1},
-                    "mask": {"centres": [10.25]},
-                }
-            ],
-            "implausibility_cut": 3,
-        }
-        fit_path.write_text(yaml.safe_dump(shifted_fit, sort_keys=False))
-        fit = load_fit_definition(fit_path, load_calibration_spec(spec_path, REPO_ROOT))
-        [entry] = fit.observed("bhbm_z0")
+        spec = load_calibration_spec(spec_path, REPO_ROOT)
+        statistic = next(s for s in spec.statistics if s.name == "bhbm_z0")
+        kind = spec.registry.target_kind(statistic.target_kind)
+        model = AssumedModel(0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "t"})
+        use = ErrorModelUse(
+            "assumed", "mimic_bench.error_models", spec.registry.error_model("assumed"), model
+        )
+        observed = kind.observed(statistic.target, target_columns(statistic), use)
+        entry = observed.columns[0]
         self.assertEqual(entry.column.label, "[10, 10.5)")
         self.assertEqual(len(entry.provenance["rows"]), 27)
         self.assertEqual(entry.provenance["rows"][:4], [0, 6, 8, 11])

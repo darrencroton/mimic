@@ -3,9 +3,9 @@ the golden outputs that catch an unbumped behavioural change, and what a version
 
 Every expected identity and digest here is a literal, never computed by the code under test. The
 scoring-code value is the one the bench's stored benchmark carries. The ``sage16`` reducer-set,
-fit-definition and check-definition values pin the shipped spec as it has been since its
-observation tables were corrected against their papers (2026-12-15), when the code did not change;
-records stored before then carry the earlier values their docstrings give. The training value is
+fit-definition and check-definition values pin the shipped spec, fit definition and check
+definition; each moved when its file changed and the code did not, and a record stored under an
+earlier file carries the earlier value its docstring gives. The training value is
 synthetic (an all-zero data digest), so no stored record carries it.
 The golden outputs and the ``sham`` fit identity were computed from
 the code before the table existed, when each identity still hashed its files' bytes. Those
@@ -91,9 +91,10 @@ REDUCER_SET_IDENTITY = "afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71
 """The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its
 runs. Earlier: 3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
 
-FIT_IDENTITY = "1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f"
-"""The ``sage16-fit-core`` fit identity. Earlier (the withdrawn benchmark parameter set's):
-75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
+FIT_IDENTITY = "a93b5621de8f47f4ee6f71b60a7e98a39c09a778ff3f033c9833ee110e1a684a"
+"""The ``sage16-fit-core`` fit identity. Earlier:
+1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f; before that (the withdrawn
+benchmark parameter set's): 75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
 
 SYNTHETIC_TRAINING_IDENTITY = "4a44e968de41676d47e7d9953cc97cf512f10acfaf1f5fd34c7a3a02fd8e1602"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code

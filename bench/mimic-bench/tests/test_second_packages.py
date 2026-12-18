@@ -336,7 +336,7 @@ class TestSage26Spec(unittest.TestCase):
         theirs = load_fit_definition(SAGE16_FIT, self.sage16)
         self.assertEqual(fit.name, "sage26-fit-core")
         self.assertEqual(fit.implausibility_cut, theirs.implausibility_cut)
-        self.assertEqual([s.name for s in fit.statistics], ["smf_z0", "bhbm_z0", "sfrd"])
+        self.assertEqual([s.name for s in fit.statistics], ["smf_z0"])
         for mine, other in zip(fit.statistics, theirs.statistics, strict=True):
             with self.subTest(statistic=mine.name):
                 self.assertEqual((mine.name, mine.weight), (other.name, other.weight))

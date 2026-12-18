@@ -1,6 +1,7 @@
-# Fit definition: the core fit of specs/sage16-calibration.yaml. PROVISIONAL: the fit definition
-# a calibration against real observations uses is recorded before that calibration, and the mask
-# is pinned when the definition is frozen; this file is the starting point, not that record.
+# Fit definition: the z = 0 stellar mass function of specs/sage16-calibration.yaml (smf_z0) against
+# Baldry et al. (2008) alone. specs/sage16-fit-driver.yaml fits the same model statistic against
+# Driver et al. (2022) instead, so that a calibration's dependence on the survey it is fitted to
+# can be measured.
 #
 # Read by mimic_bench.fit_definition.load_fit_definition against the spec, which checks every
 # statistic (it must have a target and not be held back), every masked column (its target value
@@ -9,35 +10,50 @@
 name: sage16-fit-core
 
 statistics:
-  # The z = 0 stellar mass function at 9.0 <= log10 M < 11.0 in the table's coordinates (the bins
-  # with declared centres 9.05 to 10.95), with the table's linear sigma_phi (Baldry et al.'s
-  # Poisson error) as a symmetric log error, sigma / (phi ln 10).
+  # The bins with 9.0 <= log10 M < 11.3 in the table's coordinates (declared centres 9.05 to 11.25,
+  # 23 bins). The upper edge is the last bin holding at least 100 galaxies in the table (n_gal 156
+  # at 11.25, 65 at 11.35), above which an observed mass function is most affected by mass errors
+  # that its Poisson error does not carry. The error is the table's linear sigma_phi (its Poisson
+  # error) as a symmetric log error, sigma / (phi ln 10).
   - name: smf_z0
     weight: 1
-    sigma_disc: 0
+    # The model discrepancy in dex: two measured terms added in quadrature,
+    # sqrt(0.011724^2 + 0.030460^2) = 0.032638.
+    # * 0.011724, the partial-box offset. The spec's statistics were reduced from runs on tree
+    #   files 0-7 and on the whole Millennium box at six parameter points (the shipped point and
+    #   five points of a Sobol design over the searched ranges), SubSteps held at 10. At each
+    #   point the whole box's log10 phi less that of files 0-7 is averaged over the masked bins
+    #   with inverse-variance weights from both runs' counting noise; the term is the root of the
+    #   mean over the points of that average squared less its noise variance (0 if negative),
+    #   a bin empty in either run being left out.
+    # * 0.030460, the scatter between surveys. This table's 0.1 dex bins are summed by overlap
+    #   onto the 0.25 dex bins of Driver et al. (2022), both at H0 = 70 as published; over the
+    #   nine Driver bins lying wholly inside 9.0 <= log10 M < 11.3, the term is the root of half
+    #   the mean of the squared difference in log10 phi less the two tables' statistical
+    #   variances (0 if negative).
+    # The table's error and each run's counting noise are counted by the bench, not here.
+    sigma_disc: 0.032638
     error_model: {kind: table_linear, column: sigma_phi}
     mask:
       centres: [9.05, 9.15, 9.25, 9.35, 9.45, 9.55, 9.65, 9.75, 9.85, 9.95, 10.05, 10.15, 10.25,
-                10.35, 10.45, 10.55, 10.65, 10.75, 10.85, 10.95]
-
-  # The black hole-bulge mass relation: every bin, each holding at least min_count (10) of the
-  # table's objects. The table's counts per bin are 20, 27, 12 and 11; the error of each median
-  # is its bootstrap standard error.
-  - name: bhbm_z0
-    weight: 1
-    sigma_disc: 0
-    error_model: {kind: bootstrap_median, n_boot: 1000, seed: 1}
-    mask:
-      centres: [9.75, 10.25, 10.75, 11.25]
-
-  # The cosmic star formation rate density at all seven snapshots, with the table's three log
-  # errors (Poisson, cosmic variance, AGN classification) added linearly, as Driver et al. show
-  # them.
-  - name: sfrd
-    weight: 1
-    sigma_disc: 0
-    error_model: {kind: table_sum, columns: [err_poisson, err_cosmic_variance, err_agn]}
-    mask:
-      snapshots: [63, 58, 48, 41, 37, 32, 27]
+                10.35, 10.45, 10.55, 10.65, 10.75, 10.85, 10.95, 11.05, 11.15, 11.25]
 
 implausibility_cut: 3
+
+# The manual's starting thresholds (bench/mimic-bench/README.md, Choosing thresholds), set for
+# about 34 masked columns validated on 256 held-out runs; here 23 columns on 256. Every column's
+# sharpness is judged, and the manual asks for wider margins with more columns; with fewer, the
+# largest is expected to sit no higher, so the starting values are taken unchanged. substeps_bins
+# is for a spec whose SubSteps range is 1 to 200 (log): four bins of 256 held-out runs expect at
+# least about 56 runs each, above the 200 pairs from 30 runs a bin needs (Sizing a design and a
+# held-out set). Against a spec that holds SubSteps, as specs/sage16-calibration.yaml does, the
+# key is accepted and not applied, so one definition serves both.
+validation:
+  coverage_min: 0.88
+  false_exclusion_max: 0.05
+  sharpness_max: 1.3
+  min_runs: 200
+  substeps_bins: 4
+
+# The relative change of the region's volume below which another wave is not needed.
+wave_stop_change: 0.1
