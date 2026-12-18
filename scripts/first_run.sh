@@ -109,44 +109,33 @@ echo "--------------------------------------------------"
 
 cd "$REPO_ROOT"
 
-# Find Python. Mimic is developed and tested on Python 3.12 (CI runs it), so that
-# interpreter is used when it is installed.
-if command -v python3.12 &> /dev/null; then
-    PYTHON_CMD="python3.12"
-    PIP_CMD="pip3"
-elif command -v python3 &> /dev/null; then
+# Find Python. Mimic is developed and tested on one version, the one named in
+# .python-version (CI reads the same file), and mimic_venv is built on it.
+REQUIRED_PYTHON="$(tr -d '[:space:]' < .python-version)"
+python_minor() { "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])'; }
+
+# Each candidate is run, not only found by name: a version-manager shim or wrapper may run
+# another Python, or none. PYTHON_MINOR is the version the chosen interpreter reports.
+if PYTHON_MINOR="$(python_minor "python${REQUIRED_PYTHON}" 2> /dev/null)" \
+    && [[ "$PYTHON_MINOR" == "$REQUIRED_PYTHON" ]]; then
+    PYTHON_CMD="python${REQUIRED_PYTHON}"
+elif [[ "${MIMIC_ALLOW_UNTESTED_PYTHON:-}" == "1" ]] \
+    && PYTHON_MINOR="$(python_minor python3 2> /dev/null)" \
+    && [[ "$PYTHON_MINOR" =~ ^3\.[0-9]+$ ]]; then
     PYTHON_CMD="python3"
-    PIP_CMD="pip3"
-elif command -v python &> /dev/null; then
-    PYTHON_VERSION=$(python --version 2>&1 | cut -d' ' -f2 | cut -d'.' -f1)
-    if [[ "$PYTHON_VERSION" == "3" ]]; then
-        PYTHON_CMD="python"
-        PIP_CMD="pip"
-    else
-        echo "ERROR: Python 3.x is required but only Python 2.x was found."
-        echo "Please install Python 3.x and try again."
-        exit 1
-    fi
+    echo "⚠ WARNING: python${REQUIRED_PYTHON} not found; MIMIC_ALLOW_UNTESTED_PYTHON=1, so using"
+    echo "  python3 (Python ${PYTHON_MINOR}), which Mimic is not tested on."
 else
-    echo "ERROR: Python is not installed or not in PATH."
-    echo "Please install Python 3.x and try again."
+    echo "ERROR: no working python${REQUIRED_PYTHON} found on PATH."
+    echo "Mimic is developed and tested on Python ${REQUIRED_PYTHON} only (.python-version). Install it:"
+    echo "  any platform: uv python install ${REQUIRED_PYTHON}"
+    echo "  macOS:        brew install python@${REQUIRED_PYTHON}"
+    echo "  Linux:        your package manager's python${REQUIRED_PYTHON} and its venv package"
+    echo "To use another Python 3 anyway, rerun with MIMIC_ALLOW_UNTESTED_PYTHON=1."
     exit 1
 fi
 
 echo "✓ Found Python: $($PYTHON_CMD --version)"
-if ! $PYTHON_CMD -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
-    echo "  Note: Mimic is developed and tested on Python 3.12. Install it and re-run this"
-    echo "  script to get the environment CI uses."
-fi
-
-# Check if pip is available
-if ! command -v "$PIP_CMD" &> /dev/null; then
-    echo "ERROR: pip is not available."
-    echo "Please install pip for Python 3 and try again."
-    exit 1
-fi
-
-echo "✓ Found pip: $($PIP_CMD --version | head -1)"
 
 # Check for libyaml (required for YAML parameter files)
 echo ""
@@ -183,17 +172,22 @@ fi
 
 VENV_DIR="mimic_venv"
 
-# Check if virtual environment already exists
+# An existing environment is reused only if it was built on the same Python.
 if [[ -d "$VENV_DIR" ]]; then
-    echo "✓ Virtual environment '$VENV_DIR' already exists"
+    VENV_PYTHON="$(python_minor "$VENV_DIR/bin/python" 2> /dev/null || echo unknown)"
+    if [[ "$VENV_PYTHON" != "$PYTHON_MINOR" ]]; then
+        echo "ERROR: '$VENV_DIR' was built on Python $VENV_PYTHON, not $PYTHON_MINOR."
+        echo "Move it aside and rerun this script, for example:"
+        echo "  mkdir -p archive && mv $VENV_DIR archive/$VENV_DIR-$VENV_PYTHON"
+        exit 1
+    fi
+    echo "✓ Virtual environment '$VENV_DIR' already exists (Python $VENV_PYTHON)"
 else
     echo "Creating virtual environment '$VENV_DIR'..."
-    $PYTHON_CMD -m venv "$VENV_DIR"
-    if [[ $? -ne 0 ]]; then
+    if ! $PYTHON_CMD -m venv "$VENV_DIR"; then
         echo "ERROR: Failed to create virtual environment."
-        echo "Please ensure you have python3-venv installed:"
-        echo "  Ubuntu/Debian: sudo apt install python3-venv"
-        echo "  macOS: Should be included with Python"
+        echo "Please ensure the venv module for $PYTHON_CMD is installed"
+        echo "  (Debian/Ubuntu: the python${REQUIRED_PYTHON}-venv package)."
         exit 1
     fi
     echo "✓ Created virtual environment '$VENV_DIR'"
@@ -209,55 +203,26 @@ source "$VENV_DIR/bin/activate"
 echo "Updating pip in virtual environment..."
 pip install --upgrade pip &> /dev/null
 
-# Check if packages are already installed in the virtual environment
-echo "Checking required Python packages in virtual environment..."
-REQUIRED_PACKAGES=("numpy" "matplotlib" "tqdm" "h5py" "yaml" "pandas" "scipy" "sklearn" "threadpoolctl")
-MISSING_PACKAGES=()
+# Install the pinned packages every time, so an existing environment whose
+# versions have drifted from requirements.txt is brought back to the pins.
+echo "Installing the packages pinned in requirements.txt (quick when already installed)..."
+if ! pip install -r requirements.txt; then
+    echo "ERROR: Failed to install packages in virtual environment."
+    echo "Please try installing manually:"
+    echo "  source $VENV_DIR/bin/activate"
+    echo "  pip install -r requirements.txt"
+    exit 1
+fi
 
+echo "Verifying package installation in virtual environment..."
+REQUIRED_PACKAGES=("numpy" "matplotlib" "tqdm" "h5py" "yaml" "pandas" "scipy" "sklearn" "joblib" "threadpoolctl")
 for package in "${REQUIRED_PACKAGES[@]}"; do
     if ! python -c "import $package" &> /dev/null; then
-        MISSING_PACKAGES+=("$package")
-    else
-        echo "✓ Found $package in virtual environment"
+        echo "✗ $package is not importable"
+        exit 1
     fi
 done
-
-if [[ ${#MISSING_PACKAGES[@]} -gt 0 ]]; then
-    echo ""
-    echo "Installing missing packages: ${MISSING_PACKAGES[*]}"
-    echo "This may take a few minutes..."
-    
-    pip install -r requirements.txt
-    if [[ $? -ne 0 ]]; then
-        echo "ERROR: Failed to install packages in virtual environment."
-        echo "Please try installing manually:"
-        echo "  source $VENV_DIR/bin/activate"
-        echo "  pip install -r requirements.txt"
-        exit 1
-    fi
-    
-    # Verify installation
-    echo ""
-    echo "Verifying package installation in virtual environment..."
-    ALL_INSTALLED=true
-    for package in "${REQUIRED_PACKAGES[@]}"; do
-        if ! python -c "import $package" &> /dev/null; then
-            echo "✗ $package still not available"
-            ALL_INSTALLED=false
-        else
-            echo "✓ $package is now available"
-        fi
-    done
-    
-    if [[ "$ALL_INSTALLED" == true ]]; then
-        echo "✓ All packages successfully installed and verified"
-    else
-        echo "⚠ Some packages may not be properly installed"
-        exit 1
-    fi
-else
-    echo "✓ All required packages are already installed in virtual environment"
-fi
+echo "✓ All required packages are installed and importable"
 
 # Deactivate virtual environment for now
 deactivate

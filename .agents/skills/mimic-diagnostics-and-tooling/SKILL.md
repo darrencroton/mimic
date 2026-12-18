@@ -19,7 +19,7 @@ Do NOT use for:
 
 ## First actions
 
-1. `make info` — the configuration instrument: compiler, selected MODEL/SIMULATION packages, full CFLAGS, YAML/HDF5/MPI detection (with method and version), module/source counts. Read it before trusting any other measurement.
+1. `make info` — the configuration instrument: compiler and its version line, selected MODEL/SIMULATION packages, full CFLAGS, YAML/HDF5/MPI detection (a library's version only when pkg-config finds it), the Python environment against `.python-version` and the `requirements.txt` pins (mismatches marked, from `scripts/report_python_env.py`), module/source counts. Read it before trusting any other measurement.
 2. Capture, don't scroll: every long-running measurement goes to a file with its exit code recorded (`cmd > log 2>&1; echo rc=$?`).
 3. Prefer the repo's own instruments (below) over hand-rolled scripts; compose only when nothing fits.
 

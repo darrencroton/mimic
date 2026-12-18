@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 SAGE26 CGM Fraction Against Halo Mass Plot

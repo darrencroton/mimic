@@ -21,7 +21,7 @@ Do NOT use it for:
 
 ## First actions
 
-1. Run `make info` — it reports compiler, selected MODEL/SIMULATION, full CFLAGS, YAML/HDF5/MPI detection status, the detection method used (pkg-config vs Homebrew vs system paths), and source/object/module counts. This is always the first diagnostic for any build or environment question.
+1. Run `make info` — it reports the compiler and its version line, selected MODEL/SIMULATION, full CFLAGS, YAML/HDF5/MPI detection status (a library's version only when pkg-config finds it), the Python environment (interpreter and version against `.python-version`, every `requirements.txt` pin with its installed version, mismatches marked), and source/object/module counts. This is always the first diagnostic for any build or environment question.
 2. Check what exists: `ls -l output archive benchmarks simulations/*/snapshots 2>&1` — on a fresh clone most of these are missing (see "Machine-local symlinks" below); on the maintainer's machine they are symlinks to local disks.
 3. Check the venv: `ls mimic_venv/bin/python3 mimic_venv/bin/clang-format 2>&1`.
 4. Confirm data: `ls simulations/mini-millennium/snapshots/trees_063.0 2>&1` — if absent, run `./scripts/first_run.sh`.
@@ -33,7 +33,7 @@ Do NOT use it for:
 |---|---|---|
 | C compiler (gcc or clang) | Required | `cc --version` |
 | GNU Make | Required | `make --version` |
-| Python 3.12 | Required: the one version Mimic is developed and tested on (CI and `mimic_venv`); the pinned `scipy` needs at least it | `mimic_venv/bin/python3 --version` |
+| Python 3.12 | Required: the one version Mimic is developed and tested on, named in `.python-version` (read by CI and `first_run.sh`); `first_run.sh` refuses without it unless `MIMIC_ALLOW_UNTESTED_PYTHON=1` | `mimic_venv/bin/python3 --version` |
 | libyaml (dev headers) | **Required** — build fails without it | macOS: `brew install libyaml`; Ubuntu/Debian: `sudo apt-get install libyaml-dev`; Fedora/RHEL: `sudo dnf install libyaml-devel` |
 | HDF5 dev libraries | Optional (default-on; `USE-HDF5=no` opts out) | macOS: `brew install hdf5`; Ubuntu/Debian: `sudo apt-get install libhdf5-dev` |
 | MPI (mpicc) | Optional (only with `USE-MPI=yes`) | macOS: `brew install open-mpi`; Ubuntu/Debian: `sudo apt-get install libopenmpi-dev` |
@@ -55,9 +55,9 @@ What the script does, in order (it is `set -e`, so it stops on the first hard fa
 1. Confirms it is running from the repo root (checks for `README.md`, `Makefile`, `src/`).
 2. Creates `simulations/mini-millennium/snapshots/` as a real directory.
 3. Downloads the mini-Millennium merger trees (~270 MB tar from Dropbox) via wget or curl, extracts into `snapshots/`, deletes the tar. **Skip check:** if `simulations/mini-millennium/snapshots/trees_063.7` already exists, the download is skipped entirely.
-4. Verifies Python 3 and pip exist (hard error if not).
+4. Finds `python<version>` for the version in `.python-version` (3.12) and **refuses** (exit 1, with `uv python install 3.12`, `brew install python@3.12` and Linux hints) when it is absent; `MIMIC_ALLOW_UNTESTED_PYTHON=1` warns and uses `python3` instead.
 5. Checks for libyaml (pkg-config, then `/usr/include/yaml.h`, then `/usr/local/include/yaml.h`) — **warning only**; setup continues, but `make` will later fail without it.
-6. Creates the `mimic_venv/` virtual environment if absent, upgrades pip, checks for numpy/matplotlib/tqdm, and runs `pip install -r requirements.txt` if any are missing, then verifies the imports and deactivates.
+6. Creates the `mimic_venv/` virtual environment if absent, and **refuses** an existing one built on a different Python minor version (it says to move it to `archive/`); upgrades pip, always runs `pip install -r requirements.txt` (so drifted pins are repaired), then verifies the imports and deactivates.
 7. Validates that `models/sage16/input/sage16_mini-millennium.yaml` and `simulations/mini-millennium/simulation_info.yaml` exist.
 8. Final validation: warns if `snapshots/trees_063.0` or `simulations/mini-millennium/mini-millennium.a_list` is missing, and reports whether a `mimic` binary exists (it does **not** compile one).
 
@@ -72,19 +72,19 @@ wget "https://www.dropbox.com/s/l5ukpo7ar3rgxo4/mini-millennium-treefiles.tar?dl
      -O mini-millennium-treefiles.tar
 tar -xf mini-millennium-treefiles.tar && rm mini-millennium-treefiles.tar
 cd ../../..
-python3 -m venv mimic_venv
+python3.12 -m venv mimic_venv
 source mimic_venv/bin/activate && pip install -r requirements.txt && deactivate
 make
 ```
 
 ## The mimic_venv virtual environment
 
-`requirements.txt` installs: numpy, matplotlib, tqdm (plotting); h5py, PyYAML (integration/scientific tests and HDF5 inspection, and the lab-ladder experiment under `experiments/lab-ladder/`, which also uses numpy and matplotlib); pandas (ctrees→horizontal-HDF5 converter under `convert/mimic-convert/`); scikit-learn and threadpoolctl (the Gaussian-process emulator of the bench, `bench/mimic-bench/`, and the thread limits of its parallel fit; scipy serves the bench too); scipy (two `sage26` figures, `spatial_distribution_3d_box.py` and `specific_star_formation_rate.py`, and one `sage26` integration test, `test_integration_sage26_merger_event_consumers.py`); black, isort, and a **pinned `clang-format>=20,<21`** (formatting — the pin keeps formatting byte-identical across machines and CI).
+`requirements.txt` installs: numpy, matplotlib, tqdm (plotting); h5py, PyYAML (integration/scientific tests and HDF5 inspection, and the lab-ladder experiment under `experiments/lab-ladder/`, which also uses numpy and matplotlib); pandas (ctrees→horizontal-HDF5 converter under `convert/mimic-convert/`); scikit-learn, joblib and threadpoolctl (the Gaussian-process emulator of the bench, `bench/mimic-bench/`, whose loader refuses a saved emulator when the installed scikit-learn or joblib differs from the one that wrote it, and the thread limits of its parallel fit; scipy serves the bench too); scipy (two `sage26` figures, `spatial_distribution_3d_box.py` and `specific_star_formation_rate.py`, and one `sage26` integration test, `test_integration_sage26_merger_event_consumers.py`); black, isort, and a **pinned `clang-format==20.1.8`** (formatting — the exact pin keeps formatting byte-identical across machines and CI).
 
 - Activate: `source mimic_venv/bin/activate` — deactivate: `deactivate`.
 - What needs it: `plot/mimic-plot/mimic-plot.py`, the Python test tiers, `./scripts/beautify.sh`, and `make check-format`.
-- The Makefile resolves tools itself, and **activation is not required** (since 2026-09-22): `PYTHON` prefers an activated `$VIRTUAL_ENV`, then `mimic_venv/bin/python3`, then system `python3`, and every generator/validator target uses it. `CLANG_FORMAT` uses `mimic_venv/bin/clang-format` whenever the file exists. `beautify.sh` prefers the venv's clang-format, black and isort, and exits non-zero if a requested formatter is missing. Shell scripts resolve the same way by sourcing `scripts/lib/python.sh`, which exports `MIMIC_PYTHON` (`tests/unit/run_tests.sh`, `tests/unit/tools/build_topology_dump.sh`, `scripts/regenerate_baseline.sh`, `scripts/benchmark_mimic.sh`); `scripts/first_run.sh` deliberately still uses system `python3`, since it is what creates the venv. Before that fix, `PYTHON` consulted the venv only when `$VIRTUAL_ENV` already named it — which is exactly when bare `python3` resolves there anyway — and 13 Makefile targets plus 12 shell call sites hardcoded `python3`, so `make generate`, a plain `make`, `lint-parameters`, `check-format` and the whole `tests-unit` tier failed from an unactivated shell with "PyYAML not installed" or "No module named black".
-- Rebuild recipe (venv broken or wrong Python): `rm -rf mimic_venv && python3 -m venv mimic_venv && source mimic_venv/bin/activate && pip install -r requirements.txt`.
+- The Makefile resolves tools itself, and **activation is not required** (since 2026-09-22): `PYTHON` prefers an activated `$VIRTUAL_ENV`, then `mimic_venv/bin/python3`, then system `python3`, and every generator/validator target uses it, the converter, bench and ladder suites included. `CLANG_FORMAT` uses `mimic_venv/bin/clang-format` whenever the file exists. `beautify.sh` prefers the venv's clang-format, black and isort, and exits non-zero if a requested formatter is missing. Shell scripts resolve the same way by sourcing `scripts/lib/python.sh`, which exports `MIMIC_PYTHON` (`tests/unit/run_tests.sh`, `tests/unit/tools/build_topology_dump.sh`, `scripts/regenerate_baseline.sh`, `scripts/benchmark_mimic.sh`); `scripts/first_run.sh` is the exception: it creates the venv, so it picks `python3.12` itself. Before that fix, `PYTHON` consulted the venv only when `$VIRTUAL_ENV` already named it — which is exactly when bare `python3` resolves there anyway — and 13 Makefile targets plus 12 shell call sites hardcoded `python3`, so `make generate`, a plain `make`, `lint-parameters`, `check-format` and the whole `tests-unit` tier failed from an unactivated shell with "PyYAML not installed" or "No module named black".
+- Rebuild recipe (venv broken or built on another Python): `rm -rf mimic_venv && python3.12 -m venv mimic_venv && source mimic_venv/bin/activate && pip install -r requirements.txt`.
 
 ## Build recipes and semantics
 
@@ -149,11 +149,11 @@ Never hard-code the maintainer's paths; create real directories or your own syml
 - **macOS:** libraries come from Homebrew; the Makefile finds them via `brew --prefix`, no env vars needed. Parallel build count: `sysctl -n hw.ncpu`.
 - **Ubuntu/Debian:** `libhdf5-dev` installs the *serial* layout, which pkg-config sometimes misses; the Makefile explicitly probes `/usr/include/hdf5/serial` + `/usr/lib/x86_64-linux-gnu/hdf5/serial`, so plain `apt-get install libhdf5-dev libyaml-dev pkg-config` is sufficient. Parallel build count: `nproc`.
 - **Portability rule (AGENTS.md):** C must compile clean under both macOS Clang and Linux GCC/mpicc with `-Wall -Wextra -Wshadow -Wformat-security -Wundef`. GCC-only warnings like `-Wformat-truncation` (bounded `snprintf` into maybe-too-small buffers) do not show up on a Mac — either prove the destination is large enough or handle truncation explicitly, so supercomputer builds stay clean.
-- Tool resolution: the Makefile's `PYTHON` and `CLANG_FORMAT` variables prefer `mimic_venv` as described above, falling back to whatever `python3`/`clang-format` are on PATH — a formatting mismatch between machines usually means one of them fell back to a system clang-format outside the `>=20,<21` pin.
+- Tool resolution: the Makefile's `PYTHON` and `CLANG_FORMAT` variables prefer `mimic_venv` as described above, falling back to whatever `python3`/`clang-format` are on PATH — a formatting mismatch between machines usually means one of them fell back to a system clang-format outside the exact `clang-format` pin.
 
 ## CI parity (.github/workflows/ci.yml)
 
-CI runs two jobs on `ubuntu-latest`. The `test` job: checkout → setup Python 3.x → `apt-get install libhdf5-dev libyaml-dev pkg-config` → `pip install -r requirements.txt` → then the make targets in the order `mimic-change-control` §6 lists, ending with `make tests-scientific` (the last with `MIMIC_BASELINE_RTOL=1e-3`, because the physics baseline was generated on macOS and Linux libm reproduces it only to ~7e-4 — tolerance rationale in the `mimic-validation-and-qa` skill). On failure it uploads `tests/unit/build/*.log` and `tests/data/output/binary/metadata/`. The `horizontal-v3` job runs the fixture batteries, the integration tier on a horizontal package and the MPI distributed gate. To reproduce CI locally, run the `test` job's targets in that order with default selectors; the commonest local-vs-CI differences are (1) an unpinned system clang-format, (2) forgetting `check-generated`, (3) macOS-vs-Linux float differences in scientific tests.
+CI runs four jobs on `ubuntu-26.04` (the release is pinned, so the compiler, HDF5 and Open MPI stay within it; image and APT updates still apply), each with actions `checkout@v7` and `setup-python@v7` (three read `.python-version`; `python-canary` uses 3.14), and each printing its toolchain with `make info` in a "Report toolchain" step. The `test` job: checkout → setup Python (3.12, pip cache) → `apt-get install libhdf5-dev libyaml-dev pkg-config` → `pip install -r requirements.txt` → Report toolchain → then the make targets in the order `mimic-change-control` §6 lists, ending with `make tests-scientific` (the last with `MIMIC_BASELINE_RTOL=1e-3`, because the physics baseline was generated on macOS and Linux libm reproduces it only to ~7e-4 — tolerance rationale in the `mimic-validation-and-qa` skill). On failure it uploads `tests/unit/build/*.log` and `tests/data/output/binary/metadata/`. The `horizontal-v3` job runs the fixture batteries, the integration tier on a horizontal package and the MPI distributed gate (it also prints `mpirun --version`). The `sage26` job builds and tests the `sage26` package. The `python-canary` job (`continue-on-error: true`, so it never fails the workflow) builds Mimic and runs the converter, bench and ladder suites on Python 3.14, the candidate next `.python-version`. To reproduce CI locally, run the `test` job's targets in that order with default selectors; the commonest local-vs-CI differences are (1) an unpinned system clang-format, (2) forgetting `check-generated`, (3) macOS-vs-Linux float differences in scientific tests.
 
 ## Environment smoke test
 
@@ -177,13 +177,13 @@ Treat any non-zero exit code as a real failure regardless of what the log text l
 
 ## Provenance and maintenance
 
-All facts verified against the repo on 2026-07-03. Re-verify before trusting anything volatile:
+All facts verified against the repo on 2026-07-03; the Python policy (`.python-version`, `first_run.sh` refusals, pins, `make info` environment report) and the CI paragraph were updated 2026-12-18. Re-verify before trusting anything volatile:
 
 - Defaults and selector guards: `grep -n 'DEFAULT_MODEL\|DEFAULT_SIMULATION\|MODEL_FREE_TARGETS' Makefile`
 - Library detection order and error text: `grep -n 'YAML_FOUND\|HDF5_FOUND\|mpicc' Makefile`
 - MPI ifdef trap: `grep -n 'ifdef USE-MPI' Makefile`
 - Download URL and skip check: `grep -n 'dropbox\|trees_063' scripts/first_run.sh`
-- Venv package list and clang-format pin: `cat requirements.txt`
+- Venv package list and clang-format pin: `cat requirements.txt .python-version`
 - PYTHON/CLANG_FORMAT resolution: `grep -n 'PYTHON :=\|CLANG_FORMAT :=' Makefile`
 - Mode markers and test object tree: `grep -n 'last_exec_mode\|last_compile_mode\|build/test' Makefile`
 - Generator hash gate: `grep -n 'property_hash' scripts/generate_properties.py`

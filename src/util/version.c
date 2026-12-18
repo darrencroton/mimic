@@ -18,6 +18,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <yaml.h>
+#ifdef HDF5
+#include <hdf5.h>
+#endif
+#ifdef MPI
+#include <mpi.h>
+#endif
+
 #include "config.h"
 #include "git_version.h"
 #include "globals.h"
@@ -227,6 +235,119 @@ static int get_username(char *user_buffer, size_t size) {
 }
 
 /**
+ * @brief   Gets the run-time version of HDF5, the library the executable actually loaded
+ *
+ * @param   buffer  Buffer to store the version string (for example "1.14.6")
+ * @param   size    Size of the buffer
+ * @return  1 when HDF5 is available, 0 when this build has no HDF5 support or the query fails
+ */
+static int get_hdf5_version(char *buffer, size_t size) {
+#ifdef HDF5
+  unsigned major, minor, release;
+  if (H5get_libversion(&major, &minor, &release) < 0) {
+    return 0;
+  }
+  snprintf(buffer, size, "%u.%u.%u", major, minor, release);
+  return 1;
+#else
+  (void)buffer;
+  (void)size;
+  return 0;
+#endif
+}
+
+/**
+ * @brief   Gets the run-time MPI library version, first line only, with surrounding blanks removed
+ *
+ * @param   buffer  Buffer to store the version string (for example "Open MPI v5.0.10, ...")
+ * @param   size    Size of the buffer
+ * @return  1 when MPI is available, 0 when this build has no MPI support or the query fails
+ *
+ * MPI_Get_library_version is legal outside MPI_Init and MPI_Finalize (MPI-3.0) and may return
+ * several lines; only the first is kept.
+ */
+static int get_mpi_version(char *buffer, size_t size) {
+#ifdef MPI
+  char version[MPI_MAX_LIBRARY_VERSION_STRING];
+  int length = 0;
+  if (MPI_Get_library_version(version, &length) != MPI_SUCCESS) {
+    return 0;
+  }
+  char *line = version;
+  while (*line == ' ' || *line == '\t' || *line == '\n' || *line == '\r') {
+    line++;
+  }
+  size_t len = strcspn(line, "\r\n");
+  while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t')) {
+    len--;
+  }
+  if (len >= size) {
+    len = size - 1;
+  }
+  memcpy(buffer, line, len);
+  buffer[len] = '\0';
+  return 1;
+#else
+  (void)buffer;
+  (void)size;
+  return 0;
+#endif
+}
+
+/**
+ * @brief   Writes a string as a quoted, escaped JSON string
+ *
+ * @param   file   Output file
+ * @param   text   The string to write
+ *
+ * Escapes the quote and backslash characters and every control character, which is all JSON
+ * requires of a string.
+ */
+static void write_json_string(FILE *file, const char *text) {
+  fputc('"', file);
+  for (const unsigned char *c = (const unsigned char *)text; *c != '\0'; c++) {
+    if (*c == '"' || *c == '\\') {
+      fprintf(file, "\\%c", *c);
+    } else if (*c < 0x20) {
+      fprintf(file, "\\u%04x", *c);
+    } else {
+      fputc(*c, file);
+    }
+  }
+  fputc('"', file);
+}
+
+/**
+ * @brief   Writes the `libraries` object: the run-time versions of the libraries Mimic links
+ *
+ * @param   file  Output file, positioned inside the top-level JSON object
+ *
+ * libyaml is always linked. HDF5 and MPI are optional and written as null when this build has no
+ * support for them.
+ */
+static void write_libraries(FILE *file) {
+  char hdf5[MAX_OUTPUT_LENGTH];
+  char mpi[MAX_OUTPUT_LENGTH];
+
+  /* libyaml's run-time version string, owned by the library */
+  fprintf(file, "  \"libraries\": {\n    \"libyaml\": ");
+  write_json_string(file, yaml_get_version_string());
+  fprintf(file, ",\n    \"hdf5\": ");
+  if (get_hdf5_version(hdf5, sizeof(hdf5))) {
+    write_json_string(file, hdf5);
+  } else {
+    fputs("null", file);
+  }
+  fprintf(file, ",\n    \"mpi\": ");
+  if (get_mpi_version(mpi, sizeof(mpi))) {
+    write_json_string(file, mpi);
+  } else {
+    fputs("null", file);
+  }
+  fprintf(file, "\n  },\n");
+}
+
+/**
  * @brief   Calculates an MD5 checksum of a file's contents
  *
  * @param   filepath       Path to the file
@@ -261,7 +382,8 @@ static int calculate_file_md5_checksum(const char *filepath, char *digest_buffer
  *
  * This function creates a JSON metadata file in the output directory
  * containing information about the Mimic version, build environment,
- * git commit details, runtime parameters, and system information.
+ * git commit details, runtime parameters, the compiler and the run-time versions of the
+ * libraries Mimic links (libyaml, and HDF5 and MPI when built with them), and system information.
  *
  * If git information cannot be retrieved, those fields will be marked
  * as unavailable in the output.
@@ -313,6 +435,7 @@ int create_version_metadata(const char *output_dir, const char *parameter_file) 
   fprintf(metadata_file, "    \"parameter_md5_checksum\": \"%s\"\n", parameter_digest);
   fprintf(metadata_file, "  },\n");
   fprintf(metadata_file, "  \"compiler\": \"%s\",\n", compiler_info);
+  write_libraries(metadata_file);
   fprintf(metadata_file, "  \"system\": \"%s\",\n", system_info);
   fprintf(metadata_file, "  \"user\": \"%s\"\n", username);
   fprintf(metadata_file, "}\n");

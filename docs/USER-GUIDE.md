@@ -34,7 +34,9 @@ Required:
 
 - C compiler (`gcc` or `clang`)
 - GNU Make
-- Python 3.12, the version Mimic is developed and tested on: CI runs it and `scripts/first_run.sh` prefers it. The pinned `scipy` in `requirements.txt` has no wheel for older interpreters, and newer ones are not tested.
+- Python 3.12, the one version Mimic is developed and tested on, named in `.python-version`, which CI and `scripts/first_run.sh` read. `first_run.sh` stops with install hints when `python3.12` is not on your `PATH` (for example `uv python install 3.12` or `brew install python@3.12`), and when an existing `mimic_venv` was built on another Python (move it to `archive/` and rerun); `MIMIC_ALLOW_UNTESTED_PYTHON=1` makes it use `python3` instead, with a warning.
+
+Mimic is tested on macOS (arm64, Apple Clang), where the physics baselines are generated, and on Ubuntu 26.04 in CI (its `gcc`, HDF5 1.14 and Open MPI 5.0); no minimum compiler or library versions are claimed, and `make info` reports what a build detected.
 
 Optional:
 
@@ -51,7 +53,7 @@ cd mimic
 make
 ```
 
-`first_run.sh` prepares the standard local environment: it creates required directories, downloads the mini-Millennium test data (~270 MB of merger trees), and creates the `mimic_venv/` Python virtual environment used by the plotting tools.
+`first_run.sh` prepares the standard local environment: it creates required directories, downloads the mini-Millennium test data (~270 MB of merger trees), and creates the `mimic_venv/` Python virtual environment used by the plotting tools, installing the packages pinned in `requirements.txt` (it reinstalls them on every run, so a drifted environment is repaired).
 
 ### Build Options
 
@@ -86,7 +88,7 @@ tar -xf mini-millennium-treefiles.tar
 rm mini-millennium-treefiles.tar
 cd ../../..
 
-python3 -m venv mimic_venv
+python3.12 -m venv mimic_venv
 source mimic_venv/bin/activate
 pip install -r requirements.txt
 deactivate
@@ -112,7 +114,7 @@ You now have, under `output/sage16-mini-millennium/`:
 
 - `model_000.hdf5` … — per-tree-file galaxy catalogues
 - `model.hdf5` — a master file linking them together, so you can analyse the run as one dataset
-- `metadata/` — the run's output schema and provenance (`version_info.json` names the build's release version, commit and branch, and the compiler that built it)
+- `metadata/` — the run's output schema and provenance (`version_info.json` names the build's release version, commit and branch, the compiler that built it, and the run-time versions of libyaml, HDF5 and MPI)
 - `example_Mvir_Len_plot.py` — a ready-to-run Python script, pre-configured for this run's format, filename, snapshots, and cosmology
 
 The example script is the fastest way to take a first look:
@@ -886,7 +888,7 @@ make generate
 make clean && make
 ```
 
-**Unexpected build configuration**: Use `make info` to inspect the detected compiler, HDF5, MPI, model set, simulation package, and feature flags.
+**Unexpected build configuration**: Use `make info` to inspect the detected compiler, HDF5, MPI, model set, simulation package, and feature flags, and the Python environment against the pins in `requirements.txt`.
 
 ### Runtime Issues
 
@@ -958,7 +960,7 @@ python plot/mimic-plot/mimic-plot.py --param-file=models/sage16/input/sage16_min
 **Virtual environment missing**:
 
 ```bash
-python3 -m venv mimic_venv
+python3.12 -m venv mimic_venv
 source mimic_venv/bin/activate
 pip install -r requirements.txt
 ```

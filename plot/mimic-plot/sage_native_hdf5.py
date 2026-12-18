@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 SAGE-native HDF5 reader for mimic-plot (isolated add-on).

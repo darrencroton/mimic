@@ -43,32 +43,14 @@ python mimic-plot.py --param-file=../../models/sage16/input/sage16_mini-millenni
 
 ### Manual Setup
 
-Requirements:
-
-- Python 3.12
-- NumPy
-- Matplotlib (>=3.0.0)
-- tqdm (for progress bars)
-- h5py for HDF5 output
-- PyYAML for run files and plot profiles
-- Optional: LaTeX installation for text rendering in plots
-
-Recommended setup from the main Mimic requirements:
+Plotting needs Python 3.12 (the version Mimic is tested on) with the packages pinned in the main `requirements.txt` (NumPy, Matplotlib, tqdm, h5py, PyYAML, and SciPy for two `sage26` figures); a LaTeX installation is optional, for text rendering in plots. Install them from the main Mimic directory:
 
 ```bash
 # From the main Mimic directory
-python3 -m venv mimic_venv
+python3.12 -m venv mimic_venv
 source mimic_venv/bin/activate
 pip install -r requirements.txt
 cd plot/mimic-plot
-```
-
-Direct package installation also works for standalone plotting environments:
-
-```bash
-python3 -m venv plotting-env
-source plotting-env/bin/activate
-pip install "numpy>=1.20.0" "matplotlib>=3.0.0" "tqdm>=4.0.0" "h5py>=3.0.0" "PyYAML>=5.0.0" "scipy>=1.10.0"
 ```
 
 Verify the environment:
@@ -85,7 +67,7 @@ Build Mimic with the same model set as the parameter file before plotting. The a
 
 ```bash
 # Activate virtual environment (if using one)
-source ../../mimic_venv/bin/activate  # or source plotting-env/bin/activate
+source ../../mimic_venv/bin/activate
 
 # Generate both snapshot and evolution plots (default behavior)
 python mimic-plot.py --param-file=/path/to/mimic_params.yaml

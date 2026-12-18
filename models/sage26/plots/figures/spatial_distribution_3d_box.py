@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 SAGE26 Spatial Distribution 3-D Box Plot

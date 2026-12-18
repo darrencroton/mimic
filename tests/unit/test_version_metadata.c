@@ -4,7 +4,8 @@
  *
  * Validates: create_version_metadata() writes metadata/version_info.json and its `compiler` field
  * names the compiler that built the executable: "clang " followed by the compiler's own version
- * string under Clang (which also defines __GNUC__), "gcc " followed by the version under GCC.
+ * string under Clang (which also defines __GNUC__), "gcc " followed by the version under GCC; its
+ * `libraries` object records libyaml, and HDF5 as a string when built with HDF5 and null otherwise.
  */
 
 #include "../framework/test_framework.h"
@@ -38,13 +39,20 @@ static const char *compiler_field(const char *json, char *value, size_t size) {
   return value;
 }
 
+/* The text just after the key within the JSON text, or NULL when the key is absent. */
+static const char *value_after(const char *json, const char *key) {
+  const char *start = strstr(json, key);
+  return start == NULL ? NULL : start + strlen(key);
+}
+
 /**
  * @test    test_metadata_names_the_building_compiler
  * @brief   The `compiler` field starts with the vendor that built this test, not a compatibility
  *          alias
  *
  * Expected: "clang " and the compiler's version string under Clang (never "gcc 4.2.1"), "gcc X.Y.Z"
- * under GCC Validates: get_compiler_info() through create_version_metadata()
+ * under GCC; the `libraries` object records libyaml and the HDF5 version (null without HDF5)
+ * Validates: get_compiler_info() and write_libraries() through create_version_metadata()
  */
 int test_metadata_names_the_building_compiler(void) {
   /* ===== SETUP ===== */
@@ -99,6 +107,18 @@ int test_metadata_names_the_building_compiler(void) {
   TEST_ASSERT(strcmp(compiler, expected) == 0, "a GCC build must record 'gcc X.Y.Z'");
 #else
   TEST_ASSERT(strcmp(compiler, "unknown") == 0, "an unrecognised compiler must record 'unknown'");
+#endif
+
+  /* The libraries object sits right after the compiler field */
+  const char *libyaml = value_after(json, "\"libraries\": {\n    \"libyaml\": ");
+  const char *hdf5 = value_after(json, "\"hdf5\": ");
+  TEST_ASSERT(libyaml != NULL, "version_info.json must carry a libraries object with libyaml");
+  TEST_ASSERT(libyaml[0] == '"' && libyaml[1] != '"', "libyaml must be a non-empty string");
+  TEST_ASSERT(hdf5 != NULL, "the libraries object must carry an hdf5 field");
+#ifdef HDF5
+  TEST_ASSERT(hdf5[0] == '"' && hdf5[1] != '"', "an HDF5 build must record the HDF5 version");
+#else
+  TEST_ASSERT(strncmp(hdf5, "null", 4) == 0, "a build without HDF5 must record null");
 #endif
 
   return TEST_PASS;

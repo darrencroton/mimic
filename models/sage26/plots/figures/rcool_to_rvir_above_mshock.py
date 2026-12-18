@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 SAGE26 Cooling Radius over Virial Radius Plot, Haloes above the Shock Mass

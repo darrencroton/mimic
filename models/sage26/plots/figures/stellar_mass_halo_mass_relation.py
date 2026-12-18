@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 SAGE26 Stellar Mass - Halo Mass Relation Evolution Plot

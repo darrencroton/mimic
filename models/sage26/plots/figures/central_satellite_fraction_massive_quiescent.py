@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 SAGE26 Central and Satellite Fraction of Massive Quiescent Galaxies Plot

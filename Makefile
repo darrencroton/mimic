@@ -308,7 +308,8 @@ endif
 # Python Configuration (for tests and code generation)
 # -----------------------------------------------------------------------------
 # Precedence: activated virtualenv, then mimic_venv (which holds the pinned
-# black/isort/PyYAML), then system python3.
+# packages of requirements.txt), then system python3. Every recipe that runs
+# Python uses it, the converter, bench and ladder suites included.
 PYTHON := $(shell if [ -n "$${VIRTUAL_ENV:-}" ] && [ -x "$${VIRTUAL_ENV}/bin/python3" ]; then echo "$${VIRTUAL_ENV}/bin/python3"; elif [ -f mimic_venv/bin/python3 ]; then echo mimic_venv/bin/python3; else echo python3; fi)
 CLANG_FORMAT := $(shell if [ -f mimic_venv/bin/clang-format ]; then echo mimic_venv/bin/clang-format; else echo clang-format; fi)
 TEST_SUMMARY ?= $(if $(filter summary,$(MAKECMDGOALS)),1,0)
@@ -556,7 +557,7 @@ info:
 	@echo "Mimic Build Configuration"
 	@echo "========================="
 	@echo ""
-	@echo "Compiler: $(CC)"
+	@echo "Compiler: $(CC) ($$($(CC) --version 2>/dev/null | head -1))"
 	@echo "Model set: $(MODEL) ($(MODEL_ROOT))"
 	@echo "Simulation: $(SIMULATION) ($(SIMULATION_ROOT))"
 	@echo "Build flags: $(CFLAGS)"
@@ -598,6 +599,9 @@ ifeq ($(USE-HDF5),yes)
 	fi
 endif
 	@echo ""
+	@echo "Python Environment:"
+	@echo "-------------------"
+	@$(PYTHON) scripts/report_python_env.py || echo "Python environment report unavailable"
 	@echo "Module count: $(words $(MODULE_YAML))"
 	@echo "Source files: $(words $(SOURCES))"
 	@echo "Object files: $(words $(OBJECTS))"
@@ -792,17 +796,15 @@ tests:
 # Converter self-tests: stdlib-unittest suite for convert/mimic-convert/ (the
 # external merger-tree converters). Independent of MODEL/SIMULATION and of the C
 # build. Manual: `make tests` does not run it; CI does (when to run it: the Testing
-# section of docs/DEVELOPER-GUIDE.md). Unlike $(PYTHON), this always prefers
-# mimic_venv when it exists: the suite needs the venv stack (pandas, h5py) even
-# when the venv is not activated in the calling shell.
-CONVERTER_PYTHON := $(shell if [ -f mimic_venv/bin/python3 ]; then echo mimic_venv/bin/python3; else echo python3; fi)
+# section of docs/DEVELOPER-GUIDE.md). It needs the venv stack (pandas, h5py), which
+# $(PYTHON) finds in mimic_venv when no virtualenv is activated.
 tests-converter:
 	@. scripts/lib/colors.sh; \
 	printf "$${BLUE}============================================================$${NC}\n"; \
 	printf "$${BLUE}RUNNING CONVERTER TESTS$${NC}\n"; \
 	printf "$${BLUE}============================================================$${NC}\n"
 	@. scripts/lib/colors.sh; . scripts/lib/test_tally.sh; \
-	run_tallied env PYTHONPATH=tests $(CONVERTER_PYTHON) -m framework.unittest_runner \
+	run_tallied env PYTHONPATH=tests $(PYTHON) -m framework.unittest_runner \
 	    convert/mimic-convert/tests; \
 	rc=$$?; \
 	print_tally_line Converter; \
@@ -829,16 +831,16 @@ tests-converter:
 # Bench self-tests: stdlib-unittest suite for bench/mimic-bench/ (calibrating a model package
 # against observations through Mimic's run-file interface). Independent of MODEL/SIMULATION.
 # Manual, about 7 minutes: `make tests` does not run it; CI does. Like the converter suite it
-# needs the venv stack (numpy, scipy, h5py, PyYAML, matplotlib, scikit-learn), so it reuses
-# CONVERTER_PYTHON. The three test classes that run ./mimic need it built for sage16 on
-# mini-millennium, with the mini-millennium trees, and skip with a stated reason without them.
+# needs the venv stack (numpy, scipy, h5py, PyYAML, matplotlib, scikit-learn). The three test
+# classes that run ./mimic need it built for sage16 on mini-millennium, with the mini-millennium
+# trees, and skip with a stated reason without them.
 tests-bench:
 	@. scripts/lib/colors.sh; \
 	printf "$${BLUE}============================================================$${NC}\n"; \
 	printf "$${BLUE}RUNNING BENCH TESTS$${NC}\n"; \
 	printf "$${BLUE}============================================================$${NC}\n"
 	@. scripts/lib/colors.sh; . scripts/lib/test_tally.sh; \
-	run_tallied env PYTHONPATH=tests $(CONVERTER_PYTHON) -m framework.unittest_runner \
+	run_tallied env PYTHONPATH=tests $(PYTHON) -m framework.unittest_runner \
 	    bench/mimic-bench/tests; \
 	rc=$$?; \
 	print_tally_line Bench; \
@@ -866,14 +868,14 @@ tests-bench:
 # checks, reducer and plotter of the ladder). Independent of MODEL/SIMULATION. Manual, about 3
 # minutes: `make tests` does not run it; CI does. It needs no Mimic build and no merger-tree data
 # (its driver tests use a stand-in repository and a stand-in Mimic), only git, make and the venv
-# stack (PyYAML, numpy, h5py, matplotlib), so it reuses CONVERTER_PYTHON.
+# stack (PyYAML, numpy, h5py, matplotlib).
 tests-ladder:
 	@. scripts/lib/colors.sh; \
 	printf "$${BLUE}============================================================$${NC}\n"; \
 	printf "$${BLUE}RUNNING LADDER TESTS$${NC}\n"; \
 	printf "$${BLUE}============================================================$${NC}\n"
 	@. scripts/lib/colors.sh; . scripts/lib/test_tally.sh; \
-	run_tallied env PYTHONPATH=tests $(CONVERTER_PYTHON) -m framework.unittest_runner \
+	run_tallied env PYTHONPATH=tests $(PYTHON) -m framework.unittest_runner \
 	    experiments/lab-ladder/tests; \
 	rc=$$?; \
 	print_tally_line Ladder; \

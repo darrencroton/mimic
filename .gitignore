@@ -62,8 +62,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Claude Code session data
-.claude/
+# Claude Code session data; .claude/skills is the committed link to .agents/skills
+.claude/*
+!.claude/skills
 .ai-orchestrator/
 .orchestrator/
 .pm

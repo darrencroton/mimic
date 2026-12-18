@@ -176,6 +176,7 @@ for src in $ALL_SRCS; do
             "${SRC_DIR}/io/horizontal/registry.c"|\
             "${SRC_DIR}/io/horizontal/read_horizontal_hdf5.c"|\
             "${SRC_DIR}/io/output/master_hdf5.c"|\
+            "${SRC_DIR}/util/version.c"|\
             "${TEST_STUBS}")
                 src_cflags="${src_cflags} -DHDF5 ${HDF5_CFLAGS}"
                 ;;
@@ -288,6 +289,11 @@ compile_and_run_test() {
             TALLY_SKIPPED=$((TALLY_SKIPPED + 1))
             return 0
         fi
+        test_cflags="${test_cflags} -DHDF5 ${HDF5_CFLAGS}"
+    fi
+    # test_version_metadata checks the recorded HDF5 version, so it sees the same -DHDF5 setting as
+    # version.c above; unlike the tests above it runs without HDF5 (and expects a null version).
+    if [ "$test_name" = "test_version_metadata" ] && [ "$HDF5_AVAILABLE" = "1" ]; then
         test_cflags="${test_cflags} -DHDF5 ${HDF5_CFLAGS}"
     fi
     # test_hdf5_write_attrs exercises write_hdf5_attrs() directly (per-file

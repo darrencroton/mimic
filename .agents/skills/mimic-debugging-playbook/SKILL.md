@@ -46,6 +46,7 @@ Only after step 5: hypothesize. If check-generated fails, fix that first (`make 
 | libyaml not found at link/compile | libyaml not installed or not detected | `make info` (shows detection); see `mimic-build-and-env` |
 | HDF5 headers/libs not found | HDF5 missing (default is `USE-HDF5=yes`) | `make info`; either install HDF5 or `make USE-HDF5=no` |
 | `mpicc` not found | `USE-MPI=yes` without an MPI toolchain | drop `USE-MPI=yes` or install MPI; `make info` |
+| `first_run.sh` stops: `no working python3.12 found on PATH`, or `mimic_venv was built on Python X.Y` | Mimic is tested on the one Python in `.python-version`; the script refuses another, and an environment built on another | install Python 3.12 (`uv python install 3.12`), or move the old venv to `archive/` and rerun; `MIMIC_ALLOW_UNTESTED_PYTHON=1` overrides the first; `make info` compares the environment with the pins |
 
 Note: `clean tidy help check-docs check-format test-clean summary` are model-free targets and never trigger the Unknown-MODEL guard; everything else does.
 

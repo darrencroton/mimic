@@ -18,6 +18,10 @@ MIMIC_ROOT="$(dirname "$(dirname "$MIMIC_PLOT_DIR")")"
 # Load shared project defaults (DEFAULT_MODEL, DEFAULT_SIMULATION, make_default)
 # shellcheck source=scripts/lib/defaults.sh
 . "${MIMIC_ROOT}/scripts/lib/defaults.sh"
+# The interpreter every repo script uses (activated venv, then mimic_venv, then python3)
+REPO_ROOT="$MIMIC_ROOT"
+# shellcheck source=scripts/lib/python.sh
+. "${MIMIC_ROOT}/scripts/lib/python.sh"
 
 # Default parameter file
 PARAM_FILE="${PARAM_FILE:-$MIMIC_ROOT/models/${DEFAULT_MODEL}/input/${DEFAULT_MODEL}_${DEFAULT_SIMULATION}.yaml}"
@@ -30,8 +34,8 @@ if [ ! -f "$PARAM_FILE" ]; then
 fi
 
 # Check Python environment
-if ! python3 -c "import numpy, matplotlib, h5py" 2>/dev/null; then
-    echo "Error: Required Python packages not available"
+if ! "$MIMIC_PYTHON" -c "import numpy, matplotlib, h5py" 2>/dev/null; then
+    echo "Error: Required Python packages not available to $MIMIC_PYTHON"
     echo "Activate virtual environment: source $MIMIC_ROOT/mimic_venv/bin/activate"
     exit 1
 fi
@@ -49,7 +53,7 @@ echo ""
 
 # Test 1: Single snapshot plot
 echo "Test 1: Single snapshot plot (halo_mass_function)"
-python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
+"$MIMIC_PYTHON" "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --param-file="$PARAM_FILE" \
     --output-dir="$TEST_OUTPUT_DIR" \
     --plots=halo_mass_function \
@@ -57,7 +61,7 @@ python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
 
 # Test 2: Single evolution plot
 echo "Test 2: Single evolution plot (hmf_evolution)"
-python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
+"$MIMIC_PYTHON" "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --param-file="$PARAM_FILE" \
     --output-dir="$TEST_OUTPUT_DIR" \
     --plots=hmf_evolution \
@@ -65,7 +69,7 @@ python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
 
 # Test 3: Multiple plots
 echo "Test 3: Multiple plots (snapshot and evolution)"
-python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
+"$MIMIC_PYTHON" "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --param-file="$PARAM_FILE" \
     --output-dir="$TEST_OUTPUT_DIR" \
     --plots=halo_occupation,spin_distribution \
@@ -73,7 +77,7 @@ python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
 
 # Test 4: Snapshot plots only
 echo "Test 4: Snapshot plots only flag"
-python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
+"$MIMIC_PYTHON" "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --param-file="$PARAM_FILE" \
     --output-dir="$TEST_OUTPUT_DIR" \
     --snapshot-plots \
@@ -82,7 +86,7 @@ python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
 
 # Test 5: Evolution plots only
 echo "Test 5: Evolution plots only flag"
-python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
+"$MIMIC_PYTHON" "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --param-file="$PARAM_FILE" \
     --output-dir="$TEST_OUTPUT_DIR" \
     --evolution-plots \
@@ -90,31 +94,31 @@ python3 "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --quiet
 
 echo "Test 6: SAGE-native HDF5 reader unit tests"
-python3 "$SCRIPT_DIR/test_sage_native_hdf5.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_sage_native_hdf5.py"
 
 echo "Test 7: Plot profile inheritance unit tests"
-python3 "$SCRIPT_DIR/test_profile_inheritance.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_profile_inheritance.py"
 
 echo "Test 8: Snapshot redshift mapper unit tests"
-python3 "$SCRIPT_DIR/test_snapshot_redshift_mapper.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_snapshot_redshift_mapper.py"
 
 echo "Test 9: Validation helper unit tests"
-python3 "$SCRIPT_DIR/test_validation_helpers.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_validation_helpers.py"
 
 echo "Test 10: Chunked output consumer unit tests"
-python3 "$SCRIPT_DIR/test_chunked_consumers.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_chunked_consumers.py"
 
 echo "Test 11: Scatter sampling and binning helper unit tests"
-python3 "$SCRIPT_DIR/test_scatter_and_binning_helpers.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_scatter_and_binning_helpers.py"
 
 echo "Test 12: Periodic pair-count and correlation-function helper unit tests"
-python3 "$SCRIPT_DIR/test_correlation_function.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_correlation_function.py"
 
 echo "Test 13: Engine snapshot and evolution stage unit tests"
-python3 "$SCRIPT_DIR/test_engine_stages.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_engine_stages.py"
 
 echo "Test 14: Figure package helper unit tests (hod occupation law, host lookup, NFW, SHAM target)"
-python3 "$SCRIPT_DIR/test_figure_helpers.py"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_figure_helpers.py"
 
 echo ""
 echo "=========================================="

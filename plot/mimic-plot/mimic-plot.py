@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 """
 Mimic Plotting Tool - Master plotting script for Mimic galaxy evolution framework output

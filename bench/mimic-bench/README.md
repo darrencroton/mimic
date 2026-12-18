@@ -42,10 +42,10 @@ Around these, `run` fills the store with verified runs, `emulate` fits and valid
 
 ## Setup
 
-**Python.** Python 3.12 and the packages pinned in `requirements.txt` at the repository root. If you used `scripts/first_run.sh`, `mimic_venv` already holds them. Otherwise, from the repository root:
+**Python.** Python 3.12 and the packages pinned in `requirements.txt` at the repository root. The existing calibration stores were made under Python 3.14.6 with these pinned packages, which does not affect stored runs and reductions; a saved emulator loads only under the scikit-learn and joblib versions that wrote it (both pinned). If you used `scripts/first_run.sh`, `mimic_venv` already holds them. Otherwise, from the repository root:
 
 ```bash
-python3 -m venv mimic_venv
+python3.12 -m venv mimic_venv
 source mimic_venv/bin/activate
 pip install -r requirements.txt
 ```

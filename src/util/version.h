@@ -19,7 +19,8 @@
  *
  * This function creates a JSON metadata file in the output directory
  * containing information about the Mimic version, build environment,
- * git commit details, runtime parameters, and system information.
+ * git commit details, runtime parameters, the compiler, the run-time versions of the libraries
+ * Mimic links (libyaml, and HDF5 and MPI when built with them), and system information.
  *
  * If git information cannot be retrieved, those fields will be marked
  * as unavailable in the output.

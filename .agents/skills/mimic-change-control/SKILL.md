@@ -132,10 +132,11 @@ Structural work is planned under the owner's development pathway in `docs/dev/`;
 
 ## 6. What CI runs (`.github/workflows/ci.yml`)
 
-Three jobs on `ubuntu-latest`, triggered on push/PR to `main` and `develop`. This is exactly what gates you remotely.
+Four jobs on `ubuntu-26.04` (the release is pinned, not `ubuntu-latest`; image and APT updates within it still apply), triggered on push/PR to `main` and `develop`; three set up the Python of `.python-version` and `python-canary` sets up 3.14, and each installs `requirements.txt` and runs a "Report toolchain" step (`make info`) before it builds. Three of the four gate you remotely; `python-canary` does not.
 
-Job `test` (Build and Test), default selectors, steps in order:
+Job `test` (Build and Test), default selectors, steps in order after setup:
 
+0. Report toolchain (`make info`)
 1. `make check-format`
 2. `make clean && make`
 3. `make check-generated`
@@ -158,11 +159,13 @@ Job `horizontal-v3` (45 min timeout), needs no real dataset:
 
 Job `sage26`: `make MODEL=sage26 SIMULATION=mini-millennium` build, `check-generated` and `validate-modules`, the three tiers, with `make tests-scientific` at `MIMIC_BASELINE_RTOL=1e-3`, where the package's baseline test holds `tcool`, `CoolingRate`, `CGMgas` and `MetalsCGMgas` to 1e-2 and every other field to 1e-3.
 
+Job `python-canary` ("Python 3.14 canary (non-blocking)", `continue-on-error: true`): builds Mimic and runs `make tests-converter`, `tests-bench` and `tests-ladder` on Python 3.14, the candidate next `.python-version`; a failure is reported and does not fail the workflow.
+
 Notes: `make` runs `lint-parameters` automatically as pre-build validation, so CI's build step covers it. Memory-leak gating happens inside the test suites themselves (C unit tests call `check_memory_leaks()` in-process; integration tests assert against each run's captured output). If local validation followed section 1, CI holds no surprises except the Linux-vs-macOS tolerance band.
 
 ## Provenance and maintenance
 
-Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-12-16 (the ladder step added); the note on per-snapshot arrays added on 2026-12-10 and checked against `scripts/generate_properties.py` then. Re-verify before relying on volatile specifics:
+Verified against the live repo on 2026-07-03; §6 re-verified against `ci.yml` on 2026-12-18 (pinned runner, toolchain report, Python canary job; the ladder step added 2026-12-16); the note on per-snapshot arrays added on 2026-12-10 and checked against `scripts/generate_properties.py` then. Re-verify before relying on volatile specifics:
 
 Dated records moved out of the rules above: commit `6cbeafe4` found a silently re-narrowed local float in `sage_reincorporation.c` only because the FULL suite ran with strict tolerances (rule C). Commit `a646e7b4` regenerated all baselines after the parity campaign changed every baryonic property, and said so (rule F). The parity campaign of 2026-06-11 brought sage16 close to original SAGE (halo properties bit-identical, baryonic properties within 1e-6 for 90–100% of galaxies at z=0), the deliberate precision widening of 2026-07-01 loosened the per-galaxy agreement, and the owner accepted the result as scientifically close on 2026-10-23 (rule G). The rename of `models/sage` to `models/sage16` (commit `3c40e2b5`) left stale references; commit `332153c7` fixed the docs fallout, about 62 stale `models/sage/` references across guides, READMEs and scripts, including a broken run-file path in `first_run.sh` that made fresh-clone setup fail; commit `a646e7b4` found that the sage16 physics baseline test had been silently skipping since the rename and derived the harness defaults from the Makefile's `DEFAULT_MODEL` (section 4).
 

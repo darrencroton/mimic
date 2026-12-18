@@ -107,7 +107,7 @@ echo -e "${YELLOW}=== Mimic Code Beautifier ===${NC}"
 # Format C code
 if $FORMAT_C; then
     echo -n "Formatting C code... "
-    if check_tool "${CLANG_FORMAT}" "pip install 'clang-format>=20,<21'"; then
+    if check_tool "${CLANG_FORMAT}" "pip install 'clang-format==20.1.8'"; then
         # -exec ... + not `| xargs`: xargs splits paths containing spaces.
         if (cd "${ROOT_DIR}" && find . \( -path ./build -o -name mimic_venv -o -path ./sage-code \
                 -o -path ./archive -o -path ./output \
