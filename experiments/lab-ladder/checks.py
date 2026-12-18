@@ -1098,33 +1098,56 @@ RUNS_DIRECTORY = "experiments/lab-ladder/work/runs"
 PLAIN_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 
 
-class _NumberText(str):
-    """A number as the text it is written as: a YAML integer or float, or a plain scalar that is
-    a decimal YAML reads as a string (``08``)."""
+class _PlainText(str):
+    """A plain (unquoted) scalar as the text it is written as, whatever YAML would read it as."""
 
 
-class _TextLoader(_StrictLoader):
-    """The strict loader, keeping every number as its own text."""
+class _TextLoader(
+    yaml.reader.Reader,
+    yaml.scanner.Scanner,
+    yaml.parser.Parser,
+    yaml.composer.Composer,
+    yaml.constructor.SafeConstructor,
+    yaml.resolver.BaseResolver,
+):
+    """A loader that reads every scalar as its text, refusing a key given twice in one mapping.
 
+    No scalar is resolved to a number, a boolean or a null, as Mimic reads each as the text it is:
+    a plain scalar is a `_PlainText`, a quoted one a `str`.
+    """
 
-def _construct_number(loader: _TextLoader, node: yaml.ScalarNode) -> _NumberText:
-    return _NumberText(loader.construct_scalar(node))
+    def __init__(self, stream: bytes) -> None:
+        yaml.reader.Reader.__init__(self, stream)
+        yaml.scanner.Scanner.__init__(self)
+        yaml.parser.Parser.__init__(self)
+        yaml.composer.Composer.__init__(self)
+        yaml.constructor.SafeConstructor.__init__(self)
+        yaml.resolver.BaseResolver.__init__(self)
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"key {key!r} is given twice", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep)
 
 
 def _construct_text(loader: _TextLoader, node: yaml.ScalarNode) -> str:
     text = loader.construct_scalar(node)
-    return _NumberText(text) if node.style is None and PLAIN_DECIMAL.fullmatch(text) else text
+    return _PlainText(text) if node.style is None else text
 
 
-_TextLoader.add_constructor("tag:yaml.org,2002:int", _construct_number)
-_TextLoader.add_constructor("tag:yaml.org,2002:float", _construct_number)
 _TextLoader.add_constructor("tag:yaml.org,2002:str", _construct_text)
 
 
 def _parse_texts(data: bytes, path: Path) -> dict[str, Any]:
-    """Parse a YAML document that is a mapping, keeping every number as its own text."""
+    """Parse a YAML document that is a mapping, keeping every scalar as its own text."""
     try:
-        document = yaml.load(data, Loader=_TextLoader)  # a SafeLoader subclass
+        document = yaml.load(data, Loader=_TextLoader)  # safe: SafeConstructor, no tags resolved
     except (yaml.YAMLError, ValueError, TypeError) as err:
         raise CheckError(f"{path} is not readable YAML: {' '.join(str(err).split())}") from err
     return _mapping(document, str(path))
@@ -1201,15 +1224,16 @@ def _load_join_control(root: Path, box: str) -> _JoinControl:
 
 
 def _plain_decimal(value: Any) -> decimal.Decimal | None:
-    """Read a number kept as its text as a decimal; None unless it is written as a plain one."""
-    if isinstance(value, _NumberText) and PLAIN_DECIMAL.fullmatch(value):
+    """Read a plain scalar as a decimal, as the generator does; None unless it is written as a
+    finite decimal without an exponent."""
+    if isinstance(value, _PlainText) and PLAIN_DECIMAL.fullmatch(value):
         return decimal.Decimal(value)
     return None
 
 
 def _finite_decimal(value: Any) -> decimal.Decimal | None:
-    """Read a number kept as its text as a decimal in any finite form (``5.84e-2``); else None."""
-    if not isinstance(value, _NumberText):
+    """Read a plain scalar as a decimal in any finite form (``5.84e-2``, ``584e-4``); else None."""
+    if not isinstance(value, _PlainText):
         return None
     try:
         number = decimal.Decimal(value)
@@ -1225,9 +1249,23 @@ def _exact_product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal:
 
 
 def _decimal_text(value: decimal.Decimal) -> str:
-    """Write a decimal with every digit, without an exponent or a trailing zero after the point."""
+    """Write a decimal as the generator writes a product: every digit, no exponent, no trailing
+    zero after the point but at least one digit after it (``0.0584``, ``1.0``, ``300.0``)."""
     text = format(value, "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    return f"{text}.0" if "." not in text else text
+
+
+def _not_plain_decimal(value: Any) -> tuple[str, str]:
+    """Write a value the rules read as a plain decimal, and say why it is not one; ("", "") when
+    it is one."""
+    if _plain_decimal(value) is not None:
+        return str(value), ""
+    if isinstance(value, _PlainText):
+        return repr(str(value)), ", which is not a number written as a plain decimal"
+    if isinstance(value, str):
+        return repr(value), ", which is quoted and not a number written as a plain decimal"
+    return _show(value), ", which is not a number written as a plain decimal"
 
 
 def _box_hubble_h(root: Path, box: str) -> decimal.Decimal:
@@ -1273,15 +1311,14 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     The ladder's ``join_control`` names the control, the join rung it is made from, the package
     whose shipped run file for the box gives the values, and a rule for each parameter it sets.
     The control's run file must equal the join rung's in every key but its output directory and
-    those parameters, each number as it is written (``012`` is not ``10``); its output directory
-    must be its own,
-    ``experiments/lab-ladder/work/runs/<box>/<control>/output``; each parameter must equal, as a
-    decimal, the shipped value (rule ``shipped``) or the exact product of the shipped value and
-    the box's ``hubble_h`` (rule ``shipped_times_hubble_h``); and its ``model.name`` and
-    ``simulation.name`` must be the join rung's package and the box. A value read as a decimal is
-    written as one without an exponent, as the generator reads it. The differences list each
-    named parameter whose value is not the join rung's as a decimal in any finite form, with both
-    values as written.
+    those parameters, each scalar as it is written (``012`` is not ``10``, ``on`` is not
+    ``true``). Its output directory must be its own, under the box and the control's name in
+    ``experiments/lab-ladder/work/runs``. Each parameter must equal, as a decimal, the shipped
+    value (rule ``shipped``) or the exact product of the shipped value and the box's ``hubble_h``
+    (rule ``shipped_times_hubble_h``), a value being read as a decimal only when written as one
+    without an exponent, as the generator reads it. Its ``model.name`` and ``simulation.name``
+    must be the join rung's package and the box. The differences list each named parameter whose
+    value is not the join rung's as a decimal in any finite form, with both values as written.
 
     Args:
         box: A box of the ladder.
@@ -1347,7 +1384,7 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
 
     directory = f"{RUNS_DIRECTORY}/{box}/{spec.name}/output"
     held = control["output"].get("output_directory", ABSENT)
-    if not _same_value(held, directory):
+    if not (isinstance(held, str) and held == directory):
         result.failures.append(
             f"output.output_directory is {_show(held)} in the join control's run file, and its own "
             f"is {directory}"
@@ -1358,7 +1395,7 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     ):
         value = control.get(section)
         held = value.get("name", ABSENT) if isinstance(value, dict) else ABSENT
-        if not _same_value(held, wanted):
+        if not (isinstance(held, str) and held == wanted):
             result.failures.append(
                 f"{section}.name is {_show(held)} in the join control's run file, and {why} is "
                 f"{wanted}"
@@ -1375,11 +1412,13 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
         value = _plain_decimal(text)
         wanted, wanted_text = expected[parameter]
         if value != wanted:
+            shown, why = _not_plain_decimal(text)
+            source = paths["shipped"].name
+            if rule == "shipped_times_hubble_h":
+                source += f" and hubble_h {hubble_h}"
             result.failures.append(
-                f"parameter {parameter} is {_show(text)} in the join control's run file, and the "
-                f"rule {rule} gives {wanted_text} from "
-                f"{paths['shipped'].name}"
-                + (f" and hubble_h {hubble_h}" if rule == "shipped_times_hubble_h" else "")
+                f"parameter {parameter} is {shown} in the join control's run file{why}, and the "
+                f"rule {rule} gives {wanted_text} from {source}"
             )
         if _finite_decimal(text) is None or _finite_decimal(text) != _finite_decimal(joined):
             result.differences.append(

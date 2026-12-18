@@ -32,6 +32,7 @@ from unittest import mock
 
 import h5py
 import numpy as np
+import yaml
 
 HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
@@ -1341,12 +1342,15 @@ class JoinControlTests(LadderCase):
             (
                 "RadioModeEfficiency: 0.054192",
                 "RadioModeEfficiency: 5.4192e-2",
-                r"RadioModeEfficiency is 5\.4192e-2 ",  # a number not written as a plain decimal
+                r"RadioModeEfficiency is '5\.4192e-2' in the join control's run file, which is "
+                r"not a number written as a plain decimal, and the rule .* gives 0\.054192 ",
             ),
             (
                 "ReIncorporationFactor: 0.15",
                 "ReIncorporationFactor: '0.15'",
-                r"ReIncorporationFactor is 0\.15 ",  # text, not a number
+                r"ReIncorporationFactor is '0\.15' in the join control's run file, which is "
+                r"quoted and not a number written as a plain decimal, and the rule shipped gives "
+                r"0\.15 ",
             ),
         ):
             with self.subTest(new):
@@ -1358,6 +1362,29 @@ class JoinControlTests(LadderCase):
         # YAML reads 012 as the octal 10; Mimic reads 12.
         replace_text(self.control(), "SubSteps: 10\n", "SubSteps: 012\n")
         self.fails(self.judge(), r"^value of SubSteps is 012 in the join control's run file", 1)
+
+    def test_booleans_and_nulls_of_the_other_keys_are_compared_as_written(self) -> None:
+        # YAML reads `on` and `true` as one boolean, and `~` and `null` as one null; Mimic reads
+        # each as the text it is.
+        join, control = self.rung(JOIN), self.control()
+        texts = {path: path.read_text() for path in (join, control)}
+        for section, key, join_value, control_value in (
+            ("output", "output_filename", "on", "true"),
+            ("output", "output_filename", "~", "null"),
+        ):
+            with self.subTest(join=join_value, control=control_value):
+                for path, value in ((join, join_value), (control, control_value)):
+                    path.write_text(texts[path])
+                    replace_text(path, f"{key}: model\n", f"{key}: {value}\n")
+                self.assertEqual(
+                    *(yaml.safe_load(path.read_text())[section][key] for path in (join, control))
+                )
+                self.fails(
+                    self.judge(),
+                    rf"^value of {section}\.{key} is {control_value} in the join control's run "
+                    rf"file, and {re.escape(join_value)} in {JOIN}'s$",
+                    1,
+                )
 
     def test_shipped_decimal_that_yaml_reads_as_text_is_read_as_the_generator_reads_it(
         self,
@@ -1379,7 +1406,12 @@ class JoinControlTests(LadderCase):
         )
         quoted = text.replace("FeedbackReheatingEpsilon: 08", "FeedbackReheatingEpsilon: '08'")
         self.control().write_text(quoted)
-        self.fails(self.judge(), r"parameter FeedbackReheatingEpsilon is 08 .* gives 08 from", 1)
+        self.fails(
+            self.judge(),
+            r"parameter FeedbackReheatingEpsilon is '08' in the join control's run file, which is "
+            r"quoted and not a number written as a plain decimal, and the rule shipped gives 08 ",
+            1,
+        )
 
     def test_join_value_equal_in_another_decimal_form_is_no_difference(self) -> None:
         replace_text(self.rung(JOIN), "RadioModeEfficiency: 0.0584", "RadioModeEfficiency: 5.84e-2")
@@ -1394,6 +1426,38 @@ class JoinControlTests(LadderCase):
             {"parameter": "RadioModeEfficiency", "join": "5.8e-2", "join_control": "0.0584"},
             self.judge().differences,
         )
+
+    def test_join_value_in_an_exponent_form_yaml_reads_as_text_is_no_difference(self) -> None:
+        replace_text(self.rung(JOIN), "RadioModeEfficiency: 0.0584", "RadioModeEfficiency: 584e-4")
+        self.assertIsInstance(
+            yaml.safe_load(self.rung(JOIN).read_text())["modules"]["parameters"][
+                "RadioModeEfficiency"
+            ],
+            str,
+        )
+        result = self.judge()
+        self.passes(result)
+        self.assertEqual(
+            [item["parameter"] for item in result.differences],
+            ["FeedbackReheatingEpsilon", "ReIncorporationFactor"],
+        )
+
+    def test_whole_expected_product_is_written_as_the_generator_writes_it(self) -> None:
+        shipped = self.shipped("sage16", "mini-uchuu")
+        texts = {path: path.read_text() for path in (shipped, self.info("mini-uchuu"))}
+        for value, hubble_h, wanted in (("2", "0.5", "1.0"), ("3", "100", "300.0")):
+            with self.subTest(value=value, hubble_h=hubble_h):
+                for path, text in texts.items():
+                    path.write_text(text)
+                self.assertEqual(generate.decimal_product(value, hubble_h), wanted)
+                replace_text(shipped, "RadioModeEfficiency: 0.08", f"RadioModeEfficiency: {value}")
+                replace_text(self.info("mini-uchuu"), "hubble_h: 0.6774", f"hubble_h: {hubble_h}")
+                self.fails(
+                    self.judge("mini-uchuu"),
+                    rf"RadioModeEfficiency is 0\.054192 .* gives {re.escape(wanted)} from "
+                    rf"sage16_mini-uchuu\.yaml and hubble_h {hubble_h}$",
+                    1,
+                )
 
     def test_expected_product_is_written_with_every_digit(self) -> None:
         shipped, hubble_h = "0.123456789012345678", "0.678901234567890123"
