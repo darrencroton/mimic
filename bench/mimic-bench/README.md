@@ -83,7 +83,7 @@ CHECK=bench/mimic-bench/specs/sage16-check-heldback.yaml
 RULE=bench/mimic-bench/specs/sage16-plant-rule.yaml
 ```
 
-The shipped fit definition declares no validation criterion, so with it every gate prints `not judged`. For a calibration whose results you will quote, write your own fit definition with a `validation` block (see [Fit and check definitions](#fit-and-check-definitions)) before you look at any region.
+The shipped fit definition declares a validation criterion, so `region`, `benchmark` and `rescore` refuse an emulator that has not passed validation under it. For a calibration of other statistics, write your own fit definition with a `validation` block (see [Fit and check definitions](#fit-and-check-definitions)) before you look at any region.
 
 **1. Fill the store.** Run the spec's design set and its held-out validation set (1,280 and 256 runs for `sage16`).
 
@@ -102,7 +102,7 @@ bench plant run --spec "$SPEC" --fit "$FIT" --rule "$RULE" --points "$WORK/point
     --train design --validate validation
 ```
 
-The first line states the cost: `plant run: 3 point(s), at most 9048 Mimic runs (...) and a posterior per point (region --posterior)`. The last line is the verdict: `plant run: PASS over 3 point(s); written to ...`. FAIL means the instrument did not recover a truth it was given: read the failed clauses in each `P<N>/plant-score.json` and do not trust a calibration made with these settings. `not tested` means a clause judged nothing (for example a vacuous agreement). A point whose posterior does not converge stops the control with exit 2; run it again with a larger `--max-steps` and another `--region-seed`, and it goes on from the finished steps. The `--out` directory belongs to this request (the spec, fit, rule and points files, the training and validation sets and the two stores): another control needs another `--out`.
+The first line states the cost: `plant run: 1 point(s), at most 3016 Mimic runs (...) and a posterior per point (region --posterior)`. The last line is the verdict: `plant run: PASS over 1 point(s); written to ...`. FAIL means the instrument did not recover a truth it was given: read the failed clauses in each `P<N>/plant-score.json` and do not trust a calibration made with these settings. `not tested` means a clause judged nothing (for example a vacuous agreement). A point whose posterior does not converge stops the control with exit 2; run it again with a larger `--max-steps` and another `--region-seed`, and it goes on from the finished steps. The `--out` directory belongs to this request (the spec, fit, rule and points files, the training and validation sets and the two stores): another control needs another `--out`.
 
 **3. Fit and validate the emulator.**
 
@@ -124,7 +124,7 @@ Look for `inert inputs: ...`. The spec's inert control is a design coordinate wr
 
 ```bash
 bench region --spec "$SPEC" --fit "$FIT" --emulator <id> --posterior \
-    --propose-wave wave1 --runs 256 --holdout 64
+    --propose-wave wave1 --runs 256 --holdout 256
 ```
 
 Look for `volume fraction ...`, `shipped point: non-implausible` or `implausible`, one `posterior: <steps> steps; largest tau ...` line per convergence check, and at the end `window found, ESS target, chain length, split R-hat and minimum draws reached for every sampled coordinate`. An empty region prints `non-implausible ranges: none (the region is empty)` and a `best attainable, not consistent` line: no parameter values agree with the observations under this fit and emulator, which is an answer. `not converged at the step limit ...` means the intervals are not final; a region directory cannot be extended, so compute a new region with another `--seed` and a larger `--max-steps`.
@@ -139,7 +139,7 @@ bench region --spec "$SPEC" --fit "$FIT" --emulator <new id> --seed 1 --posterio
     --previous <store>/regions/<first region>/region.json
 ```
 
-Give each wave's region a new `--seed`: the same seed draws the same points. Size `--holdout` to the validation criterion: 64 passes only when every fitted statistic has four or more columns and `min_runs` is at most 64; a fitted statistic with one column needs 200 held-out runs with a value, and a hold-out that fails its validation blocks the emulator. On a spec with a `SubSteps` range, a fit that declares `substeps_bins` needs a larger hold-out: a wave draws each row's `SubSteps` independently across the range, and each bin needs its own 200 pairs from 30 runs. Over `[1, 200]` a hold-out of 64 puts about 28 runs on average in the smaller bin at K of 2 (both bins reach 30 in about 30% of hold-outs), and fewer at any larger K, so 64 rarely suffices (see the `SubSteps` bins under [Sizing a design and a held-out set](#sizing-a-design-and-a-held-out-set)). The `volume change:` line gives the relative change with both intervals. When the fit declares `wave_stop_change`, the line ends `stopping rule (change below X): met`, `not met` or `undetermined (...)`. The rule is reported only; it starts and stops nothing. Without it the bench gives no stopping rule, and the decision is yours.
+Give each wave's region a new `--seed`: the same seed draws the same points. Size `--holdout` to the validation criterion: the shipped fit's `min_runs` is 200, so step 5 asks for 256; 64 passes only when every fitted statistic has four or more columns and `min_runs` is at most 64; a fitted statistic with one column needs 200 held-out runs with a value, and a hold-out that fails its validation blocks the emulator. On a spec with a `SubSteps` range, a fit that declares `substeps_bins` needs a larger hold-out: a wave draws each row's `SubSteps` independently across the range, and each bin needs its own 200 pairs from 30 runs. Over `[1, 200]` a hold-out of 64 puts about 28 runs on average in the smaller bin at K of 2 (both bins reach 30 in about 30% of hold-outs), and fewer at any larger K, so 64 rarely suffices (see the `SubSteps` bins under [Sizing a design and a held-out set](#sizing-a-design-and-a-held-out-set)). The `volume change:` line gives the relative change with both intervals. When the fit declares `wave_stop_change`, the line ends `stopping rule (change below X): met`, `not met` or `undetermined (...)`. The rule is reported only; it starts and stops nothing. Without it the bench gives no stopping rule, and the decision is yours.
 
 **7. The benchmark, the held-back check and the confirmation.**
 
@@ -250,7 +250,7 @@ Only `run`, `adopt`, `benchmark`, `confirm`, `predict --confirm` and `plant run`
 | `benchmark` | At most `3 x size x generations` in the swarms plus `3 x starts x min(polish-max-runs - 1 + 2 D + 4, polish-max-iterations x (2 D + 4))` in the polishes, `D` the searched parameters and `size` by default `ceil(10 + 2 sqrt(D))`; printed first. At the defaults with 12 searched parameters (size 17): 612 + 2,403 = 3,015. The polishes' run cap dominates, so `--starts` and `--polish-max-runs` move the bound far more than `D` does. |
 | `confirm` | One. |
 | `predict --confirm K` | At most `K`. |
-| `plant run` | Per point one planted run and one benchmark's bound, printed first: 9,048 for the shipped rule's three points at the defaults. Plus one posterior per point. |
+| `plant run` | Per point one planted run and one benchmark's bound, printed first: 3,016 for the shipped rule's one point at the defaults. Plus one posterior per point. |
 
 Mimic's own time per run depends on the model, the box and the machine. In one measured case, `sage16` on mini-Millennium tree files 0-3 at fixed SubSteps with eight workers on the development machine, 128 runs took 29 s. Time a small set of your own before paying for a design.
 
@@ -258,7 +258,7 @@ Mimic's own time per run depends on the model, the box and the machine. In one m
 
 ### Sizing a design and a held-out set
 
-The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters and a SubSteps range), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
+The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
 
 - **Calibration runs**: a column's variance scale needs at least 30 runs of the calibration set with a value, or it keeps 1 (`too_few_rows`).
 - **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 rows cannot pass a criterion.
@@ -294,7 +294,7 @@ The loader is strict: an unknown, missing, repeated or non-scalar key is refused
 
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
-| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` in [10, 50], log | `design` 1280, `validation` 256 |
+| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` held at 10 | `design` 1280, `validation` 256, `pilot` 128 |
 | `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
@@ -394,7 +394,7 @@ validation:                       # optional; every key but the last two require
 wave_stop_change: 0.1             # optional
 ```
 
-The `validation` values above are starting values for about 34 masked columns and 256 held-out runs (see [The validation verdict](#the-validation-verdict)); judge them for your own statistics. `substeps_bins: K` also judges the validation in K bins of `u_SubSteps` (see [The validation verdict](#the-validation-verdict)). Against a spec with a `SubSteps` range, a K that leaves a bin no integer of the range to run is refused: over `[1, 200]` the integer 2 already lies at `u = 0.13`, so 16 bins leave `[0.0625, 0.125)` empty. Against a spec that holds `SubSteps` the key is accepted and not applied, so one fit definition serves a range spec and the fixed-`SubSteps` specs that cross-check it. `wave_stop_change` is the relative change of the region's volume below which another wave is not needed. Each optional key enters the fit's identity only when declared. No shipped fit definition declares either: `specs/sage16-fit-core.yaml`, `sage26-fit-core.yaml`, `sham-fit.yaml` and `sage16-fit-smf.yaml` (the `sage16` SMF-only fit, for `rescore`) are provisional starting points, and their headers say so.
+The `validation` values above are starting values for about 34 masked columns and 256 held-out runs (see [The validation verdict](#the-validation-verdict)); judge them for your own statistics. `substeps_bins: K` also judges the validation in K bins of `u_SubSteps` (see [The validation verdict](#the-validation-verdict)). Against a spec with a `SubSteps` range, a K that leaves a bin no integer of the range to run is refused: over `[1, 200]` the integer 2 already lies at `u = 0.13`, so 16 bins leave `[0.0625, 0.125)` empty. Against a spec that holds `SubSteps` the key is accepted and not applied, so one fit definition serves a range spec and the fixed-`SubSteps` specs that cross-check it. `wave_stop_change` is the relative change of the region's volume below which another wave is not needed. Each optional key enters the fit's identity only when declared. `specs/sage16-fit-core.yaml` (the z = 0 stellar mass function against Baldry et al. 2008) and `specs/sage16-fit-driver.yaml` (the same model galaxies against Driver et al. 2022, a second fit for `rescore` and `compare`) declare both, with the starting values above and `substeps_bins: 4`; `sage26-fit-core.yaml` and `sham-fit.yaml`, checks of the bench, declare neither.
 
 `mask` names the columns used: by label (a bin's `"[lo, hi)"` of its declared edges, a snapshot's `"snapNNN"`), by declared bin centre, or by snapshot. Each masked column's target value and sigma must be finite. The loader refuses an error model the target cannot serve.
 
@@ -669,11 +669,11 @@ plant score --spec PLANTED_SPEC --fit PLANTED_FIT --truth FILE --region DIR --be
             --sensitivity FILE --rule RULE --points FILE --point P --out FILE
 ```
 
-The planted-truth control asks whether the instrument recovers a truth it was given: a real run at a chosen point stands in for the observations, and the ordinary commands must find that point again. **`plant run` is the way to run one.** It carries every point of a points file through the stages and states one verdict. A control has the rule's `points.count` points (the shipped `sage16-plant-rule.yaml` plants three).
+The planted-truth control asks whether the instrument recovers a truth it was given: a real run at a chosen point stands in for the observations, and the ordinary commands must find that point again. **`plant run` is the way to run one.** It carries every point of a points file through the stages and states one verdict. A control has the rule's `points.count` points (the shipped `sage16-plant-rule.yaml` plants one).
 
 `plant run` chooses the points first when `--points` does not exist (`--seed` is then required). For each point it then builds the planted calibration (`plant build`, running the point in `--planted-store`), fits one emulator on the planted spec's `--train` sets (recorded in `<out>/emulator.txt`; the first point's serves the others), validates it with `--validate`, computes `region --posterior --truth` at the point's SubSteps, `sensitivity` and `benchmark`, and scores it (`plant score`, into `<out>/P<N>/plant-score.json`). It writes `<out>/plant-run.json` with the verdict, each point's verdict and its score file's path and SHA-256. A point is FAIL when its score is, `not tested` when it passes with something not tested, else PASS; the control is FAIL when any point is, else `not tested` when any point is, else PASS.
 
-**Limits.** Every step uses its command's defaults except `--max-steps`, `--region-seed`, `--workers` and `--timeout-s`; other settings mean running the stages by hand. The planted store and `--out` may not be or lie inside the calibration store. A planted spec's store is the calibration store, so a control's benchmark runs are kept there and reused like any other. `plant build` refuses a point whose planted run has no value in a masked column, so a rare statistic needs a box in which every point has objects. A fit that declares a validation criterion needs `--validate` (or `--allow-unvalidated`), and a failed validation stops the control at `region` (exit 1) unless `--allow-unvalidated`. A rule the score would refuse (an empty `identifiable`, a `containment_level` the posterior does not record) and posterior settings the region would refuse are refused before the first run. The rule file's `gates` are optional for `plant points`, `points.fixed` is optional, `points.numerics` is required exactly when the spec has a SubSteps range (and refused otherwise), and `gates.recovery.containment_level` defaults to 0.90; every other key is required. `bench/mimic-bench/specs/sage16-plant-rule.yaml` is an example of values one campaign fixed beforehand, and its keys are in [REFERENCE.md](REFERENCE.md#the-plant-rule-file).
+**Limits.** Every step uses its command's defaults except `--max-steps`, `--region-seed`, `--workers` and `--timeout-s`; other settings mean running the stages by hand. The planted store and `--out` may not be or lie inside the calibration store. A planted spec's store is the calibration store, so a control's benchmark runs are kept there and reused like any other. `plant build` refuses a point whose planted run has no value in a masked column, so a rare statistic needs a box in which every point has objects. A fit that declares a validation criterion needs `--validate` (or `--allow-unvalidated`), and a failed validation stops the control at `region` (exit 1) unless `--allow-unvalidated`. A rule the score would refuse (an empty `identifiable`, a `containment_level` the posterior does not record) and posterior settings the region would refuse are refused before the first run. The rule file's `gates` are optional for `plant points`, `points.fixed` is optional, `points.numerics` is required exactly when the spec has a SubSteps range (and refused otherwise), and `gates.recovery.containment_level` defaults to 0.90; every other key is required. `bench/mimic-bench/specs/sage16-plant-rule.yaml` is the rule for the shipped `sage16` spec, not a default, and its keys are in [REFERENCE.md](REFERENCE.md#the-plant-rule-file).
 
 **Resume.** `--out` belongs to the control that first used it: `<out>/plant-request.json` records the SHA-256 of the spec, fit, rule and points files, the `--train` sets, the `--validate` set and the calibration and planted stores, and a later call that differs in any of them is refused (exit 1) before anything runs; give another `--out`. `--max-steps`, `--region-seed`, `--workers`, `--timeout-s` and `--allow-unvalidated` may change between calls. The same command again finds each finished artifact and launches no run already made, but runs a failed planted run again. An interruption between the region's two final writes leaves `region.json` without `posterior.json`, and the rerun is refused (exit 1): give another `--region-seed`.
 
@@ -759,7 +759,7 @@ Most tests drive the commands with a fake Mimic and synthetic stores. **Three cl
 
 - **Two tree types.** The store can name the tree files of `lhalo_binary` and `horizontal_hdf5` runs only. A `horizontal_hdf5` spec runs the simulation's whole file range, so it cannot be confirmed on another box.
 - **Three built-in statistic kinds.** A mass function, a binned median and a density, of properties in mass or `Msun/yr` units; anything else needs an extension file.
-- **The emulator's answers describe the emulator.** Sensitivity, the region, the posterior and the prediction are computed on it. Its validation is judged only against a criterion the fit declares, and no shipped fit declares one. A point's noise variance in the region and the posterior is the nearest training run's.
+- **The emulator's answers describe the emulator.** Sensitivity, the region, the posterior and the prediction are computed on it. Its validation is judged only against a criterion the fit declares; of the shipped fits, the two `sage16` fits declare one. A point's noise variance in the region and the posterior is the nearest training run's.
 - **No dry run.** Each command prints its run count before it starts, but nothing estimates time, and only a stored pilot set shows whether a statistic will contain enough objects.
 - **A posterior cannot be extended.** A posterior short of convergence is replaced only by a new region with another seed.
 - **Consequence stays outside the report.** `report` takes no `predict` output.
@@ -768,7 +768,7 @@ Most tests drive the commands with a fake Mimic and synthetic stores. **Three cl
 - **Adoption is shown at a few points, on one platform.**
 - **A stale lock stays**, and a killed command's `./mimic` runs may still be running: end them before removing it.
 - **A store is shared only on one platform** until the output is shown to be the same across platforms.
-- **The shipped fit and check definitions are provisional**, and the `sage26` and `sham` specs are checks of the bench, not calibrations.
+- **The `sage26` and `sham` specs and their fits are checks of the bench, not calibrations.**
 
 ## Documentation Directory
 
