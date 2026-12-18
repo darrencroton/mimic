@@ -14,14 +14,18 @@ For each box it draws four figures, each as PNG at 200 dpi and as PDF, named
 
 ``PRODUCT_DIR`` is the reducer's output, with ``tables/<box>/<rung>/`` beneath it. The boxes are
 those named with ``--box`` or, by default, every box that has the directory of at least one rung.
-The names and order of the rungs come from ``ladder.yaml`` beside this file, and a directory under a
-box that is not a rung of the ladder (a control run, say) is ignored. Only ``smf.csv``,
-``baryon_hmf.csv``, ``shmr.csv``, ``density.csv`` and ``observed_smf.csv`` are read.
+The names and order of the rungs come from ``ladder.yaml`` beside this file. The join control that
+``ladder.yaml`` names under ``join_control`` is not a rung: its ``smf.csv``, ``shmr.csv`` and
+``density.csv`` are read from ``tables/<box>/<join control>/``, and it is drawn as a curve of its
+own beside the join rung, in the join rung's package's panels of ``smf_ladder``, ``shmr_ladder``
+and ``sfrd_ladder``, and not in ``budget_ladder``, whose axis is the rungs. Any other directory
+under a box that is not a rung of the ladder (a shipped control's, say) is ignored. Only
+``smf.csv``, ``baryon_hmf.csv``, ``shmr.csv``, ``density.csv`` and ``observed_smf.csv`` are read.
 
 Nothing is computed here: a value is drawn as the table gives it, multiplied by the one constant
 that takes the table's unit to the axis's, and a bin is placed at the geometric mean of its edges.
-A value of zero or ``nan`` is not drawn and its line breaks there. A rung whose
-curve in a panel is drawn exactly as an earlier rung's (the same points, with the same breaks
+A value of zero or ``nan`` is not drawn and its line breaks there. A rung, or the join control,
+whose curve in a panel is drawn exactly as an earlier rung's (the same points, with the same breaks
 between them) lies on it, and is marked ``(= <earlier rung>)`` in the legend and listed in the
 caption under "Curves that coincide exactly with an earlier one, so not seen separately:". In the
 budget figure a rung is a position of its own, so a rung whose densities equal an earlier rung's
@@ -172,6 +176,21 @@ BARYON_LINEWIDTH = 3.2
 RUNG_LINEWIDTH = 1.6
 BARYON_LABEL = "Baryon fraction x halo mass function (baryon mass)"
 OBSERVED_COLOR = "#D55E00"
+JOIN_CONTROL_COLOR = "#CC79A7"
+JOIN_CONTROL_LINESTYLE = (0, (6, 2, 1, 2, 1, 2))
+JOIN_CONTROL_LINEWIDTH = 2.0
+JOIN_CONTROL_MARKER = "s"
+JOIN_CONTROL_LOOK = "reddish-purple dash-dot-dot line with square markers"
+"""The join control's curve: a colour that is no rung's, the baryon line's or the observed series',
+a dash pattern that is no rung's and not the baryon line's dots, and a square at every drawn value,
+a shape no rung's curve has (a rung's lone value is a dot, and the rungs of ``sfrd_ladder`` have
+circles). ``JOIN_CONTROL_LOOK`` is how the captions describe it."""
+JOIN_CONTROL_RULE_WORDS = {
+    "shipped": "for the box",
+    "shipped_times_hubble_h": "times the box's `hubble_h`",
+}
+"""How a caption words each rule of ``join_control.parameters``: the words after "at <package>'s
+shipped value"."""
 OBSERVED_LABEL = (
     "Baldry, Glazebrook & Driver 2008; mean of Kroupa and Chabrier masses, no shift; "
     "h = 0.7 converted to the box's h"
@@ -230,12 +249,25 @@ class TableAbsent(Exception):
 
 
 @dataclass(frozen=True)
+class JoinControl:
+    """The ladder's ``join_control``: its run's name, the join rung it is made from, the package
+    whose shipped values it takes, and the rule of each parameter it sets, in the file's order."""
+
+    name: str
+    rung: str
+    package: str
+    parameters: dict
+
+
+@dataclass(frozen=True)
 class Ladder:
-    """The boxes, the rungs of each model package in ladder order, and the empty rung, if any."""
+    """The boxes, the rungs of each model package in ladder order, the empty rung, if any, and the
+    join control, if any."""
 
     boxes: tuple
     packages: dict
     empty_rung: str | None = None
+    join_control: JoinControl | None = None
 
     @property
     def rungs(self):
@@ -254,9 +286,9 @@ def short_name(rung):
 
 
 def read_ladder(path=LADDER_FILE):
-    """Read the boxes, the rungs by package and the empty rung from ``ladder.yaml``.
+    """Read the boxes, rungs by package, empty rung and join control from ``ladder.yaml``.
 
-    The file is read, and its empty rung derived, by the generator's own functions.
+    The file is read and checked, and its empty rung derived, by the generator's own functions.
     """
     try:
         document = generate.load_ladder(Path(path))
@@ -266,13 +298,22 @@ def read_ladder(path=LADDER_FILE):
             for package, body in document["packages"].items()
         }
         empty = generate.empty_rung(document)
+        control = None
+        if "join_control" in document:
+            spec = document["join_control"]
+            control = JoinControl(
+                name=spec["name"],
+                rung=spec["rung"],
+                package=spec["package"],
+                parameters=dict(spec["parameters"]),
+            )
     except (generate.LadderError, KeyError, TypeError, AttributeError) as error:
         raise PlotError(f"{path}: is not the ladder's definition: {error}") from error
     for package, rungs in packages.items():
         for rung in rungs:
             if package_of(rung) != package:
                 raise PlotError(f"{path}: rung {rung} is not of package {package}")
-    return Ladder(boxes=boxes, packages=packages, empty_rung=empty)
+    return Ladder(boxes=boxes, packages=packages, empty_rung=empty, join_control=control)
 
 
 def rung_styles(ladder):
@@ -487,6 +528,13 @@ SNAPSHOT_FIGURES = {
 }
 """Which figures need a table to have the chosen snapshots; ``sfrd_ladder`` uses every one."""
 
+JOIN_CONTROL_FIGURES = {
+    "smf.csv": ("smf_ladder",),
+    "shmr.csv": ("shmr_ladder",),
+    "density.csv": ("sfrd_ladder",),
+}
+"""Which figures a table of the join control is drawn on; ``budget_ladder`` draws no control."""
+
 
 @dataclass(frozen=True)
 class Absent:
@@ -561,16 +609,20 @@ def read_box(product, ladder, box, emit=None):
     def relative(path):
         return path.relative_to(product).as_posix()
 
-    def read(rung, name):
+    def read(rung, name, figures=TABLE_FIGURES):
         path = base / rung / name
         try:
             tables[(rung, name)] = READERS[name](path, relative(path))
         except TableAbsent:
-            absent.append(Absent(relative(path), TABLE_FIGURES[name]))
+            absent.append(Absent(relative(path), figures[name]))
 
     for rung in ladder.rungs:
         for name in ("smf.csv", "shmr.csv", "density.csv"):
             read(rung, name)
+    control = None if ladder.join_control is None else ladder.join_control.name
+    if control is not None:
+        for name in JOIN_CONTROL_FIGURES:
+            read(control, name, JOIN_CONTROL_FIGURES)
     if ladder.empty_rung is None:
         reason = "the ladder has no empty rung, so there is no such table"
         absent.append(Absent("baryon_hmf.csv", TABLE_FIGURES["baryon_hmf.csv"], reason=reason))
@@ -604,10 +656,15 @@ def read_box(product, ladder, box, emit=None):
         "shmr.csv": (z0, z_high),
         "density.csv": (z0,),
     }
-    for (_, name), table in tables.items():
-        for snapshot in dict.fromkeys(wanted.get(name, ())):
+    for (run, name), table in tables.items():
+        figures = SNAPSHOT_FIGURES.get(name, ())
+        if run == control:
+            figures = tuple(f for f in figures if f in JOIN_CONTROL_FIGURES[name])
+        if not figures:
+            continue
+        for snapshot in dict.fromkeys(wanted[name]):
             if not table.has(snapshot):
-                absent.append(Absent(table.path, SNAPSHOT_FIGURES[name], snapshot))
+                absent.append(Absent(table.path, figures, snapshot))
     for item in absent:
         emit(f"{box}: {item}")
     return BoxData(box, ladder, tables, observed, redshift, z0, z_high, absent)
@@ -801,6 +858,56 @@ def _legend(ax, handles, labels):
 
 def _rung_handle(colour, style):
     return Line2D([], [], color=colour, linestyle=style, linewidth=RUNG_LINEWIDTH)
+
+
+def _control_package(data):
+    """Return the package whose panels draw the join control: the join rung's; None without one."""
+    control = data.ladder.join_control
+    return None if control is None else package_of(control.rung)
+
+
+def _draw_join_control(ax, data, result, table, points, limits, where, drawn):
+    """Draw the join control's curve on a panel and add its legend entry and series to ``drawn``.
+
+    ``table`` is the control's table for the panel, or None when it has none; ``points`` returns
+    the curve's ``(x, y)`` from it, as drawn. ``limits`` are the panel's ``(xlim, ylim)``, and
+    ``where`` names the curve's panel in the warnings and in the caption's lists. ``drawn`` holds
+    the panel's ``(handles, labels, series)``, each a list to which the control's entry is added;
+    its series only when it has a table.
+    """
+    name = data.ladder.join_control.name
+    handles, labels, series = drawn
+    values = []
+    if table is not None:
+        x, values = points(table)
+        _line(
+            ax,
+            f"curve:{name}",
+            x,
+            values,
+            JOIN_CONTROL_COLOR,
+            JOIN_CONTROL_LINESTYLE,
+            width=JOIN_CONTROL_LINEWIDTH,
+            marker=JOIN_CONTROL_MARKER,
+        )
+        _warn(result, data.box, f"{name} ({where})", _outside(x, values, *limits))
+        result.sources.append(table.path)
+        series.append((name, x, values))
+    state = _state(table, values)
+    if state == NOTHING:
+        result.nothing.append(f"{name}, {where}")
+    handles.append(
+        Line2D(
+            [],
+            [],
+            color=JOIN_CONTROL_COLOR,
+            linestyle=JOIN_CONTROL_LINESTYLE,
+            linewidth=JOIN_CONTROL_LINEWIDTH,
+            marker=JOIN_CONTROL_MARKER,
+            markersize=4,
+        )
+    )
+    labels.append(_mark(short_name(name), state))
 
 
 def _finish_axes(ax, title, xlabel, ylabel, xlim, ylim, xscale="log", yscale="log"):
@@ -1019,7 +1126,24 @@ def figure_smf(data):
                     result.nothing.append(f"{rung}, snapshot {snapshot}")
                 handles.append(_rung_handle(colour, style))
                 labels.append(_mark(short_name(rung), state))
-            _note_coincident(result, rungs, labels, series, f"snapshot {snapshot}")
+            curves = rungs
+            if package == _control_package(data):
+                control = data.ladder.join_control.name
+                _draw_join_control(
+                    ax,
+                    data,
+                    result,
+                    data.usable(control, "smf.csv", snapshot),
+                    lambda table, s=snapshot: (
+                        _centres(table, s),
+                        np.asarray(table.data[s]["number_density"]) * NUMBER_DENSITY_FACTOR,
+                    ),
+                    (SMF_XLIM, SMF_YLIM),
+                    f"snapshot {snapshot}",
+                    (handles, labels, series),
+                )
+                curves = (*rungs, control)
+            _note_coincident(result, curves, labels, series, f"snapshot {snapshot}")
             handles.append(baryon[0])
             labels.append(baryon[1])
             if column == 0:
@@ -1070,7 +1194,24 @@ def figure_shmr(data):
                     result.nothing.append(f"{rung}, snapshot {snapshot}")
                 handles.append(_rung_handle(colour, style))
                 labels.append(_mark(short_name(rung), state))
-            _note_coincident(result, rungs, labels, series, f"snapshot {snapshot}")
+            curves = rungs
+            if package == _control_package(data):
+                control = data.ladder.join_control.name
+                _draw_join_control(
+                    ax,
+                    data,
+                    result,
+                    data.usable(control, "shmr.csv", snapshot),
+                    lambda table, s=snapshot: (
+                        _centres(table, s),
+                        np.asarray(table.data[s]["stellar_mass_median"]) * MASS_FACTOR,
+                    ),
+                    (SHMR_XLIM, SHMR_YLIM),
+                    f"snapshot {snapshot}",
+                    (handles, labels, series),
+                )
+                curves = (*rungs, control)
+            _note_coincident(result, curves, labels, series, f"snapshot {snapshot}")
             last = rungs[-1]
             colour = styles[last][0]
             table = data.usable(last, "shmr.csv", snapshot)
@@ -1119,6 +1260,14 @@ def figure_shmr(data):
     return result
 
 
+def _sfr_points(table):
+    """Return the star formation rate density of a ``density.csv`` against redshift, as drawn."""
+    snapshots = list(table.data)
+    x = np.array([table.redshift[s][0] for s in snapshots])
+    values = [table.data[s].get(SFR_QUANTITY, math.nan) for s in snapshots]
+    return x, np.asarray(values) * SFR_DENSITY_FACTOR
+
+
 def figure_sfrd(data):
     """Draw ``sfrd_ladder``: the star formation rate density against redshift, per package."""
     styles = rung_styles(data.ladder)
@@ -1135,10 +1284,8 @@ def figure_sfrd(data):
             table = data.table(rung, "density.csv")
             values = []
             if table is not None:
-                snapshots = list(table.data)
-                x = np.array([table.redshift[s][0] for s in snapshots])
-                values = [table.data[s].get(SFR_QUANTITY, math.nan) for s in snapshots]
-                y = np.asarray(values) * SFR_DENSITY_FACTOR
+                x, y = _sfr_points(table)
+                values = y
                 _line(ax, f"curve:{rung}", x, y, colour, style, marker="o")
                 _warn(result, data.box, f"{rung} ({package})", _outside(x, y, SFRD_XLIM, SFRD_YLIM))
                 result.sources.append(table.path)
@@ -1158,7 +1305,21 @@ def figure_sfrd(data):
                 )
             )
             labels.append(_mark(short_name(rung), state))
-        _note_coincident(result, rungs, labels, series, package)
+        curves = rungs
+        if package == _control_package(data):
+            control = data.ladder.join_control.name
+            _draw_join_control(
+                ax,
+                data,
+                result,
+                data.table(control, "density.csv"),
+                _sfr_points,
+                (SFRD_XLIM, SFRD_YLIM),
+                package,
+                (handles, labels, series),
+            )
+            curves = (*rungs, control)
+        _note_coincident(result, curves, labels, series, package)
         _finish_axes(ax, package, SFRD_X_LABEL, SFRD_Y_LABEL, SFRD_XLIM, SFRD_YLIM, xscale="linear")
         _legend(ax, handles, labels)
     figure.subplots_adjust(left=0.07, right=0.99, top=0.88, bottom=0.12, wspace=0.62)
@@ -1357,6 +1518,42 @@ def _observed_sentence(data):
     )
 
 
+def _listed(words):
+    """Return words joined as a list in prose: ``a``, ``a and b``, ``a, b and c``."""
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def _join_control_sentence(data, table, panels):
+    """Return the caption's sentences on the join control and a space, or ``""`` without one.
+
+    ``table`` is the file of the control that the figure draws, and ``panels`` the words that
+    name the panels it is drawn on. The control's name, its join rung, its package and the rule of
+    each of its parameters are the ladder's.
+    """
+    control = data.ladder.join_control
+    if control is None:
+        return ""
+    package = f"`{control.package}`"
+    clauses = []
+    for rule, words in JOIN_CONTROL_RULE_WORDS.items():
+        named = [f"`{p}`" for p, r in control.parameters.items() if r == rule]
+        if named:
+            value = "value" if len(named) == 1 else "values"
+            clauses.append(f"{_listed(named)} at {package}'s shipped {value} {words}")
+    where = f"{panels} of `{package_of(control.rung)}`"
+    text = (
+        f"The {JOIN_CONTROL_LOOK} in {where} is the join control, `{control.name}`, which is not "
+        f"a rung: the join rung, `{control.rung}`, with {_listed(clauses)}. Its curve is its own "
+        f"`{table}`, drawn by the same rules as a rung's."
+    )
+    if data.table(control.name, table) is None:
+        text += (
+            f" The join control's `{table}` is missing, so it is not drawn and is marked "
+            "`(no table)`."
+        )
+    return text + " "
+
+
 def _caption_body(name, data):
     """Return the text of a figure's caption, apart from its sources and what is missing."""
     z0, z_high = _redshift_text(data, data.z0), _redshift_text(data, data.z_high)
@@ -1370,7 +1567,8 @@ def _caption_body(name, data):
             f"The stellar mass function of the {data.box} box: number density in h^3 Mpc^-3 dex^-1 "
             f"against stellar mass in Msun/h, one line per rung. {panels} "
             f"{_bins(_width(data, 'smf.csv'), 'smf.csv')} Each rung's line is `smf.csv`: every "
-            f"galaxy of any `Type` with `StellarMass` above zero. {_baryon_sentence(data)} "
+            f"galaxy of any `Type` with `StellarMass` above zero. "
+            f"{_join_control_sentence(data, 'smf.csv', 'the panels')}{_baryon_sentence(data)} "
             f"{_observed_sentence(data)} A value that is zero or `nan` is not drawn and its line "
             "breaks there."
         )
@@ -1383,8 +1581,9 @@ def _caption_body(name, data):
             "enter the quantiles as zeros, so a median of zero is not drawn and the line breaks "
             "there. The shaded range is the 16th to 84th percentile of the last rung of each "
             "package alone, and is broken where either end is zero or `nan`; a drawn interval "
-            "whose neighbours are not drawn is a vertical bar."
-        )
+            "whose neighbours are not drawn is a vertical bar. "
+            f"{_join_control_sentence(data, 'shmr.csv', 'the panels')}"
+        ).rstrip()
     if name == "sfrd_ladder":
         snapshots = _density_snapshots(data)
         listed = "; ".join(snapshots) if snapshots else "none, since no `density.csv` was read"
@@ -1393,6 +1592,7 @@ def _caption_body(name, data):
             "against redshift, one line per rung with a marker at each output snapshot, in "
             "`density.csv`: the sum of `StarFormationRate` over every galaxy of the box, over its "
             f"volume. One panel per package: {package_list}. The snapshots drawn are {listed}. "
+            f"{_join_control_sentence(data, 'density.csv', 'the panel')}"
             "The rate is an average over the interval before each snapshot (the mass of stars "
             "formed over the snapshot interval divided by the interval's length), not an "
             "instantaneous rate. A value that is zero or `nan` is not drawn and its line breaks "

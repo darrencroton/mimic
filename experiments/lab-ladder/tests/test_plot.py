@@ -1,8 +1,9 @@
 """Tests of the ladder's plotting script, on the real ``ladder.yaml`` and synthetic tables.
 
-The tables are small and worked out by hand: every rung has three mass bins at three snapshots, and
-its number density in bin ``j`` of rung ``k`` is ``1e-3 (k + 1) (j + 1)``, so a drawn value can be
-compared with the table's number times the one constant that takes the table's unit to the axis's.
+The tables are small and worked out by hand: every rung, and the join control after the last rung,
+has three mass bins at three snapshots, and its number density in bin ``j`` of run ``k`` is
+``1e-3 (k + 1) (j + 1)``, so a drawn value can be compared with the table's number times the one
+constant that takes the table's unit to the axis's.
 Most tests inspect the artists of a figure drawn in this process; the command tests write figures at
 a low resolution (the PNG's resolution is a constant of the script).
 
@@ -11,6 +12,7 @@ Run with ``python -m unittest discover -s experiments/lab-ladder/tests``.
 
 import contextlib
 import csv
+import dataclasses
 import io
 import math
 import re
@@ -23,10 +25,12 @@ from unittest import mock
 
 import matplotlib
 import numpy as np
+from matplotlib.colors import to_hex
 
 LADDER_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LADDER_DIR))
 
+import generate  # noqa: E402
 import ladder_tables as lt  # noqa: E402
 
 import plot  # noqa: E402
@@ -38,6 +42,9 @@ SAGE16, SAGE26 = LADDER.packages["sage16"], LADDER.packages["sage26"]
 RUNGS = LADDER.rungs
 LAST16, LAST26 = SAGE16[-1], SAGE26[-1]
 EMPTY = LADDER.empty_rung
+CONTROL = LADDER.join_control.name
+JOIN = LADDER.join_control.rung
+RUNS = (*RUNGS, CONTROL)
 SMF_LO = (0.01, 0.01 * 10**0.1, 0.01 * 10**0.2)
 SMF_HI = (0.01 * 10**0.1, 0.01 * 10**0.2, 0.01 * 10**0.3)
 SHMR_LO = (0.1, 0.1 * 10**0.2, 0.1 * 10**0.4)
@@ -45,8 +52,8 @@ SHMR_HI = (0.1 * 10**0.2, 0.1 * 10**0.4, 0.1 * 10**0.6)
 
 
 def density(rung, bin_):
-    """The synthetic number density of ``rung`` in bin ``bin_``."""
-    return 1e-3 * (RUNGS.index(rung) + 1) * (bin_ + 1)
+    """The synthetic number density of ``rung`` (or the join control) in bin ``bin_``."""
+    return 1e-3 * (RUNS.index(rung) + 1) * (bin_ + 1)
 
 
 def write(path, columns, rows):
@@ -75,7 +82,7 @@ def baryon_rows(snapshots=SNAPSHOTS):
 
 
 def shmr_rows(rung, snapshots=SNAPSHOTS, p16=None):
-    k = RUNGS.index(rung) + 1
+    k = RUNS.index(rung) + 1
     rows = []
     for snapshot, z in snapshots.items():
         for j in range(3):
@@ -97,7 +104,7 @@ def shmr_rows(rung, snapshots=SNAPSHOTS, p16=None):
 
 
 def density_rows(rung, snapshots=SNAPSHOTS, sfr=None):
-    k = RUNGS.index(rung) + 1
+    k = RUNS.index(rung) + 1
     package = plot.package_of(rung)
     rows = []
     for i, (snapshot, z) in enumerate(snapshots.items()):
@@ -124,12 +131,15 @@ def observed_rows():
 
 
 class Product:
-    """A synthetic product directory with every table of one box, and ways to spoil it."""
+    """A synthetic product directory with every table of one box, and ways to spoil it.
 
-    def __init__(self, root, box=BOX, rungs=RUNGS):
+    The join control's tables are written beside the rungs' unless ``control`` is false.
+    """
+
+    def __init__(self, root, box=BOX, rungs=RUNGS, control=True):
         self.root, self.box = Path(root), box
         self.base = self.root / "tables" / box
-        for rung in rungs:
+        for rung in (*rungs, CONTROL) if control else rungs:
             self.put(rung, "smf.csv", plot.SMF_COLUMNS, smf_rows(rung))
             self.put(rung, "shmr.csv", plot.SHMR_COLUMNS, shmr_rows(rung))
             self.put(rung, "density.csv", plot.DENSITY_COLUMNS, density_rows(rung))
@@ -198,7 +208,7 @@ class TestTables(PlotTestCase):
 
     def test_rungs_come_from_ladder_yaml(self):
         self.assertEqual(len(SAGE16), 11)
-        self.assertEqual(len(SAGE26), 8)
+        self.assertEqual(len(SAGE26), 7)
         self.assertEqual(plot.short_name("sage16-03-star-formation"), "03 star formation")
 
     def test_unreadable_tables_are_errors(self):
@@ -258,7 +268,7 @@ class TestTables(PlotTestCase):
         self.assertFalse(figures.exists())
 
     def test_no_snapshot_is_an_error(self):
-        for rung in RUNGS:
+        for rung in RUNS:
             for name in ("smf.csv", "shmr.csv", "density.csv"):
                 self.product.remove(rung, name)
         self.product.remove(EMPTY, "baryon_hmf.csv")
@@ -473,14 +483,20 @@ class TestFigures(PlotTestCase):
         self.assertEqual(self.line(ax, f"curve:{SAGE16[5]}").get_linestyle(), "-.")
 
     def test_legend_is_in_ladder_order_with_short_names(self):
-        for ax, rungs in zip(
-            self.draw("smf_ladder").figure.axes, (SAGE16, SAGE16, SAGE26, SAGE26), strict=True
+        # The join control follows the rungs in the panels of the join rung's package.
+        for ax, curves in zip(
+            self.draw("smf_ladder").figure.axes,
+            (SAGE16, SAGE16, (*SAGE26, CONTROL), (*SAGE26, CONTROL)),
+            strict=True,
         ):
             labels = self.legend_labels(ax)
-            self.assertEqual(labels[: len(rungs)], [plot.short_name(r) for r in rungs])
-            self.assertTrue(labels[len(rungs)].startswith("Baryon fraction x halo mass function"))
+            self.assertEqual(labels[: len(curves)], [plot.short_name(r) for r in curves])
+            self.assertTrue(labels[len(curves)].startswith("Baryon fraction x halo mass function"))
         axes = self.draw("sfrd_ladder").figure.axes
-        self.assertEqual(self.legend_labels(axes[1]), [plot.short_name(r) for r in SAGE26])
+        self.assertEqual(self.legend_labels(axes[0]), [plot.short_name(r) for r in SAGE16])
+        self.assertEqual(
+            self.legend_labels(axes[1]), [plot.short_name(r) for r in (*SAGE26, CONTROL)]
+        )
 
     def test_legend_sits_outside_the_axes(self):
         for ax in self.draw("smf_ladder").figure.axes:
@@ -504,9 +520,7 @@ class TestFigures(PlotTestCase):
         self.assertNotIn("curve:" + SAGE16[3], [line.get_gid() for line in ax.get_lines()])
         self.assertNotIn("baryon", [line.get_gid() for line in ax.get_lines()])
         budget = plot.figure_budget(data).figure.axes[1]
-        self.assertEqual(
-            [t.get_text() for t in budget.get_xticklabels()][2], "02 structure (no table)"
-        )
+        self.assertEqual([t.get_text() for t in budget.get_xticklabels()][2], "02 cgm (no table)")
         hot = self.line(budget, "reservoir:HotGas").get_ydata()
         self.assertTrue(math.isnan(hot[2]))
 
@@ -823,7 +837,7 @@ class TestCorrections(PlotTestCase):
                 elif name == "baryon_hmf.csv":
                     product.remove(EMPTY, name)
                 else:
-                    for rung in RUNGS:
+                    for rung in RUNS:
                         product.remove(rung, name)
                 data = product.read()
                 text = plot.captions_text([(data, plot.draw_box(data))])
@@ -926,7 +940,7 @@ class TestCorrections(PlotTestCase):
 
     def test_a_nan_redshift_is_unreadable(self):
         # One table of one row, so that no other row or table can disagree with the nan.
-        only = Product(self.tmp / "only", rungs=())
+        only = Product(self.tmp / "only", rungs=(), control=False)
         rows = smf_rows(SAGE16[0], {63: "nan"})[:1]
         only.put(SAGE16[0], "smf.csv", plot.SMF_COLUMNS, rows)
         only.remove(EMPTY, "baryon_hmf.csv")
@@ -1043,6 +1057,11 @@ class TestEmptyRung(PlotTestCase):
             "  sage26:\n",
             "  sage27:\n    rungs:\n      - name: sage27-00-empty\n        entries: []\n\n  sage26:\n",
         )
+        # A ladder of three packages has no join control.
+        text = path.read_text(encoding="utf-8")
+        start = text.index("join_control:\n")
+        end = text.index("\npackages:\n", start) + 1
+        path.write_text(text[:start] + text[end:], encoding="utf-8")
         with self.assertRaisesRegex(plot.PlotError, "more than one empty rung"):
             plot.read_ladder(path)
 
@@ -1345,6 +1364,243 @@ class TestCoincidentCurves(PlotTestCase):
             self.assertEqual(result.coincide, [])
             for ax in result.figure.axes:
                 self.assertFalse(any("(=" in t for t in self.legend_labels(ax)))
+
+
+class TestJoinControl(PlotTestCase):
+    """The join control: drawn beside the join rung in its package's panels of the three figures
+    of curves, in a look of its own, named in their captions, and never in ``budget_ladder``."""
+
+    CURVES = {"smf_ladder": (2, 3), "shmr_ladder": (2, 3), "sfrd_ladder": (1,)}
+    """The figures that draw the control, with the indices of the join rung's package's panels."""
+    TABLES = {"smf_ladder": "smf.csv", "shmr_ladder": "shmr.csv", "sfrd_ladder": "density.csv"}
+    SENTENCE = (
+        f"is the join control, `{CONTROL}`, which is not a rung: the join rung, `{JOIN}`, with "
+        "`FeedbackReheatingEpsilon` and `ReIncorporationFactor` at `sage16`'s shipped values for "
+        "the box and `RadioModeEfficiency` at `sage16`'s shipped value times the box's `hubble_h`."
+    )
+
+    def captions(self, data=None):
+        data = data or self.product.read()
+        text = plot.captions_text([(data, plot.draw_box(data))])
+        return {
+            m.group(1): m.group(2)
+            for m in re.finditer(r"### `(\w+)`, \S+\n(.*?)(?=\n### |\Z)", text, re.S)
+        }
+
+    def control_lines(self, ax):
+        return [
+            line for line in ax.get_lines() if str(line.get_gid()).startswith(f"curve:{CONTROL}")
+        ]
+
+    def test_the_ladder_names_the_control_and_its_join_rung(self):
+        self.assertEqual(CONTROL, "sage26-00-join-control")
+        self.assertEqual(JOIN, SAGE26[0])
+        self.assertNotIn(CONTROL, RUNGS)
+        self.assertEqual(LADDER.join_control.package, "sage16")
+        self.assertEqual(
+            LADDER.join_control.parameters,
+            {
+                "FeedbackReheatingEpsilon": "shipped",
+                "ReIncorporationFactor": "shipped",
+                "RadioModeEfficiency": "shipped_times_hubble_h",
+            },
+        )
+        self.assertEqual(tuple(plot.JOIN_CONTROL_RULE_WORDS), generate.JOIN_CONTROL_RULES)
+
+    def test_the_control_is_drawn_in_the_join_rungs_panels_of_three_figures(self):
+        data = self.product.read()
+        for name, panels in self.CURVES.items():
+            axes = plot.BUILDERS[name](data).figure.axes
+            for index, ax in enumerate(axes):
+                with self.subTest(figure=name, panel=index):
+                    lines = self.control_lines(ax)
+                    labels = self.legend_labels(ax)
+                    if index in panels:
+                        self.assertEqual([line.get_gid() for line in lines], [f"curve:{CONTROL}"])
+                        self.assertEqual(labels.count("00 join control"), 1)
+                        self.assertEqual(labels[len(SAGE26)], "00 join control")
+                    else:
+                        self.assertEqual(lines, [])
+                        self.assertNotIn("00 join control", labels)
+
+    def test_the_control_is_drawn_as_its_table_gives_it(self):
+        k = RUNS.index(CONTROL) + 1
+        smf = self.line(self.draw("smf_ladder").figure.axes[2], f"curve:{CONTROL}")
+        np.testing.assert_allclose(
+            smf.get_xdata(),
+            [math.sqrt(lo * hi) * 1e10 for lo, hi in zip(SMF_LO, SMF_HI, strict=True)],
+        )
+        np.testing.assert_allclose(smf.get_ydata(), [density(CONTROL, j) for j in range(3)])
+        shmr = self.line(self.draw("shmr_ladder").figure.axes[3], f"curve:{CONTROL}")
+        np.testing.assert_allclose(shmr.get_ydata(), [2e-3 * k * (j + 1) * 1e10 for j in range(3)])
+        sfrd = self.line(self.draw("sfrd_ladder").figure.axes[1], f"curve:{CONTROL}")
+        np.testing.assert_allclose(sfrd.get_xdata(), [0.0, 2.0700273232431767, 7.272188076468106])
+        np.testing.assert_allclose(sfrd.get_ydata(), [0.1 * k * i for i in (1, 2, 3)])
+        # The shaded range stays the last rung's alone.
+        ax = self.draw("shmr_ladder").figure.axes[2]
+        ranges = [c.get_gid() for c in ax.collections if str(c.get_gid()).startswith("range:")]
+        self.assertEqual(ranges, [f"range:{LAST26}"])
+
+    def test_the_controls_look_is_its_own(self):
+        styles = plot.rung_styles(LADDER)
+        colours = {colour for colour, _ in styles.values()}
+        self.assertNotIn(plot.JOIN_CONTROL_COLOR.lower(), colours)
+        self.assertNotIn(
+            plot.JOIN_CONTROL_COLOR.lower(),
+            {plot.BARYON_COLOR.lower(), plot.OBSERVED_COLOR.lower(), to_hex(plot.BARYON_COLOR)},
+        )
+        self.assertNotIn(
+            plot.JOIN_CONTROL_LINESTYLE, (*plot.RUNG_LINESTYLES, plot.BARYON_LINESTYLE)
+        )
+        self.assertNotIn(plot.JOIN_CONTROL_MARKER, (None, "", "o"))
+        data = self.product.read()
+        for name, panels in self.CURVES.items():
+            result = plot.BUILDERS[name](data)
+            for index in panels:
+                ax = result.figure.axes[index]
+                with self.subTest(figure=name, panel=index):
+                    line = self.line(ax, f"curve:{CONTROL}")
+                    self.assertEqual(line.get_color(), plot.JOIN_CONTROL_COLOR)
+                    self.assertEqual(line.get_marker(), plot.JOIN_CONTROL_MARKER)
+                    self.assertEqual(line.get_linewidth(), plot.JOIN_CONTROL_LINEWIDTH)
+                    # No rung's curve in the panel has the control's look.
+                    for other in ax.get_lines():
+                        if other.get_gid() == f"curve:{CONTROL}":
+                            continue
+                        self.assertFalse(
+                            other.get_color() == line.get_color()
+                            and other.get_marker() == line.get_marker(),
+                            other.get_gid(),
+                        )
+                    handle = ax.get_legend().legend_handles[len(SAGE26)]
+                    self.assertEqual(handle.get_color(), plot.JOIN_CONTROL_COLOR)
+                    self.assertEqual(handle.get_marker(), plot.JOIN_CONTROL_MARKER)
+
+    def test_the_budget_draws_no_control(self):
+        result = self.draw("budget_ladder")
+        for ax, rungs in zip(result.figure.axes, (SAGE16, SAGE26), strict=True):
+            self.assertEqual(self.control_lines(ax), [])
+            ticks = [t.get_text() for t in ax.get_xticklabels()]
+            self.assertEqual(ticks, [plot.short_name(r) for r in rungs])
+            self.assertEqual(len(self.line(ax, "reservoir:HotGas").get_xdata()), len(rungs))
+        self.assertFalse([path for path in result.sources if CONTROL in path])
+        self.assertNotIn(CONTROL, self.captions()["budget_ladder"])
+
+    def test_each_caption_of_the_three_figures_names_the_control(self):
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        sections = self.captions_of(figures)
+        for name, table in self.TABLES.items():
+            with self.subTest(figure=name):
+                body = sections[name]
+                self.assertIn(self.SENTENCE, body)
+                self.assertIn(f"The {plot.JOIN_CONTROL_LOOK} in the panel", body)
+                self.assertIn("of `sage26` is the join control", body)
+                self.assertIn(f"- `tables/{BOX}/{CONTROL}/{table}`", body)
+                self.assertNotIn("missing, so it is not drawn and is marked", body)
+                self.assertNotIn("  ", body)
+        self.assertNotIn(CONTROL, sections["budget_ladder"])
+
+    def test_the_captions_word_the_ladders_rules(self):
+        one = dataclasses.replace(
+            LADDER.join_control, parameters={"RadioModeEfficiency": "shipped_times_hubble_h"}
+        )
+        ladder = dataclasses.replace(LADDER, join_control=one)
+        data = plot.read_box(self.product.root, ladder, BOX)
+        body = self.captions(data)["sfrd_ladder"]
+        self.assertIn(
+            f"the join rung, `{JOIN}`, with `RadioModeEfficiency` at `sage16`'s shipped value "
+            "times the box's `hubble_h`.",
+            body,
+        )
+        self.assertNotIn("FeedbackReheatingEpsilon", body)
+
+    def test_a_product_without_the_controls_tables_draws_and_says_so(self):
+        shutil.move(self.product.base / CONTROL, self.tmp / "set-aside")
+        status, err, figures = self.command()
+        self.assertEqual(status, 0, err)
+        sections = self.captions_of(figures)
+        for name, table in self.TABLES.items():
+            with self.subTest(figure=name):
+                body = sections[name]
+                self.assertIn(self.SENTENCE, body)
+                self.assertIn(
+                    f"The join control's `{table}` is missing, so it is not drawn and is marked "
+                    "`(no table)`.",
+                    body,
+                )
+                self.assertIn(f"- `tables/{BOX}/{CONTROL}/{table}`\n", body.split("Drawn")[0])
+                self.assertIn(f"tables/{BOX}/{CONTROL}/{table}: no table", err)
+        self.assertNotIn(CONTROL, sections["budget_ladder"])
+        data = self.product.read()
+        for name, panels in self.CURVES.items():
+            axes = plot.BUILDERS[name](data).figure.axes
+            for index in panels:
+                self.assertEqual(self.control_lines(axes[index]), [])
+                self.assertIn("00 join control (no table)", self.legend_labels(axes[index]))
+
+    def test_a_control_table_without_a_chosen_snapshot_is_left_out_of_that_panel(self):
+        only = {63: SNAPSHOTS[63], 16: SNAPSHOTS[16]}
+        self.product.put(CONTROL, "smf.csv", plot.SMF_COLUMNS, smf_rows(CONTROL, only))
+        self.product.put(CONTROL, "density.csv", plot.DENSITY_COLUMNS, density_rows(CONTROL, only))
+        data = self.product.read()
+        missing = [item for item in data.absent if CONTROL in item.path]
+        self.assertEqual(
+            missing, [plot.Absent(f"tables/{BOX}/{CONTROL}/smf.csv", ("smf_ladder",), 32)]
+        )
+        axes = plot.figure_smf(data).figure.axes
+        self.assertEqual(len(self.control_lines(axes[2])), 1)
+        self.assertEqual(self.control_lines(axes[3]), [])
+        self.assertIn("00 join control (no table)", self.legend_labels(axes[3]))
+        # sfrd_ladder draws every snapshot the table has, as for a rung.
+        sfrd = self.line(plot.figure_sfrd(data).figure.axes[1], f"curve:{CONTROL}")
+        np.testing.assert_allclose(sfrd.get_xdata(), [0.0, 7.272188076468106])
+
+    def test_a_ladder_without_a_join_control_draws_none(self):
+        ladder = dataclasses.replace(LADDER, join_control=None)
+        data = plot.read_box(self.product.root, ladder, BOX)
+        self.assertFalse([key for key in data.tables if key[0] == CONTROL])
+        for result in plot.draw_box(data):
+            for ax in result.figure.axes:
+                self.assertEqual(self.control_lines(ax), [])
+                self.assertFalse(any("control" in label for label in self.legend_labels(ax)))
+        for name, body in self.captions(data).items():
+            self.assertNotIn("join control", body, name)
+            self.assertNotIn("  ", body, name)
+
+    def test_a_ladder_file_without_join_control_reads_as_none(self):
+        text = (LADDER_DIR / "ladder.yaml").read_text(encoding="utf-8")
+        start = text.index("join_control:\n")
+        end = text.index("\npackages:\n", start) + 1
+        path = self.tmp / "no-control.yaml"
+        path.write_text(text[:start] + text[end:], encoding="utf-8")
+        ladder = plot.read_ladder(path)
+        self.assertIsNone(ladder.join_control)
+        self.assertEqual(ladder.packages, LADDER.packages)
+
+    def test_a_control_that_lies_on_a_rung_is_marked_and_listed(self):
+        for name in ("smf.csv", "density.csv"):
+            shutil.copyfile(self.product.base / JOIN / name, self.product.base / CONTROL / name)
+        smf = self.draw("smf_ladder")
+        self.assertEqual(
+            smf.coincide,
+            [(f"{CONTROL} (snapshot 63)", JOIN), (f"{CONTROL} (snapshot 32)", JOIN)],
+        )
+        labels = self.legend_labels(smf.figure.axes[2])
+        self.assertEqual(labels[len(SAGE26)], "00 join control (= 00 join)")
+        sfrd = self.draw("sfrd_ladder")
+        self.assertEqual(sfrd.coincide, [(f"{CONTROL} (sage26)", JOIN)])
+        self.assertEqual(self.draw("shmr_ladder").coincide, [])
+
+    def test_the_controls_directory_alone_gives_a_box_nothing_to_draw(self):
+        base = self.product.root / "tables" / "mini-uchuu" / CONTROL
+        write(base / "smf.csv", plot.SMF_COLUMNS, smf_rows(CONTROL))
+        write(base / "shmr.csv", plot.SHMR_COLUMNS, shmr_rows(CONTROL))
+        write(base / "density.csv", plot.DENSITY_COLUMNS, density_rows(CONTROL))
+        status, err, figures = self.command("--box", "mini-uchuu")
+        self.assertEqual(status, 1, err)
+        self.assertIn("no directory of any rung", err)
+        self.assertFalse(figures.exists())
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ Usage::
 ``ladder.yaml``)::
 
     generate         generate.py            write the run files
-    check-runfiles   checks.py              last-rung-is-shipped and one-group-apart
+    check-runfiles   checks.py              last-rung-is-shipped, one-group-apart, join-control
     link             drive.py link          when the work link is absent
     build            drive.py build         the pairs whose build cannot be kept
     run              drive.py run           every run file of a box, one box after another
@@ -295,9 +295,10 @@ def _broken_link(path: Path) -> str:
 def _reducer_refusals(box: Path, grid: Any) -> tuple[list[str], list[str]]:
     """Read a box this invocation does not select the way the reducer will read it.
 
-    Every directory of the box but a control (``shipped-*``), which the reducer passes over, is
-    read with ``reduce.read_ladder_run``, and a link to no directory is refused, as
-    ``reduce.find_runs`` does; each ``reduce.Refusal`` becomes a refusal here.
+    Every directory of the box but a shipped control (``shipped-*``), which the reducer passes
+    over, is read with ``reduce.read_ladder_run``, which accepts a rung and the join control, and
+    a link to no directory is refused, as ``reduce.find_runs`` does; each ``reduce.Refusal``
+    becomes a refusal here.
 
     Returns:
         The refusals, and the labels of the runs the reducer accepts.
@@ -333,9 +334,10 @@ def inspect_other_runs(
     Under ``runs/``, a directory that is no box of the ladder, and a link to no directory, are
     refused, as the reducer refuses the product for them. A box this invocation does not select
     is read as the reducer will read it (:func:`_reducer_refusals`). In a box it selects, whose
-    runs are still to be made, a directory that is no rung of the ladder (a control,
-    ``shipped-*``, aside) is refused whatever its state, and any other run that is not
-    complete; of a complete run, which run file and which build made it is not judged.
+    runs are still to be made, a directory that is no run of the ladder's grid (a rung or the join
+    control; a shipped control, ``shipped-*``, aside) is refused whatever its state, and any other
+    run that is not complete; of a complete run, which run file and which build made it is not
+    judged.
 
     Args:
         ctx: The driver's context for the work directory.
@@ -345,7 +347,7 @@ def inspect_other_runs(
             and then only the states are judged.
 
     Returns:
-        The refusals, and the labels of the complete runs of rungs.
+        The refusals, and the labels of the complete runs that this invocation does not make.
     """
     refusals: list[str] = []
     complete: list[str] = []
@@ -382,12 +384,12 @@ def inspect_other_runs(
                 continue
             state, _ = drive.inspect_dir(directory)
             if grid is not None and not directory.name.startswith(prefix):
-                if directory.name not in grid.rungs:
+                if directory.name not in grid.runs:
                     refusals.append(
                         refuse_run(
                             directory,
-                            f"{state}, of no rung of the ladder, and the reducer refuses the "
-                            "product",
+                            f"{state}, of no run of the ladder (a rung or the join control), "
+                            "and the reducer refuses the product",
                         )
                     )
                     continue
@@ -404,13 +406,21 @@ def inspect_other_runs(
 
 
 def runfile_checks(ladder: dict[str, Any], boxes: Iterable[str]) -> list[list[str]]:
-    """List the checks of the run files, as arguments to checks.py."""
-    return [
-        [check, package, box]
-        for box in boxes
-        for package in ladder["packages"]
-        for check in ("last-rung-is-shipped", "one-group-apart")
-    ]
+    """List the checks of the run files, as arguments to checks.py.
+
+    Each box has the two checks of each package, then, when the ladder has a join control, the
+    check of the join control's run file.
+    """
+    checks = []
+    for box in boxes:
+        checks += [
+            [check, package, box]
+            for package in ladder["packages"]
+            for check in ("last-rung-is-shipped", "one-group-apart")
+        ]
+        if "join_control" in ladder:
+            checks.append(["join-control", box])
+    return checks
 
 
 def run_checks(

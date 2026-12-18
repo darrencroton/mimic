@@ -7,8 +7,8 @@ Usage:
 
 ``run`` writes the tables of one run, ``RUN_DIR`` being ``<box>/<run name>`` with the run's
 ``run.json`` and ``output/``. ``all`` reduces every ladder run under ``RUNS_DIR``, at most ``N`` at
-a time and each in its own process, then writes each box's join and observed tables, the runs' costs
-and the list of missing tables. ``SCHEMA.md`` beside this file describes every table.
+a time and each in its own process, then writes each box's comparison and observed tables, the
+runs' costs and the list of missing tables. ``SCHEMA.md`` beside this file describes every table.
 
 The boxes and rungs are those of ``ladder.yaml`` beside this file, boxes in the file's order and
 rungs by package and then by rung. Two are derived from it. The empty rung, the only one with
@@ -19,7 +19,16 @@ packages, ``sage16`` and ``sage26``, having one. A ladder without an empty rung 
 its grid and one of a single package has no join tables. The command refuses to start, before any
 run is reduced, for a ladder it cannot place: a package that ``ladder_tables.py`` has no reservoirs
 for, a rung whose name does not begin with its package's, a package without rungs, more than one
-empty rung, or two packages other than ``sage16`` and ``sage26``, or three or more.
+empty rung, or two packages other than ``sage16`` and ``sage26``, or three or more, or a join
+control without a join.
+
+The join control, named by ``ladder.yaml``'s ``join_control``, is a run of the ladder on every box
+and no rung: the join rung with some parameters of the first package. Its run is reduced to the
+tables of a rung, and two more comparisons are made with ``ladder_tables.join_match``: the join
+control against the last rung of the first package (``join_control_match*.csv``, the join tables'
+columns) and the join rung against the join control (``join_vs_control_match*.csv``, ratios the
+join control's over the join rung's, in columns that name the two runs). A ladder without
+``join_control`` has neither its run nor its tables.
 
 Nothing is computed here: ``ladder_tables.py`` returns the rows and this command chooses the runs
 and writes them. A table is never overwritten. The tables of one run are written to a temporary
@@ -53,7 +62,8 @@ JOIN_PACKAGES = ("sage16", "sage26")
 """The two packages whose rungs the join tables compare, in the order of the tables' columns."""
 
 CONTROL_PREFIX = "shipped-"
-"""Directories with this prefix hold control runs, which are not rungs and are never reduced."""
+"""Directories with this prefix hold shipped control runs, which are not rungs and are never
+reduced. The join control is not one of them."""
 
 RUN_COSTS_COLUMNS = (
     "box",
@@ -76,6 +86,40 @@ RUN_TABLES = {
 JOIN_TABLES = {
     "join_match.csv": lt.JOIN_MATCH_COLUMNS,
     "join_match_bins.csv": lt.JOIN_MATCH_BINS_COLUMNS,
+}
+JOIN_CONTROL_TABLES = {
+    "join_control_match.csv": lt.JOIN_MATCH_COLUMNS,
+    "join_control_match_bins.csv": lt.JOIN_MATCH_BINS_COLUMNS,
+}
+
+JOIN_VS_CONTROL_NAMES = dict(zip(JOIN_PACKAGES, ("join", "join_control"), strict=True))
+"""The runs that the join-against-control tables compare, by the package whose columns
+``ladder_tables.join_match`` gives each: the join rung in the first's, the join control in the
+second's."""
+
+
+def named_columns(columns, names):
+    """Return ``columns`` with each that ends ``_<package>`` ending ``_<names[package]>`` instead.
+
+    Raises ValueError for a column that names a package of ``JOIN_PACKAGES`` after the renaming, so
+    that no column of the result names a package.
+    """
+    renamed = []
+    for column in columns:
+        for package, name in names.items():
+            if column.endswith(f"_{package}"):
+                column = column.removesuffix(package) + name
+        if any(package in column for package in JOIN_PACKAGES):
+            raise ValueError(f"column {column!r} names a package that {names} does not rename")
+        renamed.append(column)
+    return tuple(renamed)
+
+
+JOIN_VS_CONTROL_TABLES = {
+    "join_vs_control_match.csv": named_columns(lt.JOIN_MATCH_COLUMNS, JOIN_VS_CONTROL_NAMES),
+    "join_vs_control_match_bins.csv": named_columns(
+        lt.JOIN_MATCH_BINS_COLUMNS, JOIN_VS_CONTROL_NAMES
+    ),
 }
 OBSERVED_TABLES = {"observed_smf.csv": lt.OBSERVED_SMF_COLUMNS}
 
@@ -109,7 +153,7 @@ class Refusal(Exception):
 
 @dataclass(frozen=True)
 class Grid:
-    """The boxes and rungs of a ladder, and the two rung roles derived from it.
+    """The boxes and rungs of a ladder, the two rung roles derived from it, and its join control.
 
     Attributes:
         boxes: The boxes, in the order of every product-wide table; also Mimic's simulation
@@ -119,12 +163,54 @@ class Grid:
         empty_rung: The one rung that has ``baryon_hmf.csv``, or None when the ladder has none.
         join_rungs: The two rungs that the join tables compare, the ratios being the second over
             the first, or None when the ladder has no join.
+        join_control: The name of the join control's run, which is not a rung, or None when the
+            ladder has none. Its name's prefix is its model package, as a rung's is.
     """
 
     boxes: tuple
     rungs: tuple
     empty_rung: str | None
     join_rungs: tuple | None
+    join_control: str | None = None
+
+    @property
+    def runs(self):
+        """Every run of the ladder on a box, in grid order: the rungs, then the join control."""
+        return self.rungs if self.join_control is None else (*self.rungs, self.join_control)
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Two runs of one box that ``ladder_tables.join_match`` compares, and the tables it gives.
+
+    Attributes:
+        name: The comparison's run in ``gaps.csv`` and its name in messages.
+        runs: The names of the two runs, the ratios being the second's over the first's.
+        tables: The columns of its two tables, by file name: the match rows', then the bins'.
+    """
+
+    name: str
+    runs: tuple
+    tables: dict
+
+
+def comparisons(grid):
+    """Return the comparisons of a box of ``grid``, in the order of ``gaps.csv``.
+
+    The join, when the ladder has one; then, when it has a join control, the join control against
+    the last rung of the first package (the first of the join's two rungs), and the join rung
+    against the join control.
+    """
+    if grid.join_rungs is None:
+        return ()
+    found = [Comparison("join", grid.join_rungs, JOIN_TABLES)]
+    if grid.join_control is not None:
+        last, join = grid.join_rungs
+        found.append(Comparison("join-control", (last, grid.join_control), JOIN_CONTROL_TABLES))
+        found.append(
+            Comparison("join-vs-control", (join, grid.join_control), JOIN_VS_CONTROL_TABLES)
+        )
+    return tuple(found)
 
 
 def package_of(rung):
@@ -160,11 +246,15 @@ def grid_of(ladder):
             f"{' then '.join(JOIN_PACKAGES)}, or the ladder has one package and no join"
         )
     first, *later = packages.values()
+    control = ladder["join_control"]["name"] if "join_control" in ladder else None
+    if control is not None and not later:
+        raise Refusal(f"the ladder's join control {control!r} needs a join, and it has none")
     return Grid(
         boxes=tuple(ladder["boxes"]),
         rungs=tuple(name for names in packages.values() for name in names),
         empty_rung=empty,
         join_rungs=(first[-1], later[0][0]) if later else None,
+        join_control=control,
     )
 
 
@@ -188,7 +278,7 @@ def read_grid(path=None):
 
 @dataclass(frozen=True)
 class LadderRun:
-    """A complete run of one rung on one box, with what its ``run.json`` says."""
+    """A complete run of one rung, or of the join control, on one box, with its ``run.json``."""
 
     directory: Path
     box: str
@@ -230,11 +320,17 @@ def read_record(path):
 
 
 def read_ladder_run(directory, grid):
-    """Return the :class:`LadderRun` in ``directory``, refusing anything not a rung of ``grid``."""
+    """Return the :class:`LadderRun` in ``directory``, refusing anything not a run of ``grid``.
+
+    A run of ``grid`` is a rung or the join control, on one of its boxes.
+    """
     directory = Path(os.path.abspath(directory))
     name, box = directory.name, directory.parent.name
-    if name not in grid.rungs or box not in grid.boxes:
-        raise Refusal(f"{directory}: {box}/{name} is not a ladder rung on one of the boxes")
+    if name not in grid.runs or box not in grid.boxes:
+        raise Refusal(
+            f"{directory}: {box}/{name} is not a run of the ladder (a rung or the join control) on "
+            "one of the boxes"
+        )
     path = directory / "run.json"
     record = read_record(path)
     for key, expected in (("name", name), ("box", box), ("package", package_of(name))):
@@ -244,7 +340,7 @@ def read_ladder_run(directory, grid):
 
 
 def _subdirectories(directory):
-    """Return the directories in ``directory`` by name, without the control runs."""
+    """Return the directories in ``directory`` by name, without the shipped control runs."""
     found = []
     try:
         for entry in sorted(directory.iterdir()):
@@ -263,7 +359,8 @@ def _subdirectories(directory):
 def find_runs(runs_dir, grid):
     """Return every :class:`LadderRun` under ``runs_dir`` by (box, name), in grid order.
 
-    Refuses a directory that is neither a control nor a rung of ``grid`` on one of its boxes.
+    Refuses a directory that is neither a shipped control nor a run of ``grid`` on one of its
+    boxes. A box's join control follows its last rung.
     """
     if not os.path.isdir(runs_dir):
         raise Refusal(f"{runs_dir}: no such directory, or it cannot be reached")
@@ -276,8 +373,8 @@ def find_runs(runs_dir, grid):
     return {
         place: found[place]
         for box in grid.boxes
-        for rung in grid.rungs
-        if (place := (box, rung)) in found
+        for name in grid.runs
+        if (place := (box, name)) in found
     }
 
 
@@ -398,20 +495,24 @@ def reduce_run(run, product, grid):
 
 
 def _join_snapshot(pair, box, snapshot):
-    """Return the rows of the two join tables at one snapshot, freeing the galaxies after it."""
+    """Return the rows of a pair's two tables at one snapshot, freeing the galaxies after it."""
     return lt.join_match(
         *(lt.read_snapshot(run.output, box, snapshot, lt.JOIN_FIELDS) for run in pair)
     )
 
 
-def reduce_join(pair, product):
-    """Compare the two join runs of a box and place its join tables."""
+def reduce_join(pair, product, tables=JOIN_TABLES):
+    """Compare two runs of a box with ``ladder_tables.join_match`` and place the two tables.
+
+    ``tables`` gives the tables' file names and columns, the match rows' then the bins', as a
+    :class:`Comparison` does; the join tables unless it is given.
+    """
     box = lt.read_box(pair[0].box)
-    rows = {name: [] for name in JOIN_TABLES}
+    rows = {name: [] for name in tables}
     for snapshot in _output_snapshots(pair[0], box):
-        for name, more in zip(JOIN_TABLES, _join_snapshot(pair, box, snapshot), strict=True):
+        for name, more in zip(tables, _join_snapshot(pair, box, snapshot), strict=True):
             rows[name].extend(more)
-    place_files(product, pair[0].box, JOIN_TABLES, rows)
+    place_files(product, pair[0].box, tables, rows)
 
 
 def reduce_observed(box, product):
@@ -509,13 +610,17 @@ def gap_rows(runs, failed, grid):
     """Return the ``gaps.csv`` rows: every missing table of the full grid, with the reason.
 
     ``runs`` and ``failed`` hold the (box, name) of the runs found and of the reductions that
-    failed, a box's join and observed tables being named ``join`` and ``observed``.
+    failed, a box's comparisons being named as :func:`comparisons` names them and its observed
+    table ``observed``. A box's groups are its rungs, its join control, its comparisons and its
+    observed table, in that order.
     """
     rows = []
     for box in grid.boxes:
-        groups = [(rung, rung_tables(rung, grid), (rung,), "no run") for rung in grid.rungs]
-        if grid.join_rungs:
-            groups.append(("join", JOIN_TABLES, grid.join_rungs, "partner missing"))
+        groups = [(name, rung_tables(name, grid), (name,), "no run") for name in grid.runs]
+        groups += [
+            (comparison.name, comparison.tables, comparison.runs, "partner missing")
+            for comparison in comparisons(grid)
+        ]
         groups.append(("observed", OBSERVED_TABLES, (), ""))
         for name, tables, needed, absent in groups:
             if any((box, rung) not in runs for rung in needed):
@@ -559,10 +664,13 @@ def command_all(runs_dir, product, jobs):
 
     failed = reduce_side_by_side(runs.values(), product, jobs)
     for box in grid.boxes:
-        failure = f"{box}/join: reduction failed"
-        pair = [runs[box, rung] for rung in grid.join_rungs or () if (box, rung) in runs]
-        if len(pair) == 2 and not _succeeds(reduce_join, failure, pair, product):
-            failed.add((box, "join"))
+        for comparison in comparisons(grid):
+            failure = f"{box}/{comparison.name}: reduction failed"
+            pair = [runs[box, name] for name in comparison.runs if (box, name) in runs]
+            if len(pair) == 2 and not _succeeds(
+                reduce_join, failure, pair, product, comparison.tables
+            ):
+                failed.add((box, comparison.name))
         failure = f"{box}/observed: reduction failed"
         if not _succeeds(reduce_observed, failure, box, product):
             failed.add((box, "observed"))
