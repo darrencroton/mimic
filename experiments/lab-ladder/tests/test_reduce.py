@@ -45,11 +45,32 @@ BOXES = tuple(LADDER["boxes"])
 SAGE16 = tuple(rung["name"] for rung in LADDER["packages"]["sage16"]["rungs"])
 SAGE26 = tuple(rung["name"] for rung in LADDER["packages"]["sage26"]["rungs"])
 EMPTY, STARS, RADIO, JOIN = SAGE16[0], SAGE16[3], SAGE16[-1], SAGE26[0]
+CONTROL = LADDER["join_control"]["name"]
 
 EVERY_RUNG = ["smf.csv", "shmr.csv", "reservoirs.csv", "density.csv", "counts.csv"]
 EMPTY_RUNG = ["smf.csv", "baryon_hmf.csv", "shmr.csv", "reservoirs.csv", "density.csv"]
 EMPTY_RUNG.append("counts.csv")
 JOIN_TABLES = ["join_match.csv", "join_match_bins.csv"]
+JOIN_CONTROL_TABLES = ["join_control_match.csv", "join_control_match_bins.csv"]
+JOIN_VS_CONTROL_TABLES = ["join_vs_control_match.csv", "join_vs_control_match_bins.csv"]
+# A box's comparisons, in the order of gaps.csv: their names there, their runs and their tables.
+COMPARISONS = (
+    ("join", (RADIO, JOIN), JOIN_TABLES),
+    ("join-control", (RADIO, CONTROL), JOIN_CONTROL_TABLES),
+    ("join-vs-control", (JOIN, CONTROL), JOIN_VS_CONTROL_TABLES),
+)
+COMPARISONS_BY_NAME = {name: tables for name, _, tables in COMPARISONS}
+# The columns of each comparison's two tables, the match rows' then the bins'.
+COMPARISON_COLUMNS = {
+    name: tuple(tables.values())
+    for name, tables in (
+        ("join", reduce.JOIN_TABLES),
+        ("join-control", reduce.JOIN_CONTROL_TABLES),
+        ("join-vs-control", reduce.JOIN_VS_CONTROL_TABLES),
+    )
+}
+# The groups of gaps.csv whose tables are in tables/<box>/ itself, not in a run's directory.
+SHARED = (*(name for name, _, _ in COMPARISONS), "observed")
 
 # The whole boxes: files, side in Mpc/h, h.
 WHOLE = {"mini-millennium": (8, 62.5, 0.73), "mini-uchuu": (128, 400.0, 0.6774)}
@@ -62,9 +83,10 @@ def full_grid():
     """Every (box, run, table) of the product's grid, in the order its tables list them."""
     grid = []
     for box in BOXES:
-        for rung in (*SAGE16, *SAGE26):
+        for rung in (*SAGE16, *SAGE26, CONTROL):
             grid += [(box, rung, name) for name in (EMPTY_RUNG if rung == EMPTY else EVERY_RUNG)]
-        grid += [(box, "join", name) for name in JOIN_TABLES]
+        for comparison, _, tables in COMPARISONS:
+            grid += [(box, comparison, name) for name in tables]
         grid.append((box, "observed", "observed_smf.csv"))
     return grid
 
@@ -111,6 +133,30 @@ def contents(product):
     """Every file under a product directory: {relative path: bytes}."""
     files = (path for path in product.rglob("*") if path.is_file())
     return {path.relative_to(product).as_posix(): path.read_bytes() for path in files}
+
+
+def joined(directories, box, tables, where):
+    """Write the two tables ``ladder_tables.join_match`` gives for two runs; return their bytes.
+
+    ``directories`` are the two run directories, ``tables`` the columns by file name and ``where``
+    an empty directory to write in. The rows are those of every output snapshot of the first run.
+    """
+    info = lt.read_box(box)
+    rows = {name: [] for name in tables}
+    for snapshot in lt.read_run(directories[0] / "output", info).snapshots:
+        both = (lt.read_snapshot(d / "output", info, snapshot, lt.JOIN_FIELDS) for d in directories)
+        for name, more in zip(tables, lt.join_match(*both), strict=True):
+            rows[name].extend(more)
+    for name, columns in tables.items():
+        lt.write_table(where / name, columns, rows[name])
+    return {name: (where / name).read_bytes() for name in tables}
+
+
+def control_catalogue():
+    """The join partner's galaxies with E's stellar mass that of the first run, 4 not 8."""
+    galaxies = synthetic.partner_catalogue()
+    synthetic.find(galaxies, synthetic.E)[0]["StellarMass"] = 4.0
+    return galaxies
 
 
 class FakeProcess:
@@ -179,7 +225,7 @@ class ReduceCase(unittest.TestCase):
         tables = self.product / "tables"
         missing = []
         for box, run, name in full_grid():
-            directory = tables / box if run in ("join", "observed") else tables / box / run
+            directory = tables / box if run in SHARED else tables / box / run
             if not (directory / name).exists():
                 missing.append((box, run, name))
         self.assertEqual([row[:3] for row in self.gaps()], missing)
@@ -208,6 +254,7 @@ class TestEndToEnd(unittest.TestCase):
         cls.add_run("mini-millennium", EMPTY, synthetic.catalogue(**no_baryons))
         cls.add_run("mini-millennium", RADIO, synthetic.catalogue(), wall_seconds=100)
         cls.add_run("mini-millennium", JOIN, synthetic.partner_catalogue())
+        cls.add_run("mini-millennium", CONTROL, control_catalogue())
         cls.add_run("mini-uchuu", STARS, synthetic.catalogue())
         # A control: neither reduced nor looked into.
         (cls.runs / "mini-millennium" / "shipped-sage16").mkdir()
@@ -275,10 +322,12 @@ class TestEndToEnd(unittest.TestCase):
         for box, rung in (
             ("mini-millennium", RADIO),
             ("mini-millennium", JOIN),
+            ("mini-millennium", CONTROL),
             ("mini-uchuu", STARS),
         ):
             expected |= {f"tables/{box}/{rung}/{name}" for name in EVERY_RUNG}
-        expected |= {f"tables/mini-millennium/{name}" for name in JOIN_TABLES}
+        for _, _, tables in COMPARISONS:
+            expected |= {f"tables/mini-millennium/{name}" for name in tables}
         expected |= {f"tables/{box}/observed_smf.csv" for box in BOXES}
         expected |= {"tables/run_costs.csv", "tables/gaps.csv"}
         self.assertEqual(set(contents(self.tmp / "first")), expected)
@@ -304,8 +353,9 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_no_table_says_where_when_or_from_what_it_was_made(self):
         # Every cell is a number or one of the words the tables are allowed.
-        words = {*BOXES, *SAGE16, *SAGE26, *EMPTY_RUNG, *JOIN_TABLES, "observed_smf.csv"}
-        words |= {"join", "observed", "no run", "partner missing"}
+        words = {*BOXES, *SAGE16, *SAGE26, CONTROL, *EMPTY_RUNG, "observed_smf.csv"}
+        words |= {name for _, _, tables in COMPARISONS for name in tables}
+        words |= {*SHARED, "no run", "partner missing"}
         words |= {*BARYONS, "StarFormationRate"}
         words |= {"Msun/yr per (Mpc/h)^3", "1e10 Msun/h per (Mpc/h)^3"}
         words |= {"galaxies", "galaxies_type_0", "galaxies_type_1", "galaxies_type_2"}
@@ -424,6 +474,92 @@ class TestEndToEnd(unittest.TestCase):
         )
         self.assert_cells(row, count=2, count_zero_sage26=1, ratio_median=0.625, ratio_p84=1.05)
 
+    def test_the_comparisons_are_join_match_of_their_runs(self):
+        directory = self.runs / "mini-millennium"
+        for _, runs, tables in COMPARISONS:
+            columns = {name: header_of(self.tables / "mini-millennium" / name) for name in tables}
+            where = Path(tempfile.mkdtemp(dir=self.tmp))
+            wanted = joined([directory / run for run in runs], "mini-millennium", columns, where)
+            for name in tables:
+                with self.subTest(name):
+                    written = (self.tables / "mini-millennium" / name).read_bytes()
+                    self.assertEqual(written, wanted[name])
+
+    def test_the_join_tables_are_join_match_in_its_own_columns(self):
+        # The join's tables as the function and its column constants give them, byte for byte.
+        directory = self.runs / "mini-millennium"
+        where = Path(tempfile.mkdtemp(dir=self.tmp))
+        columns = dict(
+            zip(JOIN_TABLES, (lt.JOIN_MATCH_COLUMNS, lt.JOIN_MATCH_BINS_COLUMNS), strict=True)
+        )
+        wanted = joined([directory / RADIO, directory / JOIN], "mini-millennium", columns, where)
+        for name in JOIN_TABLES:
+            with self.subTest(name):
+                self.assertEqual(
+                    (self.tables / "mini-millennium" / name).read_bytes(), wanted[name]
+                )
+
+    def test_the_headers_of_the_comparisons(self):
+        box = self.tables / "mini-millennium"
+        self.assertEqual(header_of(box / "join_match.csv"), list(lt.JOIN_MATCH_COLUMNS))
+        self.assertEqual(header_of(box / "join_match_bins.csv"), list(lt.JOIN_MATCH_BINS_COLUMNS))
+        for control, join in zip(JOIN_CONTROL_TABLES, JOIN_TABLES, strict=True):
+            self.assertEqual(header_of(box / control), header_of(box / join))
+        self.assertEqual(
+            header_of(box / "join_vs_control_match.csv"),
+            [
+                "snapshot",
+                "redshift",
+                "galaxies_join",
+                "galaxies_join_control",
+                "matched",
+                "unmatched_join",
+                "unmatched_join_control",
+                "matched_binned",
+                "matched_below_range",
+                "matched_above_range",
+                "matched_zero_join",
+                "denominator",
+                "denominator_zero_join_control",
+                "agree",
+                "agree_fraction",
+            ],
+        )
+        self.assertEqual(
+            header_of(box / "join_vs_control_match_bins.csv"),
+            [
+                "snapshot",
+                "redshift",
+                "mass_lo",
+                "mass_hi",
+                "count",
+                "count_zero_join_control",
+                "ratio_median",
+                "ratio_p16",
+                "ratio_p84",
+            ],
+        )
+
+    def test_join_control_match(self):
+        # The control against the last sage16 rung: E is 4 in both, so agrees, and G, 0, does not.
+        row = self.row("mini-millennium/join_control_match.csv", snapshot="3")
+        self.assert_cells(row, galaxies_sage16=10, galaxies_sage26=10, denominator=6, agree=5)
+
+    def test_join_vs_control_match(self):
+        # The control against the join: the same ten galaxies, every mass equal but E's, 4 over 8,
+        # which disagrees. The join's masses of at least 10^8 are A, B, C, E, H and J. E and J, both
+        # 8, share the bin from 10^10.9: ratios 0.5 and 1.
+        row = self.row("mini-millennium/join_vs_control_match.csv", snapshot="3")
+        self.assert_cells(
+            row, galaxies_join=10, galaxies_join_control=10, matched=10, denominator=6, agree=5
+        )
+        row = self.row(
+            "mini-millennium/join_vs_control_match_bins.csv",
+            snapshot="3",
+            mass_lo=10.0 ** (109 / 10 - 10),
+        )
+        self.assert_cells(row, count=2, count_zero_join_control=0, ratio_median=0.75)
+
     def test_observed_smf(self):
         # The row at log10 mass 10.05, by hand in test_ladder_tables.py: the mass depends on the
         # box's h and the density does not.
@@ -444,18 +580,29 @@ class TestEndToEnd(unittest.TestCase):
                 ("mini-millennium", EMPTY, *measured),
                 ("mini-millennium", RADIO, "100", *measured[1:]),
                 ("mini-millennium", JOIN, *measured),
+                ("mini-millennium", CONTROL, *measured),
                 ("mini-uchuu", STARS, *measured),
             ],
         )
 
     def test_gaps(self):
         rows = [tuple(row.values()) for row in rows_of(self.tables / "gaps.csv")]
-        # Of the grid's files, which full_grid() lists, are here 3 x 5 + 1 + 2 + 1 = 19 on
+        # Of the grid's files, which full_grid() lists, are here 4 x 5 + 1 + 3 x 2 + 1 = 28 on
         # mini-Millennium, 1 on Millennium and 5 + 1 = 6 on mini-Uchuu.
-        self.assertEqual(len(rows), len(full_grid()) - 26)
+        self.assertEqual(len(rows), len(full_grid()) - 35)
         self.assertEqual(rows[0], ("mini-millennium", SAGE16[1], "smf.csv", "no run"))
         self.assertIn(("millennium", "join", "join_match.csv", "partner missing"), rows)
-        self.assertEqual(rows[-1], ("mini-uchuu", "join", "join_match_bins.csv", "partner missing"))
+        self.assertIn(("millennium", CONTROL, "smf.csv", "no run"), rows)
+        self.assertIn(
+            ("millennium", "join-control", "join_control_match.csv", "partner missing"), rows
+        )
+        last = (
+            "mini-uchuu",
+            "join-vs-control",
+            "join_vs_control_match_bins.csv",
+            "partner missing",
+        )
+        self.assertEqual(rows[-1], last)
 
 
 class TestRefusals(ReduceCase):
@@ -646,6 +793,14 @@ class TestLadderFile(ReduceCase):
         """The committed ladder with one more, last rung."""
         return self.text.rstrip("\n") + f"\n\n      - name: {self.NEW}\n        restore: []\n"
 
+    def without_join_control(self):
+        """The committed ladder without its ``join_control``."""
+        start = self.text.index("join_control:\n")
+        end = self.text.index("\npackages:\n", start)
+        text = self.text[:start] + self.text[end + 1 :]
+        self.assertNotIn("join_control", yaml.safe_load(text))
+        return text
+
     def ladder(self, change=None):
         """The committed ladder as a mapping, after ``change`` has altered it."""
         ladder = yaml.safe_load(self.text)
@@ -716,6 +871,51 @@ class TestLadderFile(ReduceCase):
         self.assertEqual(grid.rungs, (*SAGE16, *SAGE26))
         self.assertEqual(grid.empty_rung, SAGE16[0])
         self.assertEqual(grid.join_rungs, (SAGE16[-1], SAGE26[0]))
+        self.assertEqual(grid.join_control, CONTROL)
+        self.assertNotIn(CONTROL, grid.rungs, "the join control is no rung")
+        self.assertEqual(grid.runs, (*SAGE16, *SAGE26, CONTROL))
+
+    def test_a_ladder_without_a_join_control_has_its_rungs_alone(self):
+        def drop(ladder):
+            del ladder["join_control"]
+
+        grid = reduce.grid_of(self.ladder(drop))
+        self.assertIsNone(grid.join_control)
+        self.assertEqual(grid.runs, grid.rungs)
+        self.assertEqual(grid.rungs, reduce.grid_of(self.ladder()).rungs)
+        self.assertEqual([c.name for c in reduce.comparisons(grid)], ["join"])
+        groups = dict.fromkeys(row[1] for row in reduce.gap_rows(set(), set(), grid))
+        self.assertEqual(list(groups), [*SAGE16, *SAGE26, "join"])
+
+    def test_the_comparisons_are_read_from_the_grid(self):
+        found = [(c.name, c.runs, list(c.tables)) for c in reduce.comparisons(reduce.read_grid())]
+        self.assertEqual(found, [(name, runs, tables) for name, runs, tables in COMPARISONS])
+
+        def reorder(ladder):
+            ladder["packages"]["sage16"]["rungs"].reverse()
+
+        found = [c.runs for c in reduce.comparisons(reduce.grid_of(self.ladder(reorder)))]
+        self.assertEqual(found, [(EMPTY, JOIN), (EMPTY, CONTROL), (JOIN, CONTROL)])
+
+    def test_a_ladder_without_a_join_control_reduces_its_rungs_alone(self):
+        self.use(self.without_join_control())
+        self.add_run(RADIO)
+        directory = self.add_run(CONTROL)
+        for status, errors in (self.call_all(), self.call_run(directory)):
+            self.assertEqual(status, 2)
+            self.assertIn("is not a ladder rung", errors)
+        self.assertFalse(self.product.exists())
+        shutil.rmtree(directory)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        groups = {row[1] for row in self.gaps()}
+        self.assertFalse(groups & {CONTROL, "join-control", "join-vs-control"})
+        self.assertNotIn(("mini-millennium", "join"), {row[:2] for row in self.gaps()})
+        box = self.product / "tables" / "mini-millennium"
+        self.assertEqual(
+            sorted(path.name for path in box.iterdir()),
+            sorted([RADIO, JOIN, *JOIN_TABLES, "observed_smf.csv"]),
+        )
 
     def test_boxes_and_rungs_keep_the_order_of_the_file(self):
         def reorder(ladder):
@@ -764,6 +964,7 @@ class TestLadderFile(ReduceCase):
     def test_a_ladder_of_one_package_has_no_join(self):
         def drop(ladder):
             del ladder["packages"]["sage26"]
+            del ladder["join_control"]
 
         grid = reduce.grid_of(self.ladder(drop))
         self.assertEqual(grid.rungs, SAGE16)
@@ -791,6 +992,9 @@ class TestLadderFile(ReduceCase):
         def three_packages(ladder):
             ladder["packages"]["sage27"] = {"rungs": [{"name": "sage27-00-a", "entries": [{}]}]}
 
+        def a_join_control_without_a_join(ladder):
+            del ladder["packages"]["sage26"]
+
         # sage27 is made a package that ladder_tables.py knows, so that the cases using it are
         # refused for what they are; sage99 stays unknown.
         with mock.patch.dict(lt.RESERVOIRS, {"sage27": lt.RESERVOIRS["sage26"]}):
@@ -805,6 +1009,11 @@ class TestLadderFile(ReduceCase):
                 ("packages the other way round", reversed_packages, "the join tables compare"),
                 ("two empty rungs", two_empty_rungs, "more than one empty rung"),
                 ("three packages", three_packages, "the join tables compare"),
+                (
+                    "a join control without a join",
+                    a_join_control_without_a_join,
+                    f"join control '{CONTROL}' needs a join, and it has none",
+                ),
             ):
                 with self.subTest(what), self.assertRaisesRegex(reduce.Refusal, message):
                     reduce.grid_of(self.ladder(change))
@@ -964,7 +1173,7 @@ class TestFailures(ReduceCase):
         for package, output in outputs.items():
             synthetic.write_run(output, package=package)
         for box in BOXES:
-            for name in (*SAGE16, *SAGE26):
+            for name in (*SAGE16, *SAGE26, CONTROL):
                 write_record(self.runs / box / name, run_record(box, name))
                 (self.runs / box / name / "output").symlink_to(outputs[name[:6]])
         self.assertEqual(self.call_all(), (0, ""))
@@ -973,15 +1182,296 @@ class TestFailures(ReduceCase):
         costs = rows_of(self.product / "tables" / "run_costs.csv")
         self.assertEqual(
             [(row["box"], row["run"]) for row in costs],
-            [(box, name) for box in BOXES for name in (*SAGE16, *SAGE26)],
+            [(box, name) for box in BOXES for name in (*SAGE16, *SAGE26, CONTROL)],
         )
         written = set(contents(self.product)) - {"tables/gaps.csv", "tables/run_costs.csv"}
-        shared = ("join", "observed")
         wanted = {
-            f"tables/{box}/{table}" if run in shared else f"tables/{box}/{run}/{table}"
+            f"tables/{box}/{table}" if run in SHARED else f"tables/{box}/{run}/{table}"
             for box, run, table in full_grid()
         }
         self.assertEqual(written, wanted)
+
+
+class TestJoinControl(ReduceCase):
+    """The join control's own tables, its two comparisons and its places in the product."""
+
+    def setUp(self):
+        super().setUp()
+        self.small_box()
+
+    def box_tables(self, product=None):
+        """The directory of mini-Millennium's tables."""
+        return (self.product if product is None else product) / "tables" / "mini-millennium"
+
+    def groups(self, *names):
+        """The rows of ``gaps.csv`` on mini-Millennium whose run is one of ``names``."""
+        return [row[1:] for row in self.gaps() if row[0] == "mini-millennium" and row[1] in names]
+
+    def comparison_gaps(self, reasons):
+        """The gap rows of the control and its comparisons for a reason each, by group name."""
+        rows = []
+        for name in (CONTROL, "join-control", "join-vs-control"):
+            if name in reasons:
+                tables = EVERY_RUNG if name == CONTROL else COMPARISONS_BY_NAME[name]
+                rows += [(name, table, reasons[name]) for table in tables]
+        return rows
+
+    def test_the_control_is_reduced_to_a_rungs_tables(self):
+        # Of the join's galaxies and package, its tables are the join's, byte for byte.
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        directory = self.add_run(CONTROL, synthetic.partner_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        control, join = self.box_tables() / CONTROL, self.box_tables() / JOIN
+        self.assertEqual(sorted(path.name for path in control.iterdir()), sorted(EVERY_RUNG))
+        for name in EVERY_RUNG:
+            with self.subTest(name):
+                self.assertEqual((control / name).read_bytes(), (join / name).read_bytes())
+        single = self.tmp / "single"
+        self.assertEqual(self.call("run", directory, "--out", single), (0, ""))
+        self.assertEqual(
+            contents(single),
+            {
+                path: data
+                for path, data in contents(self.product).items()
+                if path.startswith(f"tables/mini-millennium/{CONTROL}/")
+            },
+        )
+
+    def test_the_join_tables_are_the_same_with_and_without_the_control(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        without = self.tmp / "without"
+        self.product.rename(without)
+        self.add_run(CONTROL, control_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        where = Path(tempfile.mkdtemp(dir=self.tmp))
+        columns = dict(
+            zip(JOIN_TABLES, (lt.JOIN_MATCH_COLUMNS, lt.JOIN_MATCH_BINS_COLUMNS), strict=True)
+        )
+        runs = [self.runs / "mini-millennium" / name for name in (RADIO, JOIN)]
+        direct = joined(runs, "mini-millennium", columns, where)
+        for name in JOIN_TABLES:
+            with self.subTest(name):
+                written = (self.box_tables() / name).read_bytes()
+                self.assertEqual(written, (self.box_tables(without) / name).read_bytes())
+                self.assertEqual(written, direct[name])
+
+    def test_the_comparisons_are_join_match_of_their_runs(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        self.add_run(CONTROL, control_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        for name, runs, tables in COMPARISONS:
+            columns = dict(zip(tables, COMPARISON_COLUMNS[name], strict=True))
+            where = Path(tempfile.mkdtemp(dir=self.tmp))
+            direct = joined(
+                [self.runs / "mini-millennium" / run for run in runs],
+                "mini-millennium",
+                columns,
+                where,
+            )
+            for table in tables:
+                with self.subTest(table):
+                    self.assertEqual((self.box_tables() / table).read_bytes(), direct[table])
+
+    def test_one_stellar_mass_changes_exactly_the_rows_that_hold_it(self):
+        # E, 4 in the last sage16 rung and 8 in the join, is 8 in the first control and 4 in the
+        # second: its ratio to the rung goes from 2 to 1 and to the join from 1 to 0.5. So one
+        # match row, at the last snapshot, and one bin row, E's bin of the first run's masses,
+        # change in each comparison of the control, and nothing in the join's.
+        products = []
+        for number, control in enumerate((synthetic.partner_catalogue(), control_catalogue())):
+            self.add_run(RADIO)
+            self.add_run(JOIN, synthetic.partner_catalogue())
+            self.add_run(CONTROL, control)
+            self.assertEqual(self.call_all(), (0, ""))
+            products.append(self.tmp / f"product-{number}")
+            self.product.rename(products[-1])
+            shutil.rmtree(self.runs / "mini-millennium")
+        late = str(synthetic.LATE)
+        changed = {
+            "join_match.csv": set(),
+            "join_match_bins.csv": set(),
+            "join_control_match.csv": {(late,)},
+            "join_control_match_bins.csv": {(late, 10.0 ** (106 / 10 - 10))},
+            "join_vs_control_match.csv": {(late,)},
+            "join_vs_control_match_bins.csv": {(late, 10.0 ** (109 / 10 - 10))},
+        }
+        for name, wanted in changed.items():
+            before, after = (rows_of(self.box_tables(products[i]) / name) for i in (0, 1))
+            self.assertEqual(len(before), len(after))
+            found = {
+                (row["snapshot"], float(row["mass_lo"])) if "mass_lo" in row else (row["snapshot"],)
+                for row, other in zip(before, after, strict=True)
+                if row != other
+            }
+            with self.subTest(name):
+                self.assertEqual(found, wanted)
+
+    def test_a_control_recorded_on_another_box_is_refused(self):
+        self.add_run(RADIO)
+        directory = self.add_run(CONTROL, box="mini-millennium")
+        write_record(directory, run_record("millennium", CONTROL))
+        for status, errors in (self.call_all(), self.call_run(directory)):
+            self.assertEqual(status, 2)
+            self.assertIn("box is 'millennium', its directory says 'mini-millennium'", errors)
+        self.assertFalse(self.product.exists())
+
+    def test_a_control_with_the_output_of_another_box_fails_its_tables_alone(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        directory = self.add_run(CONTROL, synthetic.partner_catalogue())
+        shutil.rmtree(directory / "output")
+        synthetic.write_run(
+            directory / "output",
+            synthetic.partner_catalogue(),
+            "sage26",
+            attributes={"BoxSize": 400.0, "Hubble_h": 0.6774},
+        )
+        status, errors = self.call_all()
+        self.assertEqual(status, 1)
+        for name in (CONTROL, "join-control", "join-vs-control"):
+            self.assertIn(f"mini-millennium/{name}: reduction failed", errors)
+        self.assert_no_partial()
+        self.assert_gaps_are_the_missing_tables()
+        failed = dict.fromkeys((CONTROL, "join-control", "join-vs-control"), "reduction failed")
+        self.assertEqual(self.groups(CONTROL, *SHARED), self.comparison_gaps(failed))
+        self.assertTrue(all((self.box_tables() / name).exists() for name in JOIN_TABLES))
+
+    def test_a_missing_control_is_no_run_and_its_comparisons_lack_a_partner(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        missing = {CONTROL: "no run", "join-control": "partner missing"}
+        missing["join-vs-control"] = "partner missing"
+        self.assertEqual(self.groups(CONTROL, *SHARED), self.comparison_gaps(missing))
+        self.assertTrue(all((self.box_tables() / name).exists() for name in JOIN_TABLES))
+        for box in BOXES[1:]:
+            rows = [row[1:] for row in self.gaps() if row[0] == box and row[1] != "observed"]
+            control = [
+                row for row in rows if row[0] in (CONTROL, "join-control", "join-vs-control")
+            ]
+            self.assertEqual(control, self.comparison_gaps(missing))
+
+    def test_a_comparison_whose_partner_is_missing_is_a_gap_alone(self):
+        for present, reasons in (
+            ((JOIN, CONTROL), {"join": "partner missing", "join-control": "partner missing"}),
+            ((RADIO, CONTROL), {"join": "partner missing", "join-vs-control": "partner missing"}),
+        ):
+            directories = [self.add_run(name, synthetic.partner_catalogue()) for name in present]
+            with self.subTest(present=present):
+                self.assertEqual(self.call_all(), (0, ""))
+                self.assert_gaps_are_the_missing_tables()
+                found = {row[0]: row[2] for row in self.groups(CONTROL, *SHARED)}
+                self.assertEqual(found, reasons)
+            shutil.rmtree(self.product)
+            for directory in directories:
+                shutil.rmtree(directory)
+
+    def test_a_comparison_that_fails_is_a_failure_of_its_own(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        self.add_run(CONTROL, control_catalogue())
+        for name, _, tables in COMPARISONS[1:]:
+            for table in tables:
+                with self.subTest(failing=table):
+                    with self.failing_rename(self.box_tables() / table):
+                        status, errors = self.call_all()
+                    self.assertEqual(status, 1)
+                    self.assertIn(f"mini-millennium/{name}: reduction failed", errors)
+                    self.assert_no_partial()
+                    self.assert_gaps_are_the_missing_tables()
+                    found = {row[0]: row[2] for row in self.groups(CONTROL, *SHARED)}
+                    self.assertEqual(found, {name: "reduction failed"})
+                shutil.rmtree(self.product)
+
+    def test_a_control_whose_reduction_fails_is_a_failure(self):
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        directory = self.add_run(CONTROL)
+        (directory / "output" / "model_001.hdf5").write_bytes(b"not HDF5")
+        status, errors = self.call_all()
+        self.assertEqual(status, 1)
+        self.assertIn(f"mini-millennium/{CONTROL}: reduction failed", errors)
+        self.assert_gaps_are_the_missing_tables()
+        failed = dict.fromkeys((CONTROL, "join-control", "join-vs-control"), "reduction failed")
+        self.assertEqual(self.groups(CONTROL, *SHARED), self.comparison_gaps(failed))
+
+    def test_the_order_of_the_gaps_and_the_costs(self):
+        # The control's group follows the last rung's and comes before the join; its comparisons
+        # follow the join, before the observed table; its cost row follows the last rung's.
+        for box in BOXES[:2]:
+            for name in (CONTROL, SAGE26[-1], RADIO):
+                self.add_run(name, box=box)
+        with mock.patch.object(lt, "read_snapshot", side_effect=lt.ReductionError("unread")):
+            with mock.patch.object(lt, "observed_mass_function", side_effect=KeyError("table")):
+                self.assertEqual(self.call_all()[0], 1)
+        order = [*SAGE16, *SAGE26, CONTROL, "join", "join-control", "join-vs-control", "observed"]
+        for box in BOXES:
+            with self.subTest(box):
+                groups = dict.fromkeys(row[1] for row in self.gaps() if row[0] == box)
+                self.assertEqual(list(groups), order)
+        costs = [
+            (row["box"], row["run"]) for row in rows_of(self.product / "tables" / "run_costs.csv")
+        ]
+        self.assertEqual(
+            costs, [(box, name) for box in BOXES[:2] for name in (RADIO, SAGE26[-1], CONTROL)]
+        )
+
+    def test_a_directory_that_is_neither_a_run_nor_a_shipped_control_is_refused(self):
+        for name in (f"{CONTROL}-old", f"sage16{CONTROL.removeprefix('sage26')}", "join-control"):
+            directory = self.runs / "mini-millennium" / name
+            write_record(directory, run_record("mini-millennium", name))
+            with self.subTest(name):
+                for status, errors in (self.call_all(), self.call_run(directory)):
+                    self.assertEqual(status, 2)
+                    self.assertIn("is not a ladder rung", errors)
+                self.assertFalse(self.product.exists())
+            shutil.rmtree(directory)
+
+
+class TestColumns(unittest.TestCase):
+    """The columns of the comparisons' tables."""
+
+    def test_the_join_tables_keep_the_columns_of_ladder_tables(self):
+        self.assertEqual(
+            reduce.JOIN_TABLES,
+            {
+                "join_match.csv": lt.JOIN_MATCH_COLUMNS,
+                "join_match_bins.csv": lt.JOIN_MATCH_BINS_COLUMNS,
+            },
+        )
+        self.assertEqual(
+            list(reduce.JOIN_CONTROL_TABLES.values()), list(reduce.JOIN_TABLES.values())
+        )
+
+    def test_the_join_against_its_control_names_the_two_runs(self):
+        names = {"sage16": "join", "sage26": "join_control"}
+        self.assertEqual(reduce.JOIN_VS_CONTROL_NAMES, names)
+        for (name, columns), join in zip(
+            reduce.JOIN_VS_CONTROL_TABLES.items(), reduce.JOIN_TABLES.values(), strict=True
+        ):
+            with self.subTest(name):
+                self.assertEqual(columns, reduce.named_columns(join, names))
+                self.assertFalse([column for column in columns if "sage" in column])
+                kept = [column for column in join if "sage" not in column]
+                self.assertEqual([column for column in columns if column in join], kept)
+
+    def test_named_columns(self):
+        names = {"sage16": "join", "sage26": "join_control"}
+        self.assertEqual(
+            reduce.named_columns(("a", "b_sage16", "c_sage26"), names),
+            ("a", "b_join", "c_join_control"),
+        )
+
+    def test_a_column_left_naming_a_package_is_refused(self):
+        for columns, names, message in (
+            (("b_sage16", "c_sage26"), {"sage16": "join"}, "'c_sage26' names a package"),
+            (("sage16_b",), {"sage16": "join", "sage26": "control"}, "'sage16_b' names a package"),
+        ):
+            with self.subTest(columns), self.assertRaisesRegex(ValueError, message):
+                reduce.named_columns(columns, names)
 
 
 class TestProcesses(ReduceCase):

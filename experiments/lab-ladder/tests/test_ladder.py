@@ -12,6 +12,7 @@ stand-in Makefile and the stand-in Mimic of the driver's own tests.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -800,10 +801,13 @@ class ChangedLadderTests(RefusalRig):
             {*SAGE16, *SAGE26, *CONTROLS},
         )
 
-        # The reducer places the same grid as for the ladder with a join control.
-        without = generate.load_ladder(self.lab / "ladder.yaml")
-        with_control = generate.load_ladder(LAB / "ladder.yaml")
-        self.assertEqual(reduce.grid_of(without), reduce.grid_of(with_control))
+        # The reducer places the same rungs as for the ladder with a join control, and no control.
+        without = reduce.grid_of(generate.load_ladder(self.lab / "ladder.yaml"))
+        with_control = reduce.grid_of(generate.load_ladder(LAB / "ladder.yaml"))
+        self.assertIsNone(without.join_control)
+        self.assertEqual(with_control.join_control, JOIN_CONTROL)
+        self.assertEqual(without, dataclasses.replace(with_control, join_control=None))
+        self.assertEqual(without.runs, with_control.rungs)
 
     def test_a_package_the_reducer_does_not_know_is_refused_before_the_first_step(self) -> None:
         # A copy of sage26 under another name: the run files can be made, and no table can.
@@ -960,6 +964,46 @@ class ExistingRunTests(RefusalRig):
         )
         self.assertEqual(stderr.count("refused: "), 2)
         self.assertNotIn("warning", stderr, "a refused directory is not also warned of")
+
+    def test_a_complete_join_control_of_a_box_not_named_is_accepted_as_by_the_reducer(
+        self,
+    ) -> None:
+        self.add_run(f"millennium/{JOIN_CONTROL}")
+        done = self.mini("--dry-run")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("refused", done.stderr)
+        warnings = [line for line in done.stderr.splitlines() if line.startswith("warning: ")]
+        self.assertEqual(len(warnings), 1, done.stderr)
+        self.assertIn(f": millennium/{JOIN_CONTROL}. ", warnings[0])
+
+    def test_a_directory_named_like_the_join_control_is_refused_on_any_box(self) -> None:
+        strays = []
+        for box in (MINI, "millennium"):
+            stray = self.work / "runs" / box / f"{JOIN_CONTROL}-old"
+            stray.mkdir(parents=True)
+            drive.write_json_atomic(stray / "run.json", {"state": "complete"})
+            strays.append(stray)
+        stderr = self.assert_refused(
+            f"the run directory {strays[0]} is complete, of no rung of the ladder, and the reducer "
+            "refuses the product: move it to archive/",
+            f"millennium/{JOIN_CONTROL}-old is not a ladder rung on one of the boxes: the reducer "
+            f"refuses the product with the run directory {strays[1]}",
+        )
+        self.assertEqual(stderr.count("refused: "), 2)
+
+    def test_the_join_control_is_a_run_of_the_grid_in_a_box_named(self) -> None:
+        # Its run file plans it in a box named; unplanned, it is accepted as a run of the grid
+        # when the ladder has a join control and refused when it has none.
+        self.add_run(f"{MINI}/{JOIN_CONTROL}")
+        context = ladder.WorkContext(self.root, self.work)
+        grid = reduce.grid_of(generate.load_ladder(LAB / "ladder.yaml"))
+        found = ladder.inspect_other_runs(context, [], [MINI], grid)
+        self.assertEqual(found, ([], [f"{MINI}/{JOIN_CONTROL}"]))
+        no_control = dataclasses.replace(grid, join_control=None)
+        refusals, complete = ladder.inspect_other_runs(context, [], [MINI], no_control)
+        self.assertEqual(complete, [])
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("complete, of no rung of the ladder", refusals[0])
 
     def test_a_directory_of_no_box_is_refused(self) -> None:
         nowhere = self.work / "runs" / "nowhere"

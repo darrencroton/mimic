@@ -295,9 +295,10 @@ def _broken_link(path: Path) -> str:
 def _reducer_refusals(box: Path, grid: Any) -> tuple[list[str], list[str]]:
     """Read a box this invocation does not select the way the reducer will read it.
 
-    Every directory of the box but a control (``shipped-*``), which the reducer passes over, is
-    read with ``reduce.read_ladder_run``, and a link to no directory is refused, as
-    ``reduce.find_runs`` does; each ``reduce.Refusal`` becomes a refusal here.
+    Every directory of the box but a shipped control (``shipped-*``), which the reducer passes
+    over, is read with ``reduce.read_ladder_run``, which accepts a rung and the join control, and
+    a link to no directory is refused, as ``reduce.find_runs`` does; each ``reduce.Refusal``
+    becomes a refusal here.
 
     Returns:
         The refusals, and the labels of the runs the reducer accepts.
@@ -333,9 +334,10 @@ def inspect_other_runs(
     Under ``runs/``, a directory that is no box of the ladder, and a link to no directory, are
     refused, as the reducer refuses the product for them. A box this invocation does not select
     is read as the reducer will read it (:func:`_reducer_refusals`). In a box it selects, whose
-    runs are still to be made, a directory that is no rung of the ladder (a control,
-    ``shipped-*``, aside) is refused whatever its state, and any other run that is not
-    complete; of a complete run, which run file and which build made it is not judged.
+    runs are still to be made, a directory that is no run of the ladder's grid (a rung or the join
+    control; a shipped control, ``shipped-*``, aside) is refused whatever its state, and any other
+    run that is not complete; of a complete run, which run file and which build made it is not
+    judged.
 
     Args:
         ctx: The driver's context for the work directory.
@@ -345,7 +347,7 @@ def inspect_other_runs(
             and then only the states are judged.
 
     Returns:
-        The refusals, and the labels of the complete runs of rungs.
+        The refusals, and the labels of the complete runs that this invocation does not make.
     """
     refusals: list[str] = []
     complete: list[str] = []
@@ -382,7 +384,7 @@ def inspect_other_runs(
                 continue
             state, _ = drive.inspect_dir(directory)
             if grid is not None and not directory.name.startswith(prefix):
-                if directory.name not in grid.rungs:
+                if directory.name not in grid.runs:
                     refusals.append(
                         refuse_run(
                             directory,
