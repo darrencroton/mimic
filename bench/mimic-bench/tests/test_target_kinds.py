@@ -632,8 +632,9 @@ class TestShippedTargets(unittest.TestCase):
         """smf_z1p25 (24 bins, unevenly spaced centres), smf_z2p25 (13), bhbm_z0 (4 bins, each
         holding at least min_count 10 objects) and sfrd (7 snapshots) have a finite value in every
         column. Expected NaN: smf_z0's [11.7, 11.8) and [11.8, 11.9), whose Baldry rows hold no
-        galaxy (phi 0, so no log10); smd's snapshots 48-27 each match several rows (one value per
-        column comes only from one row), so only snapshot 63 (row 33) has a value."""
+        galaxy (phi 0, so no log10); smf_z0_driver's [6, 6.25), [6.5, 6.75) and [11.75, 12),
+        whose rows of observations/driver2022_smf.csv (log10_mass 6.125, 6.625 and 11.875) have
+        empty log10_phi and err_log10_phi cells, the paper's "-" for a bin with no detections."""
         spec = load_calibration_spec(
             REPO_ROOT / "bench" / "mimic-bench" / "specs" / "sage16-calibration.yaml", REPO_ROOT
         )
@@ -652,11 +653,11 @@ class TestShippedTargets(unittest.TestCase):
             nan,
             {
                 "smf_z0": ["[11.7, 11.8)", "[11.8, 11.9)"],
+                "smf_z0_driver": ["[6, 6.25)", "[6.5, 6.75)", "[11.75, 12)"],
                 "bhbm_z0": [],
                 "sfrd": [],
                 "smf_z1p25": [],
                 "smf_z2p25": [],
-                "smd": ["snap048", "snap041", "snap037", "snap032", "snap027"],
             },
         )
 

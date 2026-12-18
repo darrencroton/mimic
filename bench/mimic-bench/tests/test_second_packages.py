@@ -598,7 +598,7 @@ class TestSage26RunEndToEnd(unittest.TestCase):
         self.assertEqual(status, 0, out.getvalue() + err.getvalue())
         runs = sorted((base / "store" / "runs").iterdir())
         self.assertEqual(len(runs), 4)
-        names = ["smf_z0", "bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25", "smd"]
+        names = ["smf_z0", "smf_z0_driver", "bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25"]
         template = template_parameters(SAGE26_TEMPLATE)
         for run in runs:
             record = json.loads((run / "record.json").read_text())

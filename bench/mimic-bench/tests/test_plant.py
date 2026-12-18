@@ -1,6 +1,6 @@
 """``plant points`` (:mod:`mimic_bench.plant`): the parameter vectors truths will be planted at.
 
-* A known-good control reproduces, under design mapping 1, the three points a stored points file
+* A known-good control reproduces, under design mapping 1, the one point a stored points file
   holds for the shipped ``sage16`` spec, the example rule and one seed.
 * The selection function is checked on hand-built candidates: each rule rejects a candidate for its
   own reason and accepts a neighbour just on the other side of its threshold.
@@ -19,6 +19,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shlex
@@ -88,108 +89,42 @@ SEED = 1327570842907815265938988023227171616451694205381
 
 CONTROL = {
     "P1": {
-        "candidate_index": 37,
-        "numerics": 10,
-        "inert": 0.4161108620464802,
+        "candidate_index": 62,
+        "inert": 0.6213571690022945,
         "unit": [
-            0.32116387877613306,
-            0.2914301510900259,
-            0.48863990884274244,
-            0.4044632790610194,
-            0.95,
-            0.554287358187139,
-            0.5162623934447765,
-            0.19780701957643032,
-            0.2489719158038497,
-            0.47264320589601994,
-            0.2179496381431818,
-            0.3674985896795988,
+            0.10867846850305796,
+            0.6163111496716738,
+            0.2471677055582404,
+            0.45081943180412054,
+            0.5540941646322608,
+            0.18461942486464977,
+            0.7366087501868606,
+            0.4675629734992981,
+            0.5620678653940558,
+            0.2671540565788746,
+            0.6672252081334591,
+            0.4171098256483674,
         ],
         "physical": [
-            0.005890222688782348,
-            1.3621809929100273,
-            2.3724404057000585,
-            0.2205802630110438,
-            0.6385049418905885,
-            0.03414033789804925,
-            0.015806113984325944,
-            0.00029807761745753795,
-            0.019148974040847474,
-            0.283585923537612,
-            0.18717985525727274,
-            0.6925520260066147,
-        ],
-    },
-    "P2": {
-        "candidate_index": 64,
-        "numerics": 10,
-        "inert": 0.7608831701800227,
-        "unit": [
-            0.8848569318652153,
-            0.6463178982958198,
-            0.19344037491828203,
-            0.26157211884856224,
-            0.33304347191005945,
-            0.734990562312305,
-            0.2682700362056494,
-            0.7271437300369143,
-            0.12038972694426775,
-            0.285500580444932,
-            0.7359901154413819,
-            0.45404094364494085,
-        ],
-        "physical": [
-            0.13238349388558776,
-            3.697038440788062,
-            1.0339656965818702,
-            0.13925582818506188,
-            0.08763872461033245,
-            0.09259408790084812,
-            0.007114537477459007,
-            0.005541751433754116,
-            0.016880041826724132,
-            0.1713003482669592,
-            0.3943960461765528,
-            0.8803589461400269,
-        ],
-    },
-    "P3": {
-        "candidate_index": 99,
-        "numerics": 30,
-        "inert": 0.07868517935276031,
-        "unit": [
-            0.5350928967818618,
-            0.23016995284706354,
-            0.26325185131281614,
-            0.1360654504969716,
-            0.10995574668049812,
-            0.48558550234884024,
-            0.2870776792988181,
-            0.1823583422228694,
-            0.7719495110213757,
-            0.1697075767442584,
-            0.5696449922397733,
-            0.6267255693674088,
-        ],
-        "physical": [
-            0.019192019028289264,
-            1.1465265589047549,
-            1.2583608431808797,
-            0.09297422939064186,
-            0.04273983017578281,
-            0.02336279974194936,
-            0.007558552400357526,
-            0.00027370602956004617,
-            0.03198288331738956,
-            0.10182454604655504,
-            0.32785799689590933,
-            1.4209957872137684,
+            0.0018222352674827746,
+            3.3977408999056,
+            1.2026875142998479,
+            0.25607652680426396,
+            0.17853018541646437,
+            0.004434312417875917,
+            0.032125958746882136,
+            0.0013218676088481867,
+            0.026032423158333828,
+            0.16029243394732476,
+            0.3668900832533837,
+            0.7946763432808029,
         ],
     },
 }
-"""The points :func:`mimic_bench.plant.points_document` gives the shipped spec, the example rule
-and :data:`SEED` under mapping 1 (97 of 100 candidates rejected), in the venv's scipy 1.18.1 and
-numpy 2.3.4: the 12 searched parameters' unit and physical values in spec order."""
+"""The point :func:`mimic_bench.plant.points_document` gives the shipped spec, the example rule and
+:data:`SEED` under mapping 1 (62 of 63 candidates rejected), in the venv's scipy 1.18.1 and numpy
+2.3.4: the 12 searched parameters' unit and physical values in spec order. The spec holds SubSteps,
+so the point has no ``numerics`` coordinate."""
 
 
 def run(arguments):
@@ -223,24 +158,29 @@ class TestControl(unittest.TestCase):
         rule, _ = load_rule(EXAMPLE_RULE, spec)
         document = plant.points_document(spec, rule, SEED, 1)
         self.assertEqual(document["mapping"], 1)
-        self.assertEqual(sum(sum(r.values()) for r in document["rejections"].values()), 97)
+        self.assertEqual(sum(sum(r.values()) for r in document["rejections"].values()), 62)
         self.assertEqual([p["label"] for p in document["points"]], list(CONTROL))
         for point in document["points"]:
             want = CONTROL[point["label"]]
             self.assertEqual(point["candidate_index"], want["candidate_index"])
-            self.assertEqual(point["numerics"], want["numerics"])
+            self.assertNotIn("numerics", point)
             self.assertEqual(point["inert"]["unit"], want["inert"])
             self.assertEqual(list(point["unit"].values()), want["unit"])
-            self.assertEqual(list(point["physical"].values()), want["physical"])
-        self.assertEqual(document["points"][0]["unit"]["ReIncorporationFactor"], 0.95)
+            # A physical value is its unit coordinate mapped through the parameter's scale, and a
+            # log scale's last bit is the C library's logarithm and exponential, which can differ by
+            # one unit in the last place between platforms; the unit coordinates are exact.
+            physical = list(point["physical"].values())
+            self.assertEqual(len(physical), len(want["physical"]))
+            for got, expected in zip(physical, want["physical"], strict=True):
+                self.assertTrue(
+                    math.isclose(got, expected, rel_tol=1e-14, abs_tol=0.0), (got, expected)
+                )
 
     def test_the_example_rule_loads_through_the_reader(self):
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
         rule, _ = load_rule(EXAMPLE_RULE, spec)
-        self.assertEqual(
-            (rule.count, rule.numerics, rule.fixed),
-            (3, (10, 10, 30), ("ReIncorporationFactor", 0.95)),
-        )
+        self.assertEqual((rule.count, rule.numerics, rule.fixed), (1, (), None))
+        self.assertEqual(rule.identifiable, ("SfrEfficiency", "BlackHoleGrowthRate"))
 
 
 NAMES = ["a", "b", "c"]

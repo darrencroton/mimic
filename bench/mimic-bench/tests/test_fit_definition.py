@@ -90,7 +90,7 @@ REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 """The shipped Baldry fit."""
 
 REAL_CHECK = BENCH_DIR / "specs" / "sage16-check-heldback.yaml"
-"""The shipped provisional check definition of the held-back statistics."""
+"""The shipped check definition of the held-back statistics."""
 
 
 class TestKnownGood(FitCase):
@@ -1037,10 +1037,10 @@ class TestShippedDefinitions(unittest.TestCase):
 
     def test_the_held_back_statistics_are_marked(self):
         held = [s.name for s in self.spec.statistics if s.held_back]
-        self.assertEqual(held, ["smf_z1p25", "smf_z2p25", "smd"])
+        self.assertEqual(held, ["bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25"])
 
     def test_no_held_back_statistic_can_enter_a_fit(self):
-        for name in ("smf_z1p25", "smf_z2p25", "smd"):
+        for name in ("bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25"):
             with self.subTest(name=name):
                 path = tmp_path(self) / "fit.yaml"
                 path.write_text(
@@ -1158,54 +1158,62 @@ class TestShippedDefinitions(unittest.TestCase):
         assert_approx(entry.value, 7.68, rel_tol=1e-12)
         self.assertFalse(math.isclose(entry.value, 6.96, rel_tol=1e-6))
 
-    def test_the_provisional_check_definition_loads(self):
+    def test_the_check_definition_loads(self):
         """The held-back statistics, every column with a target masked: smf_z1p25's 24 bins,
-        smf_z2p25's 13, smd's six snapshots as 31 points (1 + 5 + 7 + 7 + 6 + 5 matched rows).
-        smf_z1p25 bin [9.972, 10.0705) (declared edges, in the table's coordinates) is Muzzin's
-        z_low 1.0 row at log10 M 10.021: log10_phi -2.540, converted to h = 0.73 by
+        smf_z2p25's 13, sfrd's seven snapshots and bhbm_z0's four bins, each with its declared
+        sigma_disc. smf_z1p25 bin [9.972, 10.0705) (declared edges, in the table's coordinates) is
+        Muzzin's z_low 1.0 row at log10 M 10.021: log10_phi -2.540, converted to h = 0.73 by
         + 3 log10(0.73 / 0.7) = -2.485326, errors +0.026 / -0.028 (dex, unconverted), so sigma
-        max(0.026, 0.028) = 0.028. smd snapshot 48 is rows 4, 11, 25, 33, 37 of the compilation:
-        log10_rho 8.30 (Drory), 8.37 (Perez-Gonzalez), 8.26 (Fontana), 8.17 (Rudnick), 8.37
-        (Elsner), each converted by + log10(0.73 / 0.7) - 0.0492 = -0.030975, with the larger of
-        its table errors (the table's asymmetric error model, err_minus / err_plus): 0.15 / 0.15,
-        0.04 / 0.04, 0.03 / 0.03, 0.27 / 0.05 and 0.03 / 0.03, so 0.15, 0.04, 0.03, 0.27, 0.03."""
+        max(0.026, 0.028) = 0.028. sfrd snapshot 48 is the Driver row 6: -1.73 + log10(0.73 / 0.7)
+        = -1.711775, with its three log errors (Poisson, cosmic variance, AGN classification)
+        added linearly, 0.01 + 0.09 + 0.03 = 0.13. bhbm_z0 bin [9.5, 10) is the median of the 20
+        rows :meth:`test_known_good_a_bhbm_bin_by_hand` lists, 6.96."""
         check = load_check_definition(REAL_CHECK, self.spec)
-        self.assertEqual([s.name for s in check.statistics], ["smf_z1p25", "smf_z2p25", "smd"])
+        self.assertEqual(
+            [s.name for s in check.statistics], ["smf_z1p25", "smf_z2p25", "sfrd", "bhbm_z0"]
+        )
         counts = {s.name: len(s.points) for s in check.statistics}
-        self.assertEqual(counts, {"smf_z1p25": 24, "smf_z2p25": 13, "smd": 31})
+        self.assertEqual(counts, {"smf_z1p25": 24, "smf_z2p25": 13, "sfrd": 7, "bhbm_z0": 4})
         self.assertTrue(all(s.by_rows and not s.without_value for s in check.statistics))
-        self.assertTrue(all(s.sigma_disc == 0 for s in check.statistics))
+        self.assertEqual(
+            {s.name: s.sigma_disc for s in check.statistics},
+            {"smf_z1p25": 0.060884, "smf_z2p25": 0.078481, "sfrd": 0.039639, "bhbm_z0": 0.0},
+        )
         smf = {p.column.label: p for p in check.statistic("smf_z1p25").points}
         assert_approx(smf["[9.972, 10.0705)"].value, -2.540 + 3 * math.log10(0.73 / 0.7))
         self.assertEqual(smf["[9.972, 10.0705)"].sigma, 0.028)
-        smd = [p for p in check.statistic("smd").points if p.column.label == "snap048"]
-        self.assertEqual([p.provenance["rows"] for p in smd], [[4], [11], [25], [33], [37]])
-        shift = math.log10(0.73 / 0.7) - 0.0492
-        assert_approx([p.value for p in smd], [v + shift for v in (8.3, 8.37, 8.26, 8.17, 8.37)])
-        self.assertEqual([p.sigma for p in smd], [0.15, 0.04, 0.03, 0.27, 0.03])
-        model = check.statistic("smd").error_model
+        sfrd = [p for p in check.statistic("sfrd").points if p.column.label == "snap048"]
+        self.assertEqual(len(sfrd), 1)
+        assert_approx(sfrd[0].value, -1.73 + math.log10(0.73 / 0.7), rel_tol=1e-12)
+        assert_approx(sfrd[0].sigma, 0.01 + 0.09 + 0.03, rel_tol=1e-12)
+        bhbm = [p for p in check.statistic("bhbm_z0").points if p.column.label == "[9.5, 10)"]
+        self.assertEqual(len(bhbm), 1)
+        assert_approx(bhbm[0].value, 6.96, rel_tol=1e-12)
+        model = check.statistic("smf_z1p25").error_model
         self.assertEqual(model.name, "table_log_asymmetric")
         provenance = model.provenance
-        self.assertEqual((provenance["low"], provenance["high"]), ("err_minus", "err_plus"))
+        self.assertEqual(
+            (provenance["low"], provenance["high"]), ("err_low_log10_phi", "err_up_log10_phi")
+        )
         self.assertNotIn("assumed", provenance)
 
     def test_known_bad_the_table_error_model_needs_the_declared_columns(self):
-        """Known-bad: the shipped spec with the smd target's err_low and err_high (and
-        their conversions) removed, as it was before, leaves the shipped check definition's table
-        error model nothing to read, so the check definition is refused naming the column."""
+        """Known-bad: the shipped spec with the smf_z1p25 target's err_low and err_high (and their
+        conversions) removed leaves the shipped check definition's table error model nothing to
+        read, so the check definition is refused naming the column."""
         raw = yaml.safe_load(REAL_SPEC.read_text())
-        smd = next(entry for entry in raw["statistics"] if entry["name"] == "smd")
+        muzzin = next(entry for entry in raw["statistics"] if entry["name"] == "smf_z1p25")
         for role in ("err_low", "err_high"):
-            del smd["target"][role]
-            del smd["target"]["conversion"][role]
+            del muzzin["target"][role]
+            del muzzin["target"]["conversion"][role]
         path = tmp_path(self) / "spec.yaml"
         path.write_text(yaml.safe_dump(raw, sort_keys=False))
         spec = load_calibration_spec(path, REPO_ROOT)
         with self.assertRaises(FitDefinitionError) as caught:
             load_check_definition(REAL_CHECK, spec)
         message = str(caught.exception)
-        self.assertTrue(message.startswith(f"{REAL_CHECK}: statistics[2].error_model"), message)
-        self.assertIn("err_minus", message)
+        self.assertTrue(message.startswith(f"{REAL_CHECK}: statistics[0].error_model"), message)
+        self.assertIn("err_low_log10_phi", message)
 
 
 if __name__ == "__main__":
