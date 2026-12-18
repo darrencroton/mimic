@@ -2,7 +2,9 @@
 
 This document describes every table that `experiments/lab-ladder/reduce.py` writes: what each column means, its unit and h scaling, and which galaxies it takes. The values are computed by `experiments/lab-ladder/ladder_tables.py`.
 
-A ladder is a sequence of `sage16` and `sage26` pipelines, each a rung, run on the same three boxes: `mini-millennium`, `millennium` and `mini-uchuu`. There are 19 rungs, from `sage16-00-empty` to `sage16-10-radio-mode` and from `sage26-00-join` to `sage26-07-ram-pressure`; the part of a name before its first hyphen is the rung's model package.
+A ladder is a sequence of `sage16` and `sage26` pipelines, each a rung, run on the same three boxes: `mini-millennium`, `millennium` and `mini-uchuu`. There are 18 rungs, 11 of `sage16` and 7 of `sage26`: `sage16-00-empty`, `sage16-01-infall`, `sage16-02-cooling`, `sage16-03-star-formation`, `sage16-04-reionization`, `sage16-05-supernova`, `sage16-06-reincorporation`, `sage16-07-mergers`, `sage16-08-black-holes`, `sage16-09-disk-instability`, `sage16-10-radio-mode`, `sage26-00-join`, `sage26-01-classic`, `sage26-02-cgm`, `sage26-03-molecular`, `sage26-04-fire`, `sage26-05-bursts` and `sage26-06-ram-pressure`. The part of a name before its first hyphen is the rung's model package.
+
+Each box also has the join control, `sage26-00-join-control`, a run that is not a rung: the join rung, `sage26-00-join`, with `FeedbackReheatingEpsilon` and `ReIncorporationFactor` at `sage16`'s shipped values for the box and `RadioModeEfficiency` at `sage16`'s shipped value times the box's `hubble_h`. Its package is `sage26`, the part of its name before the first hyphen, as for a rung. It is reduced to the tables of a rung and compared with the two rungs of the join, in four tables of its own. `README.md` says how its values are derived and checked.
 
 ## Layout
 
@@ -14,7 +16,11 @@ tables/
     ├── observed_smf.csv          the observed stellar mass function in the box's units
     ├── join_match.csv            sage26-00-join against sage16-10-radio-mode
     ├── join_match_bins.csv
-    └── <run name>/
+    ├── join_control_match.csv    sage26-00-join-control against sage16-10-radio-mode
+    ├── join_control_match_bins.csv
+    ├── join_vs_control_match.csv sage26-00-join-control against sage26-00-join
+    ├── join_vs_control_match_bins.csv
+    └── <run name>/               a rung, or the join control
         ├── smf.csv
         ├── baryon_hmf.csv        sage16-00-empty only
         ├── shmr.csv
@@ -41,7 +47,7 @@ tables/
 
 **Quantiles** are the median and the 16th and 84th percentiles, interpolated linearly between order statistics (the `linear` method of `numpy.quantile`).
 
-**Reservoirs.** The baryon reservoirs of `sage16` are `HotGas`, `ColdGas`, `EjectedGas`, `StellarMass`, `ICS` and `BlackHoleMass`. Those of `sage26` are the same six and `CGMgas`. `BulgeMass`, `H2gas` and `H1gas` are parts of these and are not tabled, so the rows of one package sum to its baryons without counting any twice. Every rung writes every field of its package, at zero when none of its modules sets it, so the empty rung has the same rows as the others with zero mass in each reservoir.
+**Reservoirs.** The baryon reservoirs of `sage16` are `HotGas`, `ColdGas`, `EjectedGas`, `StellarMass`, `ICS` and `BlackHoleMass`. Those of `sage26` are the same six and `CGMgas`. `BulgeMass`, `H2gas` and `H1gas` are parts of these and are not tabled, so the rows of one package sum to its baryons without counting any twice. Every rung, and the join control, writes every field of its package, at zero when none of its modules sets it, so the empty rung has the same rows as the others with zero mass in each reservoir.
 
 ## `smf.csv`
 
@@ -223,6 +229,90 @@ A galaxy without stars in the `sage26` run has ratio 0, which enters the quantil
 | `ratio_p16` | none | 16th percentile of the same |
 | `ratio_p84` | none | 84th percentile of the same |
 
+## `join_control_match.csv`
+
+The same galaxies in `sage16-10-radio-mode` and in the join control, `sage26-00-join-control`, on the same box: the comparison of `join_match.csv` with the join control in the place of `sage26-00-join`. It is made as `join_match.csv` is, and its columns are the same, the `sage26` run being the join control. One row per snapshot.
+
+Two matched stellar masses agree when |log10(ratio)| is at most 0.1, the ratio being the join control's over `sage16-10-radio-mode`'s. Agreement is tested on the denominator: the matched galaxies with a `sage16` `StellarMass` of at least 10^8 `Msun/h`, those above 10^15 included. A galaxy of the denominator without stars in the join control counts as disagreeing.
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `snapshot` | none | output snapshot number |
+| `redshift` | none | redshift of the snapshot |
+| `galaxies_sage16` | none | galaxies in the `sage16` run |
+| `galaxies_sage26` | none | galaxies in the join control |
+| `matched` | none | galaxies in both |
+| `unmatched_sage16` | none | galaxies in the `sage16` run only |
+| `unmatched_sage26` | none | galaxies in the join control only |
+| `matched_binned` | none | matched galaxies in a bin of `join_control_match_bins.csv`; with the next three columns it sums to `matched` |
+| `matched_below_range` | none | matched galaxies with a `sage16` `StellarMass` above zero and below 10^7 `Msun/h` |
+| `matched_above_range` | none | matched galaxies with a `sage16` `StellarMass` at or above 10^15 `Msun/h` |
+| `matched_zero_sage16` | none | matched galaxies without stars in the `sage16` run |
+| `denominator` | none | matched galaxies with a `sage16` `StellarMass` of at least 10^8 `Msun/h` |
+| `denominator_zero_sage26` | none | galaxies of the denominator without stars in the join control |
+| `agree` | none | galaxies of the denominator whose two stellar masses agree |
+| `agree_fraction` | none | `agree` / `denominator`; `nan` when the denominator is zero |
+
+## `join_control_match_bins.csv`
+
+The ratio of the two stellar masses of the galaxies matched in `join_control_match.csv`, per 0.1 dex of the `sage16` `StellarMass`. One row per snapshot and mass bin.
+
+A galaxy without stars in the join control has ratio 0, which enters the quantiles. The quantiles are `nan` only where the bin holds no matched galaxy.
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `snapshot` | none | output snapshot number |
+| `redshift` | none | redshift of the snapshot |
+| `mass_lo` | `1e10 Msun/h` | lower edge of the `sage16` `StellarMass` bin, inclusive |
+| `mass_hi` | `1e10 Msun/h` | upper edge of the bin, exclusive |
+| `count` | none | matched galaxies in the bin |
+| `count_zero_sage26` | none | those without stars in the join control |
+| `ratio_median` | none | median of the join control's over the `sage16` `StellarMass` |
+| `ratio_p16` | none | 16th percentile of the same |
+| `ratio_p84` | none | 84th percentile of the same |
+
+## `join_vs_control_match.csv`
+
+The same galaxies in the join rung, `sage26-00-join`, and in the join control, `sage26-00-join-control`, on the same box. It is made as `join_match.csv` is, with the join rung in the place of `sage16-10-radio-mode` and the join control in the place of `sage26-00-join`, and its columns name the two runs, `join` and `join_control`, where those of `join_match.csv` name the two packages. One row per snapshot.
+
+Two matched stellar masses agree when |log10(ratio)| is at most 0.1, the ratio being the join control's over the join rung's. Agreement is tested on the denominator: the matched galaxies with a join-rung `StellarMass` of at least 10^8 `Msun/h`, those above 10^15 included. A galaxy of the denominator without stars in the join control counts as disagreeing.
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `snapshot` | none | output snapshot number |
+| `redshift` | none | redshift of the snapshot |
+| `galaxies_join` | none | galaxies in the join rung |
+| `galaxies_join_control` | none | galaxies in the join control |
+| `matched` | none | galaxies in both |
+| `unmatched_join` | none | galaxies in the join rung only |
+| `unmatched_join_control` | none | galaxies in the join control only |
+| `matched_binned` | none | matched galaxies in a bin of `join_vs_control_match_bins.csv`; with the next three columns it sums to `matched` |
+| `matched_below_range` | none | matched galaxies with a join-rung `StellarMass` above zero and below 10^7 `Msun/h` |
+| `matched_above_range` | none | matched galaxies with a join-rung `StellarMass` at or above 10^15 `Msun/h` |
+| `matched_zero_join` | none | matched galaxies without stars in the join rung |
+| `denominator` | none | matched galaxies with a join-rung `StellarMass` of at least 10^8 `Msun/h` |
+| `denominator_zero_join_control` | none | galaxies of the denominator without stars in the join control |
+| `agree` | none | galaxies of the denominator whose two stellar masses agree |
+| `agree_fraction` | none | `agree` / `denominator`; `nan` when the denominator is zero |
+
+## `join_vs_control_match_bins.csv`
+
+The ratio of the two stellar masses of the galaxies matched in `join_vs_control_match.csv`, per 0.1 dex of the join rung's `StellarMass`. One row per snapshot and mass bin.
+
+A galaxy without stars in the join control has ratio 0, which enters the quantiles. The quantiles are `nan` only where the bin holds no matched galaxy.
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `snapshot` | none | output snapshot number |
+| `redshift` | none | redshift of the snapshot |
+| `mass_lo` | `1e10 Msun/h` | lower edge of the join rung's `StellarMass` bin, inclusive |
+| `mass_hi` | `1e10 Msun/h` | upper edge of the bin, exclusive |
+| `count` | none | matched galaxies in the bin |
+| `count_zero_join_control` | none | those without stars in the join control |
+| `ratio_median` | none | median of the join control's over the join rung's `StellarMass` |
+| `ratio_p16` | none | 16th percentile of the same |
+| `ratio_p84` | none | 84th percentile of the same |
+
 ## `observed_smf.csv`
 
 The observed field stellar mass function of Baldry, Glazebrook & Driver (2008), MNRAS 388, 945, in the units of `smf.csv`. One row per published row, in the published order of increasing mass. It has no snapshot: the sample covers 0.0033 < z < 0.05.
@@ -255,7 +345,7 @@ The box's h cancels in the density, which is the published value / 0.343 in ever
 
 ## `run_costs.csv`
 
-What each run took, copied from its `run.json`. One row per ladder run found, whether or not its reduction succeeded, ordered by box (`mini-millennium`, `millennium`, `mini-uchuu`) and then along the ladder.
+What each run took, copied from its `run.json`. One row per ladder run found, a rung or the join control, whether or not its reduction succeeded, ordered by box (`mini-millennium`, `millennium`, `mini-uchuu`) and then along the ladder, the join control after the last rung.
 
 | Column | Unit | Meaning |
 |---|---|---|
@@ -270,19 +360,19 @@ Runs made side by side share the machine, so compare elapsed times only between 
 
 ## `gaps.csv`
 
-What is missing. One row per table of the full grid that was not written; the header stands alone when nothing is missing. The full grid is the tables of 19 rungs on three boxes, with the join and observed tables of each box.
+What is missing. One row per table of the full grid that was not written; the header stands alone when nothing is missing. The full grid is, on each of the three boxes, the tables of the 18 rungs and of the join control, the two tables of each of the box's three comparisons (`join`, `join-control` and `join-vs-control`) and its observed table.
 
-The order is by box as in `run_costs.csv`, then along the ladder with the box's join and observed tables last, then `smf.csv`, `baryon_hmf.csv`, `shmr.csv`, `reservoirs.csv`, `density.csv`, `counts.csv`, `join_match.csv`, `join_match_bins.csv`, `observed_smf.csv`.
+The order is by box as in `run_costs.csv`, then by group: the rungs along the ladder, the join control, then the box's `join`, `join-control`, `join-vs-control` and `observed` groups. Within a run's group the order is `smf.csv`, `baryon_hmf.csv`, `shmr.csv`, `reservoirs.csv`, `density.csv`, `counts.csv`; within a comparison's, its match table, then its bins table.
 
 | Column | Unit | Meaning |
 |---|---|---|
 | `box` | none | the box |
-| `run` | none | the run's name; `join` for the two join tables and `observed` for the observed table |
+| `run` | none | the run's name, a rung's or the join control's (`sage26-00-join-control`); `join` for `join_match*.csv`, `join-control` for `join_control_match*.csv`, `join-vs-control` for `join_vs_control_match*.csv`, and `observed` for the observed table |
 | `table` | none | file name of the missing table |
 | `reason` | none | why it is missing; see below |
 
 | Reason | Meaning |
 |---|---|
 | `no run` | there is no directory for this run |
-| `partner missing` | one or both of the two runs that the join compares are absent |
+| `partner missing` | one or both of the two runs that the comparison compares are absent: `sage16-10-radio-mode` and `sage26-00-join` for `join`, `sage16-10-radio-mode` and the join control for `join-control`, `sage26-00-join` and the join control for `join-vs-control` |
 | `reduction failed` | the runs are there and the reduction stopped; the command's standard error says why |

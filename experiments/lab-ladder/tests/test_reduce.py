@@ -1775,14 +1775,19 @@ class TestSchema(ReduceCase):
         return re.findall(r"^\| `([^`]+)` \|", table, flags=re.MULTILINE)
 
     def test_headings_and_columns_are_those_of_the_tables_written(self):
+        # The join control's run gives its five tables and the tables of its two comparisons.
         self.add_run(EMPTY)
         self.add_run(RADIO)
         self.add_run(JOIN)
+        self.add_run(CONTROL)
         self.assertEqual(self.call_all(), (0, ""))
         written = {}
         for path in self.product.rglob("*.csv"):
             header = header_of(path)
             self.assertEqual(written.setdefault(path.name, header), header)
+        for name in (*JOIN_CONTROL_TABLES, *JOIN_VS_CONTROL_TABLES):
+            self.assertIn(name, written)
+        self.assertTrue((self.product / "tables" / "mini-millennium" / CONTROL).is_dir())
         self.assertEqual(set(self.sections), set(written))
         for name, header in written.items():
             with self.subTest(name):
