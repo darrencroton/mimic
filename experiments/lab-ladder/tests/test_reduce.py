@@ -663,12 +663,17 @@ class TestRefusals(ReduceCase):
             with self.subTest(place, command="all"):
                 self.assert_refused(self.call_all(), name)
             with self.subTest(place, command="run"):
-                self.assert_refused(self.call_run(directory), "not a ladder rung")
+                self.assert_refused(
+                    self.call_run(directory),
+                    r"not a run of the ladder \(a rung or the join control\)",
+                )
             shutil.rmtree(directory)
         elsewhere = self.runs / "micro-uchuu" / RADIO
         write_record(elsewhere, run_record("micro-uchuu", RADIO))
         self.assert_refused(self.call_all(), "micro-uchuu: is not one of the boxes")
-        self.assert_refused(self.call_run(elsewhere), "not a ladder rung")
+        self.assert_refused(
+            self.call_run(elsewhere), r"not a run of the ladder \(a rung or the join control\)"
+        )
 
     def test_a_broken_link_is_refused(self):
         (self.runs / "mini-millennium").mkdir()
@@ -843,7 +848,7 @@ class TestLadderFile(ReduceCase):
         directory = self.add_run("sage26-09-unnamed")
         for status, errors in (self.call_all(), self.call_run(directory)):
             self.assertEqual(status, 2)
-            self.assertIn("is not a ladder rung", errors)
+            self.assertIn("is not a run of the ladder (a rung or the join control)", errors)
         self.assertFalse(self.product.exists())
 
     def test_a_rung_is_refused_when_the_ladder_does_not_name_it(self):
@@ -903,7 +908,7 @@ class TestLadderFile(ReduceCase):
         directory = self.add_run(CONTROL)
         for status, errors in (self.call_all(), self.call_run(directory)):
             self.assertEqual(status, 2)
-            self.assertIn("is not a ladder rung", errors)
+            self.assertIn("is not a run of the ladder (a rung or the join control)", errors)
         self.assertFalse(self.product.exists())
         shutil.rmtree(directory)
         self.add_run(JOIN, synthetic.partner_catalogue())
@@ -916,6 +921,50 @@ class TestLadderFile(ReduceCase):
             sorted(path.name for path in box.iterdir()),
             sorted([RADIO, JOIN, *JOIN_TABLES, "observed_smf.csv"]),
         )
+
+    def test_the_join_control_is_the_one_the_ladder_names(self):
+        # Another name in the ladder file: its run is the control, in every table, gap and cost.
+        renamed = "sage26-00-review-control"
+        text = self.text.replace(f"name: {CONTROL}\n", f"name: {renamed}\n")
+        self.assertEqual(yaml.safe_load(text)["join_control"]["name"], renamed)
+        self.use(text)
+        refused = self.add_run(CONTROL)
+        for status, errors in (self.call_all(), self.call_run(refused)):
+            self.assertEqual(status, 2)
+            self.assertIn(f"{CONTROL} is not a run of the ladder", errors)
+        self.assertFalse(self.product.exists())
+        shutil.rmtree(refused)
+
+        self.add_run(RADIO)
+        self.add_run(JOIN, synthetic.partner_catalogue())
+        self.add_run(renamed, control_catalogue())
+        self.assertEqual(self.call_all(), (0, ""))
+        box = self.product / "tables" / "mini-millennium"
+        self.assertEqual(
+            sorted(path.name for path in (box / renamed).iterdir()), sorted(EVERY_RUNG)
+        )
+        self.assertFalse((box / CONTROL).exists())
+        runs = self.runs / "mini-millennium"
+        for name, pair, tables in COMPARISONS:
+            pair = tuple(renamed if run == CONTROL else run for run in pair)
+            where = Path(tempfile.mkdtemp(dir=self.tmp))
+            columns = dict(zip(tables, COMPARISON_COLUMNS[name], strict=True))
+            direct = joined([runs / run for run in pair], "mini-millennium", columns, where)
+            for table in tables:
+                with self.subTest(table):
+                    self.assertEqual((box / table).read_bytes(), direct[table])
+
+        costs = [row["run"] for row in rows_of(self.product / "tables" / "run_costs.csv")]
+        self.assertEqual(costs, [RADIO, JOIN, renamed])
+        rows = self.gaps()
+        self.assertNotIn(CONTROL, {row[1] for row in rows})
+        order = [*SAGE16, *SAGE26, renamed, "join", "join-control", "join-vs-control"]
+        for other in BOXES[1:]:
+            with self.subTest(other):
+                groups = list(dict.fromkeys(row[1] for row in rows if row[0] == other))
+                self.assertEqual(groups, order)
+                own = [row[2:] for row in rows if row[:2] == (other, renamed)]
+                self.assertEqual(own, [(table, "no run") for table in EVERY_RUNG])
 
     def test_boxes_and_rungs_keep_the_order_of_the_file(self):
         def reorder(ladder):
@@ -1426,7 +1475,7 @@ class TestJoinControl(ReduceCase):
             with self.subTest(name):
                 for status, errors in (self.call_all(), self.call_run(directory)):
                     self.assertEqual(status, 2)
-                    self.assertIn("is not a ladder rung", errors)
+                    self.assertIn("is not a run of the ladder (a rung or the join control)", errors)
                 self.assertFalse(self.product.exists())
             shutil.rmtree(directory)
 

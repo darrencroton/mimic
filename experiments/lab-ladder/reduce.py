@@ -198,7 +198,8 @@ def comparisons(grid):
     """Return the comparisons of a box of ``grid``, in the order of ``gaps.csv``.
 
     The join, when the ladder has one; then, when it has a join control, the join control against
-    the first rung of the join and the join rung against the join control.
+    the last rung of the first package (the first of the join's two rungs), and the join rung
+    against the join control.
     """
     if grid.join_rungs is None:
         return ()
@@ -326,7 +327,10 @@ def read_ladder_run(directory, grid):
     directory = Path(os.path.abspath(directory))
     name, box = directory.name, directory.parent.name
     if name not in grid.runs or box not in grid.boxes:
-        raise Refusal(f"{directory}: {box}/{name} is not a ladder rung on one of the boxes")
+        raise Refusal(
+            f"{directory}: {box}/{name} is not a run of the ladder (a rung or the join control) on "
+            "one of the boxes"
+        )
     path = directory / "run.json"
     record = read_record(path)
     for key, expected in (("name", name), ("box", box), ("package", package_of(name))):

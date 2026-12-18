@@ -388,8 +388,8 @@ def inspect_other_runs(
                     refusals.append(
                         refuse_run(
                             directory,
-                            f"{state}, of no rung of the ladder, and the reducer refuses the "
-                            "product",
+                            f"{state}, of no run of the ladder (a rung or the join control), "
+                            "and the reducer refuses the product",
                         )
                     )
                     continue

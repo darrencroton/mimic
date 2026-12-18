@@ -942,8 +942,8 @@ class ExistingRunTests(RefusalRig):
     def test_a_stray_directory_of_a_box_named_that_is_not_complete(self) -> None:
         stray = self.add_stray("failed")
         stderr = self.assert_refused(
-            f"the run directory {stray} is failed, of no rung of the ladder, and the reducer "
-            "refuses the product: move it to archive/",
+            f"the run directory {stray} is failed, of no run of the ladder (a rung or the join "
+            "control), and the reducer refuses the product: move it to archive/",
             ladder.CLEAR_RUN,
         )
         self.assertEqual(stderr.count("refused: "), 1)
@@ -956,10 +956,10 @@ class ExistingRunTests(RefusalRig):
         drive.write_json_atomic(other / "run.json", {"state": "complete"})
         strays.append(other)
         stderr = self.assert_refused(
-            f"the run directory {strays[0]} is complete, of no rung of the ladder, and the reducer "
-            "refuses the product: move it to archive/",
-            f"millennium/sage16-99-renamed is not a ladder rung on one of the boxes: the reducer "
-            f"refuses the product with the run directory {other}",
+            f"the run directory {strays[0]} is complete, of no run of the ladder (a rung or the "
+            "join control), and the reducer refuses the product: move it to archive/",
+            "millennium/sage16-99-renamed is not a run of the ladder (a rung or the join control) "
+            f"on one of the boxes: the reducer refuses the product with the run directory {other}",
             ladder.CLEAR_RUN,
         )
         self.assertEqual(stderr.count("refused: "), 2)
@@ -984,10 +984,11 @@ class ExistingRunTests(RefusalRig):
             drive.write_json_atomic(stray / "run.json", {"state": "complete"})
             strays.append(stray)
         stderr = self.assert_refused(
-            f"the run directory {strays[0]} is complete, of no rung of the ladder, and the reducer "
-            "refuses the product: move it to archive/",
-            f"millennium/{JOIN_CONTROL}-old is not a ladder rung on one of the boxes: the reducer "
-            f"refuses the product with the run directory {strays[1]}",
+            f"the run directory {strays[0]} is complete, of no run of the ladder (a rung or the "
+            "join control), and the reducer refuses the product: move it to archive/",
+            f"millennium/{JOIN_CONTROL}-old is not a run of the ladder (a rung or the join "
+            "control) on one of the boxes: the reducer refuses the product with the run directory "
+            f"{strays[1]}",
         )
         self.assertEqual(stderr.count("refused: "), 2)
 
@@ -1003,7 +1004,7 @@ class ExistingRunTests(RefusalRig):
         refusals, complete = ladder.inspect_other_runs(context, [], [MINI], no_control)
         self.assertEqual(complete, [])
         self.assertEqual(len(refusals), 1)
-        self.assertIn("complete, of no rung of the ladder", refusals[0])
+        self.assertIn("complete, of no run of the ladder (a rung or the join control)", refusals[0])
 
     def test_a_directory_of_no_box_is_refused(self) -> None:
         nowhere = self.work / "runs" / "nowhere"
