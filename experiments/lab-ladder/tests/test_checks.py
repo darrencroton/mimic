@@ -1386,6 +1386,56 @@ class JoinControlTests(LadderCase):
                     1,
                 )
 
+    def test_tagged_scalars_are_compared_as_written(self) -> None:
+        # With their tags resolved, both would be the integer 10; Mimic reads 012 as 12.
+        replace_text(self.rung(JOIN), "SubSteps: 10\n", "SubSteps: !!int 10\n")
+        replace_text(self.control(), "SubSteps: 10\n", "SubSteps: !!int 012\n")
+        self.fails(
+            self.judge(),
+            rf"^value of SubSteps is 012 in the join control's run file, and 10 in {JOIN}'s$",
+            1,
+        )
+
+    def test_tagged_shipped_value_is_read_as_the_generator_reads_it(self) -> None:
+        replace_text(
+            self.shipped("sage16"),
+            "FeedbackReheatingEpsilon: 3.0",
+            "FeedbackReheatingEpsilon: !!float 3.0",
+        )
+        files = generate.build_runfiles(generate.load_ladder(self.ladder), self.root)
+        self.assertEqual(files[f"{BOXES[0]}/{JOIN_CONTROL}.yaml"], self.control().read_text())
+        result = self.judge()
+        self.passes(result)
+        self.assertEqual(
+            result.differences,
+            [
+                {"parameter": name, "join": join, "join_control": control}
+                for name, join, control in JOIN_DIFFERENCES[BOXES[0]]
+            ],
+        )
+
+    def test_key_given_twice_in_the_control_is_an_error(self) -> None:
+        replace_text(self.control(), "SubSteps: 10\n", "SubSteps: 10\nSubSteps: 10\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = checks.main(["join-control", BOXES[0], "--root", str(self.root)])
+        data = json.loads(out.getvalue())
+        self.assertEqual((status, data["verdict"]), (2, "error"))
+        self.assertEqual(len(data["reasons"]), 1, data["reasons"])
+        self.assertRegex(
+            data["reasons"][0],
+            rf"^{re.escape(str(self.control()))} line \d+: key 'SubSteps' is given twice$",
+        )
+
+    def test_quoted_scalar_against_the_same_plain_text_is_named_quoted(self) -> None:
+        replace_text(self.control(), "output_filename: model\n", "output_filename: 'model'\n")
+        self.fails(
+            self.judge(),
+            r"^value of output\.output_filename is 'model' \(quoted\) in the join control's run "
+            rf"file, and model in {JOIN}'s$",
+            1,
+        )
+
     def test_shipped_decimal_that_yaml_reads_as_text_is_read_as_the_generator_reads_it(
         self,
     ) -> None:
@@ -1441,6 +1491,23 @@ class JoinControlTests(LadderCase):
             [item["parameter"] for item in result.differences],
             ["FeedbackReheatingEpsilon", "ReIncorporationFactor"],
         )
+
+    def test_join_value_in_no_ascii_decimal_form_is_a_difference(self) -> None:
+        # Python's decimal reads both as 0.0584; neither is a decimal in ASCII digits.
+        path = self.rung(JOIN)
+        text = path.read_text()
+        for value in ("0.058_4", "\uff10.\uff10\uff15\uff18\uff14"):
+            with self.subTest(value=value):
+                self.assertEqual(decimal.Decimal(value), decimal.Decimal("0.0584"))
+                path.write_text(
+                    text.replace("RadioModeEfficiency: 0.0584", f"RadioModeEfficiency: {value}")
+                )
+                result = self.judge()
+                self.passes(result)
+                self.assertIn(
+                    {"parameter": "RadioModeEfficiency", "join": value, "join_control": "0.0584"},
+                    result.differences,
+                )
 
     def test_whole_expected_product_is_written_as_the_generator_writes_it(self) -> None:
         shipped = self.shipped("sage16", "mini-uchuu")

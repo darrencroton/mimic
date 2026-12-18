@@ -1097,60 +1097,45 @@ RUNS_DIRECTORY = "experiments/lab-ladder/work/runs"
 # A finite decimal written without an exponent: the form a value the join control reads must have.
 PLAIN_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 
+# A finite decimal in ASCII digits, with or without an exponent: the form a value must have to be
+# compared as a number in the differences.
+FINITE_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
 
 class _PlainText(str):
     """A plain (unquoted) scalar as the text it is written as, whatever YAML would read it as."""
 
 
-class _TextLoader(
-    yaml.reader.Reader,
-    yaml.scanner.Scanner,
-    yaml.parser.Parser,
-    yaml.composer.Composer,
-    yaml.constructor.SafeConstructor,
-    yaml.resolver.BaseResolver,
-):
-    """A loader that reads every scalar as its text, refusing a key given twice in one mapping.
+def _scalar_texts(node: yaml.Node, path: Path) -> Any:
+    """Convert a composed YAML node to ordered data whose every scalar is its written text.
 
-    No scalar is resolved to a number, a boolean or a null, as Mimic reads each as the text it is:
-    a plain scalar is a `_PlainText`, a quoted one a `str`.
+    A scalar's tag, implicit or explicit (``!!int``, ``!!bool``, ``!!null``, ...), is ignored, as
+    the generator ignores it: a plain scalar is a `_PlainText`, a quoted one a `str`. A key given
+    twice in one mapping, or a key that is not a scalar, is refused.
     """
-
-    def __init__(self, stream: bytes) -> None:
-        yaml.reader.Reader.__init__(self, stream)
-        yaml.scanner.Scanner.__init__(self)
-        yaml.parser.Parser.__init__(self)
-        yaml.composer.Composer.__init__(self)
-        yaml.constructor.SafeConstructor.__init__(self)
-        yaml.resolver.BaseResolver.__init__(self)
-
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        seen = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=True)
-            if key in seen:
-                raise yaml.constructor.ConstructorError(
-                    None, None, f"key {key!r} is given twice", key_node.start_mark
-                )
-            seen.add(key)
-        return super().construct_mapping(node, deep)
-
-
-def _construct_text(loader: _TextLoader, node: yaml.ScalarNode) -> str:
-    text = loader.construct_scalar(node)
-    return _PlainText(text) if node.style is None else text
-
-
-_TextLoader.add_constructor("tag:yaml.org,2002:str", _construct_text)
+    if isinstance(node, yaml.ScalarNode):
+        return _PlainText(node.value) if node.style is None else str(node.value)
+    if isinstance(node, yaml.SequenceNode):
+        return [_scalar_texts(item, path) for item in node.value]
+    mapping: dict[str, Any] = {}
+    for key_node, value_node in node.value:
+        line = key_node.start_mark.line + 1
+        if not isinstance(key_node, yaml.ScalarNode):
+            raise CheckError(f"{path} line {line}: a key is not a scalar")
+        key = _scalar_texts(key_node, path)
+        if key in mapping:
+            raise CheckError(f"{path} line {line}: key {str(key)!r} is given twice")
+        mapping[key] = _scalar_texts(value_node, path)
+    return mapping
 
 
 def _parse_texts(data: bytes, path: Path) -> dict[str, Any]:
-    """Parse a YAML document that is a mapping, keeping every scalar as its own text."""
+    """Parse a YAML document that is a mapping, keeping every scalar as its written text."""
     try:
-        document = yaml.load(data, Loader=_TextLoader)  # safe: SafeConstructor, no tags resolved
+        node = yaml.compose(data, Loader=yaml.SafeLoader)  # composed only: nothing is constructed
     except (yaml.YAMLError, ValueError, TypeError) as err:
         raise CheckError(f"{path} is not readable YAML: {' '.join(str(err).split())}") from err
-    return _mapping(document, str(path))
+    return _mapping(None if node is None else _scalar_texts(node, path), str(path))
 
 
 @dataclass
@@ -1232,14 +1217,11 @@ def _plain_decimal(value: Any) -> decimal.Decimal | None:
 
 
 def _finite_decimal(value: Any) -> decimal.Decimal | None:
-    """Read a plain scalar as a decimal in any finite form (``5.84e-2``, ``584e-4``); else None."""
-    if not isinstance(value, _PlainText):
-        return None
-    try:
-        number = decimal.Decimal(value)
-    except decimal.InvalidOperation:
-        return None
-    return number if number.is_finite() else None
+    """Read a plain scalar as a decimal in ASCII digits, with or without an exponent (``5.84e-2``,
+    ``584e-4``); else None, so ``1_000`` and full-width digits are no number."""
+    if isinstance(value, _PlainText) and FINITE_DECIMAL.fullmatch(value):
+        return decimal.Decimal(value)
+    return None
 
 
 def _exact_product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal:
@@ -1256,9 +1238,20 @@ def _decimal_text(value: decimal.Decimal) -> str:
     return f"{text}.0" if "." not in text else text
 
 
+def _side(value: Any, other: Any) -> str:
+    """Write one side of a difference, marking a quoted scalar whose text the other side shares."""
+    quoted = isinstance(value, str) and not isinstance(value, _PlainText)
+    if quoted and isinstance(other, _PlainText) and other == value:
+        return f"{value!r} (quoted)"
+    return _show(value)
+
+
 def _not_plain_decimal(value: Any) -> tuple[str, str]:
-    """Write a value the rules read as a plain decimal, and say why it is not one; ("", "") when
-    it is one."""
+    """Write a value the rules read as a plain decimal, and say why it is not one.
+
+    Returns:
+        The value's text, and the reason it is not a plain decimal, which is empty when it is one.
+    """
     if _plain_decimal(value) is not None:
         return str(value), ""
     if isinstance(value, _PlainText):
@@ -1378,8 +1371,8 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     own = [("output", "output_directory"), *(("modules", "parameters", p) for p in spec.rules)]
     for what, path, a, b in _data_differences(*_set_aside(control, join, own)):
         result.failures.append(
-            f"{what} of {_dotted(path) or 'the file'} is {_show(a)} in the join control's run "
-            f"file, and {_show(b)} in {spec.rung}'s"
+            f"{what} of {_dotted(path) or 'the file'} is {_side(a, b)} in the join control's "
+            f"run file, and {_side(b, a)} in {spec.rung}'s"
         )
 
     directory = f"{RUNS_DIRECTORY}/{box}/{spec.name}/output"
