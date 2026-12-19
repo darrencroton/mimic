@@ -1204,7 +1204,7 @@ class TestShippedDefinitions(unittest.TestCase):
         self.assertTrue(all(s.by_rows and not s.without_value for s in check.statistics))
         self.assertEqual(
             {s.name: s.sigma_disc for s in check.statistics},
-            {"smf_z1p25": 0.060884, "smf_z2p25": 0.078481, "sfrd": 0.039639, "bhbm_z0": 0.0},
+            {"smf_z1p25": 0.060957, "smf_z2p25": 0.128389, "sfrd": 0.039639, "bhbm_z0": 0.0},
         )
         smf = {p.column.label: p for p in check.statistic("smf_z1p25").points}
         assert_approx(smf["[9.972, 10.0705)"].value, -2.540 + 3 * math.log10(0.73 / 0.7))

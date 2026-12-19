@@ -305,7 +305,8 @@ class TestSage26Spec(unittest.TestCase):
             self.assertEqual(reasons[name], HELD_BY_RANGES)
 
     def test_the_sage16_specs_statistics_and_targets(self):
-        """Every statistic is the sage16 spec's: name, kind, snapshots, edges, target, held back."""
+        """Every statistic is the sage16 spec's: name, kind, snapshots, redshifts, edges, target
+        kind, target and held back."""
         self.assertEqual(len(self.spec.statistics), 6)
         for mine, theirs in zip(self.spec.statistics, self.sage16.statistics, strict=True):
             with self.subTest(statistic=mine.name):
