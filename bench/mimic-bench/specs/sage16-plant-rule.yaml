@@ -1,27 +1,28 @@
-# Plant rule for the `plant` stages on specs/sage16-calibration.yaml: an example holding the values
-# one planted-truth campaign fixed beforehand, not a default. `identifiable` and `points` are read
-# by `plant points`; `plant score` also reads `gates` and `identifiable` (a non-empty list). Every
-# key is required except `points.fixed`, `gates.recovery.containment_level` and, for a spec with no
-# SubSteps range (which has none to draw), `points.numerics`, which is then refused.
+# Plant rule for the `plant` stages on specs/sage16-calibration.yaml: one planted point, with no
+# coordinate fixed beforehand and no SubSteps of its own, since the spec holds SubSteps at 10.
+# `identifiable` and `points` are read by `plant points`; `plant score` also reads `gates` and
+# `identifiable` (a non-empty list). Every key is required except `points.fixed`,
+# `gates.recovery.containment_level` and, for a spec with no SubSteps range (as here),
+# `points.numerics`, which is then refused.
 #
 # Read by mimic_bench.plant.load_rule. Unit coordinates run over [0, 1] along each searched
 # parameter's range, linear in its scale; distances are Euclidean over the searched ones.
 
-# Searched parameters whose coordinate must also differ from the shipped one (min_distance below).
-identifiable: [SfrEfficiency, ReIncorporationFactor]
+# Searched parameters whose coordinate must also differ from the shipped one (min_distance below):
+# the two with the largest total Sobol index over the masked columns of specs/sage16-fit-core.yaml,
+# in the sensitivity analysis of an emulator fitted on the spec's pilot set with each empty
+# mass-function bin at its count floored at one.
+identifiable: [SfrEfficiency, BlackHoleGrowthRate]
 
 points:
-  count: 3
+  count: 1
   # Bounds the searched coordinates of a point; the inert coordinate is drawn over [0, 1].
   domain: [0.1, 0.9]
   min_distance:
     shipped: 0.5        # from the shipped point
     identifiable: 0.15  # from the shipped value, in each identifiable coordinate
     pair: 0.6           # between two chosen points
-  numerics: [10, 10, 30]  # SubSteps of each point, inside the spec's range (when it has one)
   candidates_log2: 16     # 2**16 scrambled Sobol candidates
-  # The first point's coordinate is set here, outside `domain`, before any test.
-  fixed: {parameter: ReIncorporationFactor, unit: 0.95}
 
 # The tolerances `plant score` judges a planted calibration by.
 gates:

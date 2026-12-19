@@ -103,7 +103,41 @@ statistics:
         # 0.00012380 x (0.73 / 0.7)^3
         - {row: 30, column: sigma_phi, expected: 0.0001404090513119534}
 
+  - name: smf_z0_driver
+    kind: mass_function
+    property: StellarMass
+    snapshots: [63]
+    bins:
+      # The midpoints of the table's 24 centres (6.125 to 11.875, 0.25 dex apart), with the
+      # outer edges mirrored from the nearest centre: multiples of 0.25 from 6.0 to 12.0.
+      edges: [6.0, 6.25, 6.5, 6.75, 7.0, 7.25, 7.5, 7.75, 8.0, 8.25, 8.5, 8.75, 9.0, 9.25, 9.5,
+              9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25, 11.5, 11.75, 12.0]
+    target:
+      table: driver2022_smf
+      x: log10_mass
+      y: log10_phi
+      err: err_log10_phi
+      comparison_window: [0.0, 0.1]
+      conversion:
+        # log10(M / Msun h70^-2), Chabrier: to the simulation's h; no IMF shift, the model's IMF
+        # being Chabrier.
+        x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
+        # log10 of number per dex per Mpc^3 h70^-3, as published (without the paper's +0.0807
+        # dex re-normalisation): plus 3 log10(h / 0.7).
+        y: {function: convert_log_density, h_power: 3, table_h: 0.7}
+        # The error in dex: a log10 difference carries no h.
+        err: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+      # The row with log10_mass 10.125 (0-based data row 7; the table lists its rows from the
+      # most massive down).
+      witnesses:
+        # 10.125 - 2 log10(0.73 / 0.7)
+        - {row: 7, column: log10_mass, expected: 10.088550359787602}
+        # -2.274 + 3 log10(0.73 / 0.7)
+        - {row: 7, column: log10_phi, expected: -2.2193255396814027}
+
   - name: bhbm_z0
+    # Held back: kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: binned_median
     x_property: BulgeMass
     y_property: BlackHoleMass
@@ -125,6 +159,8 @@ statistics:
           scale: log10
 
   - name: sfrd
+    # Held back: kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: density
     property: StarFormationRate
     snapshots: [63, 58, 48, 41, 37, 32, 27]
@@ -229,40 +265,6 @@ statistics:
         - {row: 118, column: log10_mass, expected: 10.512550359787602}
         # -3.275 + 3 log10(0.73 / 0.7)
         - {row: 118, column: log10_phi, expected: -3.2203255396814026}
-
-  - name: smd
-    # Held back: kept out of every fit, an independent check of a calibration.
-    held_back: true
-    kind: density
-    property: StellarMass
-    snapshots: [63, 48, 41, 37, 32, 27]
-    target:
-      table: smd_marchesini2009_compilation
-      y: log10_rho
-      # The table's asymmetric errors on log10_rho (its rows give "-err, +err"), for an error
-      # model to read.
-      err_low: err_minus
-      err_high: err_plus
-      comparison_window: [0.0, 4.0]
-      # Each snapshot to every row (of every survey) whose [z_min, z_max] holds its redshift, so
-      # no survey is chosen over another.
-      matches:
-        - {snapshot: 63, rows: [33]}
-        - {snapshot: 48, rows: [4, 11, 25, 33, 37]}
-        - {snapshot: 41, rows: [0, 5, 13, 21, 27, 33, 38]}
-        - {snapshot: 37, rows: [0, 6, 15, 23, 29, 34, 39]}
-        - {snapshot: 32, rows: [2, 7, 17, 31, 35, 40]}
-        - {snapshot: 27, rows: [9, 19, 32, 36, 42]}
-      conversion:
-        # log10(Msun Mpc^-3) at H0 = 70, pseudo-Kroupa: to the simulation's h and Chabrier,
-        # -0.0492 dex = log10(1 / 1.12) to four decimals (the paper's own factor, its section 7).
-        y: {function: convert_log_density, h_power: 1, table_h: 0.7, imf_shift_dex: -0.0492}
-        # Errors in dex: a log10 difference carries no h.
-        err_low: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
-        err_high: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
-      witnesses:
-        # fontana2006 at 0.4 < z < 0.6 (0-based data row 25): 8.26 + log10(0.73 / 0.7) - 0.0492
-        - {row: 25, column: log10_rho, expected: 8.229024820106199}
 
 # --- The design and the store --------------------------------------------------------------
 design:

@@ -1,22 +1,50 @@
-# Check definition: the held-back statistics of specs/sage16-calibration.yaml. PROVISIONAL: the
-# check definition a calibration against real observations uses is recorded before that
-# calibration, and its error models and masks are pinned when it is frozen; this file is the
-# starting point, not that record.
+# Check definition: the held-back statistics of specs/sage16-calibration.yaml, which no fit
+# definition may name: the stellar mass functions of Muzzin et al. (2013) at z = 1.25 and 2.25, the
+# cosmic star formation rate density of Driver et al. (2018) and the black hole-bulge mass relation
+# of Davis et al. (2019) and Sahu et al. (2019).
 #
 # Read by mimic_bench.fit_definition.load_check_definition against the spec, which checks every
 # statistic (it must have a target and be held back), every error model (its requirements and
 # scales against the statistic's target) and every masked point (its target value and sigma must
 # be finite). A check definition has no weight and no implausibility cut: its statistics are never
-# an objective, only compared with a run (mimic-bench.py check). Each column the table target
-# matches to several rows (each smd snapshot to every survey's row holding its redshift) is
-# compared row by row, the rows never combined. Scalars follow YAML 1.2.
+# an objective, only compared with a run (mimic-bench.py check), each matched table row its own
+# point. Scalars follow YAML 1.2.
+#
+# Each sigma_disc is the model discrepancy in dex, the root of the sum of the squares of its
+# measured terms; each table's error and each run's counting noise are counted by the bench, not
+# here. Every statistic carries the partial-box offset: the spec's statistics were reduced from
+# runs on tree files 0-7 and on the whole Millennium box at six parameter points (the shipped point
+# and five points of a Sobol design over the searched ranges), SubSteps held at 10. At each point
+# the whole box's value less that of files 0-7 is averaged over the masked columns with
+# inverse-variance weights from both runs' counting noise; the term is the root of the mean over
+# the points of that average squared less its noise variance (0 if negative), a column with no
+# value in either run being left out.
+#
+# A column with no model value: a mass-function bin holding no model galaxy is compared at the
+# count floored at one, log10 of one galaxy per volume and bin width, with a one-galaxy variance
+# (on tree files 0-7 the most massive bins at z = 1.25 and 2.25 hold no galaxy at some parameter
+# points); a black hole-bulge bin holding fewer than min_count (10) model galaxies, or a star
+# formation rate density of zero, has no model value, which fails its statistic.
 name: sage16-check-heldback
 
 statistics:
   # The z = 1.25 stellar mass function of Muzzin et al. (2013), every one of its 24 bins (each has a
   # table row), with the larger of the table's upper and lower log10 errors per bin.
   - name: smf_z1p25
-    sigma_disc: 0
+    # Three measured terms: sqrt(0.008807^2 + 0.060243^2 + 0^2) = 0.060884.
+    # * 0.008807, the partial-box offset (above).
+    # * 0.060243, the cosmology residual. The table assumes Omega_m 0.3 and Omega_Lambda 0.7,
+    #   Millennium 0.25 and 0.75. At the shell's volume-weighted mean redshift (1.261) the masses
+    #   move by 2 log10 of the ratio of the luminosity distances (+0.0314 dex) and the densities by
+    #   minus log10 of the ratio of the shell's comoving volumes (-0.0605 dex); at a fixed model
+    #   mass a bin's log10 phi then moves by the density shift less the mass shift times the
+    #   table's local slope d log10 phi / d log10 M, and the term is the root mean square of that
+    #   over the 24 bins.
+    # * 0, the scatter between surveys: the Schechter fit of Mortlock et al. (2015) at 1.0 < z < 1.5
+    #   against this table over its 24 bins, the root of half the mean of the squared difference in
+    #   log10 phi less the statistical variances, is 0 because that mean is negative; leaving out
+    #   one bin at a time, it is at most 0.072, without the most massive bin.
+    sigma_disc: 0.060884
     error_model: {kind: table_log_asymmetric, low: err_low_log10_phi, high: err_up_log10_phi}
     mask:
       columns: ["[9.4795, 9.5785)", "[9.5785, 9.677)", "[9.677, 9.775)", "[9.775, 9.8735)",
@@ -31,7 +59,14 @@ statistics:
   # The z = 2.25 stellar mass function of Muzzin et al. (2013), every one of its 13 bins, with the
   # same error model.
   - name: smf_z2p25
-    sigma_disc: 0
+    # Three measured terms: sqrt(0.043394^2 + 0.065393^2 + 0^2) = 0.078481.
+    # * 0.043394, the partial-box offset (above).
+    # * 0.065393, the cosmology residual, computed as for smf_z1p25 at the shell's volume-weighted
+    #   mean redshift (2.251; masses +0.0417 dex, densities -0.0773 dex), over the 13 bins.
+    # * 0, the scatter between surveys: the Schechter fit of Mortlock et al. (2015) at 2.0 < z < 2.5
+    #   against this table over its 13 bins, computed as for smf_z1p25, is 0 because the mean is
+    #   negative; leaving out one bin at a time, it is at most 0.072.
+    sigma_disc: 0.078481
     error_model: {kind: table_log_asymmetric, low: err_low_log10_phi, high: err_up_log10_phi}
     mask:
       columns: ["[10.5425, 10.6355)", "[10.6355, 10.7285)", "[10.7285, 10.8215)",
@@ -40,11 +75,32 @@ statistics:
                 "[11.3805, 11.4735)", "[11.4735, 11.5665)", "[11.5665, 11.6595)",
                 "[11.6595, 11.7525)"]
 
-  # The stellar mass density at its six snapshots, each matched row its own point (31 points over
-  # 28 distinct rows), with the larger of the row's lower and upper log10 errors (the spec's smd
-  # target declares the table's err_minus and err_plus as err_low and err_high).
-  - name: smd
-    sigma_disc: 0
-    error_model: {kind: table_log_asymmetric, low: err_minus, high: err_plus}
+  # The cosmic star formation rate density at all seven snapshots, with the table's three log
+  # errors (Poisson, cosmic variance, AGN classification) added linearly, as Driver et al. show
+  # them.
+  - name: sfrd
+    # Two measured terms: sqrt(0.010682^2 + 0.038172^2) = 0.039639.
+    # * 0.010682, the partial-box offset (above).
+    # * 0.038172, the scatter between surveys: this table's seven matched rows against the fit of
+    #   Madau & Dickinson (2014, their equation 15, times 0.63 for a Chabrier initial mass
+    #   function) at each row's volume-weighted mean redshift, both at H0 = 70; the root of half
+    #   the mean of the squared difference in log10 less the table's error variance (its three
+    #   errors summed linearly), 0 if negative.
+    sigma_disc: 0.039639
+    error_model: {kind: table_sum, columns: [err_poisson, err_cosmic_variance, err_agn]}
     mask:
-      snapshots: [63, 48, 41, 37, 32, 27]
+      snapshots: [63, 58, 48, 41, 37, 32, 27]
+
+  # The black hole-bulge mass relation: every bin, each holding at least min_count (10) of the
+  # table's objects. The table's counts per bin are 20, 27, 12 and 11; the error of each median
+  # is its bootstrap standard error.
+  - name: bhbm_z0
+    # One measured term, the partial-box offset (above), which is 0: the mean over the points of
+    # the squared offset less its noise variance is negative (-4.2e-05 dex^2). The repository
+    # holds one table of these masses, so no scatter between surveys is measured. With a
+    # discrepancy of 0, a model median is judged against the bootstrap error and the run's own
+    # sampling variance alone.
+    sigma_disc: 0
+    error_model: {kind: bootstrap_median, n_boot: 1000, seed: 1}
+    mask:
+      centres: [9.75, 10.25, 10.75, 11.25]
