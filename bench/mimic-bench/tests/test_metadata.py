@@ -117,22 +117,22 @@ EXPECTED_RECORDS = [
 
 SAGE16_RULES = {
     "SfrEfficiency": ["factor 5 above", "factor 50 below", "0.05"],
-    "StarFormingDiskFactor": ["factor 5 below", "3.33 above", "3.0"],
-    "FeedbackReheatingEpsilon": ["factor 5 below", "3.33 above", "3.0"],
+    "StarFormingDiskFactor": ["factor 5 below", "10/3 above", "3.0"],
+    "FeedbackReheatingEpsilon": ["factor 5 below", "10/3 above", "3.0"],
     "FeedbackEjectionEfficiency": ["factor 5 either side", "0.3"],
     "ReIncorporationFactor": ["factor 5 either side", "0.15"],
     "RadioModeEfficiency": ["factor 5 above", "factor 50 below", "0.08"],
     "BlackHoleGrowthRate": ["factor 5 either side", "0.015"],
     "QuasarModeEfficiency": ["factor 5 above", "factor 50 below", "0.005"],
     "FracZleaveDisk": ["from 0 to 0.6", "lower bound"],
-    "ThresholdMajorMerger": ["from 0.1 to 0.5", "factor 3 below", "1.67 above", "0.3"],
+    "ThresholdMajorMerger": ["from 0.1 to 0.5", "factor 3 below", "5/3 above", "0.3"],
     "ThresholdSatDisruption": ["factor 4 either side", "1.0"],
 }
 """The words of the range rule each sage16 reason set about the shipped value must state, each
 of them also stating that it is not a literature bound."""
 
 SAGE16_OTHER_REASONS = {
-    "RecycleFraction": ["0.43", "Chabrier (2003)", "not searched"],
+    "RecycleFraction": ["0.43", "Chabrier (2003, PASP 115, 763)", "not searched"],
     "Yield": ["Vincenzo", "Krumholz", "Peeples", "Griffith", "Chabrier"],
 }
 """The words the two sage16 reasons not set about the shipped value must state: the recycling
@@ -371,8 +371,9 @@ class TestSage16ParameterRanges(unittest.TestCase):
                     self.assertIn(word, reasons[name])
         self.assertEqual(
             records[0].reason,
-            "held at the run file's 0.17, a property of the cosmology, not of the galaxy physics. "
-            "The range, a design choice about the shipped value, is not searched.",
+            "held at the run file's 0.17, the package's value; the cosmic baryon fraction is a "
+            "property of the cosmology, not of the galaxy physics. The range, a design choice "
+            "about the shipped value, is not searched.",
         )
 
         # Defaults read independently of the reader, with PyYAML's safe loader; descriptions

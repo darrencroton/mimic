@@ -7,8 +7,8 @@
 # statistic (it must have a target and be held back), every error model (its requirements and
 # scales against the statistic's target) and every masked point (its target value and sigma must
 # be finite). A check definition has no weight and no implausibility cut: its statistics are never
-# an objective, only compared with a run (mimic-bench.py check), each matched table row its own
-# point. Scalars follow YAML 1.2.
+# an objective, only compared with a run (mimic-bench.py check). Each matched table row is its own
+# point, but a table of objects (bhbm_z0's) gives one point per bin. Scalars follow YAML 1.2.
 #
 # Each sigma_disc is the model discrepancy in dex, the root of the sum of the squares of its
 # measured terms, each term written to enough decimals that its root gives the stated value; each
@@ -38,19 +38,22 @@ statistics:
     # * 0.009301, the partial-box offset (above).
     # * 0.060243, the cosmology residual. The table assumes Omega_m 0.3 and
     #   Omega_Lambda 0.7, Millennium 0.25 and 0.75. At the shell's volume-weighted mean redshift
-    #   (1.261) the masses move by 2 log10 of the ratio of the luminosity distances (+0.0314 dex)
-    #   and the densities by minus log10 of the ratio of the shell's comoving volumes
-    #   (-0.0605 dex); at a fixed model mass a bin's log10 phi then moves by the density shift less
-    #   the mass shift times the table's local slope d log10 phi / d log10 M, and the term is the
-    #   root mean square of that over the 24 bins. The slope at a row is the difference in log10
-    #   phi between its two neighbouring rows over their difference in log10 M, in the table's
-    #   coordinates; at the first and last rows, between the row and its one neighbour.
-    # * 0, the scatter between surveys: the Schechter fit of Mortlock et al. (2015) at
-    #   1.0 < z < 1.5 against this table over its 24 bins, both at a Chabrier initial mass function
-    #   (this table's Kroupa masses less 0.04 dex) and H0 = 70 in the cosmology the two share. The
-    #   root of half the mean of the squared difference in log10 phi less the square of the
-    #   table's error is 0 because that mean is negative; leaving out one bin at a time, it is at
-    #   most 0.0720, without the most massive bin (log10 M 11.793 in the table).
+    #   (1.2613609) the masses move by 2 log10 of the ratio of the luminosity distances
+    #   (+0.0313656 dex) and the densities by minus log10 of the ratio of the shell's comoving
+    #   volumes (-0.0605235 dex); at a fixed model mass a bin's log10 phi then moves by the density
+    #   shift less the mass shift times the table's local slope d log10 phi / d log10 M, and the
+    #   term is the root mean square of that over the 24 bins. The slope at a row is the
+    #   difference in log10 phi between its two neighbouring rows over their difference in
+    #   log10 M, in the table's coordinates; at the first and last rows, between the row and its
+    #   one neighbour.
+    # * 0, the scatter between surveys: the single-Schechter fit of Mortlock et al. (2015, MNRAS
+    #   447, 2) to the total stellar mass function at 1.0 < z < 1.5, from their Table 2
+    #   (log10 M* 11.04, log10 phi* -3.21, alpha -1.31; their equation 5, per dex), against this
+    #   table over its 24 bins, both at a Chabrier initial mass function (this table's Kroupa
+    #   masses less 0.04 dex) and H0 = 70 in the cosmology the two share. The root of half the
+    #   mean of the squared difference in log10 phi less the square of the table's error is 0
+    #   because that mean is negative; leaving out one bin at a time, it is at most 0.0720,
+    #   without the most massive bin (log10 M 11.793 in the table).
     sigma_disc: 0.060957
     error_model: {kind: table_log_asymmetric, low: err_low_log10_phi, high: err_up_log10_phi}
     mask:
@@ -70,12 +73,13 @@ statistics:
     # Three measured terms: sqrt(0.110487^2 + 0.065393^2 + 0^2) = 0.128389.
     # * 0.110487, the partial-box offset (above).
     # * 0.065393, the cosmology residual, computed as for smf_z1p25 at the shell's
-    #   volume-weighted mean redshift (2.251; masses +0.0417 dex, densities -0.0773 dex), over
-    #   the 13 bins.
-    # * 0, the scatter between surveys: the Schechter fit of Mortlock et al. (2015) at
-    #   2.0 < z < 2.5 against this table over its 13 bins, computed as for smf_z1p25, is 0 because
-    #   the mean is negative; leaving out one bin at a time, it is at most 0.0718, without the
-    #   most massive bin (log10 M 11.706 in the table).
+    #   volume-weighted mean redshift (2.2507793; masses +0.0416661 dex, densities
+    #   -0.0772603 dex), over the 13 bins.
+    # * 0, the scatter between surveys: the single-Schechter fit of Mortlock et al. (2015) at
+    #   2.0 < z < 2.5 (log10 M* 11.02, log10 phi* -3.78, alpha -1.56, from the same table) against
+    #   this table over its 13 bins, computed as for smf_z1p25, is 0 because the mean is negative;
+    #   leaving out one bin at a time, it is at most 0.0718, without the most massive bin
+    #   (log10 M 11.706 in the table).
     sigma_disc: 0.128389
     error_model: {kind: table_log_asymmetric, low: err_low_log10_phi, high: err_up_log10_phi}
     mask:

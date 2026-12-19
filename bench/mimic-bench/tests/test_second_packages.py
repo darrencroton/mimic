@@ -98,13 +98,13 @@ SAGE26_RANGES = {
         (7.0, 80.0),
         "log",
         False,
-        ("Kravtsov et al. (2004)", "Croton et al. (2016"),
+        ("Kravtsov et al. (2004, ApJ 609, 482)", "Croton et al. (2016"),
     ),
     "Reionization_zr": (
         (0.7, 8.0),
         "log",
         False,
-        ("Kravtsov et al. (2004)", "Croton et al. (2016"),
+        ("Kravtsov et al. (2004, ApJ 609, 482)", "Croton et al. (2016"),
     ),
     "MShockMsun": ((2.0e11, 2.0e12), "log", True, ("Keres et al. (2009", "Dekel & Birnboim (2006")),
     "EnhancedSFEfficiency": (

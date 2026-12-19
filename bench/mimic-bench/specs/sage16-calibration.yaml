@@ -50,9 +50,11 @@ switches:
   AGNrecipe: 2
 
 # --- What each run is reduced to, and compared with ------------------------------------------
-# Bin edges are in each table's own coordinates; conversions bring the table to the
-# simulation's h (0.73) and the model's IMF. Every converted column carries a witness: one cell
-# whose converted value the loader recomputes and checks.
+# Bin edges are in each table's own coordinates. Conversions bring each table to the
+# simulation's h (0.73) and the model's IMF where the table's conventions allow, and a statistic's
+# comments say where they do not (smf_z0's masses take no IMF shift, bhbm_z0's masses no h
+# conversion). Every converted column carries a witness: one cell whose converted value the
+# loader recomputes and checks.
 statistics:
   - name: smf_z0
     kind: mass_function
@@ -70,11 +72,11 @@ statistics:
       err: sigma_phi
       comparison_window: [0.0, 0.2]
       conversion:
-        # log10(M / Msun) at H0 = 70, each galaxy's mass the mean of two Kroupa and two Chabrier
+        # log10(M / Msun) at H0 = 70, each galaxy's log M the mean of two Kroupa and two Chabrier
         # estimates: to the simulation's h, with no IMF shift. The masses are taken as Chabrier's,
-        # the model's IMF; by the -0.04 dex that brings Muzzin et al.'s Kroupa masses to Chabrier
-        # below, they sit about 0.02 dex high, which is part of the scatter between this table and
-        # Driver et al.'s that the fits' model discrepancy carries.
+        # the model's IMF. By the -0.04 dex that brings Muzzin et al.'s Kroupa masses to Chabrier
+        # below, this table's masses sit about 0.02 dex high; that offset is part of the scatter
+        # between this table and Driver et al.'s that the fits' model discrepancy carries.
         x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
         # Number per Mpc^3 per dex at H0 = 70, and its Poisson error: times (h / 0.7)^3. The
         # values are the table's, for its 0.0033 < z < 0.05 volume, without the factor 1.13 that
@@ -142,7 +144,9 @@ statistics:
       y: log10_mbh
       comparison_window: [0.0, 0.1]
       conversion:
-        x: {function: none, note: "the published masses: mixed distance methods, no single h conversion"}
+        x:
+          function: none
+          note: "the published masses: mixed distance methods, no single h conversion"
         y:
           function: none
           note: "the published masses: mixed distance methods, no single h conversion"
