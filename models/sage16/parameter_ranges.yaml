@@ -11,11 +11,13 @@
 parameters:
 
   - name: GlobalBaryonFraction
-    description: Cosmic baryon fraction (Planck 2018)
+    description: Cosmic baryon fraction
     range: [0.10, 0.20]
     scale: linear
     searched: false
-    reason: a property of the cosmology, not of the galaxy physics; held at the run file's value
+    reason: >-
+      held at the run file's 0.17, a property of the cosmology, not of the galaxy physics. The
+      range, a design choice about the shipped value, is not searched.
 
   - name: SfrEfficiency
     description: Star formation efficiency
@@ -23,11 +25,11 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 above the template's shipped 0.05 and a factor 50 below it.
-      Its lower end lies a decade below a factor 5 because a calibration of this package at
-      ten substeps finds its best value at 0.01, a factor 5 below the shipped value; the wider
-      range keeps that value off the face of the search box. This is a design choice about the
-      shipped value, not a literature bound.
+      the range is a factor 5 above the run file's 0.05 and a factor 50 below it. Its lower end lies
+      a decade below the factor-5 bound, 0.01, so that a best point near that bound lies inside the
+      search box, not on its face: an earlier calibration of this package at ten substeps placed its
+      best value on the lower face of a factor-5 range. This is a design choice about the shipped
+      value, not a literature bound.
 
   - name: StarFormingDiskFactor
     description: Number of disc scale radii to form stars over
@@ -35,7 +37,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 below and 3.33 above the template's shipped 3.0.
+      the range is a factor 5 below and 3.33 above the run file's 3.0.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: FeedbackReheatingEpsilon
@@ -44,7 +46,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 below and 3.33 above the template's shipped 3.0.
+      the range is a factor 5 below and 3.33 above the run file's 3.0.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: FeedbackEjectionEfficiency
@@ -53,7 +55,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the template's shipped 0.3.
+      the range is a factor 5 either side of the run file's 0.3.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: ReIncorporationFactor
@@ -62,7 +64,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the template's shipped 0.15.
+      the range is a factor 5 either side of the run file's 0.15.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: RadioModeEfficiency
@@ -71,11 +73,11 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 above the template's shipped 0.08 and a factor 50 below it.
-      Its lower end lies a decade below a factor 5 because a calibration of this package at
-      ten substeps finds its best value at 0.016, a factor 5 below the shipped value; the wider
-      range keeps that value off the face of the search box. This is a design choice about the
-      shipped value, not a literature bound.
+      the range is a factor 5 above the run file's 0.08 and a factor 50 below it. Its lower end lies
+      a decade below the factor-5 bound, 0.016, so that a best point near that bound lies inside the
+      search box, not on its face: an earlier calibration of this package at ten substeps placed its
+      best value on the lower face of a factor-5 range. This is a design choice about the shipped
+      value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: BH growth efficiency during mergers
@@ -83,7 +85,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the template's shipped 0.015.
+      the range is a factor 5 either side of the run file's 0.015.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: QuasarModeEfficiency
@@ -92,10 +94,10 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 above the template's shipped 0.005 and a factor 50 below it.
-      Its lower end lies a decade below a factor 5 because a calibration of this package at
-      ten substeps finds its best value at 0.001, a factor 5 below the shipped value; the wider
-      range keeps that value off the face of the search box. This is a design choice about the
+      the range is a factor 5 above the run file's 0.005 and a factor 50 below it. Its lower end
+      lies a decade below the factor-5 bound, 0.001, so that a best point near that bound lies
+      inside the search box, not on its face: an earlier calibration of this package at ten substeps
+      placed its best value on the lower face of a factor-5 range. This is a design choice about the
       shipped value, not a literature bound.
 
   - name: RecycleFraction
@@ -105,26 +107,28 @@ parameters:
     searched: false
     reason: >-
       held at the run file's 0.43, the fraction of the mass of stars formed that a Chabrier
-      (2003) initial mass function returns to the gas; the observations the bench compares with
-      are converted under that fixed initial mass function, so this fraction is not free. The
-      range, a design choice about the shipped value, is not searched.
+      (2003) initial mass function returns to the gas. The model's initial mass function is
+      fixed, so this fraction is not free: the calibration specs compare the model with masses
+      and rates that are Chabrier's or are brought to it (Muzzin et al.'s Kroupa masses, by
+      -0.04 dex), and take Baldry et al.'s masses, a mean of Kroupa and Chabrier estimates, as
+      Chabrier's. The range, a design choice about the shipped value, is not searched.
 
   - name: Yield
-    description: Metal yield per unit stellar mass
+    description: Metal yield per unit stellar mass formed
     range: [0.015, 0.040]
     scale: log
     searched: true
     reason: >-
       the range spans the metal yields per unit mass of stars formed that the literature gives
-      for Chabrier-like initial mass functions, its ends just inside the two extremes: about
+      for a Chabrier initial mass function, its ends just inside the two extremes: about
       0.026 to 0.035 for the Romano et al. (2010) and Nomoto et al. (2013) yield sets, as
       (1 - R) times the yield per unit mass locked up that Vincenzo et al. (2016, MNRAS 455,
       4183) tabulate; about 0.037 from Krumholz & Dekel (2012, ApJ 753, 16), as y(1 - R) with
       their y = 0.069 and R = 0.46; up to 0.041, the top of the core-collapse range Peeples et
       al. (2014, ApJ 786, 54) consider (they adopt 0.030); and about 0.014 for core-collapse
       yields with extensive black-hole formation, summed over the elements of Griffith et al.
-      (2021, ApJ 921, 73, a Kroupa initial mass function). Log scale, since the values span a
-      factor of about three.
+      (2021, ApJ 921, 73), whose Kroupa initial mass function they find gives yields very
+      similar to a Chabrier one. Log scale, since the values span a factor of about three.
 
   - name: FracZleaveDisk
     description: Fraction of metals leaving disk
@@ -132,7 +136,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      the range is from 0 to 0.6, the template's shipped 0 being the physical lower bound.
+      the range is from 0 to 0.6, the run file's 0 being the physical lower bound.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: ThresholdMajorMerger
@@ -141,7 +145,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      the range is from 0.1 to 0.5, a factor 3 below and 1.67 above the template's shipped 0.3.
+      the range is from 0.1 to 0.5, a factor 3 below and 1.67 above the run file's 0.3.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: ThresholdSatDisruption
@@ -150,5 +154,5 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 4 either side of the template's shipped 1.0.
+      the range is a factor 4 either side of the run file's 1.0.
       This is a design choice about the shipped value, not a literature bound.

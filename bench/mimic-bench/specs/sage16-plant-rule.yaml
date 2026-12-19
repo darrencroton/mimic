@@ -1,9 +1,9 @@
 # Plant rule for the `plant` stages on specs/sage16-calibration.yaml: one planted point, with no
 # coordinate fixed beforehand and no SubSteps of its own, since the spec holds SubSteps at 10.
 # `identifiable` and `points` are read by `plant points`; `plant score` also reads `gates` and
-# `identifiable` (a non-empty list). Every key is required except `points.fixed`,
-# `gates.recovery.containment_level` and, for a spec with no SubSteps range (as here),
-# `points.numerics`, which is then refused.
+# `identifiable` (a non-empty list). Every key is required except `points.fixed`, `gates` (which
+# `plant points` ignores and `plant score` requires) and `gates.recovery.containment_level`;
+# `points.numerics` is required exactly when the spec has a SubSteps range, and is refused here.
 #
 # Read by mimic_bench.plant.load_rule. Unit coordinates run over [0, 1] along each searched
 # parameter's range, linear in its scale; distances are Euclidean over the searched ones.

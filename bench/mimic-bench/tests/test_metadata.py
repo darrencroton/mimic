@@ -158,6 +158,14 @@ SAGE16_EXPECTED = [
 """The sage16 entries, written out from the range file: name, range, scale, searched. Twelve are
 searched: the fourteen less GlobalBaryonFraction and RecycleFraction, which are held."""
 
+SAGE16_DESCRIPTIONS = {
+    "GlobalBaryonFraction": "Cosmic baryon fraction",
+    "Yield": "Metal yield per unit stellar mass formed",
+}
+"""The two sage16 descriptions that are not the run file's comment beside the parameter: that
+comment attributes the baryon fraction's 0.17 to Planck 2018, whose value it is not, and gives
+the yield per unit stellar mass where it is per unit mass of stars formed."""
+
 
 def ranges_text(entries: list[dict], header: str = "parameters:\n") -> str:
     """The YAML text of a ranges file holding ``entries``, each key in its dict's order."""
@@ -363,19 +371,24 @@ class TestSage16ParameterRanges(unittest.TestCase):
                     self.assertIn(word, reasons[name])
         self.assertEqual(
             records[0].reason,
-            "a property of the cosmology, not of the galaxy physics; "
-            "held at the run file's value",
+            "held at the run file's 0.17, a property of the cosmology, not of the galaxy physics. "
+            "The range, a design choice about the shipped value, is not searched.",
         )
 
         # Defaults read independently of the reader, with PyYAML's safe loader; descriptions
-        # are the run file's comment beside each parameter, word for word.
+        # are the run file's comment beside each parameter, word for word, but for the two of
+        # SAGE16_DESCRIPTIONS, each of which differs from that comment.
         text = template_path.read_text()
         run_file = yaml.safe_load(text)["modules"]["parameters"]
         comments = dict(re.findall(r"^ {4}(\w+): *\S+ +# *(.*?) *$", text, flags=re.MULTILINE))
         for record in records:
             with self.subTest(name=record.name):
                 self.assertEqual(record.default, run_file[record.name])
-                self.assertEqual(record.description, comments[record.name])
+                expected = SAGE16_DESCRIPTIONS.get(record.name, comments[record.name])
+                self.assertEqual(record.description, expected)
+        for name, description in SAGE16_DESCRIPTIONS.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(comments[name], description)
 
 
 def write_module(package: Path, directory: str, text: str) -> Path:

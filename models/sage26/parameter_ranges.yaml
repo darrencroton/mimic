@@ -13,25 +13,28 @@
 # file's value, said as such. No calibration result is quoted in this file. The entries follow
 # these rules:
 #
-# * Every continuous parameter whose domain in README.md's parameter table is an interval has an
-#   entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0; H2RadialNBins, 25)
-#   and every flag or choice (CGMrecipeOn, EnhancedStarFormationOn, ConcentrationOn,
-#   SFprescription, H2RadialIntegrationOn, StarburstColdGasOn, FIREmodeOn, AGNrecipe,
-#   BulgeSizeOn, ReionizationOn, SupernovaRecipeOn, DiskInstabilityOn, DarkSAGEMode,
-#   DustySAGEMode, and the optional KarpovModeOn and H2DepletionMode, which the run files
-#   leave out) has none: a calibration spec declares each one the run file carries under
-#   switches.
-# * A parameter sage16 also has takes the rule models/sage16/parameter_ranges.yaml applies to
-#   sage16's own shipped value, applied to sage26's run-file value (a factor 5 either side, or
-#   the stated asymmetric factors), clipped to the bound the reading modules enforce.
-#   RecycleFraction and GlobalBaryonFraction are held for sage16's reasons, and Yield takes
-#   sage16's cited range. Where sage16's lower bound lies a decade below its factor-5 rule,
-#   sage26's does not: that bound rests on a calibration of sage16.
+# * Every continuous parameter whose domain in models/sage26/README.md's parameter table is an
+#   interval has an entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0;
+#   H2RadialNBins, 25) and every flag or choice (CGMrecipeOn, EnhancedStarFormationOn,
+#   ConcentrationOn, SFprescription, H2RadialIntegrationOn, StarburstColdGasOn, FIREmodeOn,
+#   RamPressureStrippingOn, AGNrecipe, BulgeSizeOn, ReionizationOn, SupernovaRecipeOn,
+#   DiskInstabilityOn, DarkSAGEMode, DustySAGEMode, and the optional KarpovModeOn and
+#   H2DepletionMode, which the run files leave out) has none: a calibration spec declares each
+#   one the run file carries under switches.
+# * A searched parameter sage16 also has takes the range rule that parameter's reason states in
+#   models/sage16/parameter_ranges.yaml (a factor 5 either side unless the reason states other
+#   factors or fixed bounds), applied to sage26's run-file value and clipped to the bound the
+#   reading modules enforce; Yield takes sage16's cited range. Where sage16's lower bound lies a
+#   decade below its factor 5 (SfrEfficiency, RadioModeEfficiency, QuasarModeEfficiency),
+#   sage26's is the factor-5 bound: sage16's wider bound is a design choice about sage16's own
+#   value and is not carried over.
+# * RecycleFraction and GlobalBaryonFraction are held for sage16's reasons, with sage16's ranges.
 # * A parameter only sage26 has is searched over the range a cited source states, or held with
 #   the reason its entry gives.
-# * A held entry's range holds the run file's value and is not searched; where README.md's
-#   domain is open, its open end is cut to a finite bound one decade from the run file's value,
-#   as the entry's comment states.
+# * A held entry's range holds the run file's value and is not searched. For a held parameter
+#   only sage26 has, each open end of its domain in models/sage26/README.md is cut to a finite
+#   bound, one decade from the run file's value or at the bound an order constraint sets, as the
+#   entry's comment states.
 
 parameters:
 
@@ -93,9 +96,9 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      the range is the maximum star formation efficiency of feedback-free bursts that Li et al.
-      (2024, A&A 690, A108) treat as a free parameter from 0.2 to unity; the run file's 0.2 is
-      its lower end, and the module enforces [0, 1].
+      the range is 0.2 to 1, the interval over which Li et al. (2024, A&A 690, A108) treat the
+      maximum star formation efficiency of feedback-free bursts as a free parameter; the run
+      file's 0.2 is its lower end, and the module enforces [0, 1].
 
   - name: SfrEfficiency
     description: Star-formation efficiency
@@ -177,7 +180,7 @@ parameters:
       the shipped value, not a literature bound.
 
   - name: RadioModeEfficiency
-    description: Radio-mode AGN heating efficiency; the Bondi normalisation is RadioModeEfficiency / h, so a value calibrated at one h does not carry to a box of another h at the same number
+    description: Radio-mode AGN heating efficiency
     range: [0.01168, 0.292]
     scale: log
     searched: true
@@ -212,9 +215,11 @@ parameters:
     searched: false
     reason: >-
       held at the run file's 0.43, the fraction of the mass of stars formed that a Chabrier
-      (2003) initial mass function returns to the gas; the observations the bench compares with
-      are converted under that fixed initial mass function, so this fraction is not free. The
-      range, a design choice about the shipped value, is not searched.
+      (2003) initial mass function returns to the gas. The model's initial mass function is
+      fixed, so this fraction is not free: the calibration specs compare the model with masses
+      and rates that are Chabrier's or are brought to it (Muzzin et al.'s Kroupa masses, by
+      -0.04 dex), and take Baldry et al.'s masses, a mean of Kroupa and Chabrier estimates, as
+      Chabrier's. The range, a design choice about the shipped value, is not searched.
 
   - name: Yield
     description: Metal yield per unit stellar mass formed
@@ -223,15 +228,15 @@ parameters:
     searched: true
     reason: >-
       the range spans the metal yields per unit mass of stars formed that the literature gives
-      for Chabrier-like initial mass functions, its ends just inside the two extremes: about
+      for a Chabrier initial mass function, its ends just inside the two extremes: about
       0.026 to 0.035 for the Romano et al. (2010) and Nomoto et al. (2013) yield sets, as
       (1 - R) times the yield per unit mass locked up that Vincenzo et al. (2016, MNRAS 455,
       4183) tabulate; about 0.037 from Krumholz & Dekel (2012, ApJ 753, 16), as y(1 - R) with
       their y = 0.069 and R = 0.46; up to 0.041, the top of the core-collapse range Peeples et
       al. (2014, ApJ 786, 54) consider (they adopt 0.030); and about 0.014 for core-collapse
       yields with extensive black-hole formation, summed over the elements of Griffith et al.
-      (2021, ApJ 921, 73, a Kroupa initial mass function). Log scale, since the values span a
-      factor of about three.
+      (2021, ApJ 921, 73), whose Kroupa initial mass function they find gives yields very
+      similar to a Chabrier one. Log scale, since the values span a factor of about three.
 
   - name: FracZleaveDisk
     description: >-
