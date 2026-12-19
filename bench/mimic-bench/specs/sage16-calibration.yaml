@@ -11,8 +11,8 @@
 # under observations/. Scalars follow YAML 1.2 (only true/false are booleans).
 #
 # Snapshot redshifts are 1/a - 1 from simulations/millennium/millennium.a_list (line n is
-# snapshot n - 1): 63 is z = 0, 58 is z = 0.116, 48 is z = 0.509, 41 is z = 0.989, 37 is
-# z = 1.386, 32 is z = 2.070 and 27 is z = 3.060.
+# snapshot n - 1): 63 is z = 0, 58 is z = 0.116, 48 is z = 0.509, 41 is z = 0.989, 38 is
+# z = 1.276, 37 is z = 1.386, 32 is z = 2.070, 31 is z = 2.239 and 27 is z = 3.060.
 
 # --- What is run -------------------------------------------------------------------------
 model: sage16
@@ -70,10 +70,16 @@ statistics:
       err: sigma_phi
       comparison_window: [0.0, 0.2]
       conversion:
-        # log10(M / Msun) at H0 = 70, the mean of Kroupa and Chabrier estimates: to the
-        # simulation's h; no IMF shift, the model's IMF being Chabrier.
+        # log10(M / Msun) at H0 = 70, each galaxy's mass the mean of two Kroupa and two Chabrier
+        # estimates: to the simulation's h, with no IMF shift. The masses are taken as Chabrier's,
+        # the model's IMF; by the -0.04 dex that brings Muzzin et al.'s Kroupa masses to Chabrier
+        # below, they sit about 0.02 dex high, which is part of the scatter between this table and
+        # Driver et al.'s that the fits' model discrepancy carries.
         x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
-        # Number per Mpc^3 per dex at H0 = 70, and its Poisson error: times (h / 0.7)^3.
+        # Number per Mpc^3 per dex at H0 = 70, and its Poisson error: times (h / 0.7)^3. The
+        # values are the table's, for its 0.0033 < z < 0.05 volume, without the factor 1.13 that
+        # brings its phi_max to the z < 0.1 volume, as Driver et al.'s below are without their
+        # +0.0807 dex: the two surveys' normalisation difference is part of the same scatter.
         y: {function: convert_density, h_power: 3, table_h: 0.7}
         err: {function: convert_density, h_power: 3, table_h: 0.7}
       # The row with log10_mass 10.05 (0-based data row 30).
@@ -104,8 +110,10 @@ statistics:
         # log10(M / Msun h70^-2), Chabrier: to the simulation's h; no IMF shift, the model's IMF
         # being Chabrier.
         x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
-        # log10 of number per dex per Mpc^3 h70^-3, as published (without the paper's +0.0807
-        # dex re-normalisation): plus 3 log10(h / 0.7).
+        # log10 of number per dex per Mpc^3 h70^-3, as published: plus 3 log10(h / 0.7). The
+        # paper's +0.0807 dex (its re-normalisation to SDSS and correction to z = 0) is not
+        # applied, as smf_z0's factor 1.13 is not: the fits' model discrepancy carries the two
+        # surveys' normalisation difference.
         y: {function: convert_log_density, h_power: 3, table_h: 0.7}
         # The error in dex: a log10 difference carries no h.
         err: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
@@ -182,7 +190,9 @@ statistics:
     held_back: true
     kind: mass_function
     property: StellarMass
-    snapshots: [37]
+    # Snapshot 38 (z = 1.276), the snapshot nearest the volume-weighted mean redshift of the
+    # table's 1.0 < z < 1.5 shell (1.261 in the table's cosmology).
+    snapshots: [38]
     bins:
       # The midpoints of the table's 24 centres at 1.0 < z < 1.5 (sorted ascending), with the
       # outer edges mirrored from the nearest centre.
@@ -218,7 +228,9 @@ statistics:
     held_back: true
     kind: mass_function
     property: StellarMass
-    snapshots: [32]
+    # Snapshot 31 (z = 2.239), the snapshot nearest the volume-weighted mean redshift of the
+    # table's 2.0 < z < 2.5 shell (2.251 in the table's cosmology).
+    snapshots: [31]
     bins:
       # The midpoints of the table's 13 centres at 2.0 < z < 2.5 (sorted ascending), with the
       # outer edges mirrored from the nearest centre.

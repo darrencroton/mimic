@@ -1008,8 +1008,8 @@ class TestSage16Spec(LoaderCase):
                 "smf_z0_driver": [63],
                 "bhbm_z0": [63],
                 "sfrd": [63, 58, 48, 41, 37, 32, 27],
-                "smf_z1p25": [37],
-                "smf_z2p25": [32],
+                "smf_z1p25": [38],
+                "smf_z2p25": [31],
             },
         )
         self.assertEqual(spec.inert_control, InertControl("InertControl", (0.1, 10.0), "log"))
@@ -1039,7 +1039,7 @@ class TestSage16Spec(LoaderCase):
             (target.err_low, target.err_high), ("err_low_log10_phi", "err_up_log10_phi")
         )
         self.assertEqual((target.y, target.err), ("log10_phi", None))
-        self.assertEqual(list(muzzin.snapshots), [37])
+        self.assertEqual(list(muzzin.snapshots), [38])
         errors = {c.role: c for c in target.conversions if c.role in ("err_low", "err_high")}
         self.assertEqual(
             {role: (c.column, c.function, c.scale) for role, c in errors.items()},
