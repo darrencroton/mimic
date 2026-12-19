@@ -318,7 +318,7 @@ The runs started are printed, never written. The `.md` holds one table per stati
 
 ### The plant rule file
 
-A YAML file read by the strict loader: a missing or unknown key is refused, naming it. Every key is required but `points.fixed`, `gates` (which `plant points` ignores) and `gates.recovery.containment_level` (default 0.90); `points.numerics` is required exactly when the spec has a SubSteps range. `specs/sage16-plant-rule.yaml` is an example, not a default.
+A YAML file read by the strict loader: a missing or unknown key is refused, naming it. Every key is required but `points.fixed`, `gates` (which `plant points` ignores) and `gates.recovery.containment_level` (default 0.90); `points.numerics` is required exactly when the spec has a SubSteps range. `specs/sage16-plant-rule.yaml` is the rule for the shipped `sage16` spec, not a default.
 
 | Key | Meaning |
 |---|---|

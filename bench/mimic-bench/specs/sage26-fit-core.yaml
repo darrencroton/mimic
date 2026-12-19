@@ -1,9 +1,11 @@
 # Fit definition: the core fit of specs/sage26-calibration.yaml.
 #
 # SECOND-PACKAGE CHECK: NO RESULT IS QUOTED. This is specs/sage16-fit-core.yaml's fit re-stated
-# for the sage26 spec, whose statistics and targets are the sage16 spec's: the same statistics,
-# weights, error models and masks. It exists to run the bench's fit, region and benchmark steps
-# on a second package; nothing it produces is a calibration of sage26.
+# for the sage26 spec, whose statistics and targets are the sage16 spec's: the same statistic,
+# weight, sigma_disc, error model and mask. It exists to run the bench's fit, region and benchmark
+# steps on a second package; nothing it produces is a calibration of sage26. Its sigma_disc is the
+# sage16 fit's, measured for sage16 on Millennium, not for sage26. It declares no validation
+# criterion: the sage16 fit's min_runs of 200 exceeds this spec's 32 held-out runs.
 #
 # Read by mimic_bench.fit_definition.load_fit_definition against the spec, which checks every
 # statistic (it must have a target and not be held back), every masked column (its target value
@@ -12,35 +14,15 @@
 name: sage26-fit-core
 
 statistics:
-  # The z = 0 stellar mass function at 9.0 <= log10 M < 11.0 in the table's coordinates (the bins
-  # with declared centres 9.05 to 10.95), with the table's linear sigma_phi (Baldry et al.'s
+  # The z = 0 stellar mass function at 9.0 <= log10 M < 11.3 in the table's coordinates (the bins
+  # with declared centres 9.05 to 11.25), with the table's linear sigma_phi (Baldry et al.'s
   # Poisson error) as a symmetric log error, sigma / (phi ln 10).
   - name: smf_z0
     weight: 1
-    sigma_disc: 0
+    sigma_disc: 0.032638
     error_model: {kind: table_linear, column: sigma_phi}
     mask:
       centres: [9.05, 9.15, 9.25, 9.35, 9.45, 9.55, 9.65, 9.75, 9.85, 9.95, 10.05, 10.15, 10.25,
-                10.35, 10.45, 10.55, 10.65, 10.75, 10.85, 10.95]
-
-  # The black hole-bulge mass relation: every bin, each holding at least min_count (10) of the
-  # table's objects. The table's counts per bin are 20, 27, 12 and 11; the error of each median
-  # is its bootstrap standard error.
-  - name: bhbm_z0
-    weight: 1
-    sigma_disc: 0
-    error_model: {kind: bootstrap_median, n_boot: 1000, seed: 1}
-    mask:
-      centres: [9.75, 10.25, 10.75, 11.25]
-
-  # The cosmic star formation rate density at all seven snapshots, with the table's three log
-  # errors (Poisson, cosmic variance, AGN classification) added linearly, as Driver et al. show
-  # them.
-  - name: sfrd
-    weight: 1
-    sigma_disc: 0
-    error_model: {kind: table_sum, columns: [err_poisson, err_cosmic_variance, err_agn]}
-    mask:
-      snapshots: [63, 58, 48, 41, 37, 32, 27]
+                10.35, 10.45, 10.55, 10.65, 10.75, 10.85, 10.95, 11.05, 11.15, 11.25]
 
 implausibility_cut: 3

@@ -679,13 +679,17 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
                 self.with_substeps(text)
                 self.assert_refused(self.without("substeps"), "substeps:", "SubSteps")
 
-    def test_the_real_spec_holds_its_ranges_held_parameter_and_its_switch(self):
+    def test_the_real_spec_holds_its_ranges_held_parameters_and_its_switch(self):
+        """Three held values, in the template's order: GlobalBaryonFraction, held by sage16's
+        ranges at the run file's 0.17; the switch AGNrecipe at the template's 2; and
+        RecycleFraction, held by sage16's ranges at the run file's 0.43."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
         self.assertEqual(
             spec.held_fixed,
             (
                 HeldValue("modules.parameters.GlobalBaryonFraction", 0.17, HELD_BY_RANGES),
                 HeldValue("modules.parameters.AGNrecipe", 2, HELD_SWITCH),
+                HeldValue("modules.parameters.RecycleFraction", 0.43, HELD_BY_RANGES),
             ),
         )
 
@@ -1001,39 +1005,52 @@ class TestSage16Spec(LoaderCase):
             {statistic.name: list(statistic.snapshots) for statistic in spec.statistics},
             {
                 "smf_z0": [63],
+                "smf_z0_driver": [63],
                 "bhbm_z0": [63],
                 "sfrd": [63, 58, 48, 41, 37, 32, 27],
-                "smf_z1p25": [37],
-                "smf_z2p25": [32],
-                "smd": [63, 48, 41, 37, 32, 27],
+                "smf_z1p25": [38],
+                "smf_z2p25": [31],
             },
         )
         self.assertEqual(spec.inert_control, InertControl("InertControl", (0.1, 10.0), "log"))
         self.assertEqual(spec.switches, (Switch("AGNrecipe", 2),))
-        self.assertEqual(len(spec.parameters.searched), 13)
-        self.assertEqual([p.name for p in spec.parameters.held], ["GlobalBaryonFraction"])
+        self.assertEqual(spec.substeps, Substeps(10, None, None))
+        # sage16's ranges hold 14 entries, 2 of them held, so 12 are searched.
+        self.assertEqual(len(spec.parameters.searched), 12)
         self.assertEqual(
-            spec.design, Design(20261124, (DesignSet("design", 1280), DesignSet("validation", 256)))
+            [p.name for p in spec.parameters.held], ["GlobalBaryonFraction", "RecycleFraction"]
+        )
+        self.assertEqual(
+            spec.design,
+            Design(
+                20261218,
+                (DesignSet("design", 1280), DesignSet("validation", 256), DesignSet("pilot", 128)),
+            ),
         )
 
-    def test_real_spec_smd_declares_the_tables_asymmetric_errors(self):
-        """The smd target declares the table's err_minus and err_plus as err_low and
-        err_high (the keys the Muzzin targets use), each a log10 ``none`` conversion; the
-        statistic's snapshots, its value column and its matches are unchanged. Known-bad: the
-        same declaration naming a column the table lacks is refused."""
+    def test_real_spec_smf_z1p25_declares_the_tables_asymmetric_errors(self):
+        """The smf_z1p25 target declares the table's err_low_log10_phi and err_up_log10_phi as
+        err_low and err_high, each a log10 ``none`` conversion, beside its value column and its
+        snapshots. Known-bad: the same declaration naming a column the table lacks is refused."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
-        smd = next(statistic for statistic in spec.statistics if statistic.name == "smd")
-        target = smd.target
-        self.assertEqual((target.err_low, target.err_high), ("err_minus", "err_plus"))
-        self.assertEqual((target.y, target.err), ("log10_rho", None))
-        self.assertEqual(list(smd.snapshots), [63, 48, 41, 37, 32, 27])
-        muzzin = next(s for s in spec.statistics if s.name == "smf_z1p25").target
+        muzzin = next(statistic for statistic in spec.statistics if statistic.name == "smf_z1p25")
+        target = muzzin.target
         self.assertEqual(
-            (muzzin.err_low, muzzin.err_high), ("err_low_log10_phi", "err_up_log10_phi")
+            (target.err_low, target.err_high), ("err_low_log10_phi", "err_up_log10_phi")
+        )
+        self.assertEqual((target.y, target.err), ("log10_phi", None))
+        self.assertEqual(list(muzzin.snapshots), [38])
+        errors = {c.role: c for c in target.conversions if c.role in ("err_low", "err_high")}
+        self.assertEqual(
+            {role: (c.column, c.function, c.scale) for role, c in errors.items()},
+            {
+                "err_low": ("err_low_log10_phi", "none", "log10"),
+                "err_high": ("err_up_log10_phi", "none", "log10"),
+            },
         )
         raw = self.real()
-        self.statistic(raw, "smd")["target"]["err_low"] = "err_lower"
-        self.assert_refused(raw, "statistics[5].target", "err_lower", repo_root=REPO_ROOT)
+        self.statistic(raw, "smf_z1p25")["target"]["err_low"] = "err_lower"
+        self.assert_refused(raw, "statistics[4].target", "err_lower", repo_root=REPO_ROOT)
 
     def test_real_spec_witnesses(self):
         """The Baldry witnesses at row 30 (log10_mass 10.05, phi 0.0058246, sigma_phi 0.00012380 at
@@ -1052,16 +1069,19 @@ class TestSage16Spec(LoaderCase):
         self.assertAlmostEqual(0.0058246 * (0.73 / 0.7) ** 3, 0.006606030373760934, places=15)
         self.assertAlmostEqual(0.00012380 * (0.73 / 0.7) ** 3, 0.0001404090513119534, places=17)
         by_name = {statistic.name: statistic.target for statistic in spec.statistics}
-        # Driver row 9, -1.29 + log10(0.73 / 0.7); Muzzin row 84, 10.021 - 2 log10(0.73 / 0.7)
-        # - 0.04 and -2.540 + 3 log10(0.73 / 0.7); Marchesini row 25, 8.26 + log10(0.73 / 0.7)
-        # - 0.0492.
+        # Driver et al. (2022) row 7, 10.125 - 2 log10(0.73 / 0.7) and -2.274 + 3 log10(0.73 / 0.7);
+        # Driver et al. (2018) row 9, -1.29 + log10(0.73 / 0.7); Muzzin row 84,
+        # 10.021 - 2 log10(0.73 / 0.7) - 0.04 and -2.540 + 3 log10(0.73 / 0.7).
         expected = {
+            "smf_z0_driver": [
+                (7, "log10_mass", 10.125 - 2 * math.log10(0.73 / 0.7)),
+                (7, "log10_phi", -2.274 + 3 * math.log10(0.73 / 0.7)),
+            ],
             "sfrd": [(9, "log10_sfrd", -1.29 + math.log10(0.73 / 0.7))],
             "smf_z1p25": [
                 (84, "log10_mass", 10.021 - 2 * math.log10(0.73 / 0.7) - 0.04),
                 (84, "log10_phi", -2.540 + 3 * math.log10(0.73 / 0.7)),
             ],
-            "smd": [(25, "log10_rho", 8.26 + math.log10(0.73 / 0.7) - 0.0492)],
         }
         for name, witnesses in expected.items():
             got = by_name[name].witnesses
@@ -1099,7 +1119,7 @@ class TestSage16Spec(LoaderCase):
         """sfrd snapshot 48 (z = 0.509) matched to Driver row 9 (0.82-1.00) is refused."""
         raw = self.real()
         self.statistic(raw, "sfrd")["target"]["matches"][2]["rows"] = [9]
-        self.assert_refused(raw, "statistics[2].target.matches[2].rows[0]", repo_root=REPO_ROOT)
+        self.assert_refused(raw, "statistics[3].target.matches[2].rows[0]", repo_root=REPO_ROOT)
 
 
 if __name__ == "__main__":

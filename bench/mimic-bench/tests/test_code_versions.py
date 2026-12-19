@@ -3,10 +3,11 @@ the golden outputs that catch an unbumped behavioural change, and what a version
 
 Every expected identity and digest here is a literal, never computed by the code under test. The
 scoring-code value is the one the bench's stored benchmark carries. The ``sage16`` reducer-set,
-fit-definition and check-definition values pin the shipped spec as it has been since its
-observation tables were corrected against their papers (2026-12-15), when the code did not change;
-records stored before then carry the earlier values their docstrings give. The training value is
-synthetic (an all-zero data digest), so no stored record carries it.
+fit-definition and check-definition values pin the shipped spec, Baldry and Driver fit definitions
+and check definition; each is computed from its file's loaded content and the code, so it moves
+when that content changes with the code unchanged, and a record stored under an earlier file
+carries the earlier value the constant's docstring gives, where it gives one. The training value
+is synthetic (an all-zero data digest), so no stored record carries it.
 The golden outputs and the ``sham`` fit identity were computed from
 the code before the table existed, when each identity still hashed its files' bytes. Those
 historical values are asserted with every code version patched to 1 (:data:`VERSION_1`), so they
@@ -78,6 +79,7 @@ from mimic_bench.training import column_id, training_identity  # noqa: E402
 SPECS = BENCH_DIR / "specs"
 SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
 SAGE16_FIT = SPECS / "sage16-fit-core.yaml"
+SAGE16_DRIVER_FIT = SPECS / "sage16-fit-driver.yaml"
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
 SAGE16_CHECK = SPECS / "sage16-check-heldback.yaml"
@@ -87,17 +89,26 @@ SHAM_EXTENSION = "bench/mimic-bench/specs/extensions/double_schechter.py"
 VERSION_1 = {REDUCER_SET: 1, TRAINING: 1, FIT: 1}
 """The code versions the literals below are asserted under."""
 
-REDUCER_SET_IDENTITY = "afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71eb7bc8c2"
+REDUCER_SET_IDENTITY = "a6893519eaa45fd9f17370d938bf9fce3b706cc9c8789b3a9a502e3a7ecbadc8"
 """The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its
-runs. Earlier: 3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
+runs. Earlier, newest first: 0a861704bcd762f4dd482bfe2aec4c3a46ca3c0770ecf5e6307c5116261a55f5,
+afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71eb7bc8c2 and
+3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
 
-FIT_IDENTITY = "1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f"
-"""The ``sage16-fit-core`` fit identity. Earlier (the withdrawn benchmark parameter set's):
-75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
+FIT_IDENTITY = "a93b5621de8f47f4ee6f71b60a7e98a39c09a778ff3f033c9833ee110e1a684a"
+"""The ``sage16-fit-core`` fit identity. Earlier:
+1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f; before that (the withdrawn
+benchmark parameter set's): 75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
 
-SYNTHETIC_TRAINING_IDENTITY = "4a44e968de41676d47e7d9953cc97cf512f10acfaf1f5fd34c7a3a02fd8e1602"
+DRIVER_FIT_IDENTITY = "6b338f7e903ecd9b947bc19e9753f90e4e715909eaf7a58baf64c14d894bc864"
+"""The ``sage16-fit-driver`` fit identity, of ``specs/sage16-fit-driver.yaml`` against the shipped
+sage16 spec."""
+
+SYNTHETIC_TRAINING_IDENTITY = "8982ac32a914253c8c2540c7f5885358f837bf25afaed66071e6dbfe3add3b51"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code
-and a data digest of 64 zeros."""
+and a data digest of 64 zeros. Earlier, newest first:
+bc0a7117d27207bbf1bd73c2c4f47f732fe7d156cf480cc7af626df47a083d6a and
+4a44e968de41676d47e7d9953cc97cf512f10acfaf1f5fd34c7a3a02fd8e1602."""
 
 SCORING_CODE_SHA256 = "e7b4b8583504d17fe59f5ba2d6c21b77516217a5f4d2a98acecf9a11a1c0ff40"
 """``scoring_code_sha256`` of the shipped sage16 spec and fit, as its stored benchmark records
@@ -106,8 +117,10 @@ it."""
 SHAM_FIT_IDENTITY = "1661f2159de73dc4bab6bed7535639da70d3f789ba5f752e9fcac0f7ed674bb8"
 """The extension-backed ``sham-fit`` identity against ``sham-calibration.yaml``."""
 
-CHECK_IDENTITY = "60d84f0db431393a0bc1a03c7265be94184bcc735b76e1d816a2cf13b96b58c6"
-"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks. Earlier:
+CHECK_IDENTITY = "7b46c623cd96f50ee2da05fd73914bc88646249dffce0e4e90df549ed2969958"
+"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks. Earlier,
+newest first: 509dd114bb40368ba1ecea66987c738e7ef84882a3c485360dd6bae7ff79136e,
+60d84f0db431393a0bc1a03c7265be94184bcc735b76e1d816a2cf13b96b58c6 and
 6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf."""
 
 REDUCER_SET_CODE = [
@@ -321,6 +334,10 @@ class TestStoredIdentities(unittest.TestCase):
     def test_fit_identity_of_the_shipped_sage16_fit(self):
         self.assertEqual(list(self.fit.identity_document["code"].items()), FIT_CODE)
         self.assertEqual(self.fit.identity, FIT_IDENTITY)
+
+    def test_fit_identity_of_the_shipped_sage16_driver_fit(self):
+        fit = load_fit_definition(SAGE16_DRIVER_FIT, self.spec)
+        self.assertEqual(fit.identity, DRIVER_FIT_IDENTITY)
 
     def test_check_identity_of_the_shipped_sage16_check(self):
         """The held-back check definition's identity is built from the same fit code."""
