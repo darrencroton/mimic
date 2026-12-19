@@ -16,8 +16,9 @@ parameters:
     scale: linear
     searched: false
     reason: >-
-      held at the run file's 0.17, a property of the cosmology, not of the galaxy physics. The
-      range, a design choice about the shipped value, is not searched.
+      held at the run file's 0.17, the package's value; the cosmic baryon fraction is a property
+      of the cosmology, not of the galaxy physics. The range, a design choice about the shipped
+      value, is not searched.
 
   - name: SfrEfficiency
     description: Star formation efficiency
@@ -27,9 +28,8 @@ parameters:
     reason: >-
       the range is a factor 5 above the run file's 0.05 and a factor 50 below it. Its lower end lies
       a decade below the factor-5 bound, 0.01, so that a best point near that bound lies inside the
-      search box, not on its face: an earlier calibration of this package at ten substeps placed its
-      best value on the lower face of a factor-5 range. This is a design choice about the shipped
-      value, not a literature bound.
+      search box, not on its face. This is a design choice about the shipped value, not a literature
+      bound.
 
   - name: StarFormingDiskFactor
     description: Number of disc scale radii to form stars over
@@ -37,7 +37,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 below and 3.33 above the run file's 3.0.
+      the range is a factor 5 below and 10/3 above the run file's 3.0.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: FeedbackReheatingEpsilon
@@ -46,7 +46,7 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 below and 3.33 above the run file's 3.0.
+      the range is a factor 5 below and 10/3 above the run file's 3.0.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: FeedbackEjectionEfficiency
@@ -75,9 +75,8 @@ parameters:
     reason: >-
       the range is a factor 5 above the run file's 0.08 and a factor 50 below it. Its lower end lies
       a decade below the factor-5 bound, 0.016, so that a best point near that bound lies inside the
-      search box, not on its face: an earlier calibration of this package at ten substeps placed its
-      best value on the lower face of a factor-5 range. This is a design choice about the shipped
-      value, not a literature bound.
+      search box, not on its face. This is a design choice about the shipped value, not a literature
+      bound.
 
   - name: BlackHoleGrowthRate
     description: BH growth efficiency during mergers
@@ -96,9 +95,8 @@ parameters:
     reason: >-
       the range is a factor 5 above the run file's 0.005 and a factor 50 below it. Its lower end
       lies a decade below the factor-5 bound, 0.001, so that a best point near that bound lies
-      inside the search box, not on its face: an earlier calibration of this package at ten substeps
-      placed its best value on the lower face of a factor-5 range. This is a design choice about the
-      shipped value, not a literature bound.
+      inside the search box, not on its face. This is a design choice about the shipped value, not a
+      literature bound.
 
   - name: RecycleFraction
     description: Instantaneous recycling fraction
@@ -106,12 +104,14 @@ parameters:
     scale: linear
     searched: false
     reason: >-
-      held at the run file's 0.43, the fraction of the mass of stars formed that a Chabrier
-      (2003) initial mass function returns to the gas. The model's initial mass function is
-      fixed, so this fraction is not free: the calibration specs compare the model with masses
-      and rates that are Chabrier's or are brought to it (Muzzin et al.'s Kroupa masses, by
-      -0.04 dex), and take Baldry et al.'s masses, a mean of Kroupa and Chabrier estimates, as
-      Chabrier's. The range, a design choice about the shipped value, is not searched.
+      held at the run file's 0.43, a returned fraction (the fraction of the mass of stars formed
+      that returns to the gas) for a Chabrier (2003, PASP 115, 763) initial mass function;
+      estimates differ with the stellar models (Krumholz & Dekel, below, take 0.46). The
+      model's initial mass function is fixed, so this fraction is not free: the calibration specs
+      compare the model with masses and rates that are Chabrier's or are brought to it (Muzzin et
+      al.'s Kroupa masses, by -0.04 dex), and take Baldry et al.'s masses, each galaxy's log M a
+      mean of Kroupa and Chabrier estimates, as Chabrier's. The range, a design choice about the
+      shipped value, is not searched.
 
   - name: Yield
     description: Metal yield per unit stellar mass formed
@@ -145,7 +145,7 @@ parameters:
     scale: linear
     searched: true
     reason: >-
-      the range is from 0.1 to 0.5, a factor 3 below and 1.67 above the run file's 0.3.
+      the range is from 0.1 to 0.5, a factor 3 below and 5/3 above the run file's 0.3.
       This is a design choice about the shipped value, not a literature bound.
 
   - name: ThresholdSatDisruption
