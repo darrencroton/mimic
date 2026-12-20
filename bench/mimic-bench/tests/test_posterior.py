@@ -33,7 +33,7 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
 * the move's mixing on a flat 14-D box, at least five times faster than the stretch move's;
 * the stored draws thinned to at most 30,000 steps, the chain and its log posterior alike;
 * the starts (too few distinct ones refused) and ``region --posterior`` on test_validation's
-  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-2 layout,
+  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-3 layout,
   its convergence diagnostics (the estimator, each coordinate's split R-hat and chain length in
   tau, also printed), a posterior without them still read alike by the benchmark and the report,
   and its refusals.
@@ -1642,8 +1642,11 @@ class TestTwoModes(unittest.TestCase):
     half, here two walkers of one mode, so it never jumps between the modes: none crosses, and the
     draws split 50/50 where the masses are 90/10. The ensemble-centred tau already rejects this
     chain (each walker sits about 4 sd from the ensemble mean, so no window is found within it);
-    the split R-hat, a second and independent guard, rejects it too (about 8.5 here, the walkers'
-    means disagreeing). Under 1 s on the development machine."""
+    the split R-hat, a second and independent guard, rejects it too (about 8 here, the walkers'
+    means disagreeing). The burn-in resets are off (``reset_steps=0``): this tests the
+    diagnostics, and the resets would move the lower mode's walkers into the other mode in the
+    burn-in (their bias, test_posterior_mixing's known limitation). Under 1 s on the development
+    machine."""
 
     def test_known_bad_walkers_kept_in_their_modes_are_not_converged(self):
         rng = np.random.default_rng(1)
@@ -1653,7 +1656,9 @@ class TestTwoModes(unittest.TestCase):
                 [4.0, 0.0] + 0.5 * rng.normal(size=(4, 2)),
             ]
         )
-        settings = SamplerSettings(walkers=8, ess=100, min_draws=1000, max_steps=4000)
+        settings = SamplerSettings(
+            walkers=8, ess=100, min_draws=1000, max_steps=4000, reset_steps=0
+        )
         chain = ensemble_sampler(two_modes, starts, 8, 0, settings)
         side = chain.chain[:, :, 0] > 0
         self.assertTrue(np.all(side == side[0]))  # no walker ever changes mode
@@ -1668,22 +1673,22 @@ class TestTwoModes(unittest.TestCase):
 
 def banana(X: np.ndarray) -> np.ndarray:
     """log p of a curved ridge: x ~ N(0, 1), y = x^2 + N(0, 0.3^2). No linear map undoes its
-    curvature, so its tau is long for an ensemble move (about 86 steps at 56 walkers)."""
+    curvature, so its tau is long for an ensemble move (about 730 steps at 56 walkers)."""
     x, y = X[:, 0], X[:, 1]
     return -0.5 * x**2 - 0.5 * ((y - x * x) / 0.3) ** 2
 
 
 class TestStepLimit(unittest.TestCase):
-    """The stop rule on :func:`banana` with 56 walkers (4 x 14, the posterior's walkers for 13
-    searched parameters and the inert coordinate), the ESS target 1,000 and a minimum of 1,000
-    draws. With half the steps retained the ESS reaches 1,000 at ``2,000 tau / 56``, about 36 tau
-    of steps (18 retained), and 50 tau retained needs 100 tau of steps: the chain length binds
-    first. Measured on the development machine: tau about 86, converged at 9,500 steps (55 tau
-    retained) in about 0.5 s; on the ESS alone (the length rule set to 0) it would stop at 3,500
-    steps, 29 tau."""
+    """The stop rule on :func:`banana` with 56 walkers (4 x 14; the sage16 posterior has 52, 4 x
+    its 13 sampled coordinates, the 12 searched parameters and the inert one), the ESS target
+    1,000 and a minimum of 1,000 draws. With half the steps retained the ESS reaches 1,000 at
+    ``2,000 tau / 56``, about 36 tau of steps (18 retained), and 50 tau retained needs 100 tau of
+    steps: the chain length binds first. Measured on the development machine: tau about 730,
+    converged at 74,000 steps (51 tau retained) in about 5 s; on the ESS alone (the length rule set
+    to 0) it would stop at 24,000 steps, 19 tau."""
 
     WALKERS = 56
-    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=100_000)
+    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=200_000)
 
     def run_ridge(self, settings=SETTINGS) -> Chain:
         rng = np.random.default_rng(100)
@@ -1809,15 +1814,15 @@ class TestStepLimit(unittest.TestCase):
 class TestFlatBox(unittest.TestCase):
     """The posterior's kind of target at its size: a flat 14-D unit box (``-inf`` outside), 56
     walkers. The stretch move's tau there is about 5,500 steps, so it needs about 550,000 steps to
-    converge; the move's tau must be at least five times lower (measured about 160, converging under
-    the default stop rule at 19,000 steps in about 2 s)."""
+    converge; the move's tau must be at least five times lower (measured about 360 with the
+    step-size mixture, converging under the default stop rule at 37,500 steps in about 5 s)."""
 
     def test_known_good_tau_five_times_below_the_stretch_moves(self):
         def flat(X):
             return np.where(np.all((X >= 0.0) & (X <= 1.0), axis=1), 0.0, -np.inf)
 
         starts = np.random.default_rng(0).random((56, 14))
-        settings = SamplerSettings(min_draws=1, max_steps=40_000)
+        settings = SamplerSettings(min_draws=1, max_steps=80_000)
         chain = ensemble_sampler(flat, starts, 56, 0, settings)
         self.assertEqual(chain.stopped, "converged", chain.shortfalls)
         self.assertLess(float(chain.autocorrelation.tau.max()), 5_500 / 5)
@@ -1965,8 +1970,8 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(len(document["starts"]["unit"]), 12)
         self.assertEqual({len(start) for start in document["starts"]["unit"]}, {3})
 
-    def test_known_good_format_2_round_trips(self):
-        """The written posterior.json is format 2 and its layout reads back: ``searched`` the
+    def test_known_good_format_3_round_trips(self):
+        """The written posterior.json is format 3 and its layout reads back: ``searched`` the
         searched parameters, ``inert`` the inert coordinate's name, input and column (the last),
         ``sampled`` both in the chain's order, ``conditioned`` SubSteps only (region.json still
         conditions the inert coordinate), the summary's rows the searched names then the inert
@@ -1977,7 +1982,7 @@ class TestPosteriorCommand(RegionCommandCase):
         document = json.loads(path.read_text())
         region_document = json.loads((path.parent / REGION_JSON).read_text())
         refuse_format(document, path, PosteriorError)  # accepted
-        self.assertEqual(document["format_version"], 2)
+        self.assertEqual(document["format_version"], 3)
         self.assertEqual(document["searched"], ["Alpha", "Gamma"])
         self.assertEqual(
             {k: document["inert"][k] for k in ("name", "input", "column", "region_value")},
@@ -2007,7 +2012,7 @@ class TestPosteriorCommand(RegionCommandCase):
             refuse_format(document, path, PosteriorError)
 
     def test_known_good_convergence_diagnostics_and_a_posterior_without_them(self):
-        """posterior.json (format 2) records the estimator and, per sampled coordinate, its split
+        """posterior.json (format 3) records the estimator and, per sampled coordinate, its split
         R-hat and its retained steps over tau, recomputed here from the stored chain; the printed
         line of each coordinate gives the same split R-hat. The same document with those fields
         deleted is read by the benchmark's loader and by the report as before: the same
@@ -2021,7 +2026,7 @@ class TestPosteriorCommand(RegionCommandCase):
         [path] = self.posterior_files()
         document = json.loads(path.read_text())
         self.assertEqual(document["format_version"], FORMAT_VERSION)
-        self.assertEqual(FORMAT_VERSION, 2)
+        self.assertEqual(FORMAT_VERSION, 3)
         convergence = document["convergence"]
         self.assertIn("ensemble mean", convergence["estimator"])
         self.assertIn("split potential scale reduction factor", convergence["estimator"])
