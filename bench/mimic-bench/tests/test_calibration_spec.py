@@ -1024,7 +1024,13 @@ class TestSage16Spec(LoaderCase):
             spec.design,
             Design(
                 20261218,
-                (DesignSet("design", 1280), DesignSet("validation", 256), DesignSet("pilot", 128)),
+                (
+                    DesignSet("design", 1280),
+                    DesignSet("validation", 256),
+                    DesignSet("pilot", 128),
+                    DesignSet("design2", 1280),
+                    DesignSet("validation2", 256),
+                ),
             ),
         )
 

@@ -258,7 +258,7 @@ Mimic's own time per run depends on the model, the box and the machine. In one m
 
 ### Sizing a design and a held-out set
 
-The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
+The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128 and a second design set and held-out set of 1,280 and 256, `design2` and `validation2`, for an emulator trained on both design sets and judged on a fresh held-out set), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
 
 - **Calibration runs**: a column's variance scale needs at least 30 runs of the calibration set with a value, or it keeps 1 (`too_few_rows`).
 - **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 rows cannot pass a criterion.
@@ -294,7 +294,7 @@ The loader is strict: an unknown, missing, repeated or non-scalar key is refused
 
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
-| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` held at 10 | `design` 1280, `validation` 256, `pilot` 128 |
+| `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` held at 10 | `design` 1280, `validation` 256, `pilot` 128, `design2` 1280, `validation2` 256 |
 | `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
