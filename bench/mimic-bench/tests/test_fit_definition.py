@@ -1065,8 +1065,8 @@ class TestShippedDefinitions(unittest.TestCase):
         Poisson error 0.00012380 per Mpc^3 per dex at H0 = 70, so
         log10(0.0058246 x (0.73 / 0.7)^3) = -2.180059 and 0.00012380 / (0.0058246 ln 10) =
         0.0092308 (the h factor cancels). Its sigma_disc is the declared 0.032638, its validation
-        block the manual's starting thresholds with four SubSteps bins, and its wave_stop_change
-        0.1."""
+        block the manual's starting thresholds but a false_exclusion_max of 0.075, with four
+        SubSteps bins, and its wave_stop_change 0.1."""
         fit = load_fit_definition(REAL_FIT, self.spec)
         self.assertEqual(fit.name, "sage16-fit-core")
         self.assertEqual(fit.implausibility_cut, 3.0)
@@ -1079,7 +1079,7 @@ class TestShippedDefinitions(unittest.TestCase):
         assert_approx(smf["[10, 10.1)"].value, math.log10(0.0058246 * (0.73 / 0.7) ** 3))
         assert_approx(smf["[10, 10.1)"].sigma, 0.00012380 / (0.0058246 * LN10))
         self.assertEqual(fit.statistics[0].sigma_disc, 0.032638)
-        self.assertEqual(fit.validation, ValidationBlock(0.88, 0.05, 1.3, 200, None, 4))
+        self.assertEqual(fit.validation, ValidationBlock(0.88, 0.075, 1.3, 200, None, 4))
         self.assertEqual(fit.wave_stop_change, 0.1)
 
     def test_the_driver_fit_definition_loads(self):
@@ -1088,8 +1088,8 @@ class TestShippedDefinitions(unittest.TestCase):
         row 7 (log10_mass 10.125): log10_phi -2.274 at H0 = 70, so
         -2.274 + 3 log10(0.73 / 0.7) = -2.274 + 0.054674 = -2.219326, and its err_log10_phi 0.009,
         a log10 error the conversion leaves unchanged (the h factor cancels). Its sigma_disc is the
-        declared 0.032657, its validation block the manual's starting thresholds with four
-        SubSteps bins, and its wave_stop_change 0.1."""
+        declared 0.032657, its validation block the manual's starting thresholds but a
+        false_exclusion_max of 0.075, with four SubSteps bins, and its wave_stop_change 0.1."""
         fit = load_fit_definition(REAL_DRIVER_FIT, self.spec)
         self.assertEqual(fit.name, "sage16-fit-driver")
         self.assertEqual(fit.implausibility_cut, 3.0)
@@ -1102,7 +1102,7 @@ class TestShippedDefinitions(unittest.TestCase):
         assert_approx(smf["[10, 10.25)"].value, -2.274 + 3 * math.log10(0.73 / 0.7))
         assert_approx(smf["[10, 10.25)"].sigma, 0.009)
         self.assertEqual(fit.statistics[0].sigma_disc, 0.032657)
-        self.assertEqual(fit.validation, ValidationBlock(0.88, 0.05, 1.3, 200, None, 4))
+        self.assertEqual(fit.validation, ValidationBlock(0.88, 0.075, 1.3, 200, None, 4))
         self.assertEqual(fit.wave_stop_change, 0.1)
 
     def test_the_sfrd_target_is_read_through_its_target_kind(self):

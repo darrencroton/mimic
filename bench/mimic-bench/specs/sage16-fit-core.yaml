@@ -51,20 +51,27 @@ implausibility_cut: 3
 # The manual's starting thresholds (bench/mimic-bench/README.md, Choosing thresholds), set for
 # about 34 masked columns validated on 256 held-out runs; here 23 columns on 256. Every column's
 # sharpness is judged, and the manual asks for wider margins with more columns; with fewer, the
-# largest is expected to sit no higher, so the starting values are taken unchanged. substeps_bins
-# is for a spec whose SubSteps range is 1 to 200 (log): four bins of 256 held-out runs expect at
-# least about 56 runs each, above the 30 runs a bin needs, and 23 columns give up to about 1,300
-# pairs there, above the 200 pairs it needs (Sizing a design and a held-out set). A bin's
-# coverage scatters more than the whole set's, so the manual asks for more margin in
-# coverage_min there: an exact emulator's coverage is 0.9545, and over a bin of about 55 runs, as
-# a range spec's Sobol validation set gives (at least 55), its standard deviation is about 0.028
-# even if each run's pairs moved together, so 0.88 lies about 2.7 of those below it; a bin with
-# fewer runs, as a wave's hold-out may give, leaves less. Against a spec that holds SubSteps, as
+# largest is expected to sit no higher, so the starting coverage_min, sharpness_max and
+# min_runs are taken unchanged. substeps_bins is for a spec whose SubSteps range is 1 to 200
+# (log): four bins of 256 held-out runs expect at least about 56 runs each, above the 30
+# runs a bin needs, and 23 columns give up to about 1,300 pairs there, above the 200 pairs
+# it needs (Sizing a design and a held-out set). A bin's coverage scatters more than the
+# whole set's, so the manual asks for more margin in coverage_min there: an exact emulator's
+# coverage is 0.9545, and over a bin of about 55 runs, as a range spec's Sobol validation
+# set gives (at least 55), its standard deviation is about 0.028 even if each run's pairs
+# moved together, so 0.88 lies about 2.7 of those below it; a bin with fewer runs, as a
+# wave's hold-out may give, leaves less. Against a spec that holds SubSteps, as
 # specs/sage16-calibration.yaml does, the key is accepted and not applied, so one definition
 # serves both.
+#
+# false_exclusion_max is 0.075, above the starting 0.05, so that the clause tests a target
+# fraction of 0.05 over the 256 runs of a held-out set, where the fraction is a count: an
+# emulator whose true fraction is 0.05 falsely excludes more than 12 of 256 runs (the most
+# that 0.05 allows) about half the time but more than 19 (the most that 0.075 allows) about 3
+# times in 100, and one whose true fraction is 0.08 excludes at most 19 about 42 times in 100.
 validation:
   coverage_min: 0.88
-  false_exclusion_max: 0.05
+  false_exclusion_max: 0.075
   sharpness_max: 1.3
   min_runs: 200
   substeps_bins: 4
