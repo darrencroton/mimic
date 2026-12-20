@@ -265,12 +265,14 @@ statistics:
         - {row: 118, column: log10_phi, expected: -3.2203255396814026}
 
 # --- The design and the store --------------------------------------------------------------
-# Each set's rows are drawn with design.seed plus the set's position in `sets`, so the order is
-# fixed: `design` (position 0), `validation` (1), `pilot` (2), `design2` (3) and
-# `validation2` (4). `pilot` is a small set whose object counts and run times are read before
-# the design sets are run. `design2` is a second design set and `validation2` a fresh held-out
-# set, the sizes of `design` and `validation`, so that an emulator trained on both design sets
-# is judged on runs that no emulator trained on `design` alone was judged on.
+# Each set is a scrambled Sobol sample drawn with design.seed plus the set's position in `sets`,
+# so reordering `sets` redraws every set whose position moves: `design` (position 0),
+# `validation` (1), `pilot` (2), `design2` (3) and `validation2` (4). `design` is the set an
+# emulator is trained on and `validation` the held-out set it is judged on; `pilot` is a small
+# set whose object counts and run times are read before the others are run. `design2` is a
+# second training set and `validation2` a second held-out set, the sizes of `design` and
+# `validation`, so that an emulator trained on both design sets is judged on `validation2`,
+# whose runs lie outside `validation`, the set that judges an emulator trained on `design` alone.
 design:
   seed: 20261218
   sets:
