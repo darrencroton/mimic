@@ -9,14 +9,15 @@ few seconds:
 * the mixture's components drawn at their probabilities (within four binomial sd), the quarter
   step a quarter of the full one along the same difference, the sampler's per-component counts
   adding up to its proposals, and one seed giving one chain, resets included;
-* a trap (a lobe of mass 0.005 behind a wall of no density, holding 30% of the starts) that the
-  resets empty, where without them its walkers stay and the retained chain over-weights it;
+* a trap (a lobe of mass 0.005 behind a wall of no density, holding a quarter of the starts, 4 of
+  16) that the resets empty, where without them its walkers stay and the retained chain
+  over-weights it;
 * no reset in the retained chain: every reset at or before the reset horizon and the stopping
   check's burn-in, and a stop the stop rule allows withheld, with its progress line saying so,
   until the burn-in covers the last reset, the last of several included;
 * the reset rule on a hand-built chunk;
 * the records: the settings and every reset in ``posterior.json``'s ``convergence``, the format
-  3, and a format-2 posterior read too;
+  3 written and format 2 accepted by the format check;
 * the known limitation: a real mode of lower log p behind a wall of no density is emptied by the
   resets, and the split R-hat does not show it.
 """
@@ -87,7 +88,7 @@ def walled_lobe(mass, sd):
 
 
 def lobe_starts(centre, sd, seed):
-    """16 starts, 30% of them (4) in the lobe, the others in the bulk, each side of the wall."""
+    """16 starts, a quarter of them (4) in the lobe, the rest in the bulk, each side of the wall."""
     rng = np.random.default_rng(seed)
     starts = rng.standard_normal((WALKERS, D))
     starts[:, 0] = np.minimum(starts[:, 0], 2.4)
@@ -401,8 +402,23 @@ class TestRecords(unittest.TestCase):
                     refuse_format({"format_version": version}, "p.json", PosteriorError)
 
 
+class TestResetSettingRefusals(unittest.TestCase):
+    """``SamplerSettings.check`` refuses a ``reset_steps`` that is not a non-negative integer."""
+
+    def test_known_bad_reset_steps_is_refused(self):
+        for value in (-1, True, 1.5):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    PosteriorError, "reset_steps must be a non-negative integer"
+                ):
+                    SamplerSettings(reset_steps=value).check(13)
+
+    def test_known_good_zero_reset_steps_passes(self):
+        SamplerSettings(reset_steps=0).check(13)
+
+
 class TestKnownLimitation(unittest.TestCase):
-    """A real mode, mass 0.2 but sd 1.5 (so its log p is about 1.6 lower at its centre than the
+    """A real mode, mass 0.2 but sd 1.5 (so its log p is about 3 lower at its centre than the
     bulk's), behind the wall: without resets the retained chain holds it near its mass; with them
     its walkers are moved out in the burn-in and none returns, so the retained chain misses it,
     and the split R-hat does not show it. This is the bias the posterior's record states."""
