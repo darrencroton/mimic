@@ -95,14 +95,15 @@ runs. Earlier, newest first: 0a861704bcd762f4dd482bfe2aec4c3a46ca3c0770ecf5e6307
 afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71eb7bc8c2 and
 3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
 
-FIT_IDENTITY = "a93b5621de8f47f4ee6f71b60a7e98a39c09a778ff3f033c9833ee110e1a684a"
-"""The ``sage16-fit-core`` fit identity. Earlier:
+FIT_IDENTITY = "2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423"
+"""The ``sage16-fit-core`` fit identity. Earlier, newest first:
+a93b5621de8f47f4ee6f71b60a7e98a39c09a778ff3f033c9833ee110e1a684a and
 1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f; before that (the withdrawn
 benchmark parameter set's): 75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
 
-DRIVER_FIT_IDENTITY = "6b338f7e903ecd9b947bc19e9753f90e4e715909eaf7a58baf64c14d894bc864"
+DRIVER_FIT_IDENTITY = "15c97b5743b055b2101a9d35f9222c66c5c61ed634c427c8433b75d2fc1ab57e"
 """The ``sage16-fit-driver`` fit identity, of ``specs/sage16-fit-driver.yaml`` against the shipped
-sage16 spec."""
+sage16 spec. Earlier: 6b338f7e903ecd9b947bc19e9753f90e4e715909eaf7a58baf64c14d894bc864."""
 
 SYNTHETIC_TRAINING_IDENTITY = "8982ac32a914253c8c2540c7f5885358f837bf25afaed66071e6dbfe3add3b51"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code
