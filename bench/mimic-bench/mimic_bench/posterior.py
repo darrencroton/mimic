@@ -1084,8 +1084,8 @@ def ensemble_sampler(
     third stream spawned from ``numpy.random.SeedSequence(seed)`` (:func:`choose_starts` takes the
     first two). A check whose burn-in does not cover the last reset does not stop the chain, and its
     progress line says so; the step limit's check always covers it. The retained chain may begin
-    right after the last reset (see the module docstring). The resets bias the posterior in one
-    case (:data:`RESET_NOTE`).
+    right after the last reset (see the module docstring). The resets bias the posterior in the
+    cases :data:`RESET_NOTE` describes.
 
     Args:
         log_prob: The log posterior, vectorised: points of shape (n, D) to values of shape (n,).

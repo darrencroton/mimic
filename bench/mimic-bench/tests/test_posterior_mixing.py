@@ -363,10 +363,9 @@ class TestRecords(unittest.TestCase):
         self.assertIn("median", settings["reset_rule"])
         self.assertIn("independently of the walkers' positions", settings["de_mixture_rule"])
         self.assertIs(settings["stop_requires_burn_covers_last_reset"], True)
+        # the stop rule keeps its defaults
         for key in ("min_chain_taus", "rhat_max", "ess_target", "min_draws"):
-            self.assertEqual(
-                settings[key], SamplerSettings().as_json(13)[key], key
-            )  # the stop rule as it was
+            self.assertEqual(settings[key], SamplerSettings().as_json(13)[key], key)
 
     def test_the_convergence_records_every_reset_and_the_caveat(self):
         log_p, centre = walled_lobe(0.005, 1.0)
@@ -391,7 +390,7 @@ class TestRecords(unittest.TestCase):
         components = convergence_json(chain, ("x0", "x1", "x2", "x3"), 3)["move_components"]
         self.assertEqual([c["proposals"] for c in components], list(chain.component_proposals))
 
-    def test_format_3_is_written_and_format_2_read(self):
+    def test_format_3_is_the_version_and_format_2_accepted(self):
         self.assertEqual(FORMAT_VERSION, 3)
         self.assertEqual(READ_FORMATS, (2, 3))
         for version in (2, 3):
