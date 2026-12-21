@@ -993,7 +993,7 @@ class TestRefusals(ReportCase):
     def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
         """A format-1 posterior (the inert coordinate conditioned, listed in ``conditioned``, the
         chain of the searched parameters only, no ``inert`` record), and the written one stamped
-        3: each refused, exit 1, by the version check before any other field (naming the file,
+        4: each refused, exit 1, by the version check before any other field (naming the file,
         the version found and the remedy), nothing written."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
         stored = np.load(self.region / "posterior-draws.npz")["chain"]
@@ -1004,12 +1004,12 @@ class TestRefusals(ReportCase):
             document["conditioned"]["u_" + self.spec.inert_control.name] = 0.5
             document["summary"]["parameters"] = document["summary"]["parameters"][:-1]
 
-        def format_3(document):
-            document["format_version"] = 3
+        def format_4(document):
+            document["format_version"] = 4
 
         for name, change, chain, found in (
             ("format-1", format_1, stored[:, :, : len(names)], 1),
-            ("format-3", format_3, None, 3),
+            ("format-4", format_4, None, 4),
         ):
             with self.subTest(case=name):
                 copy = self.region_copy(name, change, chain)

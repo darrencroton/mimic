@@ -176,7 +176,7 @@ The directory is `<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings 
 
 ### `posterior.json` and `posterior-draws.npz`
 
-Written beside `region.json` by `region --posterior`. Format 2; `benchmark` and `report` refuse another format.
+Written beside `region.json` by `region --posterior`. Format 3; `benchmark`, `report`, `predict`, `compare`, `trend` and `plant score` also read format 2, the same layout without the step-size mixture's and the resets' fields, and refuse any other format. Format 3's added fields are recorded, not checked on reading.
 
 | Field | Meaning |
 |---|---|
@@ -184,13 +184,13 @@ Written beside `region.json` by `region --posterior`. Format 2; `benchmark` and 
 | `spec`, `reducer_set_identity`, `fit_definition`, `emulator`, `training`, `region_settings` | Copied from the region. |
 | `conditioned`, `searched`, `sampled` | What the posterior conditions; the searched parameters; every sampled coordinate (the searched, then the inert one). |
 | `inert` | The inert coordinate's `name`, `input`, `column` in the chain (the last), `region_value` and a *(note)*. |
-| `settings` | `walkers`, `ess_target`, `min_draws`, `max_steps`, `burn_fraction`, `posterior_seed`, `chunk_steps`, `check_factor`, `check_rule`, `min_chain_taus` (50), `rhat_max` (1.1), `max_stored_steps` (30,000), `move` (`differential_evolution`), `de_scale`, `de_jitter`, `de_noise`, `window_c`; `senses` when a likelihood statistic is a limit. A posterior written with the earlier stretch move records `stretch_scale` instead of the move fields and is still read. |
+| `settings` | `walkers`, `ess_target`, `min_draws`, `max_steps`, `burn_fraction`, `posterior_seed`, `chunk_steps`, `check_factor`, `check_rule`, `min_chain_taus` (50), `rhat_max` (1.1), `max_stored_steps` (30,000), `move` (`differential_evolution`), `de_scale`, `de_jitter`, `de_noise`, `de_mixture` (each component's `probability` and `factor`: 0.9 at 0.25 and 0.1 at 1.0), `de_mixture_rule` *(note)*, `window_c`, `reset_steps` (5,000), `reset_until_step` (the last step a walker may be reset: the smaller of `reset_steps` and the step limit's burn-in), `reset_delta_logp` and `reset_delta_rule` (`sqrt(D / 2)`), `reset_stall_steps` (the chunk), `reset_rule` *(note)*, `stop_requires_burn_covers_last_reset` (true); `senses` when a likelihood statistic is a limit. A posterior written with the earlier stretch move records `stretch_scale` instead of the move fields and is still read. |
 | `levels` | The interval levels (0.68, 0.9, 0.9974). |
 | `likelihood`, `likelihood_noise`, `noise_approximation`, `prior`, `prior_support`, `region_reach` *(notes)* | The likelihood and prior as used. |
 | `weights` | Each column's weight. |
 | `region_empty` | Whether the prior is the whole box. |
 | `starts` | How the walkers started, and how many took the region's inert value. |
-| `convergence` | `estimator` *(note)*, `steps`, `burn_in_steps`, `retained_steps`, `retained_draws`, `stored_thinning`, `acceptance_fraction`, `stopped`, `converged`, `draws_short`, per coordinate `tau`, `window`, `window_found`, `ess`, `chain_taus`, `rhat`, and `shortfall` (each coordinate's `name`, `reason` and `kinds`). |
+| `convergence` | `estimator` *(note)*, `steps`, `burn_in_steps`, `retained_steps`, `retained_draws`, `stored_thinning`, `acceptance_fraction`, `stopped`, `converged`, `draws_short`, per coordinate `tau`, `window`, `window_found`, `ess`, `chain_taus`, `rhat`, `shortfall` (each coordinate's `name`, `reason` and `kinds`), `move_components` (each mixture component's `probability`, `factor`, `proposals` and `accepted`) and `resets`: `count`, `last_step` (0 with none), `retained_holds_none`, `events` (each reset's `step`, `walker`, `source`, `chunk_mean_logp`, `median`, `accepts` and `position_before`, its unit coordinates before the copy) and a *(note)* of the resets' bias. |
 | `summary` | Per coordinate its mean, mode and intervals; the strong pairs. |
 | `truth` | With `--truth`: the truth file's SHA-256 and each coordinate's CDF value on the whole chain and each half. |
 | `npz` | `posterior-draws.npz`'s name and SHA-256. |
