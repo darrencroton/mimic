@@ -213,8 +213,9 @@ class TestRule(unittest.TestCase):
 
             return change
 
-        def window(record):
+        def window(record):  # its ESS is below the target too: not judged without the window
             entry(record)["window_found"] = False
+            entry(record)["ess"] = 900.0
 
         def draws_short(record):
             record["convergence"]["draws_short"] = True
@@ -437,7 +438,9 @@ class TestCommand(test_plant.ScoreCase):
         status, out, err = self.agree(self.region, self.other_region)
         self.assertEqual(status, 0, err)
         self.assertTrue(out.startswith("posterior-agree: FAIL ("), out)
-        self.assertTrue(json.loads(out.partition("\n")[2])["posteriors"]["independent"]["unmet"])
+        record = json.loads(out.partition("\n")[2])
+        self.assertTrue(record["posteriors"]["independent"]["unmet"])
+        self.assertGreater(record["largest_difference"]["value"], 0)  # its own draws are compared
 
     def test_known_bad_other_than_two_regions_or_one_region_twice_is_refused(self):
         for regions, refused in (

@@ -392,8 +392,11 @@ def agreement_command(
     Returns 0 whatever the verdict.
 
     Raises:
-        PosteriorAgreementError: For other than two regions, or a pair :func:`check_pair`
-            refuses.
+        PosteriorAgreementError: For other than two regions; a pair :func:`check_pair` refuses;
+            a posterior :func:`chain_rules` cannot read (no convergence estimator, coordinates
+            that are not the sampled ones, a missing or mistyped field or setting); or a stored
+            chain :func:`central_quantiles` cannot read (a retained steps, thinning or walkers
+            that is not a positive integer, a chain of another shape, a non-finite value).
         ReportError: For a region directory or posterior ``report`` refuses.
         CalibrationSpecError, FitDefinitionError: As the spec and fit definition are loaded.
     """

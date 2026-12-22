@@ -2062,6 +2062,7 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         record = clause["posterior_agreement"]
         self.assertEqual(record["posteriors"]["primary"]["unmet"], [])
         self.assertTrue(record["posteriors"]["independent"]["unmet"])
+        self.assertGreater(record["largest_difference"]["value"], 0)  # its own draws are compared
         self.assertEqual(
             (document["gates"]["recovery"]["pass"], document["verdict"]), (False, "FAIL")
         )

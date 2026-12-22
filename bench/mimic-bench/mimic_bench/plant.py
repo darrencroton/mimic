@@ -1502,8 +1502,9 @@ def score_command(
             :func:`mimic_bench.report_inputs.load_inputs` refuses, an ``out`` that is or lies
             inside the calibration or the planted run's store (as directories), or an input that
             disagrees with another (an emulator trained under other inputs than the planted run's
-            included), or an independent posterior the posterior agreement rule refuses (another
-            calibration, or the same region seed), naming it.
+            included), or, with ``independent``, what the posterior agreement rule refuses of the
+            pair (another calibration, the same region seed, a posterior with no convergence
+            estimator, or a record or stored chain it cannot read), naming it.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError: As
             the spec, fit, emulator and its training data are loaded (read without the lock:
             nothing here writes to a store).
