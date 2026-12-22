@@ -1925,5 +1925,162 @@ class TestScoreRefusals(ScoreCase):
         self.refused("gates.inert.total_index", rule=other)
 
 
+def twin_region(source, target, seed, change=None):
+    """A copy of region directory ``source`` at ``target`` recorded as computed at region seed
+    ``seed``: ``region.json``'s ``settings.seed``, and ``posterior.json``'s
+    ``region_settings.seed`` and ``region.sha256``, rewritten; ``change``, when given, alters the
+    posterior document further before it is written. The draws are ``source``'s, byte for byte."""
+    shutil.copytree(source, target)
+    region = json.loads((target / "region.json").read_text())
+    region["settings"]["seed"] = seed
+    data = (json.dumps(region, indent=2) + "\n").encode("utf-8")
+    (target / "region.json").write_bytes(data)
+    posterior = json.loads((target / "posterior.json").read_text())
+    posterior["region"]["sha256"] = hashlib.sha256(data).hexdigest()
+    posterior["region_settings"]["seed"] = seed
+    if change is not None:
+        change(posterior)
+    (target / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
+    return target
+
+
+def short_of_chain_length(posterior):
+    """Record a posterior as short only of chain length in its first coordinate."""
+    entry = posterior["convergence"]["parameters"][0]
+    entry["chain_taus"] = 30.0
+    posterior["convergence"]["converged"] = False
+    posterior["convergence"]["shortfall"] = [
+        {
+            "name": entry["name"],
+            "reason": "chain length 30 tau, below 50 tau",
+            "kinds": ["chain_length"],
+        }
+    ]
+
+
+class TestScoreWithAnIndependentRegion(ScoreCase):
+    """``plant score --independent-region``: the recovery gate's convergence clause is the
+    posterior agreement rule on the two posteriors, and without the option the score is as
+    before. The independent regions are copies of P1's (its draws, so the quantiles agree
+    exactly) recorded at other region seeds, one of them short of chain length; P1's second
+    region (seed 3, 60 steps) is a real unconverged posterior."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        twins = class_tmp_path(cls)
+        cls.twin = twin_region(cls.region, twins / "seed-5", 5)
+        cls.short = twin_region(cls.region, twins / "seed-6", 6, short_of_chain_length)
+
+        def other_emulator(posterior):
+            posterior["emulator"] = "f" * 64
+
+        def other_n(posterior):
+            posterior["region_settings"]["n"] = 512
+
+        cls.other_emulator_twin = twin_region(cls.region, twins / "seed-7", 7, other_emulator)
+        cls.other_n_twin = twin_region(cls.region, twins / "seed-8", 8, other_n)
+
+    def scored(self, independent):
+        out = tmp_path(self) / "score.json"
+        status, printed, err = self.score(out, **{"independent-region": independent})
+        self.assertEqual(status, 0, err)
+        return json.loads(out.read_text()), printed
+
+    def test_known_good_without_the_option_the_score_is_format_1_with_the_recorded_flag(self):
+        out = tmp_path(self) / "score.json"
+        status, printed, err = self.score(out)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out.read_bytes(), self.out.read_bytes())  # plant run's own score
+        document = json.loads(out.read_text())
+        self.assertEqual(document["format_version"], 1)
+        self.assertEqual(
+            set(document["inputs"]),
+            {
+                "spec", "template", "ranges", "fit", "region", "region.npz", "posterior", "draws",
+                "benchmark", "sensitivity", "truth", "rule", "points", "planted_run",
+            },
+        )  # fmt: skip
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual(clause, {"value": True, "threshold": True, "pass": True})
+        self.assertNotIn("posterior agreement", printed)
+
+    def test_known_good_an_agreeing_converged_independent_posterior_passes_in_converged_mode(self):
+        document, printed = self.scored(self.twin)
+        self.assertEqual(document["format_version"], 2)
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual(
+            (clause["value"], clause["threshold"], clause["pass"], clause["mode"]),
+            (0.0, 0.02, True, "converged"),
+        )
+        record = clause["posterior_agreement"]
+        self.assertEqual(record["posteriors"]["independent"]["region_seed"], 5)
+        self.assertEqual(record["posteriors"]["primary"]["region_seed"], 1)
+        for tag, name in (
+            ("region", "region.json"), ("region.npz", "region.npz"),
+            ("posterior", "posterior.json"), ("draws", "posterior-draws.npz"),
+        ):  # fmt: skip
+            entry = document["inputs"][f"independent_{tag}"]
+            self.assertEqual(
+                (Path(entry["path"]), entry["sha256"]),
+                (self.twin / name, sha256_of(self.twin / name)),
+            )
+        self.assertEqual(document["verdict"], "PASS")
+        self.assertIn("; convergence by posterior agreement: PASS (mode converged;", printed)
+
+    def test_known_good_an_independent_posterior_short_of_chain_length_alone_passes(self):
+        document, _ = self.scored(self.short)
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual((clause["pass"], clause["mode"]), (True, "agreement"))
+        independent = clause["posterior_agreement"]["posteriors"]["independent"]
+        self.assertEqual(
+            (independent["converged"], independent["unmet"], independent["shortfall"][0]["kinds"]),
+            (False, [], ["chain_length"]),
+        )
+
+    def test_the_agreement_text_follows_the_not_tested_text_on_the_printed_line(self):
+        def vacuous(inputs):
+            if inputs.benchmark is not None:  # the primary's inputs: the independent has none
+                raw_field(inputs.benchmark, "agreement")["vacuous"] = True
+
+        out = tmp_path(self) / "score.json"
+        with altered_inputs(vacuous):
+            status, printed, err = self.score(out, **{"independent-region": self.twin})
+        self.assertEqual(status, 0, err)
+        document = json.loads(out.read_text())
+        self.assertEqual((document["verdict"], len(document["not_tested"])), ("PASS", 1))
+        self.assertTrue(printed.startswith(f"plant score: {plant.NOT_TESTED} ("), printed)
+        self.assertLess(
+            printed.index("; not tested: "),
+            printed.index("; convergence by posterior agreement: PASS (mode converged;"),
+        )
+
+    def test_known_bad_an_unconverged_independent_posterior_fails_the_recovery_gate(self):
+        document, printed = self.scored(self.other_region)
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertFalse(clause["pass"])
+        record = clause["posterior_agreement"]
+        self.assertEqual(record["posteriors"]["primary"]["unmet"], [])
+        self.assertTrue(record["posteriors"]["independent"]["unmet"])
+        self.assertGreater(record["largest_difference"]["value"], 0)  # its own draws are compared
+        self.assertEqual(
+            (document["gates"]["recovery"]["pass"], document["verdict"]), (False, "FAIL")
+        )
+        self.assertTrue(printed.startswith("plant score: FAIL ("), printed)
+
+    def test_known_bad_an_independent_posterior_of_another_calibration_or_seed_is_refused(self):
+        for independent, named in (
+            (self.region, "region_settings.seed"),
+            (self.other_emulator_twin, "emulator"),
+            (self.other_n_twin, "region_settings.n"),
+        ):
+            with self.subTest(named=named):
+                out = tmp_path(self) / "score.json"
+                status, _, err = self.score(out, **{"independent-region": independent})
+                self.assertEqual(status, 1, err)
+                self.assertIn(f"{independent / 'posterior.json'}: {named} ", err)
+                self.assertFalse(out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

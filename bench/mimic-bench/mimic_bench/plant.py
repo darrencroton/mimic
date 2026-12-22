@@ -25,7 +25,10 @@ records. The gates (:func:`recovery_gate`, :func:`inert_gate`, :func:`agreement_
 :func:`score_gates`) are pure functions of the loaded records, so they run on stored JSON with no
 spec or fit loaded; the one value they take from outside the records is the planted vector's
 second-largest implausibility, which the command computes from the region's emulator and its
-training data.
+training data. With an independent region (``--independent-region``) the recovery gate's
+convergence clause is a posterior agreement record
+(:func:`mimic_bench.posterior_agreement.posterior_agreement`), which the command computes from the
+two posteriors' records and stored draws, in place of the posterior's recorded flag.
 """
 
 from __future__ import annotations
@@ -70,6 +73,7 @@ from mimic_bench.posterior import (
     read_truth,
     sampled_dimension,
 )
+from mimic_bench.posterior_agreement import PosteriorDraws, posterior_agreement, verdict_line
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import model_edges, reducer_set_identity
 from mimic_bench.region import (
@@ -901,6 +905,10 @@ def build_command(
 
 
 SCORE_FORMAT_VERSION = 1
+AGREEMENT_SCORE_FORMAT_VERSION = 2
+"""The format of a score judged with an independent posterior: format 1 with the independent
+region's files under ``inputs`` and the posterior agreement record in the convergence clause. A
+score without one is format 1."""
 GATE_GROUPS = {
     "recovery": ("chi2_per_bin", "sigma"),
     "inert": ("total_index", "unconstrained_width"),
@@ -1022,6 +1030,20 @@ def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
     return _clause(converged, True, converged)
 
 
+def agreement_clause(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The convergence clause judged by the posterior agreement rule: its value the largest
+    quantile difference, its threshold the tolerance, its flag the rule's verdict, with the mode
+    and the whole record (:func:`mimic_bench.posterior_agreement.posterior_agreement`)."""
+    largest = record["largest_difference"]["value"]
+    return _clause(
+        largest,
+        record["tolerance"],
+        record["pass"],
+        mode=record["mode"],
+        posterior_agreement=record,
+    )
+
+
 def contained(truth: Mapping[str, Any], level: float) -> dict[str, Any]:
     """Whether a truth's recorded CDF values lie in the central ``level`` interval: ``placed`` is
     the whole chain's placement and ``split_half`` whether the chain's two halves place it alike
@@ -1061,13 +1083,15 @@ def recovery_gate(
     identifiable: Sequence[str],
     cut: float,
     second_largest: float,
+    agreement: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Gate ``recovery``: the planted vector is non-implausible (``second_largest`` below the
     ``cut``), each identifiable parameter's 90% width is at most ``width_bound``, the truth of
     every searched parameter, constrained or not, is :data:`CONTAINED` in the central
-    ``containment_level`` interval, the posterior converged (its recorded flag), and the best
-    run's score per masked column is at most ``chi2_per_bin`` with no column's standardised
-    residual above ``sigma`` in magnitude.
+    ``containment_level`` interval, the posterior converged (its recorded flag; with an
+    ``agreement`` record, that record's verdict, :func:`agreement_clause`), and the best run's
+    score per masked column is at most ``chi2_per_bin`` with no column's standardised residual
+    above ``sigma`` in magnitude.
 
     Raises:
         PlantError: As :func:`check_recovery_rule` on the posterior's recorded levels, or if the
@@ -1110,7 +1134,11 @@ def recovery_gate(
             "implausibility": _clause(second_largest, cut, second_largest < cut),
             "width": widths,
             "containment": held,
-            "convergence": convergence_clause(posterior["convergence"]),
+            "convergence": (
+                convergence_clause(posterior["convergence"])
+                if agreement is None
+                else agreement_clause(agreement)
+            ),
             "chi2_per_bin": _clause(
                 per_bin, gates.chi2_per_bin, per_bin <= gates.chi2_per_bin, columns=len(columns)
             ),
@@ -1193,8 +1221,10 @@ def score_gates(
     identifiable: Sequence[str],
     cut: float,
     second_largest: float,
+    agreement: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The three gates, the verdict and what was not tested.
+    """The three gates, the verdict and what was not tested; ``agreement``, a posterior agreement
+    record, judges the recovery gate's convergence (:func:`recovery_gate`).
 
     The verdict is ``PASS`` only when all three gates pass. What a gate could not judge
     (``not_tested``, collected here as ``gate: reason``) does not fail it but is printed with the
@@ -1202,7 +1232,9 @@ def score_gates(
     fit and every searched parameter's containment, so a verdict never rests on empty groups alone.
     """
     judged = {
-        "recovery": recovery_gate(posterior, benchmark, gates, identifiable, cut, second_largest),
+        "recovery": recovery_gate(
+            posterior, benchmark, gates, identifiable, cut, second_largest, agreement
+        ),
         "inert": inert_gate(posterior, sensitivity, gates),
         "agreement": agreement_gate(benchmark),
     }
@@ -1276,9 +1308,11 @@ def _score_document(
     points_path: Path,
     label: str,
     out: Path,
+    independent: Path | None = None,
 ) -> tuple[dict[str, Any], str]:
     """The ``plant-score.json`` document and the line printed (a refused field of a stored file
-    is a ``ReportError``)."""
+    is a ``ReportError``); with ``independent``, an independent region directory, the convergence
+    clause is the posterior agreement of the two posteriors."""
     inputs = load_inputs(
         spec_path,
         repo_root,
@@ -1364,6 +1398,14 @@ def _score_document(
     point = emulator.full_inputs([units[: len(searched)]], conditioned)
     judged = implausibility(emulator, training, fit, point)
     second = float(judged.second[0])
+    agreed = None
+    if independent is not None:
+        other = load_inputs(spec_path, repo_root, fit_path, region=independent)
+        agreed = posterior_agreement(
+            PosteriorDraws(str(inputs.files["posterior"][0]), posterior, inputs.chain),
+            PosteriorDraws(str(other.files["posterior"][0]), other.posterior, other.chain),
+            PlantError,
+        )
     result = score_gates(
         posterior,
         inputs.benchmark,
@@ -1372,6 +1414,7 @@ def _score_document(
         rule.identifiable,
         float(fit.implausibility_cut),
         second,
+        agreed,
     )
     result["gates"]["recovery"]["clauses"]["implausibility"]["largest"] = float(judged.largest[0])
     agreement = inputs.benchmark["agreement"]
@@ -1390,8 +1433,14 @@ def _score_document(
     files["rule"] = {"path": str(Path(rule_path).resolve()), "sha256": sha256_bytes(rule_bytes)}
     files["points"] = {"path": str(Path(points_path).resolve()), "sha256": drawn.sha256}
     files["planted_run"] = {"path": str(record_path), "sha256": sha256_bytes(record_bytes)}
+    if independent is not None:
+        for tag in ("region", "region.npz", "posterior", "draws"):
+            path, digest = other.files[tag]
+            files[f"independent_{tag}"] = {"path": str(path), "sha256": digest}
     document = {
-        "format_version": SCORE_FORMAT_VERSION,
+        "format_version": (
+            SCORE_FORMAT_VERSION if independent is None else AGREEMENT_SCORE_FORMAT_VERSION
+        ),
         "inputs": files,
         "point": label,
         "planted_run": {"key": key, "store": str(run_store)},
@@ -1415,6 +1464,8 @@ def _score_document(
     )
     if result["not_tested"]:
         flags += f"; not tested: {'; '.join(result['not_tested'])}"
+    if agreed is not None:
+        flags += f"; convergence by posterior agreement: {verdict_line(agreed)}"
     line = (
         f"plant score: {headline(result)} ({flags}); emulator validation: {', '.join(statuses)}; "
         f"written to {out}"
@@ -1434,9 +1485,15 @@ def score_command(
     points_path: Path,
     label: str,
     out: Path,
+    independent: Path | None = None,
 ) -> int:
     """``plant score``: judge a planted calibration's stored outputs against its truth, with the
-    gates of the rule that drew point ``label`` of the points file.
+    gates of the rule that drew point ``label`` of the points file. With ``independent``, a
+    second region directory of the same calibration at another region seed, the recovery gate's
+    convergence clause is the posterior agreement rule
+    (:func:`mimic_bench.posterior_agreement.posterior_agreement`) on the two posteriors, and the
+    score is format :data:`AGREEMENT_SCORE_FORMAT_VERSION`; without it, the posterior's recorded
+    ``converged`` flag, format :data:`SCORE_FORMAT_VERSION`.
 
     Returns 0 whatever the verdict, and writes ``plant-score.json`` only when nothing is refused.
 
@@ -1445,14 +1502,18 @@ def score_command(
             :func:`mimic_bench.report_inputs.load_inputs` refuses, an ``out`` that is or lies
             inside the calibration or the planted run's store (as directories), or an input that
             disagrees with another (an emulator trained under other inputs than the planted run's
-            included), naming it.
+            included), or, with ``independent``, what the posterior agreement rule refuses of the
+            pair (another calibration, the same region seed, a posterior with no convergence
+            estimator, or a record or stored chain it cannot read), naming it.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError: As
             the spec, fit, emulator and its training data are loaded (read without the lock:
             nothing here writes to a store).
     """
     arguments = (spec_path, repo_root, fit_path, truth_path, region, benchmark, sensitivity)
     try:
-        document, line = _score_document(*arguments, rule_path, points_path, label, out)
+        document, line = _score_document(
+            *arguments, rule_path, points_path, label, out, independent
+        )
     except ReportError as exc:
         raise PlantError(str(exc)) from exc
     write_new(out, (json.dumps(document, indent=2, allow_nan=False) + "\n").encode("utf-8"))
