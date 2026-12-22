@@ -28,8 +28,10 @@ refused, naming the field. The judgement's mode is ``converged`` when both poste
 and ``agreement`` otherwise; the quantiles are compared in both modes.
 
 What it shows, and what it does not. The region seed sets the region's sample, from which each
-posterior's starts are drawn, so the two chains start apart; their posterior seeds (the move's
-random stream) may be equal, and each record states both seeds. Agreement of the central quantiles
+posterior's starts are drawn, so the two chains start apart. The posterior seed sets the
+sampler's random streams: they order the starts taken from the region's sample, draw the inert
+coordinate's start and drive the moves and the burn-in resets. The two posterior seeds may be
+equal, and each record states both seeds. Agreement of the central quantiles
 says the 90% central interval and the median are reproduced by an independent chain. It says
 little about a region of small mass that both chains visit rarely, such as a far tail: such a
 region moves the 5% and 95% quantiles little, so an unconverged chain length there is tolerated,
