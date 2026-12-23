@@ -42,7 +42,7 @@ Around these, `run` fills the store with verified runs, `emulate` fits and valid
 
 ## Setup
 
-**Python.** Python 3.12 and the packages pinned in `requirements.txt` at the repository root. The existing calibration stores were made under Python 3.14.6 with these pinned packages, which does not affect stored runs and reductions; a saved emulator loads only under the scikit-learn and joblib versions that wrote it (both pinned). If you used `scripts/first_run.sh`, `mimic_venv` already holds them. Otherwise, from the repository root:
+**Python.** Python 3.12 and the packages pinned in `requirements.txt` at the repository root. The Python version a store was made under does not affect its stored runs and reductions; a saved emulator loads only under the scikit-learn and joblib versions that wrote it (both pinned). If you used `scripts/first_run.sh`, `mimic_venv` already holds them. Otherwise, from the repository root:
 
 ```bash
 python3.12 -m venv mimic_venv
@@ -171,8 +171,9 @@ Read the limits under [compare](#compare) before paying for side B: what is with
 To see how one model's calibration moves with its time step, compute a region with its posterior at each `SubSteps` value (with `--substeps N` on a spec whose `SubSteps` is a range, or one spec held at each value; `--spec` and at least one `--region` are always given, and each other spec's region comes in through `--entry SPEC DIR`), then set them side by side against one of them:
 
 ```bash
-bench trend --spec "$SPEC" --fit "$FIT" --region <region at 10> --region <region at 20> \
-    --region <region at 50> --reference 50 --out "$WORK/trend"
+bench trend --spec "$SPEC" --fit "$FIT" --region <region at 10> \
+    --entry <spec held at 20> <region at 20> --entry <spec held at 50> <region at 50> \
+    --reference 50 --out "$WORK/trend"
 ```
 
 **10. After a rebuild of `./mimic`.**
@@ -254,7 +255,7 @@ Only `run`, `adopt`, `benchmark`, `confirm`, `predict --confirm` and `plant run`
 
 Mimic's own time per run depends on the model, the box and the machine. In one measured case, `sage16` on mini-Millennium tree files 0-3 at fixed SubSteps with eight workers on the development machine, 128 runs took 29 s. Time a small set of your own before paying for a design.
 
-**The posterior's cost.** The sampler's work is linear in steps. In one measured case, a 13-parameter posterior of a planted control on the development machine converged at about 90,000 steps (largest `tau` about 820) at 53 ms per step: about 1.4 h, plus about 17 min loading the emulator and computing the region. A harder case is estimated at about 230,000 steps and 3.5 h, inside the default cap of 300,000 steps (about 4.4 h at that rate). Converging needs about `100 x tau_max` steps, so the default cap covers `tau_max` up to 3,000. Peak memory was about 1 GB at 92,500 steps and grows linearly: about 3 GB at 300,000 steps and about 10 GB at 1,000,000.
+**The posterior's cost.** The sampler's work is linear in steps. In one measured case, the posterior of the shipped `sage16` fit definition (`sage16-fit-core.yaml`: 12 searched parameters and the inert coordinate, 52 walkers) converged on the development machine at 227,000 steps (largest `tau` about 2,000). The sampling took about 4.8 h, about 76 ms per step, and `region --posterior` about 4.9 h in all, the region of 131,072 points included. Converging needs about `100 x tau_max` steps, so the default cap of 300,000 steps covers `tau_max` up to 3,000. The whole chain is held in memory, so peak memory grows linearly with the steps.
 
 ### Sizing a design and a held-out set
 

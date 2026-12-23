@@ -85,7 +85,7 @@ plot/mimic-plot/     Plotting system (registry is model-local)
 convert/mimic-convert/  Merger-tree converters and the horizontal HDF5 format specification
 bench/mimic-bench/   Offline calibration bench (run store, emulator, specs). Commands: run,
                      adopt, emulate, sensitivity, region, benchmark, check, confirm, rescore,
-                     report, compare, trend, predict, plant
+                     report, compare, trend, predict, posterior-agree, plant
 bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
 experiments/lab-ladder/  The ladder: galaxy formation built up one step at a time (run files, driver, checks,
                      reducer, plots, tests); consumes Mimic's run files, executable and output only
