@@ -972,7 +972,7 @@ From `bench/mimic-bench/specs/sham-fit.yaml`:
 
 ### A new model package
 
-**What it is.** A package under `models/<model>/` (see [Adding a New Model Package](#adding-a-new-model-package)) that the bench can calibrate. Beyond the package itself it needs three things: a `models/<model>/parameter_ranges.yaml`, a calibration spec and a fit definition. The worked examples are the shipped `sage26` and `sham` packages: their ranges files (`models/sage26/parameter_ranges.yaml`, `models/sham/parameter_ranges.yaml`), specs (`bench/mimic-bench/specs/sage26-calibration.yaml`, `sham-calibration.yaml`) and fit definitions (`sage26-fit-core.yaml`, `sham-fit.yaml`). Each says in its header that no result from it is quoted: they are checks of the bench, not calibrations.
+**What it is.** A package under `models/<model>/` (see [Adding a New Model Package](#adding-a-new-model-package)) that the bench can calibrate. Beyond the package itself it needs three things: a `models/<model>/parameter_ranges.yaml`, a calibration spec and a fit definition. The worked examples are the shipped `sage26` and `sham` packages: their ranges files (`models/sage26/parameter_ranges.yaml`, `models/sham/parameter_ranges.yaml`), specs (`bench/mimic-bench/specs/sage26-calibration.yaml`, `sham-calibration.yaml`) and fit definitions (`sage26-fit-core.yaml`, `sham-fit.yaml`). Each says in its header that no result from it is quoted, and the specs and fit definitions are checks of the bench, not calibrations.
 
 **The contract.**
 
