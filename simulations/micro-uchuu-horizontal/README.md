@@ -20,6 +20,10 @@ Converted: 22,580,924 halos across 50 snapshots and 440,651 forests, with no gap
 
 Cosmology, box size and particle mass match `simulations/micro-uchuu/simulation_info.yaml` exactly.
 
+## Main branch, halo mass and `Len`
+
+The conversion keeps the source's links, mass and `Len` as they are stored: it does not choose the main branch again or derive `Len` ([V3 Ordering Contracts](../../convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md#v3-ordering-contracts); `convert/mimic-convert/adapters/lhalo_binary.py`). What they are is in [`micro-uchuu`](../micro-uchuu/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `mvir`, not the M200c that `halo_properties.yaml` calls it, and `Len` is derived from that mass, not the particle count it is described as.
+
 ## Regenerating the dataset
 
 Run the converter phases in order against the vertical package, emitting to a workdir outside the repository, then install the written snapshot files at the permanent destination:

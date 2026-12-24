@@ -90,7 +90,7 @@ The first production dataset was made by the legacy version 2 converter (`conver
 | Intracluster stars | 102,497.79 | 102,383.33 | −0.11% |
 | Black holes | 102.910 | 105.223 | +2.25% |
 
-The mean baryon fraction by halo mass differs in all 42 bins, by at most 0.091% (relative), with the same halo count in every bin. No identity of `sham` or `hod` is claimed on the cut dataset: `sham`, and `hod` with its audit, need `forest_chunks: 1`, no production run of either was made on it, and at subset scale their output differs inside split forests, measured and reported, not gated.
+The mean baryon fraction by halo mass differs in all 42 bins, by at most 0.091% (relative), with the same halo count in every bin. No identity of `sham` or `hod` is claimed on the cut dataset: `sham_rank_match`, and `hod` with its audit, need `forest_chunks: 1`, no production run of either was made on it, and at subset scale their output differs inside split forests, measured and reported, not gated.
 
 ### Running it chunked, and the laptop-class proxy
 
@@ -101,6 +101,10 @@ At subset scale (the cut version of the 2,744-file subset: 7,206,195 forests, wi
 ### The subset gate
 
 The subset gate compared the vertical `shin-uchuu-ascii` reader over the 2,744-file Consistent-Trees ASCII subset (406,668,896 halos, 6,011,205 forests) with the horizontal reader over a version 3 conversion of exactly that subset, for `halos-only` and `sage16`, each with fixed and dynamic timesteps. On the subset migrated from its version 2 conversion all four legs passed bitwise in every field: `halos-only` 92,413,007 galaxies over 8 output snapshots in all 20 fields, fixed and dynamic; `sage16` 60,016,178 (fixed) and 60,016,233 (dynamic) galaxies in all 42 fields. The gate covers the migration at subset scale; it excludes the production super-forest and says nothing about the cut. Neither the `shin-uchuu-ascii` package nor the gate can run from a clone, since the subset is defined by machine-local index files, so both are kept on the `shin-uchuu/ascii-validation` branch, which records how to restore and run them.
+
+## Main branch, halo mass and `Len`
+
+The main branch follows the rule of the Consistent-Trees ASCII reader: `FirstProgenitor` is the progenitor with the largest `mvir`, and on a tie the one met first by `upid`, then `pid`, then `id`. The cut recomputed every chain by that rule after it changed the hosts of the halos it promoted (`chain_positions()` in `convert/mimic-convert/census/cut.py`). The mass and `Len` follow the same reader's conventions; [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len) gives them in full. In short, `M_Crit200` holds the Consistent-Trees `mvir`, in Msun/h, not the M200c that `halo_properties.yaml` calls it, and `Len` is `round(mvir / particle mass)`, not a particle count from the halo finder.
 
 ## Related packages
 

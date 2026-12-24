@@ -20,6 +20,10 @@ Converted: 760,667,000 halos across 64 snapshots (59 populated) and 14,329,882 f
 
 Cosmology, box size and particle mass match `simulations/millennium/simulation_info.yaml` exactly.
 
+## Main branch, halo mass and `Len`
+
+The conversion keeps the source's links, mass and `Len` as they are stored: it does not choose the main branch again or derive `Len` ([V3 Ordering Contracts](../../convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md#v3-ordering-contracts); `convert/mimic-convert/adapters/lhalo_binary.py`). What they are is in [`millennium`](../millennium/README.md#main-branch-halo-mass-and-len).
+
 ## Regenerating the dataset
 
 Run the converter phases in order against the vertical package, emitting to a workdir outside the repository, then install the written snapshot files at the permanent destination. The converter's default `--memory-budget-mb` of 2048 is refused for this inventory (its per-tree inventory term alone is larger), so pass a larger budget on `ingest`; the value is recorded in the workdir and `transpose` reuses it.

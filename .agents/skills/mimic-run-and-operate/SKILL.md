@@ -43,7 +43,7 @@ Canonical build → run → check sequences (each uses one consistent selector p
 make
 ./mimic models/sage16/input/sage16_mini-millennium.yaml; echo "rc=$?"
 
-# SHAM model (horizontal only: the rank needs a whole snapshot, so use the fixture pair)
+# SHAM rank match (horizontal only: the rank needs a whole snapshot, so use the fixture pair)
 make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
 ./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml; echo "rc=$?"
 
@@ -67,7 +67,7 @@ make MODEL=halos-only SIMULATION=mini-millennium
 ./mimic models/halos-only/input/halos-only_mini-millennium.yaml; echo "rc=$?"
 ```
 
-`sham` runs and `hod` runs configured with a `post_snapshot` callback (the horizontal run files; the vertical `hod_mini-millennium.yaml` has none, so it writes no audit) are self-auditing: at INFO each output snapshot logs `HOD audit z=<z> hosts=<n> n_gal expected=<x> realised=<y> f_sat expected=<a> realised=<b>` or `SHAM audit z=<z> candidates=<n> assigned=<a> masked=<m>` (`--verbose` adds the per-bin HOD lines), and a creating run's startup log carries the `Created-record identity space (...)` verdict. Both packages keep every halo row in the output as scaffold, so select the sample with `HODGhost == 0` or `ShamGhost == 0` before analysing (the plots do). Plot the one-epoch SHAM run with the plain `mimic-plot` command; the evolution stage is skipped for packages with no evolution figures (see `mimic-plots-and-analysis`).
+`sham_rank_match` runs and `hod` runs configured with a `post_snapshot` callback (the horizontal run files; the vertical `hod_mini-millennium.yaml` has none, so it writes no audit) are self-auditing: at INFO each output snapshot logs `HOD audit z=<z> hosts=<n> n_gal expected=<x> realised=<y> f_sat expected=<a> realised=<b>` or `SHAM audit z=<z> candidates=<n> assigned=<a> masked=<m>` (`--verbose` adds the per-bin HOD lines), and a creating run's startup log carries the `Created-record identity space (...)` verdict. Both packages keep every halo row in the output as scaffold, so select the sample with `HODGhost == 0` or `ShamGhost == 0` before analysing (the plots do). Plot the one-epoch SHAM run with the plain `mimic-plot` command; the evolution stage is skipped for packages with no evolution figures (see `mimic-plots-and-analysis`).
 
 ## Run-file walkthrough (sage16 on mini-millennium)
 

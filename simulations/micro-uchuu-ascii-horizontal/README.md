@@ -22,6 +22,10 @@ Converted: 22,580,924 halos across 50 snapshots (all populated) and 440,651 fore
 
 Cosmology, box size and particle mass match `simulations/micro-uchuu-ascii/simulation_info.yaml` exactly: Ωm 0.3089, ΩΛ 0.6911, h 0.6774, box 100 Mpc/h, particle mass 0.0327 × 10¹⁰ Msun/h.
 
+## Main branch, halo mass and `Len`
+
+The converter builds the links by the vertical ASCII reader's rule (`build_progenitor_links()` in `convert/mimic-convert/links.py`): `FirstProgenitor` is the progenitor with the largest `mvir`. It derives `Len` from the mass as that reader does (`derive_len()` in `convert/mimic-convert/fixups.py`). The full account is in [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `mvir`, not the M200c that `halo_properties.yaml` calls it, and `Len` is not a particle count from the halo finder.
+
 ## Regenerating the dataset
 
 Run the converter phases in order against the vertical package, emitting to a workdir outside the repository, then install the written snapshot files at the permanent destination:

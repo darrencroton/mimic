@@ -1,0 +1,32 @@
+# Mimic SHAM halo-history mini-Millennium (horizontal HDF5) Run Configuration
+#
+# History only: the run measures each branch's halo history and matches no galaxy to a halo.
+# StellarMass and ShamGhost keep their initial values and mean nothing here. Needs a build of
+# MODEL=sham SIMULATION=mini-millennium-horizontal (the horizontal driver); run it from the
+# repository root. sham_mini-millennium.yaml is the same run under the vertical driver.
+
+model:
+  name: sham
+  seed_all_subhalos: true          # Both modules need a galaxy on every halo, satellites included
+
+simulation:
+  name: mini-millennium-horizontal
+
+output:
+  output_filename: sham
+  output_directory: output/sham-mini-millennium-horizontal
+  output_format: hdf5                               # Horizontal runs write HDF5 only
+  snapshot_list: [63, 37, 32, 27, 23, 20, 18, 16]
+
+SubSteps: 1
+
+modules:
+
+  # The order is checked at startup: the history first, then exactly one survival module.
+  pre_timestep:
+    - sham_halo_history: process_full_halo     # Peaks, peak-mass history and mergers of each branch
+    - sham_retire_orphans: process_full_halo   # Survival: no lost subhalo is kept
+
+  parameters:
+    ShamHistoryMinParticles: 100   # particles at which a branch counts as resolved
+    ShamMajorMergerRatio: 0.25     # smallest smaller-over-larger mass ratio of a major merger

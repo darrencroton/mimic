@@ -139,12 +139,14 @@ _UNREAD_PARAMETER_PATTERN = re.compile(
 # Pattern that identifies deliberate inter-module ordering validation messages.
 # These are intentional contract checks — "module A requires module B to precede it"
 # — not runtime or infrastructure failures. Filtered in non-strict mode.
-# The SHAM and HOD phase-placement rules and the SHAM redshift window are the same kind of
-# deliberate contract check.
+# The SHAM and HOD phase-placement rules, the SHAM redshift window, the order of the SHAM history
+# pipeline and its need for model.seed_all_subhalos are the same kind of deliberate contract check.
 _VALIDATION_PATTERN = re.compile(
     r"ERROR: sage_\w.*(?:requires|must run after)\s+sage_"
     r"|ERROR: sham_rank_match (?:must be configured |is configured in )"
     r"|ERROR: sham_rank_match: output snapshot \d+ has z = "
+    r"|ERROR: SHAM pipeline order: "
+    r"|ERROR: sham_(?:halo_history|retire_orphans) needs model\.seed_all_subhalos: true"
     r"|ERROR: hod_populate (?:is configured in |must be configured exactly once )"
     r"|ERROR: hod_populate: modules\.post_snapshot is configured but does not contain",
     re.IGNORECASE,

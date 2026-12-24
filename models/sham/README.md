@@ -2,7 +2,9 @@
 
 This package assigns stellar masses to halo catalogues by subhalo abundance matching (SHAM): it ranks the resolved halos and subhalos of a snapshot by a halo property and gives each the stellar mass at which an observed stellar mass function reaches the same number density, so that the most massive galaxies live in the halos with the largest proxy. There is no star formation, gas or merger physics; the stellar mass is a function of the halo's rank alone.
 
-The package has one module, `sham_rank_match`, and runs only under the horizontal driver, because the rank needs the whole snapshot at once (the `modules.post_snapshot` phase). Its shipped run files target the committed micro-Uchuu horizontal fixture and the real 100 Mpc/h micro-Uchuu box. See the [Developer Guide](../../docs/DEVELOPER-GUIDE.md#creating-physics-modules) for the model-package pattern and the [sage16 package](../sage16/README.md) for a physics model at production scale.
+The matching is done by one module, `sham_rank_match`, which runs only under the horizontal driver, because the rank needs the whole snapshot at once (the `modules.post_snapshot` phase). Its shipped run files target the committed micro-Uchuu horizontal fixture and the real 100 Mpc/h micro-Uchuu box.
+
+Two further modules, `sham_halo_history` and `sham_retire_orphans`, measure the halo history of every branch under either driver and match nothing (see [Halo Histories](#halo-histories)). `sham_rank_match` does not use them and cannot run with them. See the [Developer Guide](../../docs/DEVELOPER-GUIDE.md#creating-physics-modules) for the model-package pattern and the [sage16 package](../sage16/README.md) for a physics model at production scale.
 
 ## Scientific Status
 
@@ -10,7 +12,7 @@ The package has one module, `sham_rank_match`, and runs only under the horizonta
 
 - **Cross-sectional.** One observed target, measured at low redshift, is applied only to output snapshots inside a declared redshift window (`ShamTargetRedshiftMax`); startup fails if any output snapshot lies outside it. There is no redshift evolution of the target.
 - **Zero scatter.** Stellar mass is a monotonic function of rank; there is no intrinsic scatter between the proxy and stellar mass, and therefore no deconvolution.
-- **Resolved only.** Candidates are Type 0 (FoF central) and Type 1 (resolved subhalo) rows. Orphans (Type 2 rows whose subhalo is no longer resolved) are retired before every FoF step, so a galaxy leaves the sample when its subhalo does. Core creates a galaxy only for an FoF central that has no surviving progenitor galaxy (`src/core/inheritance.c:186-190`), so a subhalo branch that never carried a galaxy never gets a row and never becomes a candidate. Measured on 2026-10-04 from the output of `./mimic models/sham/input/sham_micro-uchuu-horizontal.yaml` (snapshot 49, the real box; see [First Real-Data Measurement](#first-real-data-measurement)) against the snapshot-49 catalogue: all 38,382 centrals with `Vmax >= 80 km/s` are present, but only 6,420 of the 6,596 such subhalos are, so 176 (2.7%) are never candidates; 3,597 of the catalogue's 561,266 rows have no output row. The rank shift this causes is at most a few hundred among the 74,596 candidates, so stellar masses barely move, while the satellite fraction and the clustering are biased low at the percent level. The candidate set is therefore not the complete catalogue above the completeness floor. This is the inherited galaxy-creation rule, not a module defect; seeding galaxies on galaxy-less subhalo branches is a recorded follow-up (see [Follow-ups](#follow-ups)).
+- **Resolved only.** Candidates are Type 0 (FoF central) and Type 1 (resolved subhalo) rows. Orphans (Type 2 rows whose subhalo is no longer resolved) are retired before every FoF step, so a galaxy leaves the sample when its subhalo does. By default core creates a galaxy only for an FoF central that has no surviving progenitor galaxy (`descendant_gets_new_galaxy()` in `src/core/inheritance.c`), and the run files of `sham_rank_match` keep that default, so a subhalo branch that never carried a galaxy never gets a row and never becomes a candidate. Measured on 2026-10-04 from the output of `./mimic models/sham/input/sham_micro-uchuu-horizontal.yaml` (snapshot 49, the real box; see [First Real-Data Measurement](#first-real-data-measurement)) against the snapshot-49 catalogue: all 38,382 centrals with `Vmax >= 80 km/s` are present, but only 6,420 of the 6,596 such subhalos are, so 176 (2.7%) are never candidates; 3,597 of the catalogue's 561,266 rows have no output row. The rank shift this causes is at most a few hundred among the 74,596 candidates, so stellar masses barely move, while the satellite fraction and the clustering are biased low at the percent level. The candidate set is therefore not the complete catalogue above the completeness floor. This is the default galaxy-creation rule, not a module defect. With [`model.seed_all_subhalos: true`](../../docs/USER-GUIDE.md#run-file-structure) core creates a galaxy on every halo that inherits none, satellites included; the rank match has not been measured with it (see [Follow-ups](#follow-ups)).
 - **No observational parity claim.** The target is reproduced by construction on the ranked population; nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run file uses a small synthetic population that is not a complete cosmological volume; the real-box run is a target-recovery check on the ranked population (see [First Real-Data Measurement](#first-real-data-measurement)).
 
 The module README (`modules/sham_rank_match/README.md`) is the exact contract, including the numerical and failure rules.
@@ -47,7 +49,7 @@ The target is not extrapolated below `ShamTargetLogMassFloor`. The published val
 
 ## Output Contract
 
-Every row that exists stays in output, so the rank never drops a row (rows core never creates are described under [Scientific Status](#scientific-status)). Consumers select the matched sample with `ShamGhost == 0`:
+This section describes a run of `sham_rank_match`; [Halo Histories](#halo-histories) describes a history-only run. Every row that exists stays in output, so the rank never drops a row (rows core never creates are described under [Scientific Status](#scientific-status)). Consumers select the matched sample with `ShamGhost == 0`:
 
 | Property | Units | Meaning |
 |---|---|---|
@@ -58,9 +60,24 @@ Every row that exists stays in output, so the rank never drops a row (rows core 
 
 Each output snapshot logs one INFO line, `SHAM audit z=<z> candidates=<n> assigned=<a> masked=<m>`, so the completeness of the ranked population is read from the run rather than assumed. The module declares `snapshot_distribution: collective`: the rank, the audit counts and the failure agreement go through the snapshot collectives, so under several MPI tasks the rank is still taken over the whole snapshot, the masses are those of a single-process run, and the audit line (logged by the root task) carries whole-snapshot counts.
 
+## Halo Histories
+
+`sham_halo_history` and `sham_retire_orphans` run together in `modules.pre_timestep`, in that order, under the vertical or the horizontal driver, and need `model.seed_all_subhalos: true`:
+
+| Module | Job |
+|---|---|
+| [`sham_halo_history`](modules/sham_halo_history/README.md) | Measures each branch: `ShamVpeak`, `ShamMpeak`, the peak mass as it stood at every snapshot (`ShamMpeakHistory`), the first resolved snapshot, the velocities at the mass peak, whether it was ever a satellite, and the mass its major mergers brought in. Its README defines every property and merger rule, and how to read early mass, the epoch of the peak and formation redshift from the history |
+| [`sham_retire_orphans`](modules/sham_retire_orphans/README.md) | Survival module: drops every galaxy whose subhalo is lost, so the run holds exactly the halos of the catalogue. Its README says how to add another survival module |
+
+A run needs exactly one survival module, after `sham_halo_history`. Startup refuses any other order, and refuses `sham_rank_match` beside either module, because it retires lost galaxies itself.
+
+`input/sham_mini-millennium.yaml` and `input/sham_mini-millennium-horizontal.yaml` are history-only runs of this pair. No matching module runs in them, so `StellarMass` and `ShamGhost` keep their default 0 on every row and mean nothing: `ShamGhost == 0` does not mark a matched sample there. The other way round, the properties that only `sham_halo_history` writes keep their unset values in a `sham_rank_match` run.
+
+What the catalogue's halo mass and `Len` are, and how its main branch was chosen, differs between simulations: see the section on them in each `simulations/<name>/README.md`.
+
 ## Parameters
 
-All nine are required in `modules.parameters` and must be finite.
+`sham_halo_history` takes two parameters, `ShamHistoryMinParticles` and `ShamMajorMergerRatio`, which [its README](modules/sham_halo_history/README.md#parameters) defines, and `sham_retire_orphans` takes none. `sham_rank_match` takes the nine below; all nine are required in `modules.parameters` and must be finite.
 
 | Parameter | Units | Domain | Meaning |
 |---|---|---|---|
@@ -78,24 +95,34 @@ No parameter is converted through `parameter_units.yaml`; the package has none.
 
 ## Package Contents
 
-- `model_properties.yaml`: `StellarMass`, `ShamVpeak`, `ShamMpeak` and `ShamGhost`.
+- `model_properties.yaml`: `StellarMass`, `ShamVpeak`, `ShamMpeak` and `ShamGhost`, and the eight branch-history properties that only `sham_halo_history` writes.
 - `input/sham_micro-uchuu-ascii-horizontal.yaml`: the fixture run file (Baldry et al. 2012 target, `ShamTargetLogMassFloor 8.0`, `ShamMinVpeak 80`, and a widened `ShamTargetRedshiftMax 0.2` so every fixture snapshot, `z = 0.1943` to `0.0005`, is assigned).
 - `input/sham_micro-uchuu-ascii-horizontal-realdata.yaml`: the real 100 Mpc/h micro-Uchuu box through `micro-uchuu-ascii-horizontal`'s own dataset (horizontal HDF5 version 3, converted from Consistent-Trees ASCII), with the module settings of `sham_micro-uchuu-horizontal.yaml` (one output epoch, snapshot 49); it names no `simulation.config`, so it reads the real dataset behind the package's `snapshots` link rather than the committed fixture.
 - `input/sham_micro-uchuu-horizontal.yaml`: the real 100 Mpc/h micro-Uchuu box (horizontal HDF5 version 3) with `snapshot_list: [49]` (`z = 0.0005`), `ShamTargetRedshiftMax 0.1` and `ShamMinVpeak 80`. Snapshot 49 is the single output epoch chosen for the first real-data measurement: it has the lowest redshift and is closest to the GAMA sample. Snapshots 46, 47 and 48 (`z = 0.093`, `0.046` and `0.022`) also satisfy the window and could be listed, so one epoch is a choice, not a consequence of the window. The peak history is still accumulated over every processed snapshot.
+- `input/sham_mini-millennium.yaml` and `input/sham_mini-millennium-horizontal.yaml`: the history-only run on mini-Millennium, under the vertical and the horizontal driver, at eight output snapshots.
 - `modules/sham_rank_match/`: the module, its README, its unit and integration tests and the independent reference `_tests/sham_rank_match_reference.py`.
-- `modules/_tests/sham_test_fixtures.h`: the package's C test fixture (shipped parameters, `BoxSize` and `h` of the fixture).
+- `modules/sham_halo_history/` and `modules/sham_retire_orphans/`: the two history modules, each with its README and unit tests.
+- `shared/`: `sham_history.h` and `.c`, the quantities read from a branch's peak-mass history; `sham_pipeline.h` and `.c`, the order rule of the history modules and the list of survival modules.
+- `modules/_tests/`: the package's C test fixture `sham_test_fixtures.h` (shipped parameters, `BoxSize` and `h` of the fixture, log capture), the unit test of the order rule and the integration test of the history pipeline.
 - `plots/`: eight snapshot figures for `mimic-plot.py` (no evolution figures; the registry in `plots/figures/__init__.py` is the source of truth), run with `mimic_venv/bin/python plot/mimic-plot/mimic-plot.py --param-file models/sham/input/sham_micro-uchuu-horizontal.yaml` on that run's output (see [Plots](#plots)).
 
 ## Build, Run, and Test
 
-The model is horizontal-only. Build the fixture pair and run from the repository root (the run file's `simulation.config` is repository-relative); output lands in `output/sham-micro-uchuu-ascii-horizontal/`:
+`sham_rank_match` is horizontal-only. To run it, build the fixture pair and run from the repository root (the run file's `simulation.config` is repository-relative); output lands in `output/sham-micro-uchuu-ascii-horizontal/`:
 
 ```bash
 make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
 ./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml
 ```
 
-Validation and the module's unit test (run by path with the selectors exported, since the runner otherwise falls back to the default pair):
+The history-only run needs the mini-Millennium trees and no horizontal data; output lands in `output/sham-mini-millennium/`:
+
+```bash
+make MODEL=sham SIMULATION=mini-millennium
+./mimic models/sham/input/sham_mini-millennium.yaml
+```
+
+Validation and the unit test of `sham_rank_match` (run by path with the selectors exported, since the runner otherwise falls back to the default pair):
 
 ```bash
 make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal validate-modules lint-parameters check-generated
@@ -108,7 +135,7 @@ MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal \
 
 The selectors on the integration-test line are required: under `MODEL=sham` with any other simulation every fixture case reports NA (not applicable), and under another model a SKIP; only the pure-Python table case runs.
 
-`make tests-snapshot-global` builds this pair and runs the unit test and the integration test by path (`make tests-snapshot-global-sham` runs only that group). The integration test runs the fixture run file from a temporary copy and checks, per `UniqueGalaxyID` in the HDF5 output: every assigned `log10 StellarMass` against the independent reference within `1e-4`; the `ShamGhost` and `StellarMass` rules for masked rows and rows below the completeness floor (a derivative run file with `ShamMinVpeak 194.5` and `ShamTargetLogMassFloor 11.6` exercises both); that no Type 2 row is written and that the two snapshot-4 FoF centrals the fixture merges into a snapshot-5 halo are written at snapshot 4 and absent at snapshot 5; that every row's `ShamVpeak` equals the maximum `Vmax` along its branch, recomputed from the fixture's own `FirstProgenitor` links; bitwise-identical repeat runs; cross-FoF tie handling on a copy of the fixture whose `Vmax` is flattened through h5py; startup rejection of an output snapshot above `ShamTargetRedshiftMax` and of a missing `pre_timestep` entry; and leak-free runs. The fixture has no Type 1 galaxies, so Type 1 inheritance is covered by the unit test's synthetic rows and by the non-automated real-box measurement (61,295 Type 1 rows, of which 16,540 are sample members), not by the integration test. One case is pure Python (the unit test's reference table must equal what `sham_rank_match_reference.py` computes) and runs under any pair; the others report NA under `MODEL=sham` with any simulation other than `micro-uchuu-ascii-horizontal`, and SKIP under another model.
+`make tests-snapshot-global` builds this pair and runs the package's unit tests and this integration test by path, then builds `mini-millennium-horizontal` and runs the integration test of the history pipeline (`make tests-snapshot-global-sham` runs only that group). The integration test of `sham_rank_match` runs the fixture run file from a temporary copy and checks, per `UniqueGalaxyID` in the HDF5 output: every assigned `log10 StellarMass` against the independent reference within `1e-4`; the `ShamGhost` and `StellarMass` rules for masked rows and rows below the completeness floor (a derivative run file with `ShamMinVpeak 194.5` and `ShamTargetLogMassFloor 11.6` exercises both); that no Type 2 row is written and that the two snapshot-4 FoF centrals the fixture merges into a snapshot-5 halo are written at snapshot 4 and absent at snapshot 5; that every row's `ShamVpeak` equals the maximum `Vmax` along its branch, recomputed from the fixture's own `FirstProgenitor` links; bitwise-identical repeat runs; cross-FoF tie handling on a copy of the fixture whose `Vmax` is flattened through h5py; startup rejection of an output snapshot above `ShamTargetRedshiftMax` and of a missing `pre_timestep` entry; and leak-free runs. The fixture has no Type 1 galaxies, so Type 1 inheritance is covered by the unit test's synthetic rows and by the non-automated real-box measurement (61,295 Type 1 rows, of which 16,540 are sample members), not by the integration test. One case is pure Python (the unit test's reference table must equal what `sham_rank_match_reference.py` computes) and runs under any pair; the others report NA under `MODEL=sham` with any simulation other than `micro-uchuu-ascii-horizontal`, and SKIP under another model.
 
 The real-box run needs the micro-Uchuu horizontal dataset (`simulations/micro-uchuu-horizontal/snapshots`) and its own build:
 
@@ -119,7 +146,7 @@ make MODEL=sham SIMULATION=micro-uchuu-horizontal
 
 ## Plots
 
-The package registers eight snapshot figures and no evolution figures (`plots/figures/__init__.py` is the source of truth). Every SHAM figure selects the sample with `ShamGhost == 0` and reads stellar mass as `log10(StellarMass * 1e10 / h)` in physical `Msun`. Run them on the real-box output:
+The package registers eight snapshot figures and no evolution figures (`plots/figures/__init__.py` is the source of truth). The SHAM figures need the output of a `sham_rank_match` run: a history-only run has no stellar masses to draw. Every SHAM figure selects the sample with `ShamGhost == 0` and reads stellar mass as `log10(StellarMass * 1e10 / h)` in physical `Msun`. Run them on the real-box output:
 
 ```bash
 mimic_venv/bin/python plot/mimic-plot/mimic-plot.py \
@@ -179,7 +206,7 @@ Above the lowest assigned mass the counts follow the target to better than one g
 ## Follow-ups
 
 - **Scatter.** Intrinsic log-normal scatter between the proxy and stellar mass, with the target deconvolved so the scattered population still reproduces it, is the recorded next extension.
-- **Galaxy seeding.** An option, in core or in the package, to seed a galaxy on every subhalo branch that never carried one, so that no resolved subhalo above the completeness floor is missing from the candidate set (176 of 6,596 on the real box, see [Scientific Status](#scientific-status)). It is recorded here and not implemented.
+- **Galaxy seeding.** By default core creates a galaxy only on a FoF central, so subhalo branches that never carried one are missing from the rank match's candidates (176 of 6,596 subhalos above the completeness floor on the real box, see [Scientific Status](#scientific-status)). `model.seed_all_subhalos: true` puts a galaxy on every halo that inherits none. The history-only run files set it; running and measuring `sham_rank_match` with it is open.
 - **Orphans.** An orphan-inclusive mode would keep Type 2 rows as candidates for a limited time after their subhalo is lost, which matters for small-scale clustering in catalogues with limited resolution.
 
 ## References
