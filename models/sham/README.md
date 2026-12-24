@@ -18,7 +18,7 @@ The first two run together or not at all, under either driver, and need `model.s
 - **Targets.** The shipped runs that match stellar masses alone use one published function, measured at low redshift; the example with both quantities uses made-up targets. A Schechter target applies only to output snapshots inside a declared redshift window (`ShamTargetRedshiftMax`); startup fails if any output snapshot lies outside it. A target may instead be a table with a mass function at several redshifts.
 - **Scatter.** Each quantity can scatter in log mass at a fixed rank. The target is then deconvolved first, so the scattered masses still follow it, as closely as the deconvolution allows. The shipped runs that match stellar masses alone have zero scatter; the example with both quantities scatters each of them.
 - **Halos of the catalogue only.** The rows matched are Type 0 (FoF central) and Type 1 (resolved subhalo). With `model.seed_all_subhalos: true` core creates a galaxy on every halo that inherits none, so every halo of the catalogue has a row. A galaxy leaves the run when its subhalo is lost.
-- **No observational parity claim.** The matched rows reproduce their target by construction, within four limits. The halos of the box are a finite sample of it. It holds only inside the target's range of mass, so candidates too many for the target get no mass (status -2). Where the resolved candidates run out before the target does, the ranks below them have no row, so the target is not followed below the mass at which they run out; with scatter, the masses those ranks would have given are missing above that point too. `leakage_log_mass` in the `SHAM audit` line shows how far up that reaches: it is the mass above which they would have added less than 5%. Last, with scatter the deconvolution leaves an error, which `reconvolution_dex` in the same line gives, measured more than 2 sigma from both ends of the target and only where at least one object of the volume lies above; it is `unavailable` where no such mass exists (`shared/sham_scatter.h` says how). It does not measure the rows that are missing. Nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run files use a small synthetic population that is not a complete cosmological volume, and no real-box result has been measured with these modules (see [First Real-Data Measurement](#first-real-data-measurement)).
+- **No observational parity claim.** The matched rows reproduce their target by construction, within four limits. The halos of the box are a finite sample of it. It holds only inside the target's range of mass, so candidates too many for the target get no mass (status -2). Where the resolved candidates run out before the target does, the ranks below them have no row, so the target is not followed below the mass at which they run out; with scatter, the masses those ranks would have given are missing above that point too. `leakage_log_mass` in the `SHAM audit` line shows how far up that reaches: it is the mass above which they would have added less than 5%. Last, with scatter the deconvolution leaves an error, which `reconvolution_dex` in the same line gives, measured more than 2 sigma from both ends of the target and only where at least one object of the volume lies above; it is `unavailable` where no such mass exists (`shared/sham_scatter.h` says how). It does not measure the rows that are missing. Nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run files use a small synthetic population that is not a complete cosmological volume; what the package does on real boxes is under [Real-Box Measurements](#real-box-measurements).
 
 Each module's README is its exact contract: parameters, properties, statuses, log lines and failure rules.
 
@@ -622,7 +622,7 @@ grep -rnw sham models/sham_mine --exclude='*.c' --exclude-dir=original
 grep -rnE 'sham_(micro|mini)|snapshot-global-sham|models/sham/' models/sham_mine --exclude-dir=original
 ```
 
-**The copy's `README.md`** describes your package. Change its names and paths, replace *Adapting This Package* with a link to `../sham/README.md#adapting-this-package`, and remove *First Real-Data Measurement*, *Follow-ups* and the links to them, which are about the original. `make tests-snapshot-global-sham` does not test a copy: replace it, and what is said of it, with the commands below. Point the link in `modules/sham_retire_orphans/README.md` to `../../../sham/README.md#recipe-3-change-the-population`.
+**The copy's `README.md`** describes your package. Change its names and paths, replace *Adapting This Package* with a link to `../sham/README.md#adapting-this-package`, and remove *Real-Box Measurements*, *Follow-ups* and the links to them, which are about the original. `make tests-snapshot-global-sham` does not test a copy: replace it, and what is said of it, with the commands below. Point the link in `modules/sham_retire_orphans/README.md` to `../../../sham/README.md#recipe-3-change-the-population`.
 
 **Build and test the copy.** The package's gate does not run a copy's tests, so run them by path:
 
@@ -666,52 +666,56 @@ A new module is covered only where you add it. `make tests-snapshot-global-sham`
 
 **Conditional matching** assigns a second property at fixed mass, such as colour or star formation rate. It runs after a first matcher, reuses the ranking within bins of the first mass, and needs a conditional target (the distribution of the second property at given mass) and its own validation.
 
-## First Real-Data Measurement
+## Real-Box Measurements
 
-Measured on 2026-10-04 on macOS (arm64), single process, from `models/sham/input/sham_micro-uchuu-horizontal.yaml` on the real 100 Mpc/h box (`h = 0.6774`, volume `(100 / 0.6774)^3 = 3.2171e6 Mpc^3`). These results were made by the package's earlier matching module, without `model.seed_all_subhalos`, and the package no longer makes them:
+Measured on 2026-12-25 on macOS (arm64), single process.
 
-| Quantity | Value |
-|---|---|
-| Wall clock | 5.25 s |
-| Peak resident set size | 2.30 GB |
-| Output population at snapshot 49 | 557,669 rows (all Type 0 or 1) |
-| Audit line | `SHAM audit z=0.0005 candidates=74596 assigned=74596 masked=0` |
-| Candidate density | `0.02319 Mpc^-3` (below the target's floor density `n(>10^8) = 0.03032 Mpc^-3`, so nothing is masked) |
-| Lowest assigned mass | `log10 M* = 8.271` (physical `Msun`) |
-| Highest assigned mass | `log10 M* = 11.655` |
-| Memory-leak lines | none |
+### micro-Uchuu
 
-The candidate count, 74,596 rows with `ShamVpeak >= 80 km/s` (peak accumulated over all 50 processed snapshots), lies inside the bracket the catalogue implies: at least 44,802 (the 44,978 catalogue rows with `Vmax >= 80` at snapshot 49, less the 176 subhalos whose branch never carried a galaxy and so are never candidates; a row's peak is never below its current `Vmax`) and at most 75,117 by an all-ancestor bound. Every row with `ShamGhost == 0` has `ShamVpeak >= 80`, every one with `ShamGhost == 1` has `StellarMass == 0`, and the largest `ShamVpeak` among non-members is 79.99 km/s.
+The shipped `input/sham_micro-uchuu-horizontal.yaml` on the 100 Mpc/h box (`h = 0.6774`, `3.2171e6 Mpc^3`) took 7 to 9 s and 2.4 to 2.6 GB at peak over two runs. Snapshot 49 has 561,266 rows: 486,249 are not candidates (status 0) and 75,017 are (`ShamVpeak >= 80 km/s`), all assigned, none unresolved or beyond the target. Masses run from `log10 M* = 8.27` to 11.65, in physical `Msun`. Against the Baldry target integrated over each 0.25 dex bin and this volume:
 
-Without `model.seed_all_subhalos` core creates a galaxy only for an FoF central that has no surviving progenitor galaxy, so a subhalo branch that never carried a galaxy has no row. In this run all 38,382 centrals with `Vmax >= 80 km/s` were present, but only 6,420 of the 6,596 such subhalos, so 176 (2.7%) were never candidates; 3,597 of the catalogue's 561,266 rows had no output row. The rank shift this caused is at most a few hundred among the 74,596 candidates, so stellar masses barely moved, while the satellite fraction and the clustering were biased low at the percent level.
+| `log10 M*` [Msun] | Counted | Expected |
+|---|---|---|
+| 8.25–8.50 | 15,265 | 16,391.1 |
+| 8.50–8.75 | 12,602 | 12,602.0 |
+| 8.75–9.00 | 9,758 | 9,757.4 |
+| 9.00–9.25 | 7,653 | 7,653.3 |
+| 9.25–9.50 | 6,139 | 6,139.1 |
+| 9.50–9.75 | 5,101 | 5,101.0 |
+| 9.75–10.00 | 4,440 | 4,440.1 |
+| 10.00–10.25 | 4,036 | 4,035.4 |
+| 10.25–10.50 | 3,692 | 3,692.9 |
+| 10.50–10.75 | 3,125 | 3,124.9 |
+| 10.75–11.00 | 2,113 | 2,112.3 |
+| 11.00–11.25 | 908 | 908.6 |
+| 11.25–11.50 | 176 | 175.8 |
+| 11.50–11.75 | 9 | 8.9 |
 
-The stellar mass function of the sample, counted in 0.25 dex bins of physical `M*` and compared with the target's expectation for the same bins and volume, `V [n(>M_lo) - n(>M_hi)]` with `n(>M)` integrated in double precision by a script that tested that module and was removed with it:
+Every bin lying wholly inside the assigned range is within one galaxy. The first is partly filled: candidates run out at 8.27.
 
-| `log10 M*` bin | Counted | Expected | Difference |
-|---|---|---|---|
-| 8.00 to 8.25 | 0 | 21,399.3 | -21,399.3 (below the lowest assigned mass) |
-| 8.25 to 8.50 | 14,844 | 16,391.1 | -1,547.1 (bin only partly populated) |
-| 8.50 to 8.75 | 12,602 | 12,602.0 | +0.0 |
-| 8.75 to 9.00 | 9,758 | 9,757.4 | +0.6 |
-| 9.00 to 9.25 | 7,653 | 7,653.3 | -0.3 |
-| 9.25 to 9.50 | 6,139 | 6,139.1 | -0.1 |
-| 9.50 to 9.75 | 5,101 | 5,101.0 | -0.0 |
-| 9.75 to 10.00 | 4,440 | 4,440.1 | -0.1 |
-| 10.00 to 10.25 | 4,036 | 4,035.4 | +0.6 |
-| 10.25 to 10.50 | 3,692 | 3,692.9 | -0.9 |
-| 10.50 to 10.75 | 3,125 | 3,124.9 | +0.2 |
-| 10.75 to 11.00 | 2,113 | 2,112.3 | +0.7 |
-| 11.00 to 11.25 | 908 | 908.6 | -0.6 |
-| 11.25 to 11.50 | 176 | 175.8 | +0.2 |
-| 11.50 to 11.75 | 9 | 8.9 | +0.1 |
-| 11.75 to 12.00 | 0 | 0.05 | -0.05 |
+### Two Whole Boxes With Scatter
 
-Above the lowest assigned mass the counts follow the target to better than one galaxy per bin (the expected number above `log10 M* = 8.271` is 74,595.5 against 74,596 assigned). That is what a rank match should return, since the ranks are the cumulative density by construction; the two lowest bins differ because the ranked population ends where the candidate list ends, at `10^8.27 Msun`, above the `10^8` floor. The check shows that module, its table inversion and its unit conversions were consistent on 75 thousand real rows. It is a target-recovery check on the ranked population, not an observational parity claim: it says nothing about whether the halo catalogue's clustering or satellite fractions match observations. The measurement is dated.
+These settings are not those of a shipped run file. Against `sham_micro-uchuu-horizontal.yaml` they use Millennium (500 Mpc/h, `h = 0.73`, output snapshot 61) or mini-Uchuu (400 Mpc/h, `h = 0.6774`, snapshot 47), not snapshot 49; `ShamHistoryMinParticles` 50, not 100; no `ShamMinVpeak`, but a floor found by the run with `ShamCompletenessFraction` 0.9 and `ShamMinParticles` 50; `ShamSeed` 601, not 42; `ShamStellarMassScatter` 0.15 dex, not 0; and `ShamTargetLogMassFloor` 7, not 8. The times are upper estimates, as the two runs shared a machine.
+
+Millennium took 3 min 10 s and 88.5 GB for 17,913,580 rows; its floor was `ShamVpeak` 87.1 km/s, and all 6,059,495 rows above it got a mass. mini-Uchuu took 5 min 52 s and 96.6 GB for 33,835,576 rows; its floor was 66.1 km/s, and all 8,578,555 rows above it got a mass.
+
+For the rarest galaxies, with masses now in `h^-2 Msun`: from `10^9.4` to `10^11.4` every bin count is within 1.8 times the square root of its expectation. Above `10^11.4`, Millennium holds 16 where the target gives 8.2, 2.7 times the counting noise. mini-Uchuu holds 6 where it gives 4.2, which the noise can explain. A steep target with this scatter cannot be deconvolved exactly; that is a possible cause of the excess, not an established one.
+
+### Beside Observations
+
+Near `z = 0.04`, masses in `log10 h^-2 Msun`; untuned, no pass mark.
+
+Type 1 satellite fraction against Zu & Mandelbaum (2015): Millennium 0.05–0.10 lower at 9.4–10.6, 0–0.06 higher at 10.6–11.4; mini-Uchuu 0.14–0.17 lower at 8.5–10.6, 0.05–0.08 lower to 11.2, then level. Millennium's 8.5–9.4 bin reaches below its catalogue's target limit: no size. Against Yang et al. (2012) (non-most-massive halo members; Chabrier-shifted edges; fraction derived from mass functions, which print none): Millennium 0.07–0.13 lower at 9–10, 0–0.05 higher at 10–11, 0.02 lower at 11–11.5; mini-Uchuu 0.04–0.15 lower.
+
+Projected `wp(rp)` against Hearin et al. (2014): above 10.6 both are high at all scales (Millennium 20–60%, mini-Uchuu 5–60%). Above 9.8 and 10.2, Millennium is within 10% below 0.4 Mpc/h, up to about 40% high beyond; mini-Uchuu 10–20% low below 1.2, within 10% to 7, then 5–35% high. Against Farrow et al. (2015), to 24 Mpc/h, at 9.5–10.5 both are 20–70% low inside 0.3, 15–40% low beyond 4; between, Millennium is within 25%, mini-Uchuu 5–35% low. At 10.5–11, Millennium is up to 55% high at 0.15–2.5, mini-Uchuu within 20% inside 4, both 10–40% low beyond.
+
+mini-Uchuu has 0.05–0.10 fewer satellites than Millennium (9.4–11.4), and up to 30% weaker clustering above the Hearin thresholds, near 0.5 Mpc/h.
+
+Missing orphans (subhaloes lost by the simulation whose galaxies would survive) are a possible, untested cause only of what is low: lower-mass satellites, small-scale clustering. Estimators, redshift and satellite definitions also differ.
 
 ## Follow-ups
 
-- **Real-box measurement.** The matching modules, which run with every subhalo seeded, have not been measured on the real micro-Uchuu box.
-- **Orphans.** An orphan-inclusive mode would keep Type 2 rows as candidates for a limited time after their subhalo is lost, which matters for small-scale clustering in catalogues with limited resolution.
+- **Orphans.** The orphan model is not built: see [Two Extensions That Are Not Built](#two-extensions-that-are-not-built).
 
 ## References
 
@@ -720,3 +724,7 @@ Above the lowest assigned mass the counts follow the target to better than one g
 - Behroozi, Conroy & Wechsler (2010), ApJ 717, 379: abundance matching and its uncertainties, including scatter
 - Reddick et al. (2013), ApJ 771, 30: peak circular velocity as the ranking proxy and the role of scatter
 - Baldry et al. (2012), MNRAS 421, 621: the GAMA `z < 0.06` double Schechter stellar mass function used as the target
+- Yang et al. (2012), ApJ 752, 41: group catalogue mass functions, from which a satellite fraction is derived
+- Hearin et al. (2014), MNRAS 444, 729: projected clustering above stellar mass thresholds
+- Farrow et al. (2015), MNRAS 454, 2120: projected clustering in stellar mass bins
+- Zu & Mandelbaum (2015), MNRAS 454, 1161: satellite fraction by stellar mass
