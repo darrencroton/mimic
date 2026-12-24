@@ -147,6 +147,9 @@ Look in `output/sage16-mini-millennium/plots/` for the stellar mass function, ba
 | `--quiet`, `-q` | WARNING and ERROR only, plus the run memory profile below | Batch or production runs |
 | `--skip` | Skips existing output files | Resume interrupted runs |
 | `--compress` | gzip-compresses HDF5 galaxy output (off by default) | Disk-constrained or archival runs |
+| `--build-info` | Prints one JSON line naming the model and simulation the executable was built for, with its version, commit and build date, then exits; takes no run file and starts no MPI, so run it without a launcher (under `mpirun` each process prints its own line) | Checking which build you have, or asking it from a script |
+
+`./mimic --build-info` prints, for example, `{"model": "sage16", "simulation": "mini-millennium", "version": "v1.2", "git_commit": "<40-character hash>", "build_date": "2026-12-25"}`; `version`, `git_commit` and `build_date` are the values the HDF5 `RunProperties/Version` group records for a run of that build (`metadata/version_info.json` records the same version and commit) (`unknown` for a commit when the build was not made in a git checkout). A tool should read it rather than parse the message Mimic gives a run file that names another model or simulation.
 
 `--compress` trades a little CPU for roughly half the HDF5 file size and changes only the on-disk byte layout, not the stored values. It has no effect on binary output. Leave it off unless disk space is a constraint.
 

@@ -8,7 +8,9 @@ builders that several modules share), never from one another. This module holds:
   the Mimic repository the bench lives in; :data:`MINI_STORE_SPEC` is the test calibration spec,
   ``tests/specs/mini-store-test.yaml``.
 * :func:`require_mimic_executable` skips a test, naming the reason, when ``./mimic`` is not built
-  or the tree files of a calibration spec's box are absent; :func:`fake_mimic_root` builds a
+  (or was built for another model or simulation than the calibration spec's, which it learns from
+  ``./mimic --build-info``) or the tree files of a calibration spec's box are absent, and fails
+  when ``./mimic`` exists but cannot answer ``--build-info``; :func:`fake_mimic_root` builds a
   stand-in Mimic root carrying a calibration spec's files (:func:`add_calibration_files`) for the
   tests that must run without them; :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
   that writes a synthetic verified output (:func:`run_fake_mimic`); :func:`rebuild_fake_mimic`
@@ -48,6 +50,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -94,20 +97,69 @@ def mimic_root() -> Path:
     return REPO_ROOT
 
 
+def built_pair(executable: Path) -> tuple[str, str]:
+    """The ``(model, simulation)`` an executable was built for, from its ``--build-info``.
+
+    An executable that does not answer correctly is a stale or broken build, not a reason to skip.
+
+    Raises:
+        AssertionError: When ``--build-info`` cannot run, times out, exits non-zero or by a signal,
+            prints anything but a JSON object, or lacks a non-empty string ``model`` or
+            ``simulation``. The message carries the exit status and the captured stdout and stderr
+            and says to rebuild with ``make``.
+    """
+    rebuild = f"{executable} --build-info failed; rebuild it with make"
+    try:
+        result = subprocess.run(
+            [str(executable), "--build-info"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AssertionError(f"{rebuild}: {exc}") from exc
+    detail = (
+        f"{rebuild}: exit status {result.returncode}, stdout {result.stdout.strip()[-200:]!r}, "
+        f"stderr {result.stderr.strip()[-200:]!r}"
+    )
+    if result.returncode != 0:
+        raise AssertionError(detail)
+    try:
+        info = json.loads(result.stdout)
+        pair = (info["model"], info["simulation"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise AssertionError(f"{detail} (not a JSON object with model and simulation)") from exc
+    if not all(isinstance(name, str) and name for name in pair):
+        raise AssertionError(f"{detail} (model and simulation must be non-empty strings)")
+    return pair
+
+
 def require_mimic_executable(calibration_spec: Path = MINI_STORE_SPEC) -> Path:
     """Return the Mimic root, or skip the calling test when it cannot run ``./mimic`` here.
 
-    Skips, with the reason, when ``<root>/mimic`` is not an executable file or when a tree file
-    of the calibration spec's box (:func:`mimic_bench.capture.tree_files` of its simulation's
-    ``simulation_info.yaml`` input block with the box's first and last file) is absent.
+    Skips, with the reason, when ``<root>/mimic`` is not an executable file, when its
+    ``--build-info`` names another model or simulation than the calibration spec's, or when a tree
+    file of the calibration spec's box (:func:`mimic_bench.capture.tree_files` of its simulation's
+    ``simulation_info.yaml`` input block with the box's first and last file) is absent. An
+    executable that exists but does not answer ``--build-info`` validly fails instead (see
+    :func:`built_pair`).
 
     Raises:
-        unittest.SkipTest: Always, when the executable or the tree files are missing.
+        unittest.SkipTest: When the executable is absent, was built for another pair, or the tree
+            files are missing.
+        AssertionError: When the executable is present but its ``--build-info`` is broken.
     """
     executable = REPO_ROOT / "mimic"
     if not (executable.is_file() and os.access(executable, os.X_OK)):
         raise unittest.SkipTest(f"{executable} is not built (run make): this test runs it")
     raw = yaml.safe_load(Path(calibration_spec).read_text())
+    built = built_pair(executable)
+    if built != (raw["model"], raw["simulation"]):
+        raise unittest.SkipTest(
+            f"./mimic was built for {built[0]} on {built[1]}, not {raw['model']} on "
+            f"{raw['simulation']}, which this test runs"
+        )
     info_path = REPO_ROOT / "simulations" / raw["simulation"] / "simulation_info.yaml"
     box = {"first_file": str(raw["box"]["first_file"]), "last_file": str(raw["box"]["last_file"])}
     try:

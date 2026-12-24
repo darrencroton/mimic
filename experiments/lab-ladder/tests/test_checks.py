@@ -1282,6 +1282,13 @@ class JoinControlTests(LadderCase):
         self.assertEqual(block.count(old), 1, old)
         self.ladder.write_text(text[:start] + block.replace(old, new) + text[end:])
 
+    def test_checker_and_generator_hold_the_same_join_control_shape_rules(self) -> None:
+        # The checker may not import the generator it checks, so each holds its own copy.
+        self.assertEqual(checks.JOIN_CONTROL_FIELDS, generate.JOIN_CONTROL_FIELDS)
+        self.assertEqual(checks.JOIN_CONTROL_RULES, generate.JOIN_CONTROL_RULES)
+        self.assertEqual(checks.PLAIN_DECIMAL.pattern, generate.PLAIN_DECIMAL.pattern)
+        self.assertEqual(checks.PLAIN_DECIMAL.flags, generate.PLAIN_DECIMAL.flags)
+
     def test_every_box_passes_and_reports_the_parameters_that_differ_from_the_join(self) -> None:
         for box, differences in JOIN_DIFFERENCES.items():
             with self.subTest(box=box):
