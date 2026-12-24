@@ -18,7 +18,7 @@
  * sham_couple_ranks(), whose result is the ranking it was given: a failed coupling leaves that as
  * it was, and the caller still frees it. No result depends on the order of the rows. UniqueGalaxyID
  * must be unique, which is the caller's to ensure: selection and ranking refuse a repeat on one
- * task, but coupling and assignment may not notice one, and none may notice one on two tasks.
+ * task, but coupling and assignment may not notice one, and one across two tasks may go unnoticed.
  *
  * The catalogue is every row of Type 0 or 1 whose ShamVpeak is at or above a floor. The floor is a
  * fixed value, or is found from the completeness of the snapshot in bins of ShamVpeak whose edges

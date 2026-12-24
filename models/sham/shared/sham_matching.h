@@ -12,8 +12,8 @@
  *
  * Startup checks the parameters and builds every target the run needs, one for each output snapshot
  * if the target table is read at the snapshot's redshift and one in all otherwise, so no output
- * snapshot is found to lack one during the run. What depends on a snapshot's rows is checked when
- * sham_matching_process() matches it.
+ * snapshot is found to lack one during the run. What depends on a snapshot's rows is checked by
+ * sham_matching_process().
  */
 
 #ifndef SHAM_MATCHING_H

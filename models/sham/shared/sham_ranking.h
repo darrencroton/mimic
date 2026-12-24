@@ -13,7 +13,7 @@
  *
  * Coupling gives a second quantity an order correlated with the first, for a Spearman rank
  * correlation rho_S. It keeps the order for rho_S = 1 and reverses it for -1, exactly. Otherwise it
- * draws from a Gaussian copula, and N rows have the correlation rho_S only in the limit of large N:
+ * draws from a Gaussian copula that aims at rho_S, about which the correlation of N rows varies:
  * with u = 1 - (k + 1/2) / N, r = 2 sin(pi rho_S / 6) and eps a standard Gaussian of the row's own,
  * the rows are ranked again by
  *
