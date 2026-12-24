@@ -1,0 +1,47 @@
+module:
+  name: sham_halo_history
+  description: >-
+    Measures each branch's halo history once per snapshot: its peak velocity and mass, the peak mass
+    as it stood at every snapshot, when it was first resolved, its state at the mass peak, whether it
+    was ever a satellite, and the mass its major mergers brought in.
+
+  supported_processing_modes: [process_full_halo]
+
+  # sham_halo_history.c is implicit. The shared source is listed here and by no other module: the
+  # unit-test runner links every listed file, so a second entry would link it twice.
+  additional_files:
+    - ../../shared/sham_history.c
+
+  dependencies:
+    properties:
+      - SnapNum
+      - Type
+      - CentralHalo
+      - UniqueGalaxyID
+      - Len
+      - Mvir
+      - Vvir
+      - Vmax
+      - ShamVpeak
+      - ShamMpeak
+      - ShamMpeakHistory
+      - ShamSnapResolved
+      - ShamNpeak
+      - ShamMajorMergerMass
+      - ShamUnmeasuredMergers
+      - ShamVmaxAtMpeak
+      - ShamVvirAtMpeak
+      - ShamWasSatellite
+    parameters:
+      - ShamHistoryMinParticles
+      - ShamMajorMergerRatio
+
+  tests:
+    unit:
+      - _tests/test_unit_sham_halo_history.c
+      - _tests/test_unit_sham_history.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

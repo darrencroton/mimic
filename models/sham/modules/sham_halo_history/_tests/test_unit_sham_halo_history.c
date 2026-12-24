@@ -1,0 +1,803 @@
+/**
+ * @file    test_unit_sham_halo_history.c
+ * @brief   Unit tests for the sham_halo_history module
+ *
+ * Calls the module over hand-made FoF workspaces, one call per snapshot, and
+ * compares every property it owns with values worked out by hand:
+ * - init(): both parameters' domains, model.seed_all_subhalos and the length of
+ *   the snapshot list, each refusal naming its key
+ * - one branch: peaks, history, resolution, state at the mass peak and the
+ *   satellite flag through a skipped snapshot, a mass dip, an equalled peak, a
+ *   recovery and a rise too small for float; and a branch that starts at zero mass
+ * - mergers: a table of two-branch cases with the mass each side of the ratio
+ *   and its 1e-6 allowance, whole-particle 1:3 and 1:4 ratios, the ratio at the
+ *   lost branch's peak, skipped snapshots, a late main branch and zero masses;
+ *   a lost branch with a merger sum of its own; a lost row carried on; created rows
+ * - every row order of a FoF group, and validation before any write
+ * - the registered module through the core's dispatch
+ */
+
+#include "framework/test_framework.h"
+#include "core/fof_workspace.h"
+#include "core/galaxy_pool.h"
+#include "core/module_interface.h"
+#include "core/module_registry.h"
+#include "framework/test_phase_config.h"
+#include "include/globals.h"
+#include "include/types.h"
+#include "util/error.h"
+#include "util/memory.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Shared SHAM test fixture boilerplate (counters, config reset, parameter helper) */
+#include "modules/_tests/sham_test_fixtures.h"
+
+extern int sham_halo_history_init(void);
+extern int sham_halo_history_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
+extern int sham_halo_history_cleanup(void);
+
+/** Rows available to one test */
+#define MAX_ROWS 8
+
+/** A snapshot at which a branch is not in the catalogue, in a table of masses */
+#define ABSENT (-1.0)
+
+/* ============================================================================
+ * FIXTURES
+ * ============================================================================ */
+
+static struct Halo rows[MAX_ROWS];
+static struct GalaxyData galaxies[MAX_ROWS];
+
+static FILE *log_file = NULL;
+static char log_text[1 << 14];
+
+/** @brief Route every log line at INFO and above into a file */
+static void capture_log(void) {
+  log_file = tmpfile();
+  initialize_error_handling(LOG_LEVEL_INFO, log_file);
+}
+
+/** @brief Stop capturing and return what was logged */
+static const char *captured_log(void) {
+  fflush(log_file);
+  rewind(log_file);
+  const size_t n = fread(log_text, 1, sizeof(log_text) - 1, log_file);
+  log_text[n] = '\0';
+  fclose(log_file);
+  log_file = NULL;
+  initialize_error_handling(LOG_LEVEL_WARNING, NULL);
+  return log_text;
+}
+
+/** @brief A valid configuration; a NULL parameter value leaves that parameter out */
+static void configure(const char *particles, const char *ratio) {
+  reset_config();
+  MimicConfig.SeedAllSubhalos = 1;
+  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
+  if (particles != NULL) {
+    sham_add_parameter("ShamHistoryMinParticles", particles);
+  }
+  if (ratio != NULL) {
+    sham_add_parameter("ShamMajorMergerRatio", ratio);
+  }
+}
+
+/** @brief A new branch in row i: default galaxy properties, its own central, never observed */
+static void start_branch(int i, int type, long long id) {
+  memset(&rows[i], 0, sizeof(rows[i]));
+  memset(&galaxies[i], 0, sizeof(galaxies[i])); /* padding too: tests compare whole structs */
+  init_galaxy_defaults(&galaxies[i]);
+  rows[i].Type = type;
+  rows[i].UniqueGalaxyID = id;
+  rows[i].CentralHalo = i;
+  rows[i].SnapNum = -1;
+  rows[i].galaxy = &galaxies[i];
+}
+
+/** @brief What the catalogue and the core give row i at the next snapshot */
+static void set_halo(int i, int type, double mvir, float vmax, double vvir, int len) {
+  rows[i].Type = type;
+  rows[i].Mvir = mvir;
+  rows[i].Vmax = vmax;
+  rows[i].Vvir = vvir;
+  rows[i].Len = len;
+}
+
+/** @brief Row i merges into the branch of main_row, as make_orphan() leaves it */
+static void lose_branch(int i, int main_row) {
+  rows[i].Type = 2;
+  rows[i].Mvir = 0.0;
+  rows[i].Len = 0;
+  rows[i].CentralHalo = main_row;
+}
+
+/** @brief One FoF step over rows [0, ngal), then SnapNum as the core's marshaller sets it */
+static int step(int snapshot, int ngal) {
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.snapshot_number = snapshot;
+  const int rc = sham_halo_history_process(&ctx, rows, ngal);
+  for (int i = 0; rc == 0 && i < ngal; i++) {
+    rows[i].SnapNum = snapshot;
+  }
+  return rc;
+}
+
+/** One expected history entry; every snapshot not listed must hold exactly -1 */
+struct Entry {
+  int snapshot;
+  float value;
+};
+
+/** @brief Whether galaxy i's whole history is exactly the listed entries and -1 elsewhere */
+static bool history_is(int i, const struct Entry *entries, int count) {
+  for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+    float expected = -1.0f;
+    for (int e = 0; e < count; e++) {
+      if (entries[e].snapshot == s) {
+        expected = entries[e].value;
+      }
+    }
+    if (galaxies[i].ShamMpeakHistory[s] != expected) {
+      fprintf(stderr, "history[%d] = %.9g, expected %.9g\n", s,
+              (double)galaxies[i].ShamMpeakHistory[s], (double)expected);
+      return false;
+    }
+  }
+  return true;
+}
+
+/* ============================================================================
+ * INIT
+ * ============================================================================ */
+
+/**
+ * @test   test_init_refusals
+ * @brief  Each bad setting is refused with a message that names its key; the limits are accepted
+ */
+int test_init_refusals(void) {
+  const int length = MIMIC_SNAPSHOT_ARRAY_LENGTH;
+  const struct {
+    const char *particles;
+    const char *ratio;
+    int seed;
+    int snapshots;
+    const char *refused_key; /* NULL when init() must succeed */
+  } cases[] = {
+      {"20", "0.3333333", 1, length, NULL},
+      {"1", "1.0", 1, length, NULL},
+      {"20", "1e-6", 1, 1, NULL},
+      {"20", "0.25", 0, length, "model.seed_all_subhalos"},
+      {"20", "0.25", 1, length + 1, "input.snapshot_list_file"},
+      {NULL, "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"0", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"-5", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"nan", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"inf", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"20.5", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"99999999999", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"20", NULL, 1, length, "ShamMajorMergerRatio"},
+      {"20", "0", 1, length, "ShamMajorMergerRatio"},
+      {"20", "-0.25", 1, length, "ShamMajorMergerRatio"},
+      {"20", "1.0001", 1, length, "ShamMajorMergerRatio"},
+      {"20", "nan", 1, length, "ShamMajorMergerRatio"},
+      {"20", "inf", 1, length, "ShamMajorMergerRatio"},
+  };
+  for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+    configure(cases[k].particles, cases[k].ratio);
+    MimicConfig.SeedAllSubhalos = cases[k].seed;
+    MimicConfig.Snaplistlen = cases[k].snapshots;
+    start_branch(0, 0, 1);
+    capture_log();
+    const int init_rc = sham_halo_history_init();
+    const int process_rc = step(0, 1);
+    const char *log = captured_log();
+    const char *key = cases[k].refused_key;
+    const bool as_expected = (key == NULL)
+                                 ? (init_rc == 0 && process_rc == 0)
+                                 : (init_rc != 0 && process_rc != 0 && strstr(log, key) != NULL);
+    if (!as_expected) {
+      fprintf(stderr, "case %zu (%s): init %d, process %d, log: %s\n", k,
+              key != NULL ? key : "valid", init_rc, process_rc, log);
+      TEST_ASSERT(0, "init() accepts or refuses each row of the table, naming the key");
+    }
+    TEST_ASSERT_EQUAL(sham_halo_history_cleanup(), 0, "cleanup succeeds");
+  }
+  capture_log();
+  TEST_ASSERT(step(0, 1) != 0, "process() is refused after cleanup");
+  (void)captured_log();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * ONE BRANCH
+ * ============================================================================ */
+
+/**
+ * @test   test_branch_history
+ * @brief  Every property of one branch through a skip, a dip, an equalled peak and a recovery
+ *
+ * The branch begins at snapshot 2 and is not observed at snapshot 4. Resolution needs 40 particles.
+ */
+int test_branch_history(void) {
+  configure("40", "0.25");
+  TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+  start_branch(0, 0, 7);
+  const struct GalaxyData *gal = &galaxies[0];
+  TEST_ASSERT(history_is(0, NULL, 0), "a new galaxy's history is -1 throughout");
+  TEST_ASSERT_EQUAL(gal->ShamSnapResolved, -1, "a new galaxy is unresolved");
+
+  static const struct {
+    const char *name;
+    int snapshot, type;
+    double mvir;
+    float vmax;
+    double vvir;
+    int len;
+    /* expected after the step */
+    float vpeak, mpeak;
+    int npeak, resolved;
+    float vmax_at_mpeak;
+    double vvir_at_mpeak;
+    int was_satellite;
+  } steps[] = {
+      {"one particle short of resolved", 2, 0, 10.0, 100.0f, 90.0, 39, /**/
+       100.0f, 10.0f, 39, -1, 100.0f, 90.0, 0},
+      {"grows and is resolved", 3, 0, 20.0, 150.0f, 110.5, 40, /**/
+       150.0f, 20.0f, 40, 3, 150.0f, 110.5, 0},
+      {"dips as a satellite; Vmax peaks alone", 5, 1, 12.0, 160.0f, 110.5, 24, /**/
+       160.0f, 20.0f, 40, 3, 150.0f, 110.5, 1},
+      {"equals its peak as a central again", 6, 0, 20.0, 155.0f, 111.0, 45, /**/
+       160.0f, 20.0f, 45, 3, 150.0f, 110.5, 1},
+      {"recovers above it", 7, 0, 20.1, 140.0f, 112.25, 41, /**/
+       160.0f, 20.1f, 45, 3, 140.0f, 112.25, 1},
+      /* 20.1000001 and 20.1 are one float, so this only equals the peak */
+      {"rises by less than a float can hold", 8, 0, 20.1000001, 130.0f, 113.0, 41, /**/
+       160.0f, 20.1f, 45, 3, 140.0f, 112.25, 1},
+  };
+  static const struct Entry history[] = {{2, 10.0f}, {3, 20.0f}, {5, 20.0f},
+                                         {6, 20.0f}, {7, 20.1f}, {8, 20.1f}};
+
+  for (size_t k = 0; k < sizeof(steps) / sizeof(steps[0]); k++) {
+    set_halo(0, steps[k].type, steps[k].mvir, steps[k].vmax, steps[k].vvir, steps[k].len);
+    TEST_ASSERT_EQUAL(step(steps[k].snapshot, 1), 0, "the FoF step succeeds");
+    if (gal->ShamVpeak != steps[k].vpeak || gal->ShamMpeak != steps[k].mpeak ||
+        gal->ShamNpeak != steps[k].npeak || gal->ShamSnapResolved != steps[k].resolved ||
+        gal->ShamVmaxAtMpeak != steps[k].vmax_at_mpeak ||
+        gal->ShamVvirAtMpeak != steps[k].vvir_at_mpeak ||
+        gal->ShamWasSatellite != steps[k].was_satellite) {
+      fprintf(stderr, "Vpeak %g Mpeak %.9g Npeak %d resolved %d Vmax %g Vvir %g satellite %d\n",
+              (double)gal->ShamVpeak, (double)gal->ShamMpeak, gal->ShamNpeak, gal->ShamSnapResolved,
+              (double)gal->ShamVmaxAtMpeak, gal->ShamVvirAtMpeak, gal->ShamWasSatellite);
+      TEST_ASSERT(0, steps[k].name);
+    }
+    TEST_ASSERT(history_is(0, history, (int)k + 1), steps[k].name);
+  }
+  TEST_ASSERT(gal->ShamMajorMergerMass == 0.0 && gal->ShamUnmeasuredMergers == 0,
+              "a branch that nothing merges into has no mergers");
+  sham_halo_history_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_branch_starting_at_zero_mass
+ * @brief  Zero mass is an observation: entry 0, not -1, and the first zero is the peak so far
+ */
+int test_branch_starting_at_zero_mass(void) {
+  configure("1", "0.25");
+  TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+  start_branch(0, 1, 7);
+  set_halo(0, 1, 0.0, 50.0f, 0.0, 5);
+  TEST_ASSERT_EQUAL(step(0, 1), 0, "a zero mass is accepted");
+  TEST_ASSERT(galaxies[0].ShamVmaxAtMpeak == 50.0f, "the first snapshot is the peak so far");
+  TEST_ASSERT_EQUAL(galaxies[0].ShamWasSatellite, 1, "a branch may start as a satellite");
+  TEST_ASSERT_EQUAL(galaxies[0].ShamSnapResolved, 0, "snapshot 0 is a valid resolution snapshot");
+  set_halo(0, 0, 0.0, 60.0f, 0.0, 5);
+  TEST_ASSERT_EQUAL(step(1, 1), 0, "and again");
+  TEST_ASSERT(galaxies[0].ShamVmaxAtMpeak == 50.0f && galaxies[0].ShamVpeak == 60.0f,
+              "a second zero only equals the peak");
+  set_halo(0, 0, 3.0, 55.0f, 44.0, 9);
+  TEST_ASSERT_EQUAL(step(2, 1), 0, "then a mass");
+  TEST_ASSERT(galaxies[0].ShamVmaxAtMpeak == 55.0f && galaxies[0].ShamVvirAtMpeak == 44.0,
+              "the first positive mass is a new peak");
+  static const struct Entry history[] = {{0, 0.0f}, {1, 0.0f}, {2, 3.0f}};
+  TEST_ASSERT(history_is(0, history, 3), "the zero entries are 0");
+  sham_halo_history_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * MERGERS
+ * ============================================================================ */
+
+/** Snapshots 0 to 3 of a two-branch case; the merger is found at snapshot 4 */
+#define MERGER_SNAPSHOT 4
+
+/** Particle mass of the Millennium simulations, 1e10 Msun/h */
+#define PARTICLE 0.0860657
+
+/**
+ * @test   test_two_branch_mergers
+ * @brief  The mass and the unmeasured count a single merger leaves on the main branch
+ *
+ * Every halo has one particle by Len, far below the 1000 needed to be resolved: no cut applies.
+ */
+int test_two_branch_mergers(void) {
+  static const struct {
+    const char *name;
+    const char *ratio;
+    double main_mass[MERGER_SNAPSHOT];
+    double lost_mass[MERGER_SNAPSHOT];
+    double merger_mass;
+    int unmeasured;
+  } cases[] = {
+      /* The ratio and its allowance. 2097152 = 2^21, so 0.5 - 1e-6 lies 2.097 units below 2^20. */
+      {"ratio at the threshold", "0.5", {8, 8, 8, 8}, {4, 4, 4, 4}, 4.0, 0},
+      {"9.5e-7 below the threshold",
+       "0.5",
+       {2097152, 2097152, 2097152, 2097152},
+       {1048574, 1048574, 1048574, 1048574},
+       1048574.0,
+       0},
+      {"1.43e-6 below the threshold",
+       "0.5",
+       {2097152, 2097152, 2097152, 2097152},
+       {1048573, 1048573, 1048573, 1048573},
+       0.0,
+       0},
+      {"equal masses at ratio 1", "1", {8, 8, 8, 8}, {8, 8, 8, 8}, 8.0, 0},
+      {"the lost branch is the larger", "0.5", {3, 3, 3, 3}, {4, 4, 4, 4}, 3.0, 0},
+      {"the lost branch is far larger", "0.5", {1, 1, 1, 1}, {4, 4, 4, 4}, 0.0, 0},
+
+      /* Whole particles. As floats, 26 : 78 is 2.4e-8 below 1/3. */
+      {"26 of 78 particles at 1:3",
+       "0.33333333333333333",
+       {78 * PARTICLE, 78 * PARTICLE, 78 * PARTICLE, 78 * PARTICLE},
+       {26 * PARTICLE, 26 * PARTICLE, 26 * PARTICLE, 26 * PARTICLE},
+       2.237708f,
+       0},
+      {"25 of 78 particles at 1:3",
+       "0.33333333333333333",
+       {78 * PARTICLE, 78 * PARTICLE, 78 * PARTICLE, 78 * PARTICLE},
+       {25 * PARTICLE, 25 * PARTICLE, 25 * PARTICLE, 25 * PARTICLE},
+       0.0,
+       0},
+      {"25 of 100 particles at 1:4",
+       "0.25",
+       {100 * PARTICLE, 100 * PARTICLE, 100 * PARTICLE, 100 * PARTICLE},
+       {25 * PARTICLE, 25 * PARTICLE, 25 * PARTICLE, 25 * PARTICLE},
+       2.1516426f,
+       0},
+      {"24 of 100 particles at 1:4",
+       "0.25",
+       {100 * PARTICLE, 100 * PARTICLE, 100 * PARTICLE, 100 * PARTICLE},
+       {24 * PARTICLE, 24 * PARTICLE, 24 * PARTICLE, 24 * PARTICLE},
+       0.0,
+       0},
+
+      /* The ratio belongs to the lost branch's peak, not to its end. */
+      {"major at the peak, minor at the end", "0.5", {4, 4, 40, 40}, {1, 3, 2, 1}, 3.0, 0},
+      {"minor at the peak, major at the end", "0.5", {40, 4, 4, 4}, {3, 3, 3, 3}, 0.0, 0},
+      {"the peak is the first of two equal", "0.5", {4, 4, 40, 40}, {1, 3, 1, 3}, 3.0, 0},
+      {"the main branch's mass has dipped", "0.5", {8, 3, 3, 3}, {1, 4, 4, 4}, 4.0, 0},
+
+      /* Snapshots at which one branch is not observed. */
+      {"main skips the lost branch's peak", "0.5", {4, ABSENT, 40, 40}, {1, 3, 2, 1}, 3.0, 0},
+      {"lost branch skips before merging", "0.5", {4, 4, 40, 40}, {1, 3, ABSENT, ABSENT}, 3.0, 0},
+      {"main begins at the peak", "0.5", {ABSENT, 4, 4, 4}, {1, 3, 3, 3}, 3.0, 0},
+      {"main begins after the peak", "0.5", {ABSENT, ABSENT, 4, 4}, {1, 3, 3, 3}, 0.0, 1},
+
+      /* A zero mass has no ratio. */
+      {"lost branch without mass", "0.5", {4, 4, 4, 4}, {0, 0, 0, 0}, 0.0, 1},
+      {"main without mass at the peak", "0.5", {0, 0, 4, 4}, {1, 3, 3, 3}, 0.0, 1},
+      {"both without mass", "0.5", {0, 0, 0, 0}, {0, 0, 0, 0}, 0.0, 1},
+  };
+  for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+    configure("1000", cases[k].ratio);
+    TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+    start_branch(0, 0, 10);
+    start_branch(1, 1, 20);
+    const struct Halo absent_row = {.Type = 3, .galaxy = NULL};
+    for (int s = 0; s < MERGER_SNAPSHOT; s++) {
+      /* An unobserved branch leaves a retired row in its place, which the module must ignore. */
+      const struct Halo main_row = rows[0];
+      const struct Halo lost_row = rows[1];
+      const bool main_present = cases[k].main_mass[s] >= 0.0;
+      const bool lost_present = cases[k].lost_mass[s] >= 0.0;
+      set_halo(0, 0, cases[k].main_mass[s], 200.0f, 200.0, 1);
+      set_halo(1, 1, cases[k].lost_mass[s], 100.0f, 100.0, 1);
+      if (!main_present) {
+        rows[0] = absent_row;
+      }
+      if (!lost_present) {
+        rows[1] = absent_row;
+      }
+      TEST_ASSERT_EQUAL(step(s, 2), 0, "the FoF step succeeds");
+      if (!main_present) {
+        rows[0] = main_row;
+      }
+      if (!lost_present) {
+        rows[1] = lost_row;
+      }
+    }
+    const struct GalaxyData lost_before = galaxies[1];
+    set_halo(0, 0, 50.0, 200.0f, 200.0, 1);
+    lose_branch(1, 0);
+    TEST_ASSERT_EQUAL(step(MERGER_SNAPSHOT, 2), 0, "the FoF step of the merger succeeds");
+    if (galaxies[0].ShamMajorMergerMass != cases[k].merger_mass ||
+        galaxies[0].ShamUnmeasuredMergers != cases[k].unmeasured) {
+      fprintf(stderr, "%s: merger mass %.9g (expected %.9g), unmeasured %d (expected %d)\n",
+              cases[k].name, galaxies[0].ShamMajorMergerMass, cases[k].merger_mass,
+              galaxies[0].ShamUnmeasuredMergers, cases[k].unmeasured);
+      TEST_ASSERT(0, cases[k].name);
+    }
+    TEST_ASSERT(memcmp(&lost_before, &galaxies[1], sizeof(lost_before)) == 0,
+                "nothing is written on the lost branch");
+    TEST_ASSERT_EQUAL(galaxies[0].ShamSnapResolved, -1, "neither branch was ever resolved");
+    sham_halo_history_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_lost_branch_keeps_its_own_merger_sum
+ * @brief  When B (peak 6, own sum 4) merges into C (10), C gains 6 and not 10
+ */
+int test_lost_branch_keeps_its_own_merger_sum(void) {
+  configure("20", "0.25");
+  TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+  start_branch(0, 0, 30); /* C */
+  start_branch(1, 1, 20); /* B */
+  start_branch(2, 1, 10); /* A */
+  set_halo(0, 0, 10.0, 300.0f, 200.0, 100);
+  set_halo(1, 1, 6.0, 200.0f, 150.0, 60);
+  set_halo(2, 1, 4.0, 100.0f, 120.0, 40);
+  TEST_ASSERT_EQUAL(step(0, 3), 0, "three branches observed");
+
+  lose_branch(2, 1);
+  TEST_ASSERT_EQUAL(step(1, 3), 0, "A merges into B, a satellite");
+  TEST_ASSERT(galaxies[1].ShamMajorMergerMass == 4.0 && galaxies[0].ShamMajorMergerMass == 0.0,
+              "A's mass goes to B, the row at its CentralHalo, and not to the FoF central");
+
+  lose_branch(1, 0);
+  rows[2].CentralHalo = 0;
+  TEST_ASSERT_EQUAL(step(2, 3), 0, "B merges into C, still carrying A's row");
+  TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 6.0, "C gains B's peak and nothing of B's sum");
+  TEST_ASSERT(galaxies[1].ShamMajorMergerMass == 4.0, "B's own sum stays on B");
+  TEST_ASSERT_EQUAL(galaxies[0].ShamUnmeasuredMergers, 0, "A, lost earlier, is not a new merger");
+  sham_halo_history_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_type_2_rows_are_counted_once
+ * @brief  A lost row carried on adds nothing more, measured or not; a created row adds nothing
+ */
+int test_type_2_rows_are_counted_once(void) {
+  configure("20", "0.25");
+  TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+  start_branch(0, 0, 10);
+  start_branch(1, 1, 20); /* measured: 5 of 10 */
+  start_branch(2, 1, 30); /* unmeasured: no mass */
+  start_branch(3, 2, -1); /* created by a module: Type 2, never observed */
+  start_branch(4, 2, -2); /* created before the first inheritance: SnapNum -1 */
+  set_halo(0, 0, 10.0, 300.0f, 200.0, 100);
+  set_halo(1, 1, 5.0, 200.0f, 150.0, 50);
+  set_halo(2, 1, 0.0, 100.0f, 0.0, 1);
+  TEST_ASSERT_EQUAL(step(0, 3), 0, "three branches observed");
+  rows[3].CentralHalo = 0;
+  rows[3].SnapNum = 0;
+  rows[4].CentralHalo = 0;
+
+  lose_branch(1, 0);
+  lose_branch(2, 0);
+  for (int snapshot = 1; snapshot <= 3; snapshot++) {
+    TEST_ASSERT_EQUAL(step(snapshot, 5), 0, "the FoF step succeeds");
+    TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 5.0, "the major merger is counted once");
+    TEST_ASSERT_EQUAL(galaxies[0].ShamUnmeasuredMergers, 1, "the unmeasured one is counted once");
+  }
+  static const struct Entry lost_history[] = {{0, 5.0f}};
+  TEST_ASSERT(history_is(1, lost_history, 1), "a lost branch's history ends where it was lost");
+  sham_halo_history_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * ROW ORDER AND VALIDATION
+ * ============================================================================ */
+
+/** Rows of the FoF group whose order is permuted */
+#define GROUP_ROWS 5
+
+/** @brief One step over the group with logical row order[j] in workspace slot j */
+static int permuted_step(int snapshot, const int *order, struct Halo *logical) {
+  int slot[GROUP_ROWS];
+  for (int j = 0; j < GROUP_ROWS; j++) {
+    slot[order[j]] = j;
+  }
+  for (int j = 0; j < GROUP_ROWS; j++) {
+    rows[j] = logical[order[j]];
+    rows[j].CentralHalo = slot[logical[order[j]].CentralHalo];
+  }
+  const int rc = step(snapshot, GROUP_ROWS);
+  for (int j = 0; j < GROUP_ROWS; j++) {
+    logical[order[j]].SnapNum = rows[j].SnapNum;
+  }
+  return rc;
+}
+
+/**
+ * @test   test_row_order_does_not_matter
+ * @brief  All 120 orders of a group with two main branches and three mergers give the same bytes
+ *
+ * Central A (16) gains 8 and 4, satellite B (8) gains 2.5; both main branches also grow at the
+ * snapshot of the mergers, which must not enter any ratio.
+ */
+int test_row_order_does_not_matter(void) {
+  configure("20", "0.25");
+  TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+  static struct GalaxyData reference[GROUP_ROWS];
+  int orders = 0;
+  for (int code = 0; code < 5 * 5 * 5 * 5 * 5; code++) {
+    int order[GROUP_ROWS];
+    bool used[GROUP_ROWS] = {false};
+    bool permutation = true;
+    for (int j = 0, rest = code; j < GROUP_ROWS; j++, rest /= GROUP_ROWS) {
+      order[j] = rest % GROUP_ROWS;
+      permutation = permutation && !used[order[j]];
+      used[order[j]] = true;
+    }
+    if (!permutation) {
+      continue;
+    }
+    static const double mass[GROUP_ROWS] = {16.0, 8.0, 8.0, 4.0, 2.5};
+    struct Halo logical[GROUP_ROWS];
+    for (int i = 0; i < GROUP_ROWS; i++) {
+      start_branch(i, i == 0 ? 0 : 1, 100 + i);
+      set_halo(i, i == 0 ? 0 : 1, mass[i], 100.0f + (float)i, 90.0, 30);
+      logical[i] = rows[i];
+    }
+    TEST_ASSERT_EQUAL(permuted_step(0, order, logical), 0, "five branches observed");
+    logical[0].Mvir = 1000.0;
+    logical[1].Mvir = 1000.0;
+    for (int i = 2; i < GROUP_ROWS; i++) {
+      logical[i].Type = 2;
+      logical[i].Mvir = 0.0;
+      logical[i].Len = 0;
+      logical[i].CentralHalo = (i == 4) ? 1 : 0;
+    }
+    TEST_ASSERT_EQUAL(permuted_step(1, order, logical), 0, "three of them merge");
+    if (orders == 0) {
+      memcpy(reference, galaxies, sizeof(reference));
+      TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 12.0, "A gains 8 + 4");
+      TEST_ASSERT(galaxies[1].ShamMajorMergerMass == 2.5, "B gains 2.5");
+      TEST_ASSERT(galaxies[0].ShamMpeak == 1000.0f, "A has grown");
+    }
+    TEST_ASSERT(memcmp(reference, galaxies, sizeof(reference)) == 0,
+                "every order gives every branch the same bytes");
+    orders++;
+  }
+  TEST_ASSERT_EQUAL(orders, 120, "all 5! orders were tried");
+  sham_halo_history_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_validation_before_any_write
+ * @brief  One bad last row fails the step, names the row and leaves the good rows untouched
+ */
+int test_validation_before_any_write(void) {
+  enum {
+    CASE_VALID,
+    CASE_MVIR_AT_FLOAT_LIMIT,
+    CASE_VMAX_NEGATIVE,
+    CASE_VMAX_NAN,
+    CASE_VMAX_INFINITE,
+    CASE_VVIR_NAN,
+    CASE_MVIR_NEGATIVE,
+    CASE_MVIR_NAN,
+    CASE_MVIR_INFINITE,
+    CASE_MVIR_ABOVE_FLOAT,
+    CASE_VPEAK_NAN,
+    CASE_MPEAK_NEGATIVE,
+    CASE_TYPE_4,
+    CASE_NO_GALAXY,
+    CASE_CENTRAL_OUTSIDE,
+    CASE_CENTRAL_IS_LOST,
+    NUM_CASES
+  };
+  configure("20", "0.25");
+  TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
+  for (int c = 0; c < NUM_CASES; c++) {
+    for (int i = 0; i < 3; i++) {
+      start_branch(i, i == 0 ? 0 : 1, 501 + i);
+      set_halo(i, i == 0 ? 0 : 1, 8.0, 100.0f, 90.0, 30);
+    }
+    TEST_ASSERT_EQUAL(step(0, 3), 0, "three good rows");
+    lose_branch(1, 0);
+    set_halo(0, 0, 9.0, 110.0f, 95.0, 31);
+    switch (c) {
+    case CASE_MVIR_AT_FLOAT_LIMIT:
+      rows[2].Mvir = (double)FLT_MAX;
+      break;
+    case CASE_VMAX_NEGATIVE:
+      rows[2].Vmax = -1.0f;
+      break;
+    case CASE_VMAX_NAN:
+      rows[2].Vmax = NAN;
+      break;
+    case CASE_VMAX_INFINITE:
+      rows[2].Vmax = INFINITY;
+      break;
+    case CASE_VVIR_NAN:
+      rows[2].Vvir = NAN;
+      break;
+    case CASE_MVIR_NEGATIVE:
+      rows[2].Mvir = -1.0e-3;
+      break;
+    case CASE_MVIR_NAN:
+      rows[2].Mvir = NAN;
+      break;
+    case CASE_MVIR_INFINITE:
+      rows[2].Mvir = INFINITY;
+      break;
+    case CASE_MVIR_ABOVE_FLOAT:
+      rows[2].Mvir = 1.0e39;
+      break;
+    case CASE_VPEAK_NAN:
+      galaxies[2].ShamVpeak = NAN;
+      break;
+    case CASE_MPEAK_NEGATIVE:
+      galaxies[2].ShamMpeak = -1.0f;
+      break;
+    case CASE_TYPE_4:
+      rows[2].Type = 4;
+      break;
+    case CASE_NO_GALAXY:
+      rows[2].galaxy = NULL;
+      break;
+    case CASE_CENTRAL_OUTSIDE:
+      lose_branch(2, 3);
+      break;
+    case CASE_CENTRAL_IS_LOST:
+      lose_branch(2, 1);
+      break;
+    default:
+      break;
+    }
+    struct Halo rows_before[3];
+    static struct GalaxyData galaxies_before[3];
+    memcpy(rows_before, rows, sizeof(rows_before));
+    memcpy(galaxies_before, galaxies, sizeof(galaxies_before));
+    capture_log();
+    const int rc = step(1, 3);
+    const char *log = captured_log();
+    if (c == CASE_VALID || c == CASE_MVIR_AT_FLOAT_LIMIT) {
+      TEST_ASSERT_EQUAL(rc, 0, "good rows, and a mass of exactly the largest float, are accepted");
+      TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 8.0, "and the step does its work");
+      continue;
+    }
+    if (rc == 0 || strstr(log, "UniqueGalaxyID 503") == NULL ||
+        memcmp(rows_before, rows, sizeof(rows_before)) != 0 ||
+        memcmp(galaxies_before, galaxies, sizeof(galaxies_before)) != 0) {
+      fprintf(stderr, "bad-row case %d: returned %d, log: %s\n", c, rc, log);
+      TEST_ASSERT(0, "a bad row fails the step, is named and nothing is written");
+    }
+  }
+
+  start_branch(0, 0, 501);
+  set_halo(0, 0, 8.0, 100.0f, 90.0, 30);
+  capture_log();
+  TEST_ASSERT(step(-1, 1) != 0, "a snapshot before the history is refused");
+  TEST_ASSERT(step(MIMIC_SNAPSHOT_ARRAY_LENGTH, 1) != 0, "and one past its end");
+  TEST_ASSERT(sham_halo_history_process(NULL, rows, 1) != 0, "and a missing context");
+  TEST_ASSERT(step(1, 0) != 0, "and an empty workspace");
+  (void)captured_log();
+  TEST_ASSERT_EQUAL(step(MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 1), 0, "the last snapshot is accepted");
+  const struct Entry history[] = {{MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 8.0f}};
+  TEST_ASSERT(history_is(0, history, 1), "and recorded in the last element");
+  sham_halo_history_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * REGISTERED DISPATCH
+ * ============================================================================ */
+
+/**
+ * @test   test_registered_dispatch
+ * @brief  The generated registration runs the module in pre_timestep over a core workspace
+ */
+int test_registered_dispatch(void) {
+  configure("20", "0.25");
+  MimicConfig.SubSteps = 1;
+  ensure_modules_registered();
+  test_pre_timestep_add("sham_halo_history", PROCESSING_MODE_FULL_HALO);
+  TEST_ASSERT_EQUAL(module_system_init(), 0, "module_system_init succeeds");
+
+  struct GalaxyPool *pool = galaxy_pool_create(8);
+  struct FoFWorkspace workspace;
+  memset(&workspace, 0, sizeof(workspace));
+  workspace.halos = mymalloc_cat(2 * sizeof(struct Halo), MEM_HALOS);
+  memset(workspace.halos, 0, 2 * sizeof(struct Halo));
+  workspace.count = 2;
+  workspace.capacity = 2;
+  workspace.base_count = 2;
+  workspace.pool = pool;
+  workspace.identity =
+      (struct RecordIdentitySpace){.unit = 5, .rows_per_unit = 10, .fits = true, .units = 6};
+  for (int i = 0; i < 2; i++) {
+    struct Halo *h = &workspace.halos[i];
+    h->Type = i;
+    h->UniqueGalaxyID = 100 + i;
+    h->CentralHalo = i;
+    h->SnapNum = 2;
+    h->Mvir = 10.0 - i;
+    h->Vmax = 200.0f;
+    h->Len = 30;
+    h->galaxy = galaxy_pool_alloc(pool);
+    init_galaxy_defaults(h->galaxy);
+  }
+  struct ModuleContext context;
+  memset(&context, 0, sizeof(context));
+  context.snapshot_number = 3;
+  context.num_substeps = 1;
+  context.central_galaxy = &workspace.halos[0];
+  context.params = &MimicConfig;
+
+  execute_module_pipeline(&context, &workspace); /* fatal on a non-zero return */
+  TEST_ASSERT(workspace.halos[0].galaxy->ShamMpeakHistory[3] == 10.0f &&
+                  workspace.halos[1].galaxy->ShamMpeakHistory[3] == 9.0f,
+              "the dispatched step records both branches");
+  TEST_ASSERT(workspace.halos[0].galaxy->ShamWasSatellite == 0 &&
+                  workspace.halos[1].galaxy->ShamWasSatellite == 1,
+              "and tells the satellite from the central");
+
+  TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "module_system_cleanup succeeds");
+  fof_workspace_destroy(&workspace);
+  galaxy_pool_destroy(pool);
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * MAIN
+ * ============================================================================ */
+
+int main(void) {
+  printf("%s", BLUE);
+  printf("============================================================\n");
+  printf("Test Suite: sham_halo_history (peaks, history, mergers)\n");
+  printf("============================================================\n");
+  printf("%s", NC);
+
+  init_memory_system(0);
+  initialize_error_handling(LOG_LEVEL_WARNING, NULL);
+
+  TEST_RUN(test_init_refusals);
+  TEST_RUN(test_branch_history);
+  TEST_RUN(test_branch_starting_at_zero_mass);
+  TEST_RUN(test_two_branch_mergers);
+  TEST_RUN(test_lost_branch_keeps_its_own_merger_sum);
+  TEST_RUN(test_type_2_rows_are_counted_once);
+  TEST_RUN(test_row_order_does_not_matter);
+  TEST_RUN(test_validation_before_any_write);
+  TEST_RUN(test_registered_dispatch);
+
+  TEST_SUMMARY();
+  return TEST_RESULT();
+}
