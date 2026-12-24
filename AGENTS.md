@@ -39,22 +39,22 @@ The commands below cover the common path. Full flag/target/variable catalogs liv
 
 make                          # Build defaults (MODEL=sage16, SIMULATION=mini-millennium)
 make info                     # Show library detection, compiler, enabled features
-make generate                 # Regenerate code from property/module YAML (smart; run after YAML edits)
+make generate                 # Regenerate code after property or module YAML edits
 make -j$(sysctl -n hw.ncpu)   # Parallel build on macOS (Linux: -j$(nproc))
 make clean                    # Remove build artifacts
 
-./mimic models/sage16/input/sage16_mini-millennium.yaml   # Run (see mimic-run-and-operate for flags)
+./mimic models/sage16/input/sage16_mini-millennium.yaml   # Run (flags in mimic-run-and-operate)
 
-make tests                    # Core suite: check-docs, validate-modules, then unit/integration/scientific
+make tests                    # Core suite: check-docs, validate-modules and three test tiers
 make tests summary            # Same, showing only warnings/failures/skips/outcomes
 make tests-converter          # Converter self-tests (~6 min); manual, not part of make tests
 make tests-bench              # Bench self-tests (about 7 min); manual, not part of make tests
-make tests-ladder             # Ladder self-tests (about 3 min, no Mimic build); manual, not part of make tests
+make tests-ladder             # Manual ladder tests (~3 min, no Mimic build)
 ```
 
 **MODEL/SIMULATION invariant (footgun):** Mimic builds one model set and one simulation package at a time. Use the **same** `MODEL=` and `SIMULATION=` for `generate`, `validate-modules`, tests, and `make` — mixing selectors produces silently inconsistent output. Missing packages fail loudly (`Unknown MODEL` / `Unknown SIMULATION`). Defaults are `sage16` / `mini-millennium`.
 
-**Testing note:** Unit and integration tiers take up to ~3 min and produce large output — **delegate them to a subagent** that captures logs and returns a pass/fail summary; act on that in the main context. Scientific tests are fast (~30 s). The converter, bench and ladder suites are manual: run `make tests-converter` when a change touches `convert/mimic-convert/` or a Mimic file it reads or builds, and `make tests-bench` when a change touches `bench/mimic-bench/`, the run-file keys or `RunProperties`/`version_info.json` metadata it verifies, the output schema, or `plot/mimic-plot/hdf5_reader.py` or `output_schema.py`, or `observations/mimic_observations.py`, and `make tests-ladder` when a change touches `experiments/lab-ladder/`, the shipped `sage16` or `sage26` run files or `simulation_info.yaml` of mini-Millennium, Millennium or mini-Uchuu (after editing a run file, regenerate the ladder's copies with `python experiments/lab-ladder/generate.py`), the `RunProperties`, `FieldMetadata` or `metadata/` output it reads, `observations/mimic_observations.py` or the Baldry table (the lists are under Testing in `docs/DEVELOPER-GUIDE.md`). Never run multiple test suites in parallel. Details, markers, and baselines: `mimic-validation-and-qa`.
+**Testing note:** Unit and integration tiers take up to ~3 min and produce large output — **delegate them to a subagent** that captures logs and returns a pass/fail summary; act on that in the main context. Scientific tests are fast (~30 s). The converter, bench and ladder suites are manual: run `make tests-converter` when a change touches `convert/mimic-convert/` or a Mimic file it reads or builds, and `make tests-bench` when a change touches `bench/`, the run-file keys or `RunProperties`/`version_info.json` metadata it verifies, the output schema, or `plot/mimic-plot/hdf5_reader.py` or `output_schema.py`, or `observations/mimic_observations.py`, and `make tests-ladder` when a change touches `experiments/lab-ladder/`, the shipped `sage16` or `sage26` run files or `simulation_info.yaml` of mini-Millennium, Millennium or mini-Uchuu (after editing a run file, regenerate the ladder's copies with `python experiments/lab-ladder/generate.py`), the `RunProperties`, `FieldMetadata` or `metadata/` output it reads, `observations/mimic_observations.py` or the Baldry table (the lists are under Testing in `docs/DEVELOPER-GUIDE.md`). Never run multiple test suites in parallel. Details, markers, and baselines: `mimic-validation-and-qa`.
 
 ---
 
@@ -68,7 +68,7 @@ src/
 ├── io/vertical/     Per-forest merger-tree readers   io/output/  Output writers
 ├── io/horizontal/   Per-snapshot slab reader
 ├── util/            Memory, error, numeric, version, I/O
-├── module_system/   Framework infrastructure (do not modify); physical_constants.h, generated/, template/
+├── module_system/   Framework (do not modify): physical_constants.h, generated/, template/
 └── include/         Headers; generated/ holds auto-generated property + validation code
 
 models/<model>/      Self-contained package: input/ run YAMLs, model_properties.yaml, modules/,
@@ -85,10 +85,11 @@ plot/mimic-plot/     Plotting system (registry is model-local)
 convert/mimic-convert/  Merger-tree converters and the horizontal HDF5 format specification
 bench/mimic-bench/   Offline calibration bench (run store, emulator, specs). Commands: run,
                      adopt, emulate, sensitivity, region, benchmark, check, confirm, rescore,
-                     report, compare, trend, predict, plant
+                     report, compare, trend, predict, posterior-agree, plant
 bench/calibrations/  Benchmark parameter sets: the values a calibration found, with their receipts
-experiments/lab-ladder/  The ladder: galaxy formation built up one step at a time (run files, driver, checks,
-                     reducer, plots, tests); consumes Mimic's run files, executable and output only
+experiments/lab-ladder/  Galaxy formation in stages (run files, driver, checks,
+                     reducer, plots, tests); consumes Mimic's run files, executable, output
+                     and the observation tables' reader
 ```
 
 **Load-bearing boundaries** (details in the architecture skill):
@@ -104,7 +105,7 @@ experiments/lab-ladder/  The ladder: galaxy formation built up one step at a tim
 Full rules: `docs/STYLE-GUIDE.md` (human readability) and the formatter (mechanical layout). Change classification and the pre-commit gate: `mimic-change-control`.
 
 - **C** — 2-space indent, LLVM base, 100-char limit (`.clang-format`). Compile clean under `-Wall -Wextra -Wshadow -Wformat-security -Wundef`; write for both macOS Clang and Linux GCC/mpicc. Never `printf` in module code — use the logging macros in `src/util/error.h`. Universal constants come from `physical_constants.h`; model-specific constants from model-local shared headers. `// SAGE parity:` marks intentional legacy behaviour — check the baseline before "fixing".
-- **Python** — black + isort (line-length 100, profile black); Python 3.12 (`.python-version`), the version of CI and of `mimic_venv`; `scripts/first_run.sh` refuses another.
+- **Python** — black + isort (line-length 100, profile black); Python 3.12 (`.python-version`), the version of CI and of `mimic_venv`; `scripts/first_run.sh` requires it unless `MIMIC_ALLOW_UNTESTED_PYTHON=1`.
 - **Markdown** — do not hard-wrap prose; the 100-char guideline applies to code blocks only.
 - **Never hand-edit `*/generated/`** — regenerated by `make generate`.
 - Check without modifying: `make check-format` (what CI runs).

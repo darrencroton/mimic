@@ -1,6 +1,6 @@
 """The command line: the commands it offers and how a stage's refusal is reported.
 
-``--help`` lists exactly the fourteen commands, an unknown command exits 2 as argparse's usage
+``--help`` lists exactly the fifteen commands, an unknown command exits 2 as argparse's usage
 error, and ``run`` meeting a :class:`~mimic_bench.capture.CaptureError` prints
 ``error: <message>`` and exits 2 rather than raising a traceback.
 """
@@ -26,11 +26,15 @@ import mimic_bench.cli as cli  # noqa: E402
 from common import (  # noqa: E402
     BENCH_DIR,
     MINI_STORE_SPEC,
+    REPO_ROOT,
     fake_calibration_mimic_script,
     fake_mimic_root,
     tmp_path,
 )
 from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
+
+SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
+SAGE16_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
 
 COMMANDS = (
     "run",
@@ -46,13 +50,14 @@ COMMANDS = (
     "compare",
     "trend",
     "predict",
+    "posterior-agree",
     "plant",
 )
 """The command-line stages, in the order ``--help`` lists them."""
 
 
 class TestCommands(unittest.TestCase):
-    """The command line offers exactly the fourteen commands."""
+    """The command line offers exactly the fifteen commands."""
 
     def test_help_lists_exactly_the_commands(self):
         result = subprocess.run(
@@ -151,25 +156,22 @@ class TestReadmeUsage(unittest.TestCase):
             for stage in stages:
                 self.assertTrue(checked[f"{command} {stage}"], f"{command} {stage}")
 
-    def test_control_an_option_removed_from_a_usage_block_is_reported(self):
-        option = "--workers"
-        start = self.README.index("### run\n")
-        end = self.README.index(option, start)
-        text = self.README[:end] + self.README[end + len(option) :]
-        self.assertEqual(self.disagreements(text), [f"run: {option}"])
-
-    def test_control_an_option_removed_from_a_nested_usage_line_is_reported(self):
-        option = "--seed"
-        start = self.README.index("plant points --spec")
-        end = self.README.index(option, start)
-        text = self.README[:end] + self.README[end + len(option) :]
-        self.assertEqual(self.disagreements(text), [f"plant points: {option}"])
+    def test_missing_usage_option_names_its_stage(self):
+        for anchor, option, stage in (
+            ("### run\n", "--workers", "run"),
+            ("plant points --spec", "--seed", "plant points"),
+        ):
+            with self.subTest(stage=stage):
+                start = self.README.index(anchor)
+                end = self.README.index(option, start)
+                text = self.README[:end] + self.README[end + len(option) :]
+                self.assertEqual(self.disagreements(text), [f"{stage}: {option}"])
 
 
-def write_spec(directory: Path, store: Path) -> Path:
-    """The test calibration spec with its store at ``store``."""
+def write_spec(directory: Path, store: Path | None) -> Path:
+    """The test calibration spec with its store at ``store`` (null when None)."""
     raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
-    raw["store"] = str(store)
+    raw["store"] = None if store is None else str(store)
     path = directory / "spec.yaml"
     path.write_text(yaml.safe_dump(raw, sort_keys=False))
     return path
@@ -199,7 +201,7 @@ class TestStageErrors(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         self.assertFalse((root / "fake_mimic_runs.log").exists())
 
-    def test_an_interruption_exits_2_with_a_message_for_every_command(self):
+    def test_region_and_adopt_interruptions_exit_2_with_default_and_custom_messages(self):
         """Ctrl-C ends a command with ``error: <message>`` and exit 2, never a traceback: the
         message is the command's own (``adopt``) or the default (``region``, which sets none)."""
         cases = (
@@ -229,9 +231,9 @@ class TestStoreOverride(unittest.TestCase):
         self.own = self.base / "own-store"
         self.spec = write_spec(self.base, self.own)
 
-    def run_stage(self, *arguments: str) -> tuple[int, str]:
+    def run_stage(self, *arguments: str, root: Path | None = None) -> tuple[int, str]:
         err = io.StringIO()
-        with mock.patch.object(cli, "REPO_ROOT", self.root):
+        with mock.patch.object(cli, "REPO_ROOT", root or self.root):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 try:
                     status = cli.main(list(arguments))
@@ -269,6 +271,43 @@ class TestStoreOverride(unittest.TestCase):
                 for other in {flag, variable, self.own} - {Path(expected)}:
                     self.assertFalse(other.exists(), other)
                 shutil.rmtree(expected)
+
+    def test_a_null_store_spec_needs_the_flag_or_the_variable_as_a_table(self):
+        """``run`` refuses a null-store spec without the flag or the variable; ``plant points``,
+        which reads and writes no store, does not."""
+        spec = write_spec(self.base, None)
+        run = ["run", "--spec", str(spec), "--set", "test", "--workers", "1"]
+        sage16 = yaml.safe_load(SAGE16_SPEC.read_text())
+        sage16["store"] = None
+        points_spec = self.base / "sage16-null-store.yaml"
+        points_spec.write_text(yaml.safe_dump(sage16, sort_keys=False))
+        points_out = self.base / "points.json"
+        points = [
+            *("plant", "points", "--spec", str(points_spec), "--rule", str(SAGE16_RULE)),
+            *("--seed", "7", "--out", str(points_out)),
+        ]
+        flag, variable = self.base / "flag-store", self.base / "variable-store"
+        for arguments, root, flag_value, variable_value, produced in (
+            (run, self.root, None, None, None),
+            (run, self.root, None, "", None),
+            (run, self.root, flag, None, flag / "runs"),
+            (run, self.root, None, variable, variable / "runs"),
+            (points, REPO_ROOT, None, None, points_out),
+        ):
+            with self.subTest(command=arguments[0], flag=flag_value, variable=variable_value):
+                given = [] if flag_value is None else ["--store", str(flag_value)]
+                with mock.patch.dict(os.environ):
+                    os.environ.pop(STORE_ENV, None)
+                    if variable_value is not None:
+                        os.environ[STORE_ENV] = variable_value and str(variable_value)
+                    status, err = self.run_stage(*given, *arguments, root=root)
+                if produced is None:
+                    self.assertEqual(status, 1, err)
+                    self.assertIn("--store", err)
+                    self.assertIn(STORE_ENV, err)
+                else:
+                    self.assertEqual(status, 0, err)
+                    self.assertTrue(produced.exists(), produced)
 
     def test_a_relative_flag_is_made_absolute_against_the_working_directory(self):
         with mock.patch.dict(os.environ):

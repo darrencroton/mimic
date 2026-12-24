@@ -15,9 +15,9 @@ kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x; the constant ``
 column is dropped. ``V_k(x)`` is the noise variance of the training run nearest to x, so the
 likelihood has a jump wherever the nearest run changes (:data:`PIECEWISE_NOTE`). A statistic may
 declare a ``sense`` (``upper`` or ``lower``, a limit; :func:`mimic_bench.fit_definition.sided`):
-its columns have the censored term ``w_s(k) ln Phi(d_k)`` in place of the bracket, ``Phi`` the
-standard normal CDF and ``d_k`` the standardised distance on the satisfied side
-(:data:`CENSORED_NOTE`), so a limit's term does not favour a smaller ``S_k``.
+its columns contribute ``w_s(k) ln Phi(d_k)`` to ``log L``, in place of the whole two-sided
+contribution, ``Phi`` the standard normal CDF and ``d_k`` the standardised distance on the
+satisfied side (:data:`CENSORED_NOTE`), so a limit's term has no ``ln S_k`` term.
 
 Prior (:func:`log_prior`). Flat in the sampled coordinates: each searched parameter's unit
 coordinate, linear in its scale coordinate (flat in log10 of the value for a ``log`` parameter), and
@@ -34,14 +34,35 @@ at its own value, draws can reach searched coordinates outside the region's rang
 
 Sampler (:func:`ensemble_sampler`). An ensemble sampler with the differential-evolution move (ter
 Braak 2006; :data:`MOVE`), the walkers updated in two halves, each moved along the difference of
-two walkers of the other, in the unit cube of the sampled coordinates. The starts
-(:func:`choose_starts`) take their searched coordinates from distinct points of the region's sample
-and their inert coordinate from a uniform draw, redrawn while the start has no posterior density,
-then the region's value; fewer than half the starts keeping a drawn value is refused, because
-starts that share one inert value would leave it only by the move's small added noise. The chain
-stops when every coordinate converges and the retained draws reach a minimum (checks at
-:data:`CHECK_RULE`), or at the step limit; the first ``burn_fraction`` of the steps is burn-in. A
-coordinate that misses a condition is a :class:`Shortfall`, reported and never raised.
+two walkers of the other, in the unit cube of the sampled coordinates. The move's step is adapted
+in the burn-in, toward an acceptance fraction of :data:`ACCEPT_TARGET`, then frozen
+(:data:`ADAPT_RULE`), and walkers far below the others are reset in the burn-in only
+(:data:`RESET_RULE`). The starts (:func:`choose_starts`) take their searched coordinates from
+distinct points of the region's sample and their inert coordinate from a uniform draw, redrawn
+while the start has no posterior density, then the region's value; fewer than half the starts
+keeping a drawn value is refused, because starts that share one inert value would leave it only by
+the move's small added noise. The chain stops when every coordinate converges, the retained draws
+reach a minimum and the retained chain is settled (checks at :data:`CHECK_RULE`), or at the step
+limit; the first ``burn_fraction`` of the steps is burn-in. Settled means the retained steps begin
+at least :data:`SETTLE_TAUS` ``tau`` after the last reset or adaptation update, so every retained
+draw comes from one fixed kernel and none is a reset. A coordinate that misses a condition is a
+:class:`Shortfall`, reported and never raised. Each check's progress line names the coordinate of
+the largest ``tau`` and that ``tau`` without the walker contributing most to it (:func:`limiting`),
+so one walker's long excursion shows as it happens.
+
+Validity of the move. The step factor is a function of the steps run and of the acceptances up to
+the last adaptation update, never of the current positions after it: from that update on the
+proposal is one fixed symmetric kernel (the pair (j, i) proposes the way back with the same step),
+so the Metropolis acceptance ``min(1, p(Y) / p(X_k))`` leaves the posterior invariant under each
+half's update. The adaptation's steps are all in the burn-in, which no figure uses.
+
+Bias of the resets. A reset moves a walker onto a copy of another, which is not a Markov move: it is
+allowed in the burn-in only, and judged by log p, not by mass, so it can empty a real mode
+(:data:`RESET_NOTE`, the one statement of the caveat). A chunk whose flagged walkers are half the
+ensemble or more resets none, so a reset never copies from a minority. After sampling, the mode-loss
+check (:func:`mode_loss`) measures each reset's position before the copy against the retained draws
+and flags one after the first chunk that the retained chain never comes near; it reports, it does
+not gate.
 
 Effective sample size (:func:`autocorrelation`). ESS = retained draws (steps times walkers) /
 ``tau``, ``tau`` from the walker-averaged autocorrelation function of :func:`_walker_acf` with
@@ -112,9 +133,15 @@ from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
 from scipy.special import log_ndtr
 
-FORMAT_VERSION = 2
-"""The version of ``posterior.json``'s layout. Format 2 samples the inert coordinate as the chain's
-last column; format 1 conditioned it at the region's value."""
+FORMAT_VERSION = 4
+"""The version of ``posterior.json``'s layout. Format 4 records the step-size adaptation, the
+burn-in resets and the settling rule in ``settings``, and the adapted step, the resets with their
+mode-loss check, the skipped resets and the settling in ``convergence``. Formats 3 (a fixed
+step-size mixture, the resets without the check) and 2 (one step size, no resets) are read too.
+Format 1, which conditions the inert coordinate at the region's value, is refused."""
+
+READ_FORMATS = (2, 3, 4)
+"""The ``posterior.json`` formats :func:`read_posterior` reads (:func:`refuse_format`)."""
 
 FORMAT_REMEDY = (
     "refit the emulator and compute a new region with --posterior (a written region is never "
@@ -126,9 +153,9 @@ POSTERIOR_JSON = "posterior.json"
 POSTERIOR_NPZ = "posterior-draws.npz"
 
 MOVE = "differential_evolution"
-"""The sampler's move, recorded in ``settings.move``. A posterior written before it records
-``settings.stretch_scale`` instead (the stretch move of Goodman and Weare 2010, scale 2); every
-reader still reads it."""
+"""The sampler's move, recorded in ``settings.move``. A posterior whose ``settings`` record
+``stretch_scale`` in place of the move fields (the stretch move of Goodman and Weare 2010, scale 2)
+is read too."""
 
 DE_SCALE = 2.38
 """The differential-evolution move's ``gamma`` is ``DE_SCALE / sqrt(2 D)`` for ``D`` sampled
@@ -140,6 +167,89 @@ DE_JITTER = 1e-2
 DE_NOISE = 1e-5
 """The sd, in unit coordinates, of the Gaussian added to each proposal, so the walkers' differences
 need not span every direction."""
+
+ACCEPT_TARGET = 0.2
+"""The acceptance fraction the step-size adaptation steers the move toward. The full step,
+``DE_SCALE / sqrt(2 D)``, is the random-walk Metropolis optimum for a Gaussian posterior (ter Braak
+2006, after Roberts, Gelman and Gilks 1997), accepted about 0.23 of the time as ``D`` grows and more
+often in few dimensions (about 0.44 in one; Roberts and Rosenthal 2001), the efficiency changing
+little across that band. The target sits at its lower edge because, for this ensemble move, a step's
+length is worth more than its acceptance: on test_posterior's curved ridge a target of 0.2 converges
+in a median 21,500 steps over six seeds, 0.25 in 33,750 and 0.3 in 47,000. With the factor at most 1,
+a near-Gaussian posterior, whose full step is accepted more often than 0.2, keeps the full step; one
+whose full step overshoots (on a 13-coordinate calibration posterior with a thin non-convex lobe,
+accepted 0.03 of the time) has it shrunk, there to 0.4 of it, which at 40,000 steps gave a largest
+``tau`` of about 3,000 against about 3,800 for the full step and 6,900 for a fixed mixture of mostly
+quarter steps."""
+
+ADAPT_STEPS = 5_000
+"""The default last step of the step-size adaptation (:attr:`SamplerSettings.adapt_steps`). The
+adaptation ends at the smaller of this step and the step limit's burn-in, as the resets do
+(:data:`RESET_STEPS`)."""
+
+ADAPT_INTERVAL = 50
+"""The steps between two updates of the adapted step factor: each update reads the acceptance
+fraction of the ``50 x walkers`` proposals since the last."""
+
+ADAPT_GAIN = 2.0
+"""The adaptation's gain: the ``k``-th update (from 1) adds ``ADAPT_GAIN / sqrt(k)`` times the
+interval's acceptance fraction less :data:`ACCEPT_TARGET` to the log of the step factor."""
+
+ADAPT_FACTOR_BOUNDS = (1e-3, 1.0)
+"""The adapted step factor's bounds. The upper bound keeps the step at most the full step, the
+Gaussian optimum; the lower bound keeps a step that moves."""
+
+ADAPT_RULE = (
+    "each proposal's gamma is de_scale / sqrt(2 D) x (1 + de_jitter N(0, 1)) x f, f the step "
+    "factor; f starts at 1 and, every adapt_interval steps up to step adapt_until_step, its log "
+    "gains adapt_gain / sqrt(k) x (a - accept_target) at the k-th update, a the acceptance "
+    "fraction since the last update, f kept within adapt_factor_bounds; f is then frozen, and a "
+    "check stops the chain only when its retained steps begin at least settle_taus tau after the "
+    "last update, so every retained draw comes from one fixed kernel whose proposal is symmetric "
+    "and whose Metropolis acceptance keeps the posterior invariant"
+)
+"""The statement of the move's step every output carries."""
+
+RESET_STEPS = 5_000
+"""The default last step at which a walker may be reset (:attr:`SamplerSettings.reset_steps`). The
+resets end at the smaller of this step and the step limit's burn-in, so the burn-in of a chain
+stopped at the step limit covers them too."""
+
+RESET_DELTA_RULE = "sqrt(D / 2), D the sampled coordinates"
+"""How :func:`reset_delta` sets the reset threshold: ``sqrt(D / 2)`` is the sd of one draw's log p
+under a D-dimensional Gaussian posterior, well above the spread of chunk means when ``tau`` is short
+against a chunk; when it is long, a chunk mean is close to one draw and mixing walkers cross the
+threshold too."""
+
+RESET_RULE = (
+    "at the end of each chunk up to step reset_until_step, a walker whose mean log p over the "
+    "chunk is more than reset_delta_logp below the median of the walkers' chunk means, or that "
+    "accepted no proposal in the chunk, is moved onto an exact copy (position and log p) of a "
+    "walker not so flagged, chosen uniformly from a stream of the posterior seed apart from the "
+    "move's; a chunk whose flagged walkers are half the walkers or more resets none and is "
+    "reported. A check stops the chain only when its retained steps begin at least settle_taus "
+    "tau after the last reset, so the retained chain holds no reset"
+)
+"""The statement of the resets every output carries."""
+
+RESET_NOTE = (
+    "a reset does not mean the walker was stuck: walkers that mix normally also fall that far "
+    "below the median in some chunks and are reset; resets bias the posterior where a real mode "
+    "of lower log p is one the move cannot cross back into once it is empty (for example behind "
+    "a region of no or negligible density): its walkers are moved out and none may return, so "
+    "the retained chain undersamples or misses that mode, and the split R-hat does not show it; "
+    "the same holds, whatever its log p, for a mode too narrow for the move to step within, whose "
+    "walkers accept nothing in a chunk; the mode-loss check flags each reset after the first chunk "
+    "whose position before the copy the retained chain never comes near"
+)
+"""The resets' caveat, stated once: every output carries it beside the resets' events, and the
+docstrings that mention the resets' bias refer to it."""
+
+SETTLE_TAUS = 5
+"""The fewest ``tau`` (the largest of the check's estimates) between the last reset or adaptation
+update and the first retained step for a check to stop the chain. On an AR(1) process the lag-``t``
+autocorrelation is about ``exp(-2 t / tau)``, so a disturbance at that step keeps about ``e^-10``
+of itself in the first retained draw."""
 
 WALKERS_PER_DIMENSION = 4
 """The default walkers per sampled coordinate (the searched parameters and the inert one)."""
@@ -289,13 +399,14 @@ def sampled_parameters(spec: Any) -> tuple[Any, ...]:
 
 
 def refuse_format(document: Any, path: Any, error: type[ValueError]) -> None:
-    """Refuse a ``posterior.json`` of another layout than :data:`FORMAT_VERSION`, before reading
-    any other field; ``error`` names the file, the version found and :data:`FORMAT_REMEDY`."""
+    """Refuse a ``posterior.json`` of a layout not in :data:`READ_FORMATS`, before reading any
+    other field; ``error`` names the file, the version found and :data:`FORMAT_REMEDY`."""
     found = document.get("format_version") if isinstance(document, Mapping) else None
-    if type(found) is not int or found != FORMAT_VERSION:
+    if type(found) is not int or found not in READ_FORMATS:
+        readable = " or ".join(str(version) for version in READ_FORMATS)
         raise error(
-            f"{path}: a posterior of format version {found!r}, not {FORMAT_VERSION} (format "
-            f"{FORMAT_VERSION} samples the inert coordinate); {FORMAT_REMEDY}"
+            f"{path}: a posterior of format version {found!r}, not {readable} (each samples "
+            f"the inert coordinate); {FORMAT_REMEDY}"
         )
 
 
@@ -368,7 +479,8 @@ class PriorRegion:
     """The prior's support and what evaluates it (:func:`prior_region`).
 
     The support is the sampled unit box restricted to the non-implausible points of ``fit`` on
-    ``emulator``, each judged at its own inert value, at the region's SubSteps.
+    ``emulator``, each judged at its own inert value, at the region's SubSteps; the whole sampled
+    unit box when the region is empty.
 
     Attributes:
         sampled: The sampled coordinates' indices among the emulator's inputs, in the chain's
@@ -525,15 +637,16 @@ class Autocorrelation:
         return np.where(self._usable, steps / np.where(self._usable, self.tau, 1.0), np.nan)
 
 
-def _walker_acf(x: np.ndarray) -> np.ndarray:
-    """The walker-averaged autocorrelation function of ``x`` (steps, walkers).
+def _walker_terms(x: np.ndarray) -> np.ndarray:
+    """Each walker's normalised autocorrelation term of ``x`` (steps, walkers), whose mean over
+    the walkers is :func:`_walker_acf`.
 
     Every moving walker is centred on the ensemble mean (over the moving walkers and steps) and its
     autocorrelation normalised by the pooled variance (the lag-0 term averaged over the moving
-    walkers), then averaged over all the walkers. A walker that never moves counts as fully
-    correlated: its term is 1 at every lag (so is every walker's when none moves). The still
-    walkers are kept out of the mean and the pooled variance, so the average is 1 at lag 0, never
-    below the moving walkers' own average at any lag, and independent of where a still walker sits.
+    walkers). A walker that never moves counts as fully correlated: its term is 1 at every lag (so
+    is every walker's when none moves). The still walkers are kept out of the mean and the pooled
+    variance, so the average is 1 at lag 0, never below the moving walkers' own average at any lag,
+    and independent of where a still walker sits.
     """
     steps = x.shape[0]
     moving = ~np.all(x == x[0], axis=0)
@@ -544,7 +657,13 @@ def _walker_acf(x: np.ndarray) -> np.ndarray:
         spectrum = np.fft.rfft(centred, n=size, axis=0)
         acf = np.fft.irfft(spectrum * np.conj(spectrum), n=size, axis=0)[:steps]
         normalised[:, moving] = acf / acf[0].mean()
-    return normalised.mean(axis=1)
+    return normalised
+
+
+def _walker_acf(x: np.ndarray) -> np.ndarray:
+    """The walker-averaged autocorrelation function of ``x`` (steps, walkers): the mean of
+    :func:`_walker_terms` over the walkers."""
+    return _walker_terms(x).mean(axis=1)
 
 
 def autocorrelation(chain: Any, c: float = WINDOW_C) -> Autocorrelation:
@@ -680,8 +799,9 @@ def shortfalls(
 ) -> tuple[Shortfall, ...]:
     """The coordinates that miss a convergence condition, each with every condition it misses.
 
-    The window and the ESS are always judged; the chain length only with ``steps`` (the retained
-    steps) and the split R-hat only with ``rhat`` (:func:`split_rhat`). The sampler passes both.
+    The window is always judged, and the ESS only when the window is found; the chain length only
+    with ``steps`` (the retained steps) and the split R-hat only with ``rhat``
+    (:func:`split_rhat`). The sampler passes both.
     """
     ess = correlation.ess
     dimension = ess.size
@@ -724,6 +844,11 @@ class SamplerSettings:
         walkers: None for :data:`WALKERS_PER_DIMENSION` times the sampled coordinates.
         burn_fraction: The fraction of steps discarded as burn-in, in [0, 1).
         seed: The sampler's seed (also the starts' choice), 0 to 2**32 - 1.
+        reset_steps: The last step at which a walker may be reset (:data:`RESET_RULE`), 0 for
+            none; the resets also end at the step limit's burn-in (:meth:`reset_until`).
+        adapt_steps: The last step of the step-size adaptation (:data:`ADAPT_RULE`), 0 for
+            none (the full step throughout); it also ends at the step limit's burn-in
+            (:meth:`adapt_until`).
     """
 
     walkers: int | None = None
@@ -733,6 +858,18 @@ class SamplerSettings:
     burn_fraction: float = DEFAULT_BURN
     seed: int = 0
     chunk: int = CHUNK_STEPS
+    reset_steps: int = RESET_STEPS
+    adapt_steps: int = ADAPT_STEPS
+
+    def reset_until(self) -> int:
+        """The last step at which a walker may be reset: the smaller of :attr:`reset_steps` and
+        the step limit's burn-in, ``floor(burn_fraction x max_steps)``."""
+        return min(self.reset_steps, math.floor(self.burn_fraction * self.max_steps))
+
+    def adapt_until(self) -> int:
+        """The last step of the step-size adaptation: the smaller of :attr:`adapt_steps` and the
+        step limit's burn-in, so the burn-in of a chain stopped at the step limit covers it."""
+        return min(self.adapt_steps, math.floor(self.burn_fraction * self.max_steps))
 
     def walkers_for(self, dimension: int) -> int:
         """The walkers for ``dimension`` sampled coordinates (:func:`sampled_dimension`)."""
@@ -743,8 +880,8 @@ class SamplerSettings:
 
         Raises:
             PosteriorError: For a walker count below twice the sampled coordinates or 4, a target,
-                minimum, step limit or chunk below 1, a burn-in fraction outside [0, 1) or a seed
-                outside [0, 2**32 - 1].
+                minimum, step limit or chunk below 1, a reset or adaptation step below 0, a
+                burn-in fraction outside [0, 1) or a seed outside [0, 2**32 - 1].
         """
         walkers = self.walkers_for(dimension)
         if _not_int(walkers) or walkers < max(2 * dimension, 4):
@@ -761,6 +898,9 @@ class SamplerSettings:
         ):
             if _not_int(value) or value < 1:
                 raise PosteriorError(f"{label} must be a positive integer, found {value!r}")
+        for label, value in (("reset_steps", self.reset_steps), ("adapt_steps", self.adapt_steps)):
+            if _not_int(value) or value < 0:
+                raise PosteriorError(f"{label} must be a non-negative integer, found {value!r}")
         burn = self.burn_fraction
         if isinstance(burn, bool) or not isinstance(burn, (int, float)):
             raise PosteriorError(f"the burn-in fraction must be in [0, 1), found {burn!r}")
@@ -797,12 +937,225 @@ class SamplerSettings:
             "de_scale": DE_SCALE,
             "de_jitter": DE_JITTER,
             "de_noise": DE_NOISE,
+            "accept_target": ACCEPT_TARGET,
+            "adapt_steps": self.adapt_steps,
+            "adapt_until_step": self.adapt_until(),
+            "adapt_interval": ADAPT_INTERVAL,
+            "adapt_gain": ADAPT_GAIN,
+            "adapt_factor_bounds": list(ADAPT_FACTOR_BOUNDS),
+            "adapt_rule": ADAPT_RULE,
+            "settle_taus": SETTLE_TAUS,
             "window_c": WINDOW_C,
+            "reset_steps": self.reset_steps,
+            "reset_until_step": self.reset_until(),
+            "reset_delta_logp": reset_delta(dimension),
+            "reset_delta_rule": RESET_DELTA_RULE,
+            "reset_stall_steps": self.chunk,
+            "reset_rule": RESET_RULE,
         }
 
 
 def _not_int(value: Any) -> bool:
     return isinstance(value, bool) or not isinstance(value, int)
+
+
+def reset_delta(dimension: int) -> float:
+    """The reset threshold in log p for ``dimension`` sampled coordinates
+    (:data:`RESET_DELTA_RULE`)."""
+    return math.sqrt(dimension / 2.0)
+
+
+def adapted_factor(log_factor: float, acceptance: float, update: int) -> float:
+    """The log step factor after the ``update``-th adaptation update (from 1) at an interval's
+    acceptance fraction ``acceptance`` (:data:`ADAPT_RULE`), within :data:`ADAPT_FACTOR_BOUNDS`."""
+    low, high = (math.log(bound) for bound in ADAPT_FACTOR_BOUNDS)
+    step = ADAPT_GAIN / math.sqrt(update) * (acceptance - ACCEPT_TARGET)
+    return min(high, max(low, log_factor + step))
+
+
+@dataclass(frozen=True)
+class Reset:
+    """One walker's reset (:data:`RESET_RULE`).
+
+    Attributes:
+        step: The steps run when it was reset (a chunk's end).
+        walker: The reset walker's index (0-based, in the chain's walker order).
+        source: The source walker's index (the walker it was copied from).
+        chunk_mean_logp: Its mean log p over the chunk.
+        median: The median of the walkers' chunk means.
+        accepts: Its accepted proposals in the chunk.
+        position_before: Its unit coordinates before the copy.
+        logp_before: Its log p before the copy.
+    """
+
+    step: int
+    walker: int
+    source: int
+    chunk_mean_logp: float
+    median: float
+    accepts: int
+    position_before: tuple[float, ...]
+    logp_before: float
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "step": self.step,
+            "walker": self.walker,
+            "source": self.source,
+            "chunk_mean_logp": self.chunk_mean_logp,
+            "median": self.median,
+            "accepts": self.accepts,
+            "position_before": list(self.position_before),
+            "logp_before": self.logp_before,
+        }
+
+
+@dataclass(frozen=True)
+class SkippedResets:
+    """A chunk whose resets were skipped: ``flagged`` of its walkers were flagged, half the walkers
+    or more (:data:`RESET_RULE`)."""
+
+    step: int
+    flagged: int
+
+    def as_json(self) -> dict[str, Any]:
+        return {"step": self.step, "flagged": self.flagged}
+
+
+@dataclass(frozen=True)
+class ResetCheck:
+    """The mode-loss check of one reset (:func:`mode_loss`).
+
+    Attributes:
+        distance: From the reset walker's position before the copy to the nearest stored retained
+            draw, each coordinate in units of its retained standard deviation.
+        radius: The largest such distance from a reference draw no denser than the reset walker
+            to the nearest draw of the other walkers (:data:`MODE_LOSS_RULE`).
+        logp_quantile: The fraction of the stored retained draws' log p below its log p before the
+            copy.
+        flagged: After the first chunk and farther than ``radius`` from every stored retained
+            draw: a region the retained chain never comes near.
+    """
+
+    step: int
+    walker: int
+    distance: float
+    radius: float
+    logp_quantile: float
+    flagged: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "step": self.step,
+            "walker": self.walker,
+            "distance": self.distance,
+            "radius": self.radius,
+            "logp_quantile": self.logp_quantile,
+            "flagged": self.flagged,
+        }
+
+
+MODE_LOSS_REFERENCES = 512
+"""The stored retained draws, evenly spaced through them, whose distances to the other walkers'
+draws set the mode-loss radii."""
+
+MODE_LOSS_LEAST = 32
+"""The fewest reference draws a radius is taken over: a reset less dense than all but these takes
+the least dense 32."""
+
+MODE_LOSS_BLOCK = 16_384
+"""The draws compared with the queries at a time in :func:`mode_loss`, bounding its memory."""
+
+MODE_LOSS_RULE = (
+    "on the stored retained draws (every stored_thinning-th retained step), each coordinate in "
+    "units of its retained standard deviation: a reset's distance is from its position_before to "
+    "the nearest draw, and its logp_quantile the fraction of the draws' log p below its "
+    "logp_before; its radius is the largest distance from a reference draw (512 evenly spaced "
+    "through the draws) whose log p is at most its logp_before (at least the 32 of least log p) "
+    "to the nearest draw of the other walkers: how far a draw of the posterior no denser than the "
+    "reset walker lies from the rest; a reset after the first chunk farther than its radius is "
+    "flagged: the retained chain never comes near where that walker was, which may be a mode the "
+    "resets emptied (its logp_quantile says how dense); the check reports and does not gate, and "
+    "cannot see a mode emptied in the first chunk"
+)
+"""The statement of the mode-loss check every output carries."""
+
+
+@dataclass(frozen=True)
+class ModeLoss:
+    """The mode-loss check of a chain's resets (:data:`MODE_LOSS_RULE`)."""
+
+    checks: tuple[ResetCheck, ...]
+
+    @property
+    def flagged(self) -> tuple[ResetCheck, ...]:
+        return tuple(check for check in self.checks if check.flagged)
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "rule": MODE_LOSS_RULE,
+            "flagged": len(self.flagged),
+            "checks": [check.as_json() for check in self.checks],
+        }
+
+
+def _nearest(
+    queries: np.ndarray, owners: np.ndarray, points: np.ndarray, walkers: int
+) -> np.ndarray:
+    """Each query's distance to the nearest of ``points`` (steps x walkers, in step order, so
+    point ``i`` is walker ``i % walkers``'s), skipping the points of the walker ``owners`` names
+    for it (-1 for none)."""
+    nearest = np.full(queries.shape[0], np.inf)
+    squared = np.sum(queries**2, axis=1)
+    for begin in range(0, points.shape[0], MODE_LOSS_BLOCK):
+        block = points[begin : begin + MODE_LOSS_BLOCK]
+        d2 = squared[:, None] + np.sum(block**2, axis=1)[None, :] - 2.0 * queries @ block.T
+        walker = np.arange(begin, begin + block.shape[0]) % walkers
+        d2[owners[:, None] == walker[None, :]] = np.inf
+        nearest = np.minimum(nearest, d2.min(axis=1))
+    return np.sqrt(np.maximum(nearest, 0.0))
+
+
+def mode_loss(
+    chain: np.ndarray,
+    log_prob: np.ndarray,
+    resets: Sequence[Reset],
+    first_chunk: int,
+    thinning: int,
+) -> ModeLoss:
+    """The mode-loss check (:data:`MODE_LOSS_RULE`) of ``resets`` against the retained ``chain``
+    (steps, walkers, coordinates) and its ``log_prob`` (steps, walkers), on every ``thinning``-th
+    step; a reset at or before step ``first_chunk`` is never flagged."""
+    draws = np.asarray(chain[::thinning], dtype=np.float64)
+    values = np.asarray(log_prob[::thinning], dtype=np.float64).ravel()
+    _, walkers, dimension = draws.shape
+    spread = draws.reshape(-1, dimension).std(axis=0)
+    spread = np.where(spread > 0.0, spread, 1.0)
+    points = (draws / spread).reshape(-1, dimension)
+    references = np.unique(np.linspace(0, points.shape[0] - 1, MODE_LOSS_REFERENCES).astype(int))
+    before = np.array([event.position_before for event in resets], dtype=np.float64)
+    queries = np.concatenate([points[references], before.reshape(-1, dimension) / spread])
+    owners = np.concatenate([references % walkers, np.full(len(resets), -1)])
+    distance = _nearest(queries, owners, points, walkers)
+    reference_distance = distance[: references.size]
+    reference_logp = values[references]
+    least = np.argsort(reference_logp, kind="stable")[:MODE_LOSS_LEAST]
+    checks = []
+    for event, d in zip(resets, distance[references.size :], strict=True):
+        no_denser = reference_logp <= event.logp_before
+        pool = no_denser if np.count_nonzero(no_denser) >= least.size else least
+        radius = float(reference_distance[pool].max())
+        checks.append(
+            ResetCheck(
+                event.step,
+                event.walker,
+                float(d),
+                radius,
+                float(np.count_nonzero(values < event.logp_before) / values.size),
+                bool(event.step > first_chunk and d > radius),
+            )
+        )
+    return ModeLoss(tuple(checks))
 
 
 @dataclass(frozen=True)
@@ -815,6 +1168,12 @@ class Chain:
         steps: The steps taken in all, burn-in included.
         projected: The steps the stop rule was projected to need at the last check
             (:func:`projected_steps`).
+        resets: Every reset, in order (all in the burn-in).
+        skipped: Every chunk whose resets were skipped.
+        step_factor: The adapted step factor the retained chain was sampled with.
+        adapted_at: The step of the last adaptation update (0 when none).
+        retained_acceptance: The acceptance fraction over the retained steps.
+        mode_loss: The resets' mode-loss check (:func:`mode_loss`; None without a reset).
     """
 
     chain: np.ndarray = field(repr=False)
@@ -828,6 +1187,34 @@ class Chain:
     stopped: str
     rhat: np.ndarray | None = field(default=None, repr=False)
     projected: int | None = None
+    resets: tuple[Reset, ...] = ()
+    skipped: tuple[SkippedResets, ...] = ()
+    step_factor: float = 1.0
+    adapted_at: int = 0
+    retained_acceptance: float = math.nan
+    mode_loss: ModeLoss | None = None
+
+    @property
+    def last_reset(self) -> int:
+        """The step of the last reset (0 when none)."""
+        return self.resets[-1].step if self.resets else 0
+
+    @property
+    def last_change(self) -> int:
+        """The step of the last reset or adaptation update (0 when none)."""
+        return max(self.last_reset, self.adapted_at)
+
+    @property
+    def settle_taus(self) -> float:
+        """The burn-in steps after :attr:`last_change`, over the largest usable ``tau`` (NaN
+        without one)."""
+        return settle_taus(self.autocorrelation, self.burn - self.last_change)
+
+    @property
+    def settled(self) -> bool:
+        """Whether the retained chain begins at least :data:`SETTLE_TAUS` ``tau`` after
+        :attr:`last_change`."""
+        return bool(self.settle_taus >= SETTLE_TAUS)
 
     @property
     def draws(self) -> int:
@@ -841,8 +1228,9 @@ class Chain:
 
     @property
     def converged(self) -> bool:
-        """No coordinate is short and the retained draws reach the minimum."""
-        return not self.shortfalls and not self.draws_short
+        """No coordinate is short, the retained draws reach the minimum and the retained chain
+        is settled."""
+        return not self.shortfalls and not self.draws_short and self.settled
 
     @property
     def stored_thinning(self) -> int:
@@ -851,36 +1239,120 @@ class Chain:
         return max(1, math.ceil(self.chain.shape[0] / MAX_STORED_STEPS))
 
 
+def settle_taus(correlation: Autocorrelation, gap: int) -> float:
+    """``gap`` steps over the largest usable ``tau`` of ``correlation`` (NaN without one); 0 for
+    ``gap`` 0, any ``tau``."""
+    tau = correlation.tau[correlation._usable]
+    if gap <= 0:
+        return 0.0
+    return gap / float(tau.max()) if tau.size else math.nan
+
+
+def settling_shortfall(settled: Mapping[str, Any], number: Callable[[Any], str]) -> str:
+    """The shortfall of an unmet ``convergence.settled`` block, each number written by
+    ``number``."""
+    taus = settled["taus"]
+    begins = "an unmeasured number of" if taus is None else number(taus)
+    return (
+        f"the retained chain is not settled: its retained steps begin {begins} tau after the "
+        f"last reset or step-size update, below {number(settled['required_taus'])}"
+    )
+
+
 def projected_steps(
-    correlation: Autocorrelation, settings: SamplerSettings, walkers: int
+    correlation: Autocorrelation, settings: SamplerSettings, walkers: int, last_change: int = 0
 ) -> int | None:
     """The steps the stop rule is projected to need from the current ``tau`` estimates: the
     retained steps that give every coordinate :data:`MIN_CHAIN_TAUS` ``tau`` and the ESS target and
-    the minimum draws, over the retained fraction; None when no ``tau`` is finite and positive. A
-    ``tau`` whose window is not found is a lower bound, and so is the projection."""
+    the minimum draws, over the retained fraction, and at least the steps whose burn-in begins
+    :data:`SETTLE_TAUS` ``tau`` after ``last_change``; None when no ``tau`` is finite and positive.
+    A ``tau`` whose window is not found is a lower bound, and so is the projection."""
     tau = correlation.tau[correlation._usable]
     if tau.size == 0:
         return None
     longest = float(tau.max())
     retained = max(MIN_CHAIN_TAUS * longest, settings.ess * longest / walkers)
     retained = max(retained, settings.min_draws / walkers)
-    return int(math.ceil(retained / (1.0 - settings.burn_fraction)))
+    needed = math.ceil(retained / (1.0 - settings.burn_fraction))
+    if last_change and settings.burn_fraction > 0.0:
+        needed = max(
+            needed, math.ceil((last_change + SETTLE_TAUS * longest) / settings.burn_fraction)
+        )
+    return int(needed)
+
+
+@dataclass(frozen=True)
+class Limiting:
+    """The coordinate of a check's largest ``tau`` (:func:`limiting`), and that ``tau`` with the
+    walker of the largest contribution left out.
+
+    Attributes:
+        walker: The walker whose term, summed over the coordinate's window, is the largest.
+        tau_without: The coordinate's ``tau`` from the other walkers (NaN with fewer than 3).
+    """
+
+    index: int
+    tau: float
+    walker: int
+    tau_without: float
+
+
+def limiting(chain: np.ndarray, correlation: Autocorrelation) -> Limiting | None:
+    """The coordinate of ``correlation``'s largest usable ``tau`` on ``chain`` (steps, walkers,
+    coordinates), its walker of the largest contribution and its ``tau`` without that walker; None
+    without a usable ``tau``. ``tau`` is the walkers' mean of each one's term summed over the
+    window, so a single walker's long excursion shows as a contribution far above the rest and a
+    ``tau`` without it far below the whole ensemble's."""
+    usable = correlation._usable
+    if not usable.any():
+        return None
+    index = int(np.flatnonzero(usable)[np.argmax(correlation.tau[usable])])
+    x = chain[:, :, index]
+    window = int(correlation.window[index])
+    contribution = 2.0 * _walker_terms(x)[: window + 1].sum(axis=0) - 1.0
+    walker = int(np.argmax(contribution))
+    tau_without = math.nan
+    if x.shape[1] >= 3:
+        tau_without = float(autocorrelation(np.delete(x, walker, axis=1), correlation.c).tau[0])
+    return Limiting(index, float(correlation.tau[index]), walker, tau_without)
 
 
 def progress_line(
-    steps: int, correlation: Autocorrelation, retained: int, projected: int | None
+    steps: int,
+    correlation: Autocorrelation,
+    retained: int,
+    projected: int | None,
+    withheld: int | None = None,
+    worst: Limiting | None = None,
+    names: Sequence[str] | None = None,
 ) -> str:
-    """One convergence check's progress: the steps run, the largest ``tau`` estimate, the shortest
-    retained chain in ``tau`` and the steps the stop rule is projected to need."""
+    """One convergence check's progress: the steps run, the largest ``tau`` estimate with, given
+    ``worst`` (:func:`limiting`), its coordinate (named from ``names``) and its ``tau`` without the
+    walker of the largest contribution, the shortest retained chain in ``tau`` and the steps the
+    stop rule is projected to need; with ``withheld`` (the last reset or adaptation update), that
+    the stop rule is met but the stop withheld because the retained chain does not begin
+    :data:`SETTLE_TAUS` ``tau`` after it."""
     usable = correlation._usable
     if not usable.any():
-        return f"posterior: {steps} steps; no tau estimate yet"
-    bound = "" if correlation.window_found[usable].all() else ", a lower bound"
-    shortest = float(np.nanmin(correlation.chain_taus(retained)))
-    return (
-        f"posterior: {steps} steps; largest tau {float(correlation.tau[usable].max()):.4g}{bound}; "
-        f"shortest chain {shortest:.3g} tau; projected need about {projected} steps"
-    )
+        line = f"posterior: {steps} steps; no tau estimate yet"
+    else:
+        bound = "" if correlation.window_found[usable].all() else ", a lower bound"
+        shortest = float(np.nanmin(correlation.chain_taus(retained)))
+        where = ""
+        if worst is not None:
+            name = names[worst.index] if names is not None else f"coordinate {worst.index}"
+            where = f" ({name}; {worst.tau_without:.4g} without walker {worst.walker})"
+        line = (
+            f"posterior: {steps} steps; largest tau {float(correlation.tau[usable].max()):.4g}"
+            f"{where}{bound}; shortest chain {shortest:.3g} tau; projected need about "
+            f"{projected} steps"
+        )
+    if withheld is not None:
+        line += (
+            f"; stop withheld: the retained steps begin at step {steps - retained}, fewer than "
+            f"{SETTLE_TAUS} tau after the last reset or adaptation update at step {withheld}"
+        )
+    return line
 
 
 def ensemble_sampler(
@@ -890,19 +1362,32 @@ def ensemble_sampler(
     seed: int = 0,
     settings: SamplerSettings | None = None,
     report: Callable[[str], None] | None = None,
+    names: Sequence[str] | None = None,
 ) -> Chain:
     """Sample ``log_prob`` with the differential-evolution move until every coordinate has
-    converged and the retained draws reach ``settings.min_draws``, or ``settings.max_steps`` steps
-    are taken (see the module docstring). Each check analyses the retained steps in place, a view
-    of the chain, never a copy of it, and, with ``report``, prints one progress line.
+    converged, the retained draws reach ``settings.min_draws`` and the retained chain is settled,
+    or ``settings.max_steps`` steps are taken (see the module docstring). Each check analyses the
+    retained steps in place, a view of the chain, never a copy of it, and, with ``report``, prints
+    one progress line naming the limiting coordinate (from ``names``, else its index).
 
     Each step moves the first half of the walkers, each by ``Y = X_k + gamma (X_i - X_j) + e``
     with ``X_i`` and ``X_j`` two distinct walkers of the second half drawn uniformly, ``gamma`` =
-    :data:`DE_SCALE` / sqrt(2 D) times ``1 + DE_JITTER N(0, 1)`` and ``e`` Gaussian of sd
-    :data:`DE_NOISE` in each coordinate, accepted with probability ``min(1, p(Y) / p(X_k))`` (the
-    proposal is symmetric: the pair (j, i) proposes the way back); then the second half against the
-    first, updated. A half never proposes from its own walkers, so each half's update leaves the
-    posterior invariant given the other's.
+    :data:`DE_SCALE` / sqrt(2 D) times ``1 + DE_JITTER N(0, 1)`` times the step factor, and ``e``
+    Gaussian of sd :data:`DE_NOISE` in each coordinate, accepted with probability ``min(1,
+    p(Y) / p(X_k))`` (the proposal is symmetric: the pair (j, i) proposes the way back with the
+    same step); then the second half against the first, updated. A half never proposes from its
+    own walkers, so each half's update leaves the posterior invariant given the other's.
+
+    The step factor is adapted every :data:`ADAPT_INTERVAL` steps up to
+    :meth:`SamplerSettings.adapt_until` (:func:`adapted_factor`) and frozen after. At the end of
+    each chunk up to :meth:`SamplerSettings.reset_until`, walkers are reset by :data:`RESET_RULE`
+    (each a :class:`Reset`, and one progress line through ``report`` for each chunk with a reset
+    or whose resets are skipped), from the third stream spawned from
+    ``numpy.random.SeedSequence(seed)`` (:func:`choose_starts` takes the first two). A check whose
+    retained steps do not begin :data:`SETTLE_TAUS` ``tau`` after the last reset or adaptation
+    update does not stop the chain; when it meets every other stop condition, its progress line
+    says the stop is withheld. The resets' bias is :data:`RESET_NOTE`'s; the returned chain carries
+    their mode-loss check (:func:`mode_loss`).
 
     Args:
         log_prob: The log posterior, vectorised: points of shape (n, D) to values of shape (n,).
@@ -911,6 +1396,7 @@ def ensemble_sampler(
         seed: The seed (overrides ``settings.seed``).
         settings: The ESS target, minimum draws, step limit, burn-in fraction and chunk.
         report: Where each check's progress line goes (none when None).
+        names: The coordinates' names, for the progress lines.
 
     Raises:
         PosteriorError: If the settings are refused, the starts are not ``n_walkers`` distinct
@@ -926,6 +1412,12 @@ def ensemble_sampler(
     if np.unique(start, axis=0).shape[0] != walkers:
         raise PosteriorError("the walkers' starts are not distinct points")
     rng = np.random.default_rng(seed)
+    reset_rng = np.random.default_rng(np.random.SeedSequence(seed).spawn(3)[2])
+    reset_until = settings.reset_until()
+    adapt_until = settings.adapt_until()
+    delta = reset_delta(dimension)
+    resets: list[Reset] = []
+    skipped: list[SkippedResets] = []
     position = start.copy()
     current = np.asarray(log_prob(position), dtype=np.float64)
     if not np.all(np.isfinite(current)):
@@ -934,14 +1426,18 @@ def ensemble_sampler(
         )
     halves = (np.arange(walkers // 2), np.arange(walkers // 2, walkers))
     gamma = DE_SCALE / math.sqrt(2.0 * dimension)
-    # The chain and its log posterior, in buffers allocated for the first check and grown
-    # geometrically (to at least twice their size, or the next check's steps, never beyond the
-    # step limit) when full: memory follows the steps run, a buffer is copied only when it grows,
-    # and a check's retained steps are a view of it.
+    log_factor = 0.0
+    updates = adapted_at = 0
+    interval_accepts = 0
+    # The chain, its log posterior and each step's accepted proposals, in buffers allocated for
+    # the first check and grown geometrically (to at least twice their size, or the next check's
+    # steps, never beyond the step limit) when full: memory follows the steps run, a buffer is
+    # copied only when it grows, and a check's retained steps are a view of it.
     next_check = min(settings.chunk, settings.max_steps)
     positions = np.empty((next_check, walkers, dimension))
     log_values = np.empty((next_check, walkers))
-    steps = accepted = 0
+    step_accepts = np.empty(next_check)
+    steps = 0
     while True:
         length = min(settings.chunk, settings.max_steps - steps)
         if steps + length > positions.shape[0]:
@@ -950,12 +1446,16 @@ def ensemble_sampler(
             )
             positions = _grown(positions, capacity, steps)
             log_values = _grown(log_values, capacity, steps)
+            step_accepts = _grown(step_accepts, capacity, steps)
+        chunk_accepts = np.zeros(walkers, dtype=np.int64)
         for step in range(steps, steps + length):
+            scale_factor = math.exp(log_factor)
+            taken = 0
             for moving, partners in (halves, halves[::-1]):
                 n = moving.size
                 i = rng.integers(partners.size, size=n)
                 j = (i + 1 + rng.integers(partners.size - 1, size=n)) % partners.size
-                scale = gamma * (1.0 + DE_JITTER * rng.standard_normal(n))
+                scale = gamma * scale_factor * (1.0 + DE_JITTER * rng.standard_normal(n))
                 difference = position[partners[i]] - position[partners[j]]
                 proposal = position[moving] + scale[:, None] * difference
                 proposal += DE_NOISE * rng.standard_normal((n, dimension))
@@ -963,10 +1463,42 @@ def ensemble_sampler(
                 accept = np.log(rng.random(n)) < new - current[moving]
                 position[moving[accept]] = proposal[accept]
                 current[moving[accept]] = new[accept]
-                accepted += int(accept.sum())
+                taken += int(accept.sum())
+                chunk_accepts[moving[accept]] += 1
             positions[step] = position
             log_values[step] = current
+            step_accepts[step] = taken
+            interval_accepts += taken
+            if (step + 1) % ADAPT_INTERVAL == 0 and step + 1 <= adapt_until:
+                updates += 1
+                acceptance = interval_accepts / (ADAPT_INTERVAL * walkers)
+                log_factor = adapted_factor(log_factor, acceptance, updates)
+                adapted_at = step + 1
+                interval_accepts = 0
         steps += length
+        if steps <= reset_until:
+            done, flagged = reset_walkers(
+                position,
+                current,
+                log_values[steps - length : steps],
+                chunk_accepts,
+                steps,
+                delta,
+                reset_rng,
+            )
+            if report is not None and done:
+                report(
+                    f"posterior: {steps} steps; reset {len(done)} walker(s) "
+                    f"{[event.walker for event in done]} (burn-in, until step {reset_until})"
+                )
+            if not done and flagged:
+                skipped.append(SkippedResets(steps, flagged))
+                if report is not None:
+                    report(
+                        f"posterior: {steps} steps; warning: {flagged} of {walkers} walkers "
+                        "flagged for reset, half or more, so none is reset"
+                    )
+            resets.extend(done)
         # A scheduled check within one chunk of the step limit is left to the limit's own.
         scheduled = steps >= next_check and settings.max_steps - steps >= settings.chunk
         if not scheduled and steps < settings.max_steps:
@@ -977,27 +1509,95 @@ def ensemble_sampler(
         rhat = split_rhat(retained)
         short = shortfalls(correlation, settings.ess, rhat, retained.shape[0])
         enough = retained.shape[0] * walkers >= settings.min_draws
-        projected = projected_steps(correlation, settings, walkers)
+        last_change = max(resets[-1].step if resets else 0, adapted_at)
+        projected = projected_steps(correlation, settings, walkers, last_change)
+        met = not short and enough
+        settled = settle_taus(correlation, burn - last_change) >= SETTLE_TAUS
+        withheld = last_change if met and not settled else None
         if report is not None:
-            report(progress_line(steps, correlation, retained.shape[0], projected))
-        if (not short and enough) or steps >= settings.max_steps:
-            stopped = "converged" if not short and enough else "max_steps"
+            worst = limiting(retained, correlation)
+            report(
+                progress_line(
+                    steps, correlation, retained.shape[0], projected, withheld, worst, names
+                )
+            )
+        if (met and settled) or steps >= settings.max_steps:
+            chain = retained
+            values = log_values[burn:steps]
             return Chain(
-                chain=retained,
-                log_prob=log_values[burn:steps],
+                chain=chain,
+                log_prob=values,
                 steps=steps,
                 burn=burn,
-                accepted=accepted / (steps * walkers),
+                accepted=float(step_accepts[:steps].sum()) / (steps * walkers),
                 autocorrelation=correlation,
                 shortfalls=short,
                 settings=settings,
-                stopped=stopped,
+                stopped="converged" if met and settled else "max_steps",
                 rhat=rhat,
                 projected=projected,
+                resets=tuple(resets),
+                skipped=tuple(skipped),
+                step_factor=math.exp(log_factor),
+                adapted_at=adapted_at,
+                retained_acceptance=float(step_accepts[burn:steps].sum())
+                / (chain.shape[0] * walkers),
+                mode_loss=(
+                    mode_loss(
+                        chain,
+                        values,
+                        resets,
+                        settings.chunk,
+                        max(1, math.ceil(chain.shape[0] / MAX_STORED_STEPS)),
+                    )
+                    if resets
+                    else None
+                ),
             )
         # Release the check's view, so a buffer replaced when it next grows is freed at once.
         del retained
         next_check = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
+
+
+def reset_walkers(
+    position: np.ndarray,
+    current: np.ndarray,
+    chunk_values: np.ndarray,
+    chunk_accepts: np.ndarray,
+    steps: int,
+    delta: float,
+    rng: np.random.Generator,
+) -> tuple[list[Reset], int]:
+    """Reset the walkers :data:`RESET_RULE` flags after the chunk whose log p are ``chunk_values``
+    (steps, walkers) and whose accepted proposals per walker are ``chunk_accepts``, in place, in
+    increasing walker order, each copied from a walker drawn uniformly by ``rng`` from those not
+    flagged. Returns the resets and the walkers flagged; none is reset when the flagged are half
+    the walkers or more, so a reset never copies from fewer than half."""
+    means = chunk_values.mean(axis=0)
+    median = float(np.median(means))
+    flagged = (means < median - delta) | (chunk_accepts == 0)
+    count = int(flagged.sum())
+    if count == 0 or 2 * count >= flagged.size:
+        return [], count
+    healthy = np.flatnonzero(~flagged)
+    done = []
+    for walker in np.flatnonzero(flagged):
+        source = int(healthy[rng.integers(healthy.size)])
+        done.append(
+            Reset(
+                steps,
+                int(walker),
+                source,
+                float(means[walker]),
+                median,
+                int(chunk_accepts[walker]),
+                tuple(float(v) for v in position[walker]),
+                float(current[walker]),
+            )
+        )
+        position[walker] = position[source]
+        current[walker] = current[source]
+    return done, count
 
 
 def _grown(buffer: np.ndarray, capacity: int, filled: int) -> np.ndarray:
@@ -1344,8 +1944,12 @@ def check_levels(levels: Sequence[float]) -> tuple[float, ...]:
 
 
 def default_split_bounds(levels: Sequence[float]) -> tuple[float, float]:
-    """The central bounds of the largest level: ``((1 - L) / 2, 1 - (1 - L) / 2)``, so a truth's
-    ``q`` is inside exactly when the truth lies in the containment interval."""
+    """The central bounds of the largest level: ``((1 - L) / 2, 1 - (1 - L) / 2)``.
+
+    A truth's ``q`` (the fraction of draws below it) inside these bounds agrees with the truth
+    inside the level's interval, whose ends are interpolated between draws, except for a truth
+    between the two draws next to an end.
+    """
     tail = (1.0 - max(levels)) / 2.0
     return tail, 1.0 - tail
 
@@ -1708,7 +2312,9 @@ def convergence_json(
             "halves of every walker's retained steps (null when a sequence never moves or the "
             "chain has fewer than 4 retained steps); a coordinate converges when its window is "
             "found, its ess reaches the target, its chain_taus min_chain_taus and its rhat is at "
-            "most rhat_max (an unavailable rhat a shortfall)"
+            "most rhat_max (an unavailable rhat a shortfall); the chain converges when every "
+            "coordinate does, its retained draws reach min_draws and it is settled (its retained "
+            "steps begin settle_taus tau, the largest, after the last reset or adaptation update)"
         ),
         "steps": chain.steps,
         "burn_in_steps": chain.burn,
@@ -1740,6 +2346,25 @@ def convergence_json(
             }
             for entry in chain.shortfalls
         ],
+        "adaptation": {
+            "step_factor": chain.step_factor,
+            "last_update_step": chain.adapted_at,
+            "retained_acceptance": _finite_or_none(chain.retained_acceptance),
+        },
+        "resets": {
+            "count": len(chain.resets),
+            "last_step": chain.last_reset,
+            "events": [event.as_json() for event in chain.resets],
+            "skipped": [entry.as_json() for entry in chain.skipped],
+            "mode_loss": None if chain.mode_loss is None else chain.mode_loss.as_json(),
+            "note": RESET_NOTE,
+        },
+        "settled": {
+            "last_change_step": chain.last_change,
+            "taus": _finite_or_none(chain.settle_taus),
+            "required_taus": SETTLE_TAUS,
+            "met": chain.settled,
+        },
     }
 
 
@@ -1760,9 +2385,8 @@ def posterior_document(
     the convergence and the summary.
 
     ``conditioned`` holds only what the posterior conditions (SubSteps when it is an input).
-    ``settings`` holds ``senses``, the sense of each statistic whose usable columns the likelihood
-    used, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when one of those statistics has a
-    sense.
+    ``settings`` holds ``senses``, the sense of each one-sided statistic with a usable likelihood
+    column, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when there is such a statistic.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -2009,17 +2633,17 @@ def read_posterior(
     """The posterior written beside ``region`` (:func:`mimic_bench.region.read_region_directory`),
     read once (UTF-8) and checked; the caller holds the store lock.
 
-    The checks, in order: the format version (:func:`refuse_format`); the spec file's SHA-256 (the
-    region's), the fit identity, the reducer-set identity (when given), the region file's SHA-256,
-    the searched parameters (the region's), the inert coordinate's name (the spec's) and column
-    (the last), and the levels (:func:`check_levels`); the summary's rows
-    (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's scale and searched
-    range against the spec's sampled coordinate (:func:`sampled_parameters`); the draws file's
-    SHA-256; and its chain's shape: at least 2 steps of points of the searched parameters and the
-    inert coordinate. The levels a consumer needs are its own check. The scales and ranges are
-    checked because they come from the model's ranges file, which the spec's SHA-256 does not
-    cover; the other values the writer computed (the intervals, the chain's points) are not checked
-    again.
+    The checks, in order: the format version (:func:`refuse_format`); the presence of the recorded
+    fields; the levels (:func:`check_levels`); the spec file's SHA-256 (the region's), the fit
+    identity, the reducer-set identity (when given), the region file's SHA-256, the searched
+    parameters (the region's), and the inert coordinate's name (the spec's) and column (the last);
+    the summary's rows (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's
+    scale and searched range against the spec's sampled coordinate (:func:`sampled_parameters`);
+    the draws file's SHA-256; and its chain's shape: at least 2 steps of points of the searched
+    parameters and the inert coordinate. The levels a consumer needs are its own check. The scales
+    and ranges are checked because they come from the model's ranges file, which the spec's SHA-256
+    does not cover; the other values the writer computed (the intervals, the chain's points) are not
+    checked again.
 
     Raises:
         error: Naming the file and the field at fault.
@@ -2130,8 +2754,10 @@ def report_posterior(
     report: Callable,
     starts: Starts | None = None,
 ) -> None:
-    """Print the posterior through ``report``: the run, the starts, each coordinate's diagnostics
-    and intervals, any shortfall, the strong pairs and, with a truth, its ``q``."""
+    """Print the posterior through ``report``: the run, the adapted step, the resets and their
+    mode-loss check, the starts, each coordinate's diagnostics and intervals, any shortfall and the
+    strong pairs. A planted truth is never printed: the progress log is read without the truth
+    (``plant score`` writes its placement)."""
     settings = chain.settings
     names = summary.names
     report(
@@ -2144,6 +2770,38 @@ def report_posterior(
         f"prior: {EMPTY_PRIOR if prior.empty else 'flat on the non-implausible region'}; the "
         "inert coordinate sampled flat on [0, 1]"
     )
+    report(
+        f"step: factor {chain.step_factor:.4g} of the full step, adapted until step "
+        f"{chain.adapted_at}; retained acceptance {chain.retained_acceptance:.3f} (target "
+        f"{ACCEPT_TARGET:g})"
+    )
+    report(
+        f"resets: {len(chain.resets)} in the burn-in"
+        + (f", the last at step {chain.last_reset}" if chain.resets else "")
+        + (
+            f"; {len(chain.skipped)} chunk(s) skipped, half or more flagged"
+            if chain.skipped
+            else ""
+        )
+        + f"; retained steps begin {chain.settle_taus:.3g} tau after step {chain.last_change}"
+        + f" (at least {SETTLE_TAUS} required)"
+    )
+    if chain.mode_loss is not None:
+        flagged = chain.mode_loss.flagged
+        report(
+            f"mode-loss check: {len(flagged)} of {len(chain.mode_loss.checks)} reset(s) flagged"
+            + "".join(
+                f"; walker {c.walker} at step {c.step}, {c.distance:.3g} sd from every retained "
+                f"draw (radius {c.radius:.3g}), log p at quantile {c.logp_quantile:.3g}"
+                for c in flagged
+            )
+            + (
+                ": the retained chain never comes near where these walkers were, which may be a "
+                "mode the resets emptied"
+                if flagged
+                else ""
+            )
+        )
     if starts is not None:
         report(
             f"starts: {starts.fell_back} of {len(starts.drawn)} took the region's inert value "
@@ -2166,12 +2824,17 @@ def report_posterior(
     if chain.converged:
         report(
             "window found, ESS target, chain length, split R-hat and minimum draws reached for "
-            "every sampled coordinate"
+            "every sampled coordinate, and the retained chain settled"
         )
     else:
         if chain.draws_short:
             report(
                 f"shortfall: {chain.draws} retained draws, below the minimum {settings.min_draws}"
+            )
+        if not chain.settled:
+            report(
+                f"shortfall: the retained steps begin {chain.settle_taus:.3g} tau after the last "
+                f"reset or adaptation update at step {chain.last_change}, below {SETTLE_TAUS}"
             )
         for entry in chain.shortfalls:
             report(f"shortfall: {names[entry.index]}: {entry.reason(settings.ess)}")
@@ -2184,11 +2847,3 @@ def report_posterior(
             )
     pairs = ", ".join(f"{names[i]}-{names[j]} r = {r:+.3f}" for i, j, r in summary.strong_pairs)
     report(f"pairs with |r| > {summary.r_threshold:g}: {pairs or 'none'}")
-    for entry in summary.parameters:
-        truth = entry.truth
-        if truth is not None:
-            report(
-                f"truth {entry.name} {truth.physical:.6g}: q {truth.q:.4f} ({truth.place(truth.q)}"
-                f"), first half {truth.q_first:.4f}, second half {truth.q_second:.4f}: "
-                f"{truth.verdict} (bounds [{truth.bounds[0]:.4g}, {truth.bounds[1]:.4g}])"
-            )

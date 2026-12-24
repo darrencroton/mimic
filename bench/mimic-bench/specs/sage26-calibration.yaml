@@ -13,8 +13,9 @@
 # The statistics and targets are specs/sage16-calibration.yaml's: mini-Millennium's
 # scale-factor list (simulations/mini-millennium/mini-millennium.a_list) is Millennium's, line for
 # line, so the snapshot numbers are the same (line n is snapshot n - 1): 63 is z = 0, 58 is
-# z = 0.116, 48 is z = 0.509, 41 is z = 0.989, 37 is z = 1.386, 32 is z = 2.070 and 27 is
-# z = 3.060; and its hubble_h is Millennium's 0.73, so every conversion and witness is the same.
+# z = 0.116, 48 is z = 0.509, 41 is z = 0.989, 38 is z = 1.276, 37 is z = 1.386, 32 is z = 2.070,
+# 31 is z = 2.239 and 27 is z = 3.060; and its hubble_h is Millennium's 0.73, so every conversion
+# and witness is the same.
 
 # --- What is run -------------------------------------------------------------------------
 model: sage26
@@ -32,9 +33,8 @@ box:
 # does not vary: those keys reach every run as the template has them.
 
 # --- What is varied ----------------------------------------------------------------------
-# The searched parameters, their ranges and scales are models/sage26/parameter_ranges.yaml's (the
-# parameters sage26 shares with sage16, at sage16's ranges); the parameters it holds stay at the
-# template's values.
+# The searched parameters, their ranges and scales are models/sage26/parameter_ranges.yaml's, by
+# the rules its header states; the parameters it holds stay at the template's values.
 parameters:
   from_metadata: true
   overrides: []
@@ -69,9 +69,11 @@ switches:
   DustySAGEMode: 0
 
 # --- What each run is reduced to, and compared with ------------------------------------------
-# Bin edges are in each table's own coordinates; conversions bring the table to the
-# simulation's h (0.73) and the model's IMF. Every converted column carries a witness: one cell
-# whose converted value the loader recomputes and checks.
+# Bin edges are in each table's own coordinates. Conversions bring each table to the
+# simulation's h (0.73) and the model's IMF where the table's conventions allow, and a statistic's
+# comments say where they do not (smf_z0's masses take no IMF shift, bhbm_z0's masses no h
+# conversion). Every converted column carries a witness: one cell whose converted value the
+# loader recomputes and checks.
 statistics:
   - name: smf_z0
     kind: mass_function
@@ -89,10 +91,16 @@ statistics:
       err: sigma_phi
       comparison_window: [0.0, 0.2]
       conversion:
-        # log10(M / Msun) at H0 = 70, the mean of Kroupa and Chabrier estimates: to the
-        # simulation's h; no IMF shift, the model's IMF being Chabrier.
+        # log10(M / Msun) at H0 = 70, each galaxy's log M the mean of two Kroupa and two Chabrier
+        # estimates: to the simulation's h, with no IMF shift. The masses are taken as Chabrier's,
+        # the model's IMF. By the -0.04 dex that brings Muzzin et al.'s Kroupa masses to Chabrier
+        # below, this table's masses sit about 0.02 dex high; that offset is part of the scatter
+        # between this table and Driver et al.'s that the fits' model discrepancy carries.
         x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
-        # Number per Mpc^3 per dex at H0 = 70, and its Poisson error: times (h / 0.7)^3.
+        # Number per Mpc^3 per dex at H0 = 70, and its Poisson error: times (h / 0.7)^3. The
+        # values are the table's, for its 0.0033 < z < 0.05 volume, without the factor 1.13 that
+        # brings its phi_max to the z < 0.1 volume, as Driver et al.'s below are without their
+        # +0.0807 dex: the two surveys' normalisation difference is part of the same scatter.
         y: {function: convert_density, h_power: 3, table_h: 0.7}
         err: {function: convert_density, h_power: 3, table_h: 0.7}
       # The row with log10_mass 10.05 (0-based data row 30).
@@ -104,7 +112,43 @@ statistics:
         # 0.00012380 x (0.73 / 0.7)^3
         - {row: 30, column: sigma_phi, expected: 0.0001404090513119534}
 
+  - name: smf_z0_driver
+    kind: mass_function
+    property: StellarMass
+    snapshots: [63]
+    bins:
+      # The midpoints of the table's 24 centres (6.125 to 11.875, 0.25 dex apart), with the
+      # outer edges mirrored from the nearest centre: multiples of 0.25 from 6.0 to 12.0.
+      edges: [6.0, 6.25, 6.5, 6.75, 7.0, 7.25, 7.5, 7.75, 8.0, 8.25, 8.5, 8.75, 9.0, 9.25, 9.5,
+              9.75, 10.0, 10.25, 10.5, 10.75, 11.0, 11.25, 11.5, 11.75, 12.0]
+    target:
+      table: driver2022_smf
+      x: log10_mass
+      y: log10_phi
+      err: err_log10_phi
+      comparison_window: [0.0, 0.1]
+      conversion:
+        # log10(M / Msun h70^-2), Chabrier: to the simulation's h; no IMF shift, the model's IMF
+        # being Chabrier.
+        x: {function: convert_log_mass, h_power: -2, table_h: 0.7}
+        # log10 of number per dex per Mpc^3 h70^-3, as published: plus 3 log10(h / 0.7). The
+        # paper's +0.0807 dex (its re-normalisation to SDSS and correction to z = 0) is not
+        # applied, as smf_z0's factor 1.13 is not: the fits' model discrepancy carries the two
+        # surveys' normalisation difference.
+        y: {function: convert_log_density, h_power: 3, table_h: 0.7}
+        # The error in dex: a log10 difference carries no h.
+        err: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
+      # The row with log10_mass 10.125 (0-based data row 7; the table lists its rows from the
+      # most massive down).
+      witnesses:
+        # 10.125 - 2 log10(0.73 / 0.7)
+        - {row: 7, column: log10_mass, expected: 10.088550359787602}
+        # -2.274 + 3 log10(0.73 / 0.7)
+        - {row: 7, column: log10_phi, expected: -2.2193255396814027}
+
   - name: bhbm_z0
+    # Held back: kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: binned_median
     x_property: BulgeMass
     y_property: BlackHoleMass
@@ -119,13 +163,17 @@ statistics:
       y: log10_mbh
       comparison_window: [0.0, 0.1]
       conversion:
-        x: {function: none, note: "the published masses: mixed distance methods, no single h conversion"}
+        x:
+          function: none
+          note: "the published masses: mixed distance methods, no single h conversion"
         y:
           function: none
           note: "the published masses: mixed distance methods, no single h conversion"
           scale: log10
 
   - name: sfrd
+    # Held back: kept out of every fit, an independent check of a calibration.
+    held_back: true
     kind: density
     property: StarFormationRate
     snapshots: [63, 58, 48, 41, 37, 32, 27]
@@ -165,7 +213,9 @@ statistics:
     held_back: true
     kind: mass_function
     property: StellarMass
-    snapshots: [37]
+    # Snapshot 38 (z = 1.276), the snapshot nearest the volume-weighted mean redshift of the
+    # table's 1.0 < z < 1.5 shell (1.261 in the table's cosmology).
+    snapshots: [38]
     bins:
       # The midpoints of the table's 24 centres at 1.0 < z < 1.5 (sorted ascending), with the
       # outer edges mirrored from the nearest centre.
@@ -201,7 +251,9 @@ statistics:
     held_back: true
     kind: mass_function
     property: StellarMass
-    snapshots: [32]
+    # Snapshot 31 (z = 2.239), the snapshot nearest the volume-weighted mean redshift of the
+    # table's 2.0 < z < 2.5 shell (2.251 in the table's cosmology).
+    snapshots: [31]
     bins:
       # The midpoints of the table's 13 centres at 2.0 < z < 2.5 (sorted ascending), with the
       # outer edges mirrored from the nearest centre.
@@ -231,40 +283,6 @@ statistics:
         # -3.275 + 3 log10(0.73 / 0.7)
         - {row: 118, column: log10_phi, expected: -3.2203255396814026}
 
-  - name: smd
-    # Held back: kept out of every fit, an independent check of a calibration.
-    held_back: true
-    kind: density
-    property: StellarMass
-    snapshots: [63, 48, 41, 37, 32, 27]
-    target:
-      table: smd_marchesini2009_compilation
-      y: log10_rho
-      # The table's asymmetric errors on log10_rho (its rows give "-err, +err"), for an error
-      # model to read.
-      err_low: err_minus
-      err_high: err_plus
-      comparison_window: [0.0, 4.0]
-      # Each snapshot to every row (of every survey) whose [z_min, z_max] holds its redshift, so
-      # no survey is chosen over another.
-      matches:
-        - {snapshot: 63, rows: [33]}
-        - {snapshot: 48, rows: [4, 11, 25, 33, 37]}
-        - {snapshot: 41, rows: [0, 5, 13, 21, 27, 33, 38]}
-        - {snapshot: 37, rows: [0, 6, 15, 23, 29, 34, 39]}
-        - {snapshot: 32, rows: [2, 7, 17, 31, 35, 40]}
-        - {snapshot: 27, rows: [9, 19, 32, 36, 42]}
-      conversion:
-        # log10(Msun Mpc^-3) at H0 = 70, pseudo-Kroupa: to the simulation's h and Chabrier,
-        # -0.0492 dex = log10(1 / 1.12) to four decimals (the paper's own factor, its section 7).
-        y: {function: convert_log_density, h_power: 1, table_h: 0.7, imf_shift_dex: -0.0492}
-        # Errors in dex: a log10 difference carries no h.
-        err_low: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
-        err_high: {function: none, note: "dex: a log10 difference, h cancels", scale: log10}
-      witnesses:
-        # fontana2006 at 0.4 < z < 0.6 (0-based data row 25): 8.26 + log10(0.73 / 0.7) - 0.0492
-        - {row: 25, column: log10_rho, expected: 8.229024820106199}
-
 # --- The design and the store --------------------------------------------------------------
 design:
   seed: 20261125
@@ -272,5 +290,5 @@ design:
     - {name: design, size: 64}
     - {name: validation, size: 32}
 
-# Declared here; populated by the run command.
-store: /Volumes/Scratch/calibration-campaign/workspace/store/sage26-mini-millennium-0-7
+# No default store: give one with --store or MIMIC_BENCH_STORE.
+store: ~

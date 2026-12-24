@@ -57,6 +57,11 @@ def calibration_failures(document, repo_root):
     fit = load_fit_definition(repo_root / document["fit_definition"]["path"], spec)
     if fit.identity != document["fit_definition"]["identity"]:
         failures.append(f"fit_definition.identity: is {document['fit_definition']['identity']}")
+    if fit.name != document["fit_definition"].get("name"):
+        failures.append(
+            f"fit_definition.name: is {document['fit_definition'].get('name')}, "
+            f"the fit's is {fit.name}"
+        )
     searched = spec.parameters.searched
     if list(document["parameters"]) != [p.name for p in searched]:
         failures.append("parameters: names differ from the spec's searched parameters")
@@ -92,7 +97,7 @@ def repository_document():
         "substeps": (substeps.range or (substeps.fixed, substeps.fixed))[0],
         "simulation": spec.simulation,
         "tree_files": {"first": spec.box.first_file, "last": spec.box.last_file},
-        "fit_definition": {"identity": fit.identity, **file_entry(fit_path)},
+        "fit_definition": {"name": fit.name, "identity": fit.identity, **file_entry(fit_path)},
         "spec": file_entry(spec_path),
         "template": file_entry(spec.template),
         "parameter_ranges": file_entry(REPO_ROOT / "models" / spec.model / RANGES_FILENAME),
@@ -108,6 +113,35 @@ class TestCalibrations(unittest.TestCase):
         for path in CALIBRATIONS:
             with self.subTest(file=path.name):
                 self.assertEqual(calibration_failures(load(path), REPO_ROOT), [])
+
+
+class TestWithdrawn(unittest.TestCase):
+    def test_a_re_recorded_file_differs_from_its_predecessor_only_in_comment_level_digests(self):
+        """A current file whose ``re_records`` names a withdrawn file re-records that file's set:
+        everything but ``re_records`` and the digests of the template, the parameter ranges and the
+        fit definition's file is equal, so a changed receipt, parameter, best run, identity or spec
+        digest fails. No two current files record the same model, simulation, substeps and fit
+        definition."""
+        comment_level = ("template", "parameter_ranges", "fit_definition")
+        for path in CALIBRATIONS:
+            current = load(path)
+            previous = current.pop("re_records", None)
+            if previous is None:
+                continue
+            with self.subTest(file=path.name):
+                predecessor = CALIBRATIONS_DIR / "withdrawn" / previous
+                self.assertTrue(predecessor.is_file(), f"{predecessor} is not withdrawn")
+                earlier = load(predecessor)
+                earlier.pop("re_records", None)
+                for section in comment_level:
+                    del current[section]["sha256"], earlier[section]["sha256"]
+                self.assertEqual(current, earlier)
+        sets = [
+            (document["model"], document["simulation"], document["substeps"])
+            + (document["fit_definition"]["name"],)
+            for document in map(load, CALIBRATIONS)
+        ]
+        self.assertEqual(len(sets), len(set(sets)))
 
 
 class TestKnownBad(unittest.TestCase):
@@ -150,6 +184,10 @@ class TestKnownBad(unittest.TestCase):
     def test_a_changed_identity_is_named(self):
         [failure] = self.failures("fit_definition", "identity", value="0" * 64)
         self.assertTrue(failure.startswith("fit_definition.identity"), failure)
+
+    def test_a_name_other_than_the_fits_is_named(self):
+        [failure] = self.failures("fit_definition", "name", value="sage16-fit-driver")
+        self.assertTrue(failure.startswith("fit_definition.name"), failure)
 
     def test_a_value_outside_its_range_and_a_substeps_outside_the_spec_are_named(self):
         [failure] = self.failures("parameters", "Yield", value=10.0)

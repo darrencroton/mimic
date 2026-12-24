@@ -318,6 +318,35 @@ static void write_json_string(FILE *file, const char *text) {
 }
 
 /**
+ * @brief   Writes the build identity as one JSON object on a single line
+ *
+ * @param   file        Output stream
+ * @param   model       The model the executable was compiled for (`MIMIC_COMPILED_MODEL`)
+ * @param   simulation  The simulation it was compiled for (`MIMIC_COMPILED_SIMULATION`)
+ * @return  0 when everything was written and flushed, non-zero when the stream reported an error
+ *
+ * The caller passes the model and simulation because they are macros only the core executable is
+ * compiled with; this file is also compiled without them (the distributed-identity test). The rest
+ * comes from git_version.h, the build-time values the HDF5 `Version` group records.
+ * version_info.json records the same version and commit, and its build_date is the compiler's
+ * __DATE__ instead. Reads no run file.
+ */
+int print_build_info(FILE *file, const char *model, const char *simulation) {
+  fputs("{\"model\": ", file);
+  write_json_string(file, model);
+  fputs(", \"simulation\": ", file);
+  write_json_string(file, simulation);
+  fputs(", \"version\": ", file);
+  write_json_string(file, GIT_VERSION);
+  fputs(", \"git_commit\": ", file);
+  write_json_string(file, GIT_COMMIT);
+  fputs(", \"build_date\": ", file);
+  write_json_string(file, BUILD_DATE);
+  fputs("}\n", file);
+  return (fflush(file) != 0 || ferror(file)) ? 1 : 0;
+}
+
+/**
  * @brief   Writes the `libraries` object: the run-time versions of the libraries Mimic links
  *
  * @param   file  Output file, positioned inside the top-level JSON object

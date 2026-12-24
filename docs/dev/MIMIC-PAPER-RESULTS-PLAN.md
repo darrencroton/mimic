@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** The standing plan for producing the Mimic paper's three results: how ready Mimic and its tools are for each, and the ordered steps before the Result 3 campaign. It is the readiness review of 2026-12-10, kept current as the steps are done.
-**Status:** Active, revised 2026-12-18: `lab-ladder` (Result 2) ran, was signed off, reviewed and merged into `main` (2026-12-16), and step 3a, the port of `sage26` to SAGE26 v1.1.2, is done (2026-12-18, [Step 3a](#step-3a-sage26-at-sage26-v112)): `sage26` follows v1.1.2 on `main`. Steps 1, 2 and 3a are done; the owner dropped the standard of a fit on 2026-12-17 (the owner writes no standard in advance; the Campaign Manager defines its own and the owner judges it when the results are in), so step 3 no longer waits for it. Result 1 needs no Mimic work, and Result 2's product is made and waits for the paper and for the `sage26` rungs to be re-run on v1.1.2, now unblocked (it needs only the owner's two ladder decisions, optional). Result 3 needs phase G (floors, WF7 and ranges, `sage26`'s included), phase G's re-analysis, and then its campaign; the bench work it needed (step 4) is done and on `main` (2026-12-11). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
+**Status:** Active, revised 2026-12-25: phase G is done. The campaign `phase-g` (dossier `campaigns/phase-g`, outside this repository) did step 3 (floors, WF7 and ranges) and step 5 (phase G's exit test) and re-ran the ladder with `sage26` at v1.1.2; the owner signed it off at `b895edee` (2026-12-24), and it is on `main` (merge `add8fa21`, pull request #23) with its post-campaign review's work (2026-12-25). Steps 0 to 5 are done. Result 1 needs only the owner's runs; Result 2's product is made and waits for the paper; Result 3 waits on step 6, the Result 3 campaign, whose brief freezes only after the five prerequisites phase G's review left ([Step 6](#step-6-the-result-3-campaign)). The order of the wider road is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17); this document details its paper-results part.
 
 ---
 
@@ -21,9 +21,9 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 | Result | Mimic itself | Tools | What is left |
 |---|---|---|---|
 | 1, benchmark | Ready | Ready (`scripts/benchmark_matrix.py`); a script from its CSV files to the paper's table is the only gap | Runs only; the paper's numbers come from the release |
-| 2, module ladder | Ready | Built by `lab-ladder` (2026-12-16): its run driver, reducer and first-look plotter are on `main` in `experiments/lab-ladder/`, with `make tests-ladder` | The paper takes the findings in; the `sage26` rungs are re-run on v1.1.2 (step 3a is done; the ladder's revision is the owner's, under *Result 2*) |
-| 3(b), time step | Ready: `SubSteps` from 1 to 100,000 is accepted | The bench runs it, but its discrepancy floors are not ready (phase G); the observations are checked (step 1, done 2026-12-15); the four capabilities it lacked are built (step 4, done 2026-12-11) | Phase G's floors, WF7 and ranges (no standard of a fit to wait for), then a campaign |
-| 3(a, c), forks | Ready to start, with one contract gap and owner decisions | `compare` cannot compare different parameter sets (the bench plan adds it) | A large campaign |
+| 2, module ladder | Ready | Built by `lab-ladder` (2026-12-16) and revised by `phase-g` (2026-12-24): its run driver, reducer and first-look plotter are on `main` in `experiments/lab-ladder/`, with `make tests-ladder` | The paper takes the findings in: every rung of both packages was re-run with `sage26` at v1.1.2 (18 rungs, 59 runs, all 79 checks passing) |
+| 3(b), time step | Ready: `SubSteps` from 1 to 100,000 is accepted | Phase G's definitions are frozen (floors, fits, check, spec and both packages' ranges, step 3), `sage16`'s baseline calibration at 10 substeps is recorded (step 5), and the bench's sampler and agreement rule are hardened (2026-12-25) | Step 6's five prerequisites (the emulator refined inside the region first), then the campaign |
+| 3(a, c), forks | Ready to start, with one contract gap and owner decisions | `compare --correspondence` pairs a parent's parameters with a fork's (step 4) | A large campaign, within step 6 |
 
 ### Result 1
 
@@ -34,9 +34,11 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
   - mini-Uchuu with output at every snapshot is hundreds of GB, so use `--scratch` on a large volume.
   - Under MPI only rank 0's peak memory is recorded.
   - `sage26`'s peak memory at scale is unmeasured (the backlog's `sage26` section), so make one `sage26` run before a large one.
-  - `mpirun` itself has not yet been exercised through the script.
+  - `mpirun` itself has not yet been exercised through the script, and `mpirun ./mimic --help` exits 1 (pre-existing; the pathway's [Recorded Residuals](MIMIC-DEVELOPMENT-PATHWAY.md#recorded-residuals)).
 
 ### Result 2
+
+**State (2026-12-24): the ladder is revised and re-run by `phase-g`.** The owner's two decisions are implemented: the `sage26` structure rung is folded (its two switches, `ConcentrationOn` and `BulgeSizeOn`, changed no table the ladder measures, so they take their shipped values in every `sage26` rung), and each box has a join control, `sage26-00-join-control`, the join rung with `sage16`'s `FeedbackReheatingEpsilon` (3.0), `ReIncorporationFactor` (0.15) and `RadioModeEfficiency` (0.08 times the box's h, since `sage26` divides it by h), with a `join-control` check and four tables comparing it. The ladder has 18 rungs, 11 of `sage16` and 7 of `sage26` (`sage26-00-join` to `sage26-06-ram-pressure`), renumbered, so a figure script that reads rung names by number must follow (`-03-cgm` is now `-02-cgm`). Every rung of both packages ran on mini-Millennium, whole Millennium and whole mini-Uchuu from one commit (`55649049`): 59 runs, all 79 checks passing. The product and figures are in the dossier (`campaigns/phase-g`, `product/` and `figures/`); the post-campaign review found it the campaign's strongest result and fit for Result 2. The notes below are the plan of 2026-12-10 to 12-18, kept for the reasons behind the design and for a later re-run.
 
 - **Re-pinning `lab-ladder`** (done 2026-12-15; the campaign ran and closed on 2026-12-16, [Step 0](#step-0-results-1-and-2-any-time-independent-of-result-3) has its state). The dossier is `campaigns/lab-ladder` on the Mac Studio, outside this repository. Before launch:
   - move its base to a commit that carries the `sage26` v1.0.1 import (`08b861bf` or later);
@@ -54,9 +56,11 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
   - the join between the packages differs from `sage16`'s last rung in two shipped parameter values as well as in code (`FeedbackReheatingEpsilon` 3.0 in `sage16` and 2.9 in `sage26`, `ReIncorporationFactor` 0.15 and 0.19), so its differences are not the code's alone;
   - the "unexplained" excess of the star formation rung over the baryon line is satellites: with centrals alone no bin lies above the line.
 - **The paper's figures for it** are drawn from the tables by a lean script in the paper workspace, `scripts/ladder_figures.py` (committed there as `78526c3`), which implements the list of figure faults in the lab-ladder review's section 6 (the review is archived, `archive/dev-plans/LAB-LADDER-CAMPAIGN-REVIEW.md`), and not by polishing `experiments/lab-ladder/plot.py`.
-- **Re-running the `sage26` rungs on v1.1.2** is unblocked by step 3a and needs only the owner's two ladder decisions, which are optional: fold the two `sage26-02-structure` switches into the classic rung or table what they change; and whether to add a join control run with `sage16`'s two parameter values (`FeedbackReheatingEpsilon` 3.0 against 2.9, `ReIncorporationFactor` 0.15 against 0.19). The post-campaign work of 2026-12-18 gave `RamPressureStrippingOn` its own last rung, `sage26-07-ram-pressure` (19 rungs: 57 rung runs and the two shipped controls, 59 run files in all). For the re-run: probe the checks and the reduction for the cost estimate, as well as the runs, and size the reducers by the disk and not the processors (the first reduction ran 18 readers on one spinning disk and took 4.6 hours); and use a fresh work directory or re-run all 57 rung runs and the two shipped controls, because the driver refuses complete runs made by another executable and any commit to tracked source outside the experiment makes every build stale (the backlog's *Tests* section holds the driver change that would make a partial re-run cheap). The reducer writes the absent `sage16` rungs into `gaps.csv`, and the join tables need `sage16`'s last rung re-run beside the join rung.
+- **Re-running the `sage26` rungs on v1.1.2** (done by `phase-g`, 2026-12-24, above) was unblocked by step 3a and needed only the owner's two ladder decisions: fold the two `sage26-02-structure` switches into the classic rung or table what they change; and whether to add a join control run with `sage16`'s two parameter values (`FeedbackReheatingEpsilon` 3.0 against 2.9, `ReIncorporationFactor` 0.15 against 0.19). The post-campaign work of 2026-12-18 gave `RamPressureStrippingOn` its own last rung, `sage26-07-ram-pressure` (19 rungs: 57 rung runs and the two shipped controls, 59 run files in all). For the re-run: probe the checks and the reduction for the cost estimate, as well as the runs, and size the reducers by the disk and not the processors (the first reduction ran 18 readers on one spinning disk and took 4.6 hours); and use a fresh work directory or re-run all 57 rung runs and the two shipped controls, because the driver refuses complete runs made by another executable and any commit to tracked source outside the experiment makes every build stale (the backlog's *Tests* section holds the driver change that would make a partial re-run cheap). The reducer writes the absent `sage16` rungs into `gaps.csv`, and the join tables need `sage16`'s last rung re-run beside the join rung.
 
 ### Result 3
+
+**State (2026-12-25): phase G is done, and step 6 inherits its limits.** The floors (`sigma_disc`) are measured, at 10 substeps only, and frozen in signed definitions: `smf_z0` 0.032638, `smf_z0_driver` 0.032657, `smf_z1p25` 0.060957, `smf_z2p25` 0.128389, `sfrd` 0.039639, `bhbm_z0` 0. The baseline, `sage16` calibrated at 10 substeps (`bench/calibrations/sage16-millennium-ss10-r2.yaml`), agrees with Baldry et al. (2008) by the recorded standard, after its validation limit was loosened from 0.05 to 0.075 once 13 of 256 held-out runs were seen falsely excluded (D37; the 13 concentrate at low `SfrEfficiency`, Fisher p = 0.002). It fails the held-back check in `smf_z1p25`, `smf_z2p25` and `bhbm_z0` (`sfrd` passes), and the shipped point fails it the same way, so the failure is the model's structure, not the calibration's. Inside the posterior the emulator's sd is about 2.3 times the floor (median 0.075 dex), and the emulator supplies about 79% of the posterior variance: numerics-driven shifts of a few hundredths of a dex are below its noise until it is refined. What this asks of the Result 3 campaign is under [Step 6](#step-6-the-result-3-campaign); the detail is the phase-G review, `campaigns/phase-g/docs/post-campaign-review.md` (§4 and §7.2). The paragraphs below are the readiness of 2026-12-10, kept for the reasons behind phase G's design.
 
 **The observations and floors (phase G, [`CALIBRATION-CAMPAIGN-REVIEW.md`](CALIBRATION-CAMPAIGN-REVIEW.md), section 13).**
 - All five sidecars in `observations/*.yaml` read `checked: "not checked: the paper was not consulted"`, and every shipped `sigma_disc` is 0.
@@ -91,14 +95,14 @@ The paper is a platform paper for PASA (its workspace is `mimic-paper-workspace/
 
 | Step | Work | Who | Size | Depends on |
 |---|---|---|---|---|
-| 0 | Re-pin and launch `lab-ladder` (Result 2; **done 2026-12-16**: re-pinned, run, signed off, reviewed and merged); run Result 1 whenever the Studio is free | Owner, with a session | About 3 days of campaign once launched (it ran about 25 hours) | Nothing |
+| 0 | Re-pin and launch `lab-ladder` (Result 2; **done 2026-12-16**: re-pinned, run, signed off, reviewed and merged; revised and re-run with `sage26` at v1.1.2 by `phase-g`, 2026-12-24); run Result 1 whenever the Studio is free | Owner, with a session | About 3 days of campaign once launched (it ran about 25 hours) | Nothing |
 | 1 | Phase G's WG1: the observations checked against their papers (**done 2026-12-15**) | **Owner**, with a session | 1 to 3 days | Nothing |
 | 2 | The owner's decisions (**done**: 2026-12-15, and the standard of a fit dropped 2026-12-17) | **Owner** decides; a session drafts | About half a day | 1 (at least the Baldry decision) |
-| 3 | Phase G's WG2 and WF7, and the ranges, `sage26`'s included | A session; **owner signs off** | About 2 days and a few hundred runs | 1, 2 and (for `sage26`'s ranges) 3a, all done |
+| 3 | Phase G's WG2 and WF7, and the ranges, `sage26`'s included (**done 2026-12-24**, by `phase-g`) | The campaign `phase-g`; **owner signed off** | About 2 days and a few hundred runs | 1, 2 and (for `sage26`'s ranges) 3a, all done |
 | 3a | `sage26` brought to SAGE26 v1.1.2 (**done 2026-12-18**) | A port campaign: a session wrote the brief, the owner launched | About 3 days; it ran 2026-12-17 to 12-18 (about 29.5 hours) | `lab-ladder` signed off (owner's choice; done 2026-12-16) |
 | 4 | The bench work (**done 2026-12-11**) | A Project Manager, then a post-run review | Five slices | Nothing |
-| 5 | Phase G's WG3, the exit test | A session | Mostly reuses the stored runs | 1 to 4 |
-| 6 | The Result 3 campaign: brief, then launch | Owner, with a session | Weeks (`calibration` alone ran 8 to 9 days) | 5 |
+| 5 | Phase G's WG3, the exit test (**done 2026-12-24**, by `phase-g`; reviewed 2026-12-25) | The campaign `phase-g` | In a new store, not the stored runs: about four and a half days | 1 to 4 |
+| 6 | The Result 3 campaign: its five prerequisites, the brief, then launch (**next**) | Owner, with a session | Weeks (`calibration` alone ran 8 to 9 days) | 5, and the prerequisites under step 6 |
 
 Each step below ends with what marks it done; the next step starts only when every step it depends on is done.
 
@@ -164,7 +168,11 @@ Done when:
 - the `sage26` axis is chosen;
 - the decisions are written into this step and committed. **Done (2026-12-17).**
 
-### Step 3: Floors, IMF parameters and ranges (a session, signed off by the owner)
+### Step 3: Floors, IMF parameters and ranges (done 2026-12-24, by the campaign `phase-g`)
+
+**Outcome.** Part B of the campaign `phase-g` did this step, and the owner signed the files and froze them (D29, re-signed in part at D36 and D39). The floors are measured at 10 substeps, each with its sources in a comment beside it (the values are under [Result 3](#result-3)); the Baldry fit (`bench/mimic-bench/specs/sage16-fit-core.yaml`) and the Driver fit (`sage16-fit-driver.yaml`) carry `validation` blocks with `validation.substeps_bins` for a `SubSteps` range of 1 to 200, so Result 3 can use them unchanged, beside the check definition (`sage16-check-heldback.yaml`), the spec (`sage16-calibration.yaml`) and the plant rule; WF7 is in `models/sage16/parameter_ranges.yaml`; and `sage26` has its first real ranges. After the post-campaign review (owner's decisions 6, 7 and 9, 2026-12-25; pull request #28, merge `190d41dc`), `sage26`'s lower bounds for `SfrEfficiency`, `RadioModeEfficiency` and `QuasarModeEfficiency` are a decade wider by WF7's rule (`FeedbackReheatingEpsilon`'s upper bound 9.667), probed on 5 Millennium runs, and the comment fixes to the signed files are re-signed. The floor estimators' weaknesses the review found (its S3 to S5) are documented and kept frozen, not revised (decision 8). The record is the dossier's `findings.md` (sections 3 and 4) and the review (§3.3, §4.2).
+
+The plan of the step, as it stood before the campaign:
 
 This step is unblocked: it waits for no standard of a fit (dropped, 2026-12-17) and, now step 3a is done, `sage26`'s ranges no longer wait either.
 
@@ -214,7 +222,11 @@ Left out on purpose:
 
 Done: all five slices were accepted, the branch `bench/numerics` was merged to `main` after CI on Linux, the plan and its review are archived, and the pathway records the landing.
 
-### Step 5: Phase G's exit test (a session)
+### Step 5: Phase G's exit test (done 2026-12-24, by the campaign `phase-g`)
+
+**Outcome.** Part C of the campaign `phase-g` calibrated `sage16` at 10 substeps in a new run store against step 3's signed definitions, and wrote the benchmark parameter set, now `bench/calibrations/sage16-millennium-ss10-r2.yaml` (re-recorded after the review's comment fixes with the same receipts and every identity recomputed equal; the first file is in `bench/calibrations/withdrawn/`; spec unchanged). It agrees with Baldry et al. (2008) by the recorded standard, with caveats, and fails three of the four held-back statistics, as the shipped point does (the state and figures are under [Result 3](#result-3)). The planted control's convergence rule was replaced by an agreement rule after three failures (D53), and the Campaign Manager saw the planted truths before the score (D52), so step 6 needs a fresh blind control. The bench changes the exit test made (its sampler and agreement rule) were hardened after the review (pull request #27, merge `6e0f1b53`). The record is the dossier's `findings.md` (section 5) and the review (§4.1, §7.2).
+
+The plan of the step, as it stood before the campaign:
 
 Re-analyse the `sage16` demonstration on the calibration campaign's store under the new targets. The store is `/Volumes/Scratch/calibration-campaign/workspace/store/sage16-millennium-0-7/`, with runs at 10 to 50 substeps on Millennium files 0 to 7. This tests steps 1 to 4 together, and gives the Result 3 campaign its baseline: `sage16` calibrated at 10 substeps.
 
@@ -228,7 +240,14 @@ Done when:
 
 ### Step 6: The Result 3 campaign
 
-The pathway's steps 2 to 4 (the `sage16rate` fork, the time-step study and the `sage26rate` fork) run as one long campaign whose milestones each bank a result the paper can use on its own (the owner's view, 2026-12-10). Its brief is written from [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md), *To Settle*, with `campaigns/calibration/brief.md` on the Mac Studio as the nearest model.
+**Next (2026-12-25).** The pathway's steps 2 to 4 (the `sage16rate` fork, the time-step study and the `sage26rate` fork) run as one long campaign whose milestones each bank a result the paper can use on its own (the owner's view, 2026-12-10). Its brief is written from [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md), *To Settle*, with `campaigns/calibration/brief.md` and `campaigns/phase-g/brief.md` on the Mac Studio as the nearest models, and the lessons for the next brief under the pathway's [Where Things Stand](MIMIC-DEVELOPMENT-PATHWAY.md#where-things-stand). Phase G's post-campaign review (`campaigns/phase-g/docs/post-campaign-review.md`, §4.3 and §7.2) is the source of the prerequisites and reading rules below; the owner confirmed them as its decision 14 (2026-12-25).
+
+**Before the brief freezes:**
+1. **The emulator refined inside the fitted region** until its in-posterior error is below the floor (now about 2.3 times `sigma_disc`, median 0.075 dex, with the emulator supplying about 79% of the posterior variance). The in-region emulator variance is reported as part of the baseline.
+2. **A fresh, blind planted control:** a new point and seed, distinct posterior seeds, and truths never shown to any seat.
+3. **Result 3's validation limit fixed in advance**, with its pass probability at its own hold-out size (the `docs/STYLE-GUIDE.md` rule for a finite-sample gate). Phase G's 0.075 was set after its result and argued for 256 held-out runs only.
+4. **The baseline posterior recomputed on the hardened sampler** (`posterior.json` format 4), the one Result 3 uses.
+5. **The campaign's ledger directory in its brief**, which the toolkit now requires, and per-target and campaign budgets, which it refuses to exceed without the owner's raise (the ledger rule below).
 
 **Milestones:**
 1. Cost pilots at N = 1, 10 and 200, and a reproducible re-measurement of the 66% non-convergence figure.
@@ -248,9 +267,25 @@ The pathway's steps 2 to 4 (the `sage16rate` fork, the time-step study and the `
   - The sandbox policy allows ADS/SciX and its API token.
   - The hold-out list still keeps out what the campaign must not read.
   - The targets phase G froze stay out of its reach: it may read the literature around them, but never revise them.
-- **The campaign has its own ledger.** Today the campaign toolkit keeps one ledger for every campaign, and a child can read other campaigns' records in it (ai-agent-coder `docs/deferred-machinery.md`, *One ledger per campaign*). A campaign with frozen targets needs that closed, so the ai-agent-coder machinery is built and reviewed before this brief is frozen (owner, 2026-12-15).
+- **The campaign has its own ledger.** The toolkit used to keep one ledger for every campaign, where a child could read other campaigns' records, and a campaign with frozen targets needed that closed before its brief froze (owner, 2026-12-15). The toolkit now builds it (ai-agent-coder at origin `f14dfb9`, the owner's decisions 16 and 17 on the phase-G review): one ledger per campaign, required in every brief, with preflight refusing a brief without it; and plan-node budgets that refuse a launch past their limit unless `launch-child --budget-raise <Dn>` names an owner's decision. The prerequisite is met by the toolkit; what remains is the brief's: it names its ledger directory (a `- Ledger directory:` line) and sets its budgets. The brief pins the toolkit, and the iCloud copy is not yet pulled to `f14dfb9` (pull it after the sham campaign closes).
+
+**Reading its results:**
+- The held-back check is read as a change from a baseline that already fails it: phase G's calibration fails `smf_z1p25`, `smf_z2p25` and `bhbm_z0`, and so does the shipped point.
+- Only 8 parameters are constrained: 3 of the searched parameters (`FracZleaveDisk`, `ThresholdMajorMerger`, `ThresholdSatDisruption`) are inert under the z ≈ 0 mass function; this is stated up front.
+- The floors were measured at 10 substeps only; that they hold along the `SubSteps` axis is stated as an assumption.
+- The floors' estimator weaknesses (the review's S3 to S5) are recorded and frozen, not revised (decision 8).
+- The Driver fit's wider region partly reflects its 9 bins against Baldry's 23.
+- Mode-loss flags from early lobe resets are expected on the real `sage16` posterior (7 to 10 flags measured, at steps 1,000 to 2,000); whether to exclude a longer start-up window is open.
+
+**If Result 3's posteriors meet thin lobes (instrument work, conditional).** The sampler redesign: 104 or more walkers, density-weighted resets, leave-one-walker-out diagnostics, and the review's root-cause items (b), (c) and (e): rank-normalised convergence with tail reliability, resumable posteriors, the emulator's correlated-error audit and a tempering or SMC reference. It is done only on that evidence.
+
+**Practical:**
+- A benchmark is about 1,750 runs and a posterior takes hours.
+- The Scratch disk was I/O-bound in phase G: the top-level `--store` (or `MIMIC_BENCH_STORE`, now required where a spec's `store:` is null, as `sage26`'s is) can point the store at a faster disk.
+- The sham campaign runs separately on `origin/integration/sham-rebuild`; its merge will overlap `CHANGELOG.md`, `docs/DEVELOPER-GUIDE.md`, `.agents/skills/mimic-validation-and-qa/SKILL.md` and the bench (`bench/mimic-bench/tests/test_second_packages.py`, and more now the bench has changed).
 
 Done when:
+- the five prerequisites above are met, each with its record, before the brief is frozen;
 - the brief is approved, frozen by digest, `campaign-preflight --owner` says `ready`, and the campaign is launched;
 - each milestone has banked its result;
 - the campaign is signed off, with its findings in its dossier.

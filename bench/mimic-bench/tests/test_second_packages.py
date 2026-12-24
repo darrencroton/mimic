@@ -3,9 +3,12 @@ function and the whole-box rule of a horizontal tree type.
 
 Each shipped spec and fit definition (``specs/sage26-calibration.yaml``, ``sage26-fit-core.yaml``,
 ``sham-calibration.yaml``, ``sham-fit.yaml``) is loaded against this repository, its parameters,
-switches and statistics checked as the specs state them; ``models/sage26/parameter_ranges.yaml``
-is checked against the rule that made it from ``models/sage16/parameter_ranges.yaml``, and
-``models/sham/parameter_ranges.yaml``'s searched ranges against their stated centres and widths.
+switches and statistics checked as the specs state them. Each of
+``models/sage26/parameter_ranges.yaml``'s 21 entries is checked against ``SAGE26_RANGES``: its
+range, scale and searched, and the words of its range's ground in its reason; its
+``RecycleFraction`` and ``Yield`` entries are ``models/sage16/parameter_ranges.yaml``'s.
+``models/sham/parameter_ranges.yaml``'s searched ranges are checked against their stated centres
+and widths.
 The extension ``specs/extensions/double_schechter.py`` reproduces the micro-Uchuu conversion of
 ``models/sham/README.md`` and three densities worked by hand in this file, and a wrong ``h_sim``
 changes its value. A partial box on a ``horizontal_hdf5`` simulation is refused, at load and through
@@ -85,18 +88,111 @@ SAGE26_SWITCHES = (
 )
 """The sage26 flags and choices, and its single-valued settings (``models/sage26/README.md``)."""
 
-SAGE26_NEW = (
+DESIGN = "design choice about the shipped value"
+"""The words of a range set about the run file's value, not from a cited source."""
+
+SAGE26_RANGES = {
+    # name: (range, scale, searched, the words of the range's ground in the reason)
+    "GlobalBaryonFraction": ((0.10, 0.20), "linear", False, (DESIGN,)),
+    "Reionization_z0": (
+        (7.0, 80.0),
+        "log",
+        False,
+        ("Kravtsov et al. (2004, ApJ 609, 482)", "Croton et al. (2016"),
+    ),
+    "Reionization_zr": (
+        (0.7, 8.0),
+        "log",
+        False,
+        ("Kravtsov et al. (2004, ApJ 609, 482)", "Croton et al. (2016"),
+    ),
+    "MShockMsun": ((2.0e11, 2.0e12), "log", True, ("Keres et al. (2009", "Dekel & Birnboim (2006")),
+    "EnhancedSFEfficiency": (
+        (0.2, 1.0),
+        "linear",
+        True,
+        ("Li et al. (2024", "the module enforces", "cited range's lower end"),
+    ),
+    "SfrEfficiency": (
+        (0.001, 0.25),
+        "log",
+        True,
+        (DESIGN, "factor 50 below", "as sage16's rule has it"),
+    ),
+    "StarFormingDiskFactor": ((0.6, 10.0), "log", True, ("the bound the modules enforce",)),
+    "EnergySN": ((1.0e50, 1.0e52), "log", False, ("Lagos et al. 2013",)),
+    "EtaSN": ((5.0e-4, 5.0e-2), "log", False, ("Bradley et al. 2026",)),
+    "FeedbackReheatingEpsilon": ((0.58, 9.667), "log", True, (DESIGN, "10/3 above")),
+    "FeedbackEjectionEfficiency": ((0.06, 1.5), "log", True, (DESIGN,)),
+    "ReIncorporationFactor": ((0.038, 0.95), "log", True, (DESIGN,)),
+    "RadioModeEfficiency": (
+        (0.001168, 0.292),
+        "log",
+        True,
+        (DESIGN, "factor 50 below", "as sage16's rule has it", "Bondi rate", "/ h"),
+    ),
+    "BlackHoleGrowthRate": ((0.003, 0.075), "log", True, (DESIGN,)),
+    "QuasarModeEfficiency": (
+        (0.0001, 0.025),
+        "log",
+        True,
+        (
+            DESIGN,
+            "factor 50 below",
+            "as sage16's rule has it",
+            "0.00099",
+            "below its factor-5 bound",
+        ),
+    ),
+    "RecycleFraction": ((0.2, 0.6), "linear", False, (DESIGN,)),
+    "Yield": (
+        (0.015, 0.040),
+        "log",
+        True,
+        ("Vincenzo", "Krumholz", "Peeples", "Griffith", "Chabrier"),
+    ),
+    "FracZleaveDisk": ((0.0, 0.6), "linear", True, (DESIGN,)),
+    "ThresholdMajorMerger": ((0.1, 0.5), "linear", True, (DESIGN,)),
+    "ThresholdSatDisruption": ((0.25, 4.0), "log", True, (DESIGN,)),
+    "MergerTimeFactor": (
+        (0.8, 3.3),
+        "log",
+        True,
+        ("Boylan-Kolchin et al. 2008", "the module enforces"),
+    ),
+}
+"""``models/sage26/parameter_ranges.yaml``'s 21 entries in its order, written out from the
+package's stated ranges: range, scale, searched, and the words its reason carries."""
+
+SAGE26_HELD = [
+    "GlobalBaryonFraction",
     "Reionization_z0",
     "Reionization_zr",
-    "MShockMsun",
-    "EnhancedSFEfficiency",
     "EnergySN",
     "EtaSN",
-    "MergerTimeFactor",
-)
-"""The continuous sage26 parameters sage16 does not have."""
+    "RecycleFraction",
+]
+"""The six parameters the sage26 ranges hold, in the ranges file's order."""
 
-NO_RANGE_CLAIMED = "second-package check: no range is claimed"
+SAGE26_SEARCHED = [
+    "MShockMsun",
+    "EnhancedSFEfficiency",
+    "SfrEfficiency",
+    "StarFormingDiskFactor",
+    "FeedbackReheatingEpsilon",
+    "FeedbackEjectionEfficiency",
+    "ReIncorporationFactor",
+    "RadioModeEfficiency",
+    "BlackHoleGrowthRate",
+    "QuasarModeEfficiency",
+    "Yield",
+    "FracZleaveDisk",
+    "ThresholdMajorMerger",
+    "ThresholdSatDisruption",
+    "MergerTimeFactor",
+]
+"""The 15 parameters the shipped sage26 spec searches (the ranges file's 21 entries less the six
+of :data:`SAGE26_HELD`), in the ranges file's order."""
 
 SHAM_SEARCHED = {
     # name: (scale, half-width: in the value for linear, in dex for log)
@@ -136,7 +232,10 @@ def load_extension_module():
 
 
 class TestSage26Ranges(unittest.TestCase):
-    """``models/sage26/parameter_ranges.yaml`` follows its rule from sage16's ranges."""
+    """``models/sage26/parameter_ranges.yaml``: its entries, in order, have the range, scale and
+    searched of :data:`SAGE26_RANGES`, each reason carrying the words of its range's ground (a
+    cited source, a bound a module enforces, or a design choice about the run file's value), and
+    its ``RecycleFraction`` and ``Yield`` entries are sage16's."""
 
     @classmethod
     def setUpClass(cls):
@@ -158,49 +257,34 @@ class TestSage26Ranges(unittest.TestCase):
         self.assertEqual(sorted(ranged + list(SAGE26_SWITCHES)), sorted(parameters))
         self.assertEqual(ranged, [name for name in parameters if name in ranged])  # file order
 
-    def test_shared_parameters_take_sage16s_range_unless_held(self):
-        """A shared parameter whose value lies in sage16's range and that sage16 searches is
-        searched at sage16's range and scale; GlobalBaryonFraction, which sage16 holds, is held
-        at the smallest range holding sage16's and the value."""
-        shared = [record for record in self.sage26 if record.name in self.sage16]
-        self.assertEqual(len(shared), 14)
-        for record in shared:
+    def test_each_entry_has_its_range_scale_searched_and_ground(self):
+        """The 21 entries of :data:`SAGE26_RANGES`, in its order: each one's range, scale and
+        searched as written there, and its reason carrying each of the words listed. 21 entries,
+        6 held, so 15 searched."""
+        self.assertEqual([record.name for record in self.sage26], list(SAGE26_RANGES))
+        for record in self.sage26:
             with self.subTest(name=record.name):
-                other = self.sage16[record.name]
-                inside = other.range[0] <= record.default <= other.range[1]
-                if other.searched and inside:
-                    self.assertTrue(record.searched)
-                    self.assertEqual((record.range, record.scale), (other.range, other.scale))
-                else:
-                    self.assertFalse(record.searched)
-                    hull = (
-                        min(other.range[0], record.default),
-                        max(other.range[1], record.default),
-                    )
-                    self.assertEqual(record.range, hull)
-        held = [record.name for record in shared if not record.searched]
-        self.assertEqual(held, ["GlobalBaryonFraction"])
+                bounds, scale, searched, words = SAGE26_RANGES[record.name]
+                self.assertEqual(
+                    (record.range, record.scale, record.searched), (bounds, scale, searched)
+                )
+                for word in words:
+                    self.assertIn(word, record.reason)
+        held = [record.name for record in self.sage26 if not record.searched]
+        self.assertEqual(held, SAGE26_HELD)
+        self.assertEqual(len(self.sage26) - len(held), 15)
 
-    def test_parameters_sage16_has_not_are_held_with_the_stated_reason(self):
-        """Known-good: each is held, its reason the fixed text; the README domains, cut where
-        open, contain each template value."""
-        new = {record.name: record for record in self.sage26 if record.name not in self.sage16}
-        self.assertEqual(sorted(new), sorted(SAGE26_NEW))
-        expected = {
-            "Reionization_z0": ((7.0, 80.0), "log"),  # above Reionization_zr: lower end its value
-            "Reionization_zr": ((0.7, 8.0), "log"),  # below Reionization_z0: upper end its value
-            "MShockMsun": ((6.0e10, 6.0e12), "log"),  # positive and finite: cut one decade
-            "EnergySN": ((1.0e50, 1.0e52), "log"),  # positive and finite: cut one decade
-            "EtaSN": ((5.0e-4, 5.0e-2), "log"),  # positive and finite: cut one decade
-            "EnhancedSFEfficiency": ((0.0, 1.0), "linear"),  # [0, 1]
-            "MergerTimeFactor": ((0.2, 1000.0), "log"),  # (0, 1000]: lower end cut
-        }
-        for name, (bounds, scale) in expected.items():
+    def test_recycle_fraction_and_yield_are_sage16s(self):
+        """RecycleFraction (held) and Yield (searched) have sage16's range, scale, searched and
+        reason, word for word."""
+        sage26 = {record.name: record for record in self.sage26}
+        for name in ("RecycleFraction", "Yield"):
             with self.subTest(name=name):
-                record = new[name]
-                self.assertFalse(record.searched)
-                self.assertEqual(record.reason, NO_RANGE_CLAIMED)
-                self.assertEqual((record.range, record.scale), (bounds, scale))
+                record, other = sage26[name], self.sage16[name]
+                self.assertEqual(
+                    (record.range, record.scale, record.searched, record.reason),
+                    (other.range, other.scale, other.searched, other.reason),
+                )
 
     def test_a_switch_with_a_range_is_refused(self):
         """Known-bad: declaring a ranged parameter under the sage26 spec's switches is refused."""
@@ -220,7 +304,7 @@ class TestSage26Spec(unittest.TestCase):
         cls.spec = load_calibration_spec(SAGE26_SPEC, REPO_ROOT)
         cls.sage16 = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
 
-    def test_what_is_run(self):
+    def test_sage26_uses_the_full_mini_millennium_box_and_holds_substeps_at_ten(self):
         spec = self.spec
         self.assertEqual((spec.model, spec.simulation), ("sage26", "mini-millennium"))
         self.assertEqual(
@@ -233,37 +317,25 @@ class TestSage26Spec(unittest.TestCase):
         self.assertEqual(spec.extensions, ())
 
     def test_parameters_and_switches(self):
-        """13 searched, the eight held by the ranges, every switch at the template's value."""
+        """The 15 of :data:`SAGE26_SEARCHED` searched and the six of :data:`SAGE26_HELD` held by
+        the ranges (21 entries less six held, so 15 searched), every switch at the template's
+        value."""
         spec = self.spec
         template = template_parameters(SAGE26_TEMPLATE)
-        self.assertEqual(
-            [p.name for p in spec.parameters.searched],
-            [p.name for p in self.sage16.parameters.searched],
-        )
-        self.assertEqual(
-            [p.name for p in spec.parameters.held],
-            [
-                "GlobalBaryonFraction",
-                "Reionization_z0",
-                "Reionization_zr",
-                "MShockMsun",
-                "EnhancedSFEfficiency",
-                "EnergySN",
-                "EtaSN",
-                "MergerTimeFactor",
-            ],
-        )
+        self.assertEqual([p.name for p in spec.parameters.searched], SAGE26_SEARCHED)
+        self.assertEqual([p.name for p in spec.parameters.held], SAGE26_HELD)
         self.assertEqual(tuple(switch.name for switch in spec.switches), SAGE26_SWITCHES)
         for switch in spec.switches:
             self.assertEqual(switch.value, template[switch.name])
         reasons = {held.key.rpartition(".")[2]: held.reason for held in spec.held_fixed}
         for name in SAGE26_SWITCHES:
             self.assertEqual(reasons[name], HELD_SWITCH)
-        for name in ("GlobalBaryonFraction", *SAGE26_NEW):
+        for name in SAGE26_HELD:
             self.assertEqual(reasons[name], HELD_BY_RANGES)
 
     def test_the_sage16_specs_statistics_and_targets(self):
-        """Every statistic is the sage16 spec's: name, kind, snapshots, edges, target, held back."""
+        """Every statistic is the sage16 spec's: name, kind, snapshots, redshifts, edges, target
+        kind, target and held back."""
         self.assertEqual(len(self.spec.statistics), 6)
         for mine, theirs in zip(self.spec.statistics, self.sage16.statistics, strict=True):
             with self.subTest(statistic=mine.name):
@@ -276,12 +348,12 @@ class TestSage26Spec(unittest.TestCase):
                 self.assertEqual(mine.target, theirs.target)
                 self.assertEqual(mine.held_back, theirs.held_back)
 
-    def test_small_design_and_the_stores_directory_name(self):
+    def test_small_design_and_no_default_store(self):
         design = self.spec.design
         self.assertEqual(
             [(s.name, s.size) for s in design.sets], [("design", 64), ("validation", 32)]
         )
-        self.assertEqual(self.spec.store.name, "sage26-mini-millennium-0-7")
+        self.assertIsNone(self.spec.declared_store)
 
     def test_marked_second_package_check(self):
         for path in (SAGE26_SPEC, SAGE26_FIT):
@@ -294,7 +366,7 @@ class TestSage26Spec(unittest.TestCase):
         theirs = load_fit_definition(SAGE16_FIT, self.sage16)
         self.assertEqual(fit.name, "sage26-fit-core")
         self.assertEqual(fit.implausibility_cut, theirs.implausibility_cut)
-        self.assertEqual([s.name for s in fit.statistics], ["smf_z0", "bhbm_z0", "sfrd"])
+        self.assertEqual([s.name for s in fit.statistics], ["smf_z0"])
         for mine, other in zip(fit.statistics, theirs.statistics, strict=True):
             with self.subTest(statistic=mine.name):
                 self.assertEqual((mine.name, mine.weight), (other.name, other.weight))
@@ -358,7 +430,7 @@ class TestShamSpec(unittest.TestCase):
     def setUpClass(cls):
         cls.spec = load_calibration_spec(SHAM_SPEC, REPO_ROOT)
 
-    def test_what_is_run(self):
+    def test_sham_uses_the_full_horizontal_box_and_double_schechter_extension(self):
         spec = self.spec
         self.assertEqual((spec.model, spec.simulation), ("sham", "micro-uchuu-horizontal"))
         self.assertEqual((spec.box.first_file, spec.box.last_file), (0, 3))
@@ -420,12 +492,14 @@ class TestShamSpec(unittest.TestCase):
         observed = fit.observed("smf_z0")
         self.assertEqual(len(observed), 14)
         centres = np.array([column.column.centre for column in observed])
-        module = load_extension_module()
-        expected = module.double_schechter(
-            centres,
-            (49,),
-            self.spec.statistics[0].redshifts,
-            **dict(self.spec.statistics[0].target.params)
+        p = dict(self.spec.statistics[0].target.params)
+        h = p["h_sim"] / p["h_obs"]
+        r = 10.0 ** (centres - p["log_mstar"] + 2 * math.log10(h))
+        expected = np.log10(
+            math.log(10.0)
+            * h**3
+            * np.exp(-r)
+            * (p["phi1"] * r ** (1 + p["alpha1"]) + p["phi2"] * r ** (1 + p["alpha2"]))
         )
         np.testing.assert_allclose([c.value for c in observed], expected, rtol=0, atol=1e-12)
         self.assertTrue(all(c.sigma == 0.1 for c in observed))
@@ -562,7 +636,7 @@ class TestSage26RunEndToEnd(unittest.TestCase):
         self.assertEqual(status, 0, out.getvalue() + err.getvalue())
         runs = sorted((base / "store" / "runs").iterdir())
         self.assertEqual(len(runs), 4)
-        names = ["smf_z0", "bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25", "smd"]
+        names = ["smf_z0", "smf_z0_driver", "bhbm_z0", "sfrd", "smf_z1p25", "smf_z2p25"]
         template = template_parameters(SAGE26_TEMPLATE)
         for run in runs:
             record = json.loads((run / "record.json").read_text())
@@ -573,7 +647,7 @@ class TestSage26RunEndToEnd(unittest.TestCase):
             self.assertEqual(document["model"]["name"], "sage26")
             self.assertEqual(document["SubSteps"], "10")
             parameters = document["modules"]["parameters"]
-            for name in (*SAGE26_SWITCHES, "GlobalBaryonFraction", *SAGE26_NEW):
+            for name in (*SAGE26_SWITCHES, *SAGE26_HELD):
                 self.assertEqual(float(parameters[name]), float(template[name]), name)
 
 

@@ -1047,9 +1047,25 @@ def iteration_record(number, delta, delta_next, *, improved, poised=True, gain=0
     """A :class:`TrrIteration` with the fields the radius and stop rules read set, the rest
     neutral."""
     return TrrIteration(
-        number, delta, delta_next, poised, 0, 0, (), (), 0, (), 0.0, improved, gain,
-        None, None, 0.0, 0, (),
-    )  # fmt: skip
+        number,
+        delta,
+        delta_next,
+        poised,
+        0,
+        0,
+        (),
+        (),
+        0,
+        (),
+        0.0,
+        improved,
+        gain,
+        None,
+        None,
+        0.0,
+        0,
+        (),
+    )
 
 
 def scripted(delta, events):

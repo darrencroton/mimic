@@ -1,9 +1,9 @@
 # The ladder: how galaxy formation is built up one step at a time.
 #
-# This file states structure only. Every module entry, parameter value and time-step key of a
-# rung comes from the package's shipped run file, and every whole-box tree-file range from
-# simulations/<box>/simulation_info.yaml, when generate.py runs. The only values stated here
-# are the classic switch values and the join rung's TimestepScheme.
+# This file states structure and two kinds of value: the classic switch values and a rung's own
+# time-step settings (only the join rung has any). Every module entry, and every other parameter
+# value and time-step key of a rung, comes from the package's shipped run file, and every
+# whole-box tree-file range from simulations/<box>/simulation_info.yaml, when generate.py runs.
 
 # The reducer reads this file too. It takes the empty rung, the one that has `baryon_hmf.csv`, to
 # be the first rung of a package of groups when that rung lists no entries, and the join to
@@ -23,6 +23,20 @@ boxes:
 # directory changed, to be run beside the last rungs.
 shipped_controls:
   - mini-millennium
+
+# A control of the join, made on every box: the join rung's run file (`rung`, the first rung of
+# the second package) with each parameter below taken from the shipped run file of `package`
+# (the first package) for that box. `shipped` takes the shipped value as it is;
+# `shipped_times_hubble_h` takes it times the box's `simulation.cosmology.hubble_h`, because
+# sage26 divides RadioModeEfficiency by h and sage16 does not. No value is stated here.
+join_control:
+  name: sage26-00-join-control
+  rung: sage26-00-join
+  package: sage16
+  parameters:
+    FeedbackReheatingEpsilon: shipped
+    ReIncorporationFactor: shipped
+    RadioModeEfficiency: shipped_times_hubble_h
 
 packages:
 
@@ -104,10 +118,8 @@ packages:
     classic_switches:
       CGMrecipeOn: 0
       EnhancedStarFormationOn: 0
-      ConcentrationOn: 0
       SFprescription: 0
       FIREmodeOn: 0
-      BulgeSizeOn: 0
       RamPressureStrippingOn: 0
     rungs:
       - name: sage26-00-join
@@ -119,20 +131,17 @@ packages:
       - name: sage26-01-classic
         restore: []
 
-      - name: sage26-02-structure
-        restore: [ConcentrationOn, BulgeSizeOn]
-
-      - name: sage26-03-cgm
+      - name: sage26-02-cgm
         restore: [CGMrecipeOn]
 
-      - name: sage26-04-molecular
+      - name: sage26-03-molecular
         restore: [SFprescription]
 
-      - name: sage26-05-fire
+      - name: sage26-04-fire
         restore: [FIREmodeOn]
 
-      - name: sage26-06-bursts
+      - name: sage26-05-bursts
         restore: [EnhancedStarFormationOn]
 
-      - name: sage26-07-ram-pressure
+      - name: sage26-06-ram-pressure
         restore: [RamPressureStrippingOn]

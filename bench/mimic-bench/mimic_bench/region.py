@@ -38,8 +38,10 @@ bounding box); for every pair of searched parameters the non-implausible fractio
 :data:`GRID` x :data:`GRID` grid of their unit square (NaN for a cell with no sample point); and
 the shipped point (each searched parameter at the template's value) with its verdict. When no
 sampled point is non-implausible it also holds the best attainable point (the sample point with the
-smallest second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three upper bound
-``3 / n`` on the volume fraction, since "empty" is a Monte Carlo verdict.
+smallest second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three value
+``3 / n`` on the volume fraction, since "empty" is a Monte Carlo verdict. ``3 / n`` is a 95% upper
+bound for independent uniform draws; the sample is scrambled Sobol, for which it is not a
+guaranteed bound.
 
 Waves (:func:`propose_wave`). ``n_runs + n_holdout`` points are drawn without replacement from the
 non-implausible sample points; when SubSteps is a range each row also gets a SubSteps coordinate
@@ -114,8 +116,14 @@ from mimic_bench.validation import (
 from scipy.spatial import cKDTree
 from scipy.stats import binomtest, qmc
 
-FORMAT_VERSION = 1
-"""The version of ``region.json``'s layout."""
+FORMAT_VERSION = 2
+"""The version of ``region.json``'s layout, the one written."""
+
+RULE_OF_THREE_KEYS = {1: "rule_of_three_upper_bound", 2: "rule_of_three_value"}
+"""The key of ``best_attainable``'s rule-of-three value by format version."""
+
+READABLE_VERSIONS = tuple(RULE_OF_THREE_KEYS)
+"""The format versions a reader accepts: the current one and the earlier one it still reads."""
 
 REGIONS = "regions"
 """The store's directory of region outputs (outside the store's manifest)."""
@@ -527,7 +535,11 @@ class Region:
 
     @property
     def rule_of_three(self) -> float:
-        """``3 / n``: the rule-of-three 95% upper bound on the fraction when the region is empty."""
+        """``3 / n``: the rule-of-three value for the fraction when the region is empty.
+
+        It is a 95% upper bound for independent uniform draws; the region's sample is scrambled
+        Sobol, for which it is not a guaranteed bound.
+        """
         return 3.0 / self.n
 
     @property
@@ -857,7 +869,7 @@ def _region_fields(
     document: Any, where: str, error: type[ValueError] = RegionError
 ) -> tuple[str, int, float, tuple[float, float]]:
     """A region document's fit identity, SubSteps, fraction and interval, checked: its format
-    version :data:`FORMAT_VERSION`, the fraction and both interval ends numbers, the
+    version one of :data:`READABLE_VERSIONS`, the fraction and both interval ends numbers, the
     non-implausible count, the sample size and SubSteps integers. Their values are not checked
     again: :func:`region_document` writes them from its own counts and settings.
 
@@ -865,10 +877,11 @@ def _region_fields(
         error: Naming ``where`` and the field.
     """
     try:
-        if document["format_version"] != FORMAT_VERSION:
+        version = document["format_version"]
+        if type(version) is not int or version not in READABLE_VERSIONS:
+            readable = " and ".join(map(str, READABLE_VERSIONS))
             raise RegionError(
-                f"region format version {document['format_version']!r}, this instrument reads "
-                f"{FORMAT_VERSION}"
+                f"region format version {version!r}, this instrument reads {readable}"
             )
         volume = document["volume"]
         interval = volume["interval"]
@@ -885,6 +898,12 @@ def _region_fields(
         raise error(f"{where}: not a usable region record: {exc}") from exc
     except (KeyError, TypeError, ValueError) as exc:
         raise error(f"{where}: not a region record ({exc!r})") from exc
+
+
+def rule_of_three_value(document: Mapping[str, Any]) -> Any:
+    """The rule-of-three value of an empty region's best attainable point, under the key its
+    ``format_version`` names (a record :func:`read_region` has accepted)."""
+    return document["best_attainable"][RULE_OF_THREE_KEYS[document["format_version"]]]
 
 
 def check_comparable(fit_a: str, substeps_a: int, fit_b: str, substeps_b: int) -> None:
@@ -1173,7 +1192,7 @@ def region_document(
             if result.best is None
             else {
                 **result.best.as_json(names, columns),
-                "rule_of_three_upper_bound": result.rule_of_three,
+                RULE_OF_THREE_KEYS[FORMAT_VERSION]: result.rule_of_three,
             }
         ),
         "columns_of_npz": labels,
@@ -1255,7 +1274,7 @@ def propose_wave(
     if result.count == 0:
         raise RegionError(
             f"{result.path}: the region is empty (no non-implausible point among {result.n}; the "
-            f"volume fraction is below {result.rule_of_three:.3g} by the rule of three), so no "
+            f"rule-of-three value for the volume fraction is {result.rule_of_three:.3g}), so no "
             "wave can be drawn from it"
         )
     if result.count < wanted:
@@ -1388,7 +1407,7 @@ def report_region(
             f"{name} {value:.6g}" for name, value in zip(result.names, best.physical, strict=True)
         )
         report(
-            f"{BEST_ATTAINABLE} (rule-of-three upper bound on the volume fraction "
+            f"{BEST_ATTAINABLE} (rule-of-three value for the volume fraction "
             f"{result.rule_of_three:.3g}): second-largest I {best.second:.4g}, largest "
             f"{best.largest:.4g}, at {values}"
         )
@@ -1591,12 +1610,17 @@ def _sample_posterior(posterior_module, emulator, training, fit, result, setting
     prior = posterior_module.prior_region(emulator, training, fit, result)
     walkers = settings.walkers_for(prior.dimension)
     starts = posterior_module.choose_starts(prior, result, walkers, settings.seed)
+    sampled = posterior_module.sampled_parameters(fit.spec)
     chain = posterior_module.ensemble_sampler(
-        posterior_module.LogPosterior(prior), starts.unit, walkers, settings.seed, settings, report
+        posterior_module.LogPosterior(prior),
+        starts.unit,
+        walkers,
+        settings.seed,
+        settings,
+        report,
+        [parameter.name for parameter in sampled],
     )
-    draws = posterior_module.Draws(
-        chain.chain, posterior_module.sampled_parameters(fit.spec), result.ranges, inert=True
-    )
+    draws = posterior_module.Draws(chain.chain, sampled, result.ranges, inert=True)
     summary = posterior_module.summarise(draws, posterior_module.DEFAULT_LEVELS, truth)
     npz = posterior_module.posterior_npz_bytes(chain, summary)
     return prior, starts, chain, summary, npz, time.monotonic() - started

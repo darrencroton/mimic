@@ -16,9 +16,11 @@ could land in, which includes it. A rate from fewer than :data:`MIN_RATE_RUNS` r
 its interval marked unreliable.
 
 ``predict-<h>.json`` (``format_version`` 1) is written once into the region directory, under the
-store lock, and never replaced: the same bytes are left unchanged, other bytes are refused.
-``predict-<h>.md`` beside it holds the same numbers as tables. ``h`` hashes the statistics as
-requested, the draws, seed, K, the region's and posterior's SHA-256 and the emulator identity.
+store lock, and never replaced: the same bytes, tables included, are left unchanged; a file an
+earlier writer wrote without :data:`UNCOMPARED_FIELDS` and equal to the output without them is left
+unchanged, with its tables; any other is refused. ``predict-<h>.md`` beside it holds the
+same numbers as tables. ``h`` hashes the statistics as requested, the draws, seed, K, the region's
+and posterior's SHA-256 and the emulator identity.
 """
 
 from __future__ import annotations
@@ -30,13 +32,14 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
+from mimic_bench.benchmark_base import differences
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.design import SobolDesign, proposed_design, resolve_mapping
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import load_fit_definition
 from mimic_bench.multi_emulator import MultiEmulator, Prediction, load_emulator
-from mimic_bench.posterior import PosteriorRecord, read_posterior
+from mimic_bench.posterior import PosteriorRecord, read_posterior, settling_shortfall
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import (
     REGIONS,
@@ -54,6 +57,10 @@ from mimic_bench.validation import clustered_ratio_interval
 from scipy.special import ndtr
 
 FORMAT_VERSION = 1
+UNCOMPARED_FIELDS = (("convergence", "draws_short"), ("convergence", "settled"))
+"""The fields of ``predict-<h>.json`` (paths of keys) a rerun over a file that lacks one of them is
+compared without: two copied from the posterior's ``convergence`` block, which a file written
+before they were recorded lacks. A file that holds them is compared byte for byte."""
 PREDICT_JSON_PREFIX = "predict-"
 """``<store>/regions/<region directory>/predict-<h>.json``."""
 
@@ -403,10 +410,16 @@ def predict_command(
     report(_validation_text(validation))
     convergence = posterior.document["convergence"]
     short = [entry["name"] for entry in convergence["shortfall"]]
+    settled = convergence.get("settled")  # recorded by posterior format 4 only
+    record = {
+        "converged": convergence["converged"],
+        "short": short,
+        "draws_short": convergence["draws_short"],
+        **({} if settled is None else {"settled": dict(settled)}),
+    }
     if not convergence["converged"]:
         report(
-            f"posterior not converged: short coordinates {short or 'none named (draws short)'}; "
-            "the band is only as good as the chain"
+            f"posterior not converged: {_shortfalls(record)}; the band is only as good as the chain"
         )
     report(
         f"predict: {draws} draws of {len(rows)} stored rows (seed {seed}), {len(columns)} columns "
@@ -433,7 +446,7 @@ def predict_command(
         "levels": list(posterior.levels),
         "conditioned": conditioned,
         "stored_thinning": "absent" if thinning is None else thinning,
-        "convergence": {"converged": convergence["converged"], "short": short},
+        "convergence": record,
         "validation": validation,
         "note": PREDICT_NOTE,
         "unsupported": unsupported,
@@ -485,12 +498,13 @@ def predict_command(
         path.with_suffix(".md"): _markdown(document).encode("utf-8"),
     }
     with StoreLock(store):
+        earlier = path.exists() and _earlier_writer(path.read_bytes(), document)
+        if earlier and differences(path.read_bytes(), document, UNCOMPARED_FIELDS):
+            raise _other_content(path)
         for target, data in outputs.items():
-            if target.exists() and target.read_bytes() != data:
-                raise PredictError(
-                    f"{target}: already holds other content; a written prediction is never "
-                    "replaced, so move it aside to predict again"
-                )
+            # A prediction an earlier writer wrote without UNCOMPARED_FIELDS keeps its tables.
+            if not earlier and target.exists() and target.read_bytes() != data:
+                raise _other_content(target)
         new = [target for target in outputs if not target.exists()]
         for target in new:
             write_atomic(target, outputs[target])
@@ -524,6 +538,40 @@ def _rate_text(label: str, rate: Mapping[str, Any]) -> str:
     return f"{label} {observed} of {rate['pairs']} (nominal {rate['nominal']:g}, {interval})"
 
 
+def _earlier_writer(written: bytes, document: Mapping[str, Any]) -> bool:
+    """Whether ``written`` is a prediction an earlier writer wrote: its ``convergence`` block lacks
+    a field of :data:`UNCOMPARED_FIELDS` that ``document``'s holds."""
+    try:
+        found = json.loads(written.decode("utf-8"))["convergence"]
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        return False
+    held = document["convergence"]
+    return isinstance(found, dict) and any(
+        key in held and key not in found for _, key in UNCOMPARED_FIELDS
+    )
+
+
+def _other_content(target: Path) -> PredictError:
+    return PredictError(
+        f"{target}: already holds other content; a written prediction is never replaced, so move "
+        "it aside to predict again"
+    )
+
+
+def _shortfalls(convergence: Mapping[str, Any]) -> str:
+    """What keeps a posterior from converged, from the record's ``convergence`` block: the short
+    coordinates, too few draws, and a chain not settled (when the posterior records it)."""
+    reasons = []
+    if convergence["short"]:
+        reasons.append(f"short coordinates {', '.join(convergence['short'])}")
+    if convergence["draws_short"]:
+        reasons.append("too few draws")
+    settled = convergence.get("settled")
+    if settled is not None and not settled["met"]:
+        reasons.append(settling_shortfall(settled, "{:.3g}".format))
+    return "; ".join(reasons) or "no shortfall recorded"
+
+
 def _markdown(document: Mapping[str, Any]) -> str:
     """The tables of ``document``, under one line of its qualification (the region's validation
     status and whether the posterior converged): per statistic, each column's unit, median and
@@ -537,9 +585,8 @@ def _markdown(document: Mapping[str, Any]) -> str:
     validation = document["validation"]
     status = validation["status"] if isinstance(validation, Mapping) else validation
     convergence = document["convergence"]
-    short = ", ".join(convergence["short"]) or "none named (draws short)"
     posterior = (
-        "converged" if convergence["converged"] else f"not converged, short coordinates {short}"
+        "converged" if convergence["converged"] else f"not converged, {_shortfalls(convergence)}"
     )
     lines = [
         f"# predict {document['region']['directory']}",

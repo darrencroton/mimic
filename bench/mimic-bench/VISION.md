@@ -38,7 +38,7 @@ In: running and storing, emulation and its validation, sensitivity, the consiste
 4. **One coherent chain** (principle 4). One store of real runs feeds one emulator of the statistics, never of a fitness, and every analysis reads that. The real model has the last word: a benchmark and every confirmation are real runs.
 5. **Bounded cost and explicit ownership** (principle 5). Every real run is stored once with its provenance and reused by whatever asks next. The cost of a question is knowable before it is paid: the runs it needs, and whether its statistics will contain enough objects. The store owns the runs; every analysis is derived from it and can be remade. The tool carries no code, format or document that nothing uses, and one home for each rule.
 6. **Reproducible, traceable answers** (principle 6). Every reported number resolves to a stored artifact that records what produced it. Identities are explicit versions, not the bytes of a source file. A store can be shared between campaigns and branches, and between machines of one platform; across platforms only where the model's output is shown to be the same, and until it is shown, sharing is same-platform.
-7. **Fail early, and earn trust before use** (principle 7). Specs are validated strictly before a run starts. An emulator is used only after it passes, on real runs kept out of its training, a criterion declared beforehand. On a new model the instrument first recovers planted truths. Every function that computes a reported value has a control that it passes and one that it must fail. A negative answer is an answer: an empty region, an unconstrained parameter and "best attainable, not consistent" are results, stated as plainly as a fit.
+7. **Fail early, and earn trust before use** (principle 7). Specs are validated strictly before a run starts. Where a fit declares a criterion beforehand, `region`, `benchmark`, `rescore` and `plant run` use an emulator only after it passes that criterion on real runs kept out of its training, or under `--allow-unvalidated`, which the output records; under a fit without one, their results are reported as not judged. `sensitivity` judges no fit, so it reports the emulator's validation records beside its result and proceeds whatever they are. On a new model the instrument first recovers planted truths. Every function that computes a reported value has a control that it passes and one that it must fail. A negative answer is an answer: an empty region, an unconstrained parameter and "best attainable, not consistent" are results, stated as plainly as a fit.
 
 ## What it is not
 
@@ -47,11 +47,9 @@ In: running and storing, emulation and its validation, sensitivity, the consiste
 - Not an orchestrator; the campaign engine runs campaigns and the bench is one of the tools it reaches for.
 - Not the holder of conclusions; findings and verdicts belong to a campaign's dossier.
 
-## What the bench does not yet deliver
+## Limits of the bench
 
-*This section is temporary: it records which principles the bench is still being brought to, and is removed as each is met.*
+*These limits qualify the principles above.*
 
-- **Principle 3.** The observation tables' sidecars do not all yet state their conventions (units, the power of h, the IMF, what the errors mean): several record these as "not stated" and none has yet been checked against its paper. In the `sage16` ranges file, `RecycleFraction` and `Yield` still carry a placeholder reason, their ranges not being settled.
 - **Principle 5.** The runs a question needs are printed before they start (each round's run count, the benchmark's and the planted control's bounds), but there is no dry run and nothing estimates time. Whether a statistic will contain enough objects is known only from a stored pilot set (before fitting, `emulate` lists each column finite in fewer than all training rows or with fewer than 10 objects in a row, with its counts), not before any run. The tool gives no rule for sizing a design.
-- **Principle 6.** A store is shared between machines only where the output is shown to be the same, and that is not yet shown across platforms.
-- **Principle 7.** The validation gate exists: when a fit definition declares a criterion, `region`, `benchmark` and `rescore` refuse an emulator without a passing validation under it. The shipped fit definitions declare none (the core fit is the record of a stored calibration, so its bytes are not changed), so the shipped walk-through runs unjudged, printing `not judged`, until the next fit definition carries a criterion.
+- **Principle 6.** A store is shared between machines only where the output is shown to be the same; it has not been shown across platforms.

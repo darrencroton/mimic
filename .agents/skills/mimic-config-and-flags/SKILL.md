@@ -35,7 +35,7 @@ Configuration flows through four layers, applied in this order (later layers win
 1. **Makefile selectors and flags** (compile-time): `MODEL=`, `SIMULATION=`, `USE-HDF5=`, etc. decide what is compiled into the binary. The run file cannot override these — running a `sage16` binary with a `sham` run file fails fast at startup because `model.name` must match the compiled model.
 2. **`simulations/<sim>/simulation_info.yaml`** (catalog defaults): per-simulation cosmology, box size, particle mass, input file layout, and output defaults (`target_file_size_mb`, `forests_per_file`). Loaded first when the run file names the simulation.
 3. **Run-file YAML** (run-time): overrides the simulation defaults for `input:`/`output:` keys and supplies everything simulation_info cannot know (model parameters, module pipeline, snapshot selection, timestepping).
-4. **CLI flags** (invocation-time): logging verbosity, `--skip`, `--compress` — never stored in YAML; there is deliberately no YAML compression key.
+4. **CLI flags** (invocation-time): `--build-info` (print the build identity and exit), logging verbosity, `--skip`, `--compress` — never stored in YAML; there is deliberately no YAML compression key.
 
 The safety net at the YAML layers is unknown-key rejection: each fixed-schema section is checked against a `valid_keys[]` whitelist and any stray key is fatal with the exact message `Unknown key '<section>.<key>'` (from `reject_unknown_keys` in `src/core/read_parameter_file.c`) — e.g. `Unknown key 'output.snapshotlist'`. **TRAP: the top level of the run file has NO whitelist.** A misspelled top-level key (`substeps:` instead of `SubSteps:`, or a whole misnamed section) is silently ignored; only keys inside recognized sections are typo-safe, and `modules.parameters` keys, whose names are free, are typo-safe through a different check: one that no configured module reads is refused after module `init()`. Required-key validation at startup (`validate_and_postprocess`) is the backstop — it accumulates ALL missing/invalid required keys and reports them together before one fatal "Parameter validation failed".
 
@@ -65,11 +65,12 @@ Guards and conventions:
 
 ## CLI flags (invocation-time)
 
-`./mimic [flags] <run.yaml>` — verified against `parse_cli` in `src/core/main.c`. There is **no `--version` flag** (version info goes into output metadata instead).
+`./mimic [flags] <run.yaml>` — verified against `parse_cli` and the start of `main()` in `src/core/main.c`. There is **no `--version` flag** (version info goes into output metadata instead).
 
 | Flag | Effect |
 |---|---|
 | `-h`, `--help` | Print usage and exit |
+| `--build-info` | Print the compiled model, simulation, version, git commit and build date as one JSON line and exit; needs no run file and, in an MPI build, no launcher (answered before MPI start-up) |
 | `-v`, `--verbose` | Add context (timestamp, file:line) and enable `VERBOSE_LOG` |
 | `-d`, `--debug` | Most verbose: debug output plus context |
 | `-q`, `--quiet` | Warnings and errors only |

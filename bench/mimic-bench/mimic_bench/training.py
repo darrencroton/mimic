@@ -220,6 +220,19 @@ class ExcludedRun:
     reason: str
 
 
+class NoUsableRunError(TrainingError):
+    """A training request none of whose rows has a usable run.
+
+    Attributes:
+        excluded: Every requested row, each with its reason (:class:`ExcludedRun`), so a caller
+            can tell a row no run lists (:data:`NO_RUN`) from one whose runs are unusable.
+    """
+
+    def __init__(self, message: str, excluded: Sequence[ExcludedRun]) -> None:
+        super().__init__(message)
+        self.excluded = tuple(excluded)
+
+
 @dataclass(frozen=True)
 class Unsupported:
     """A column the emulator does not fit.
@@ -521,7 +534,7 @@ def _no_usable_row(
     sets: Sequence[str],
     reducer_identity: str,
     excluded: Sequence[ExcludedRun],
-) -> TrainingError:
+) -> NoUsableRunError:
     """The refusal of a request none of whose rows has a usable run: the exclusions counted by
     reason (a stale or several-runs reason with the key fields that differ) and what the operator
     can do: restore the changed file or use a new store when any run is stale by a changed
@@ -554,10 +567,11 @@ def _no_usable_row(
             "reduce its rows under this reducer set (with --retry-failed to re-run rows whose "
             "runs failed)"
         )
-    return TrainingError(
+    return NoUsableRunError(
         f"{store}: no row of set(s) {list(sets)} has a usable run (verified, or failed only "
         f"by a reduction, and reduced under reducer set {reducer_identity}); "
-        f"{len(excluded)} row(s) excluded ({by_reason}). {remedy}"
+        f"{len(excluded)} row(s) excluded ({by_reason}). {remedy}",
+        excluded,
     )
 
 

@@ -1,36 +1,47 @@
-# Plant rule for the `plant` stages on specs/sage16-calibration.yaml: an example holding the values
-# one planted-truth campaign fixed beforehand, not a default. `identifiable` and `points` are read
-# by `plant points`; `plant score` also reads `gates` and `identifiable` (a non-empty list). Every
-# key is required except `points.fixed`, `gates.recovery.containment_level` and, for a spec with no
-# SubSteps range (which has none to draw), `points.numerics`, which is then refused.
+# Plant rule for the `plant` stages on specs/sage16-calibration.yaml: one planted point, with no
+# coordinate fixed beforehand and no SubSteps of its own, since the spec holds SubSteps at 10.
+# `identifiable` and `points` are read by `plant points`; `plant score` also reads `gates` and
+# `identifiable` (a non-empty list). Every key is required except `points.fixed`, `gates` (which
+# `plant points` ignores and `plant score` requires) and `gates.recovery.containment_level`;
+# `points.numerics` is required exactly when the spec has a SubSteps range, and is refused here.
 #
 # Read by mimic_bench.plant.load_rule. Unit coordinates run over [0, 1] along each searched
 # parameter's range, linear in its scale; distances are Euclidean over the searched ones.
 
-# Searched parameters whose coordinate must also differ from the shipped one (min_distance below).
-identifiable: [SfrEfficiency, ReIncorporationFactor]
+# Searched parameters whose coordinate must also differ from the shipped one (min_distance below):
+# the two with the largest mean total Sobol index over the 23 masked columns of
+# specs/sage16-fit-core.yaml, all of smf_z0, in the sensitivity analysis of an emulator fitted with
+# each empty mass-function bin at its count floored at one. The emulator was fitted on the 128
+# parameter rows of the spec's pilot set, run on tree files 0-7 at SubSteps 10 and reduced to
+# smf_z0 as the spec defines it; no other statistic enters the index.
+identifiable: [SfrEfficiency, BlackHoleGrowthRate]
 
 points:
-  count: 3
+  count: 1
   # Bounds the searched coordinates of a point; the inert coordinate is drawn over [0, 1].
   domain: [0.1, 0.9]
   min_distance:
     shipped: 0.5        # from the shipped point
     identifiable: 0.15  # from the shipped value, in each identifiable coordinate
     pair: 0.6           # between two chosen points
-  numerics: [10, 10, 30]  # SubSteps of each point, inside the spec's range (when it has one)
   candidates_log2: 16     # 2**16 scrambled Sobol candidates
-  # The first point's coordinate is set here, outside `domain`, before any test.
-  fixed: {parameter: ReIncorporationFactor, unit: 0.95}
 
-# The tolerances `plant score` judges a planted calibration by.
+# The tolerances `plant score` judges a planted calibration by; each one's comment states the
+# condition it passes on. The recovery gate also needs the planted point non-implausible under the
+# fit's cut and the posterior converged (with `--independent-region`, the posterior agreement rule
+# passed instead), which take no tolerance here.
 gates:
-  width_bound: 0.80  # an identifiable parameter's 90% width, as a fraction of its searched range
+  # Each identifiable parameter's 90% width, as a fraction of its searched range, is at most this.
+  width_bound: 0.80
   recovery:
-    chi2_per_bin: 1.5  # the best run's score per masked column
-    sigma: 3.0         # the largest magnitude of a masked column's standardised residual
-    containment_level: 0.90  # every searched truth must lie in this central interval (optional)
+    chi2_per_bin: 1.5  # the best run's score per masked column is at most this
+    sigma: 3.0         # the best run's largest standardised residual magnitude is at most this
+    # Every searched parameter's truth has its CDF value on the whole chain (the fraction of draws
+    # below it) inside this level's central bounds, and the chain's two halves place it alike
+    # (optional; 0.90 when absent).
+    containment_level: 0.90
   inert:
-    total_index: 0.01         # the inert coordinate's total index, in every supported column
-    unconstrained_width: 0.80 # the inert coordinate's 90% width must exceed it
+    # The inert coordinate's total index is below this in every supported column.
+    total_index: 0.01
+    unconstrained_width: 0.80  # the inert coordinate's 90% width exceeds this
 # The agreement gate takes no tolerance: it reads the benchmark's own judgement of its scores.

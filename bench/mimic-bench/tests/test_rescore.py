@@ -34,7 +34,6 @@ import io
 import json
 import math
 import os
-import re
 import sys
 import unittest
 from unittest import mock
@@ -104,8 +103,6 @@ CANDIDATES = {"A": (1.0, 1.0), "B": (0.5, 2.0), "C": (1.5, 0.5)}
 SUBSTEPS = 10
 """The template's SubSteps, which the rescore resolves by default."""
 
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
-
 
 def fit_of(centres, weight) -> dict:
     return {
@@ -124,8 +121,8 @@ def fit_of(centres, weight) -> dict:
 
 
 def at_substeps_10(rng, rows: int) -> list:
-    """``rows`` unit points of the 13 searched parameters, the drawn SubSteps coordinate 0 (10)."""
-    return [[*rng.random(13).tolist(), 0.0] for _ in range(rows)]
+    """``rows`` unit points of the 12 searched parameters, the drawn SubSteps coordinate 0 (10)."""
+    return [[*rng.random(12).tolist(), 0.0] for _ in range(rows)]
 
 
 class RescoreCase(unittest.TestCase):
@@ -190,7 +187,7 @@ class RescoreCase(unittest.TestCase):
         (cls.root / FAKE_MIMIC_MODE).unlink()
         # The training runs, at drawn SubSteps, and the emulator.
         drawn = [0.0] * 6 + rng.uniform(0.3, 1.0, 6).tolist()  # SubSteps 10, then 12 to 20
-        points = [[*rng.random(13).tolist(), u] for u in drawn]
+        points = [[*rng.random(12).tolist(), u] for u in drawn]
         outcome = run(spec, "train", points)
         assert outcome.status == 0
         with StoreLock(cls.store):
@@ -202,11 +199,11 @@ class RescoreCase(unittest.TestCase):
         ]
         assert len(cls.train_at_10) == 6
         lines = []
-        status = emulate_command(
+        result = emulate_command(
             cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append
         )
-        assert status == 0, lines
-        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        assert result.status == 0, lines
+        cls.emulator = result.identity
         # The candidates, their values rewritten.
         outcome = run(spec, "cand", at_substeps_10(rng, 3))
         assert outcome.status == 0
@@ -499,11 +496,10 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.f1["path"].read_bytes(), before)
 
     def test_known_bad_a_stale_emulator_is_refused(self):
-        """R9: rescore recomputes its region through region.region after
-        region.emulator_training, so an emulator whose training sets now give another training
-        identity than its recorded one (a changed run, reduction, column transform or training
-        code, simulated) is refused (exit 1), naming both, and nothing is written. The known-good
-        is every other rescore here."""
+        """Rescore recomputes its region through region.region after region.emulator_training, so an
+        emulator whose training identity differs from the recorded one (a changed run, reduction,
+        column transform or training code, simulated) is refused (exit 1), naming both, and
+        nothing is written. The known-good is ``test_known_good_the_hand_worked_best_under_f2``."""
         before = self.f2["path"].read_bytes()
         real = region_module.training_data
 
@@ -529,10 +525,10 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.runs_logged(), self.logged)
 
     def test_known_bad_a_malformed_record_is_counted_and_the_scan_goes_on(self):
-        """R13: candidate B's record with its attempts in each shape no reader can read is
-        counted among the incompatible runs under the store's malformed-record reason (the key
-        written <key>), the scan goes on (C is still the best under F2, A, C and the training runs
-        still candidates), and the record's bytes are unchanged; then B is restored."""
+        """Candidate B's record with its attempts in each shape no reader can read is counted among
+        the incompatible runs under the store's malformed-record reason (the key written <key>), the
+        scan goes on (C is still the best under F2, A, C and the training runs still candidates),
+        and the record's bytes are unchanged; then B is restored."""
         key = self.candidates["B"]
         path = self.store / "runs" / key / "record.json"
         original = path.read_bytes()
@@ -558,10 +554,10 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.runs_logged(), self.logged)
 
     def test_an_empty_region_is_rescored(self):
-        """R14: under F2 with an implausibility cut of 1e-9 the recomputed region is empty (no
-        sample point's I is below it): the rescore still exits 0, records the empty region with
-        its best attainable point, and scores every compatible run (the score does not depend on
-        the cut), C still the best."""
+        """Under F2 with an implausibility cut of 1e-9 the recomputed region is empty (no sample
+        point's I is below it): the rescore still exits 0, records the empty region with its best
+        attainable point, and scores every compatible run (the score does not depend on the cut), C
+        still the best."""
         raw = fit_of(CENTRES[1:], 2)
         raw["implausibility_cut"] = 1e-9
         path = self.base / "f2-empty.yaml"
@@ -570,7 +566,7 @@ class TestRescore(RescoreCase):
         region = result["document"]["region"]
         self.assertTrue(region["empty"])
         self.assertEqual(region["volume"]["non_implausible"], 0)
-        self.assertIsNotNone(region["best_attainable"])
+        self.assertIn("rule_of_three_value", region["best_attainable"])
         self.assertEqual(result["document"]["best"]["key"], self.candidates["C"])
         self.assertEqual(
             result["document"]["candidates"]["count"], self.f2["document"]["candidates"]["count"]
@@ -653,9 +649,9 @@ class TestRescore(RescoreCase):
 
     def test_a_run_recorded_under_other_run_time_inputs_is_incompatible(self):
         """Candidate A's record carries the run-time inputs it ran under, the current ones: it is
-        compatible. Recorded under another simulation_info.yaml it is incompatible, naming the
-        role; with no run-time inputs recorded (a run stored before they were) it is compatible.
-        A scan against other current inputs counts every recorded run under that reason."""
+        compatible. Recorded under another simulation_info.yaml it is incompatible, naming the role;
+        with no run-time inputs recorded it is compatible. A scan against other current inputs
+        counts every recorded run under that reason."""
         key = self.candidates["A"]
         record = read_record(self.store, key)
         inputs = prepare_inputs(self.spec)

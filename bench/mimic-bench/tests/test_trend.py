@@ -104,10 +104,27 @@ class TrendCase(ReportCase):
         for steps in STEPS:
             before = set(os.listdir(cls.mine / "regions"))
             cls.command(
-                "region", "--spec", str(cls.own_spec), "--fit", str(cls.fit_path), "--emulator",
-                cls.emulator, "--n", "256", "--posterior", "--ess", "20", "--min-draws", "400",
-                "--max-steps", "60", "--seed", "1", "--substeps", str(steps),
-            )  # fmt: skip
+                "region",
+                "--spec",
+                str(cls.own_spec),
+                "--fit",
+                str(cls.fit_path),
+                "--emulator",
+                cls.emulator,
+                "--n",
+                "256",
+                "--posterior",
+                "--ess",
+                "20",
+                "--min-draws",
+                "400",
+                "--max-steps",
+                "60",
+                "--seed",
+                "1",
+                "--substeps",
+                str(steps),
+            )
             [new] = set(os.listdir(cls.mine / "regions")) - before
             cls.sampled[steps] = cls.mine / "regions" / new
 
@@ -135,9 +152,17 @@ class TrendCase(ReportCase):
     @classmethod
     def trend(cls, out, *arguments, spec=None, reference=14):
         return cls.main(
-            "trend", "--spec", str(spec or cls.own_spec), "--fit", str(cls.fit_path), *arguments,
-            "--reference", str(reference), "--out", str(out),
-        )  # fmt: skip
+            "trend",
+            "--spec",
+            str(spec or cls.own_spec),
+            "--fit",
+            str(cls.fit_path),
+            *arguments,
+            "--reference",
+            str(reference),
+            "--out",
+            str(out),
+        )
 
     @staticmethod
     def regions(*directories) -> list:
@@ -733,19 +758,33 @@ class TestRefusals(TrendCase):
         self.assertEqual(
             fields,
             {
-                "entries", "settings.substeps", "--reference", "model", "simulation", "box",
-                "fit identity", "reducer-set identity", "searched parameters",
-                "posterior levels", "template SHA-256",
+                "entries",
+                "settings.substeps",
+                "--reference",
+                "model",
+                "simulation",
+                "box",
+                "fit identity",
+                "reducer-set identity",
+                "searched parameters",
+                "posterior levels",
+                "template SHA-256",
             },
-        )  # fmt: skip
+        )
         for name, regions, entries, reference, error, field, out in self.rows:
             with self.subTest(name):
                 out = out or tmp_path(self) / "trend"
                 with self.assertRaises(error) as raised:
                     trend_command(
-                        self.own_spec, self.root, self.fit_path, regions=regions,
-                        entries=entries, reference=reference, out=out, report=lambda _: None,
-                    )  # fmt: skip
+                        self.own_spec,
+                        self.root,
+                        self.fit_path,
+                        regions=regions,
+                        entries=entries,
+                        reference=reference,
+                        out=out,
+                        report=lambda _: None,
+                    )
                 self.assertIs(type(raised.exception), error)
                 message = str(raised.exception)
                 if error is TrendError:
@@ -767,9 +806,20 @@ class TestRefusals(TrendCase):
         entry = (str(self.other_spec), str(self.other_region))
         level = tuple(map(str, self.entries["posterior levels"]))
         argv = [
-            "trend", "--spec", str(self.own_spec), "--fit", str(self.fit_path),
-            "--entry", *entry, "--entry", *level, "--reference", "20", "--out", str(out),
-        ]  # fmt: skip
+            "trend",
+            "--spec",
+            str(self.own_spec),
+            "--fit",
+            str(self.fit_path),
+            "--entry",
+            *entry,
+            "--entry",
+            *level,
+            "--reference",
+            "20",
+            "--out",
+            str(out),
+        ]
         with mock.patch("sys.stderr", io.StringIO()) as stderr:
             with self.assertRaises(SystemExit) as raised:
                 cli.main(argv)

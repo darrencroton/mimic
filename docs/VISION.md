@@ -117,6 +117,7 @@ These principles guide design decisions and implementation choices in Mimic.
 - Module metadata validation catches missing files, invalid processing modes, unknown property dependencies, and event wiring mistakes.
 - Module parameter validation happens in module `init()` because only the module knows its physical constraints.
 - A run-file model parameter that no configured module reads is refused at startup, so a misspelt or stale key cannot be silently ignored.
+- The executable reports the model and simulation it was built for in a structured form, so no tool learns them by parsing an error message.
 - Failing tests are treated as real problems, not documentation or test-suite noise.
 
 **In practice**: `make MODEL=<name> SIMULATION=<name> validate-modules`, `make MODEL=<name> SIMULATION=<name> check-generated`, and startup validation provide fast feedback before a long scientific run begins.
