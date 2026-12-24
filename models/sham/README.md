@@ -705,13 +705,13 @@ For the rarest galaxies, with masses now in `h^-2 Msun`: from `10^9.4` to `10^11
 
 Masses: `log10 M*` [h^-2 Msun], `z ≈ 0.04`. Never tuned; no pass mark.
 
-Against Zu & Mandelbaum (2015), Millennium's Type 1 satellite fraction is 0.05–0.10 low at 9.4–10.6, 0–0.06 high above; mini-Uchuu's is 0.05–0.17 low at 8.5–11.2, 0.01 high at 11.2–11.4, 0.05 low above (six galaxies). Millennium's catalogue misses part of the target at 8.5–9.4, so that bin is omitted. Against a fraction derived from Yang et al.'s (2012) mass functions, counting all but each halo's most massive galaxy, Millennium is 0.07–0.13 low at 9–10, 0–0.05 high at 10–11, 0.02 low at 11–11.5; mini-Uchuu 0.04–0.15 low.
+Against Zu & Mandelbaum (2015), Millennium's Type 1 satellite fraction is 0.05–0.10 low at 9.4–10.6, 0–0.06 high above; mini-Uchuu's is 0.05–0.17 low at 8.5–11.2, 0.01 high at 11.2–11.4, 0.05 low above (six galaxies). Millennium's catalogue misses part of the target at 8.5–9.4, so that bin is omitted. Against fractions derived from Yang et al.'s (2012) mass functions (edges lowered to Chabrier, most massive member central), Millennium is 0.07–0.13 low at 9–10, 0–0.05 high at 10–11, 0.02 low at 11–11.5; mini-Uchuu 0.04–0.15 low.
 
-For `wp(rp)` (Mpc/h), Hearin et al. (2014): above 10.6 both 5–60% high everywhere. Above 9.8 and 10.2, Millennium is within 10% below 0.4, then up to ~40% high; mini-Uchuu 10–20% low below 1.2, within 10% to 7, then 5–35% high. Farrow et al. (2015): at 9.5–10.5 both are low inside 0.3 (20–70%) and beyond 4 (15–40%). Between, mini-Uchuu is 5–35% low; Millennium up to 25% low at 9.5–10 but at 10–10.5 up to 21% high at 0.5–2.9. At 10.5–11, Millennium is up to 55% high at 0.15–2.5, mini-Uchuu within 20% below 4; both 10–40% low beyond 4.
+For `wp(rp)` (Mpc/h), Hearin et al. (2014): above 10.6 both 5–60% high everywhere. Above 9.8 and 10.2, Millennium is within 10% below 0.4, then up to ~40% high; mini-Uchuu 10–20% low below 1.2, within 10% to 7, then 5–35% high. Farrow et al. (2015): at 9.5–10.5 both are low inside 0.3 (20–70%) and beyond 4 (15–40%). Between, mini-Uchuu is 5–35% low; Millennium 24% low to 2% high at 9.5–10 but at 10–10.5 up to 21% high at 0.5–2.9. At 10.5–11, Millennium is up to 55% high at 0.15–2.5, mini-Uchuu within 20% below 4; both 10–40% low beyond 4.
 
 mini-Uchuu's Type 1 satellite fraction is 0.05–0.10 below Millennium's (9.4–11.4), threshold clustering up to 30% weaker.
 
-Missing orphans (lost subhaloes whose galaxies would survive) are a possible, untested cause of what is low: lower-mass satellites, small scales. Estimators, redshift and satellite definitions differ.
+Missing orphans (lost subhaloes whose galaxies would survive) are a possible, untested cause of what is low: lower-mass satellites, small scales. Mass estimators, redshift and satellite definitions differ.
 
 ## Follow-ups
 
