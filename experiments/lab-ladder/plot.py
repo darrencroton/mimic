@@ -979,7 +979,7 @@ def _draw_baryon(ax, data, snapshot, result, package):
             result,
             data.box,
             f"{BARYON_LABEL}, {package}, snapshot {snapshot} panel",
-            _outside(x, y, SMF_XLIM, SMF_YLIM),
+            _outside(x, y, SMF_CURVE.xlim, SMF_CURVE.ylim),
         )
         result.sources.append(table.path)
     state = _state(table, values)
@@ -1176,7 +1176,8 @@ def figure_smf(data):
         2, 2, (17.0, 10.5), f"Stellar mass function of the {data.box} box, by pipeline rung"
     )
     result = FigureResult("smf_ladder", figure)
-    result.xlim, result.ylim = SMF_XLIM, SMF_YLIM
+    curve = SMF_CURVE
+    result.xlim, result.ylim = curve.xlim, curve.ylim
     snapshots = (data.z0, data.z_high)
     for row, (package, rungs) in enumerate(data.ladder.packages.items()):
         for column, snapshot in enumerate(snapshots):
@@ -1189,7 +1190,7 @@ def figure_smf(data):
                 result,
                 (package, rungs, styles),
                 snapshot,
-                SMF_CURVE,
+                curve,
                 (handles, labels, series),
             )
             _note_coincident(result, curves, labels, series, f"snapshot {snapshot}")
@@ -1202,7 +1203,12 @@ def figure_smf(data):
                 handles.append(handle)
                 labels.append(label)
             _finish_axes(
-                ax, _title(data, package, snapshot), SMF_X_LABEL, SMF_Y_LABEL, SMF_XLIM, SMF_YLIM
+                ax,
+                _title(data, package, snapshot),
+                SMF_X_LABEL,
+                SMF_Y_LABEL,
+                curve.xlim,
+                curve.ylim,
             )
             _legend(ax, handles, labels)
     figure.subplots_adjust(left=0.06, right=0.99, top=0.93, bottom=0.07, wspace=0.72, hspace=0.3)
@@ -1216,7 +1222,8 @@ def figure_shmr(data):
         2, 2, (17.0, 10.5), f"Stellar-to-halo mass relation of the {data.box} box, by pipeline rung"
     )
     result = FigureResult("shmr_ladder", figure)
-    result.xlim, result.ylim = SHMR_XLIM, SHMR_YLIM
+    curve = SHMR_CURVE
+    result.xlim, result.ylim = curve.xlim, curve.ylim
     snapshots = (data.z0, data.z_high)
     for row, (package, rungs) in enumerate(data.ladder.packages.items()):
         for column, snapshot in enumerate(snapshots):
@@ -1228,7 +1235,7 @@ def figure_shmr(data):
                 result,
                 (package, rungs, styles),
                 snapshot,
-                SHMR_CURVE,
+                curve,
                 (handles, labels, series),
             )
             _note_coincident(result, curves, labels, series, f"snapshot {snapshot}")
@@ -1257,8 +1264,8 @@ def figure_shmr(data):
                 ends = _outside(
                     np.concatenate((x[both], x[both])),
                     np.concatenate((p16[both], p84[both])),
-                    SHMR_XLIM,
-                    SHMR_YLIM,
+                    curve.xlim,
+                    curve.ylim,
                 )
                 _warn(
                     result, data.box, f"{last} 16th to 84th percentile (snapshot {snapshot})", ends
@@ -1272,8 +1279,8 @@ def figure_shmr(data):
                 _title(data, package, snapshot),
                 SHMR_X_LABEL,
                 SHMR_Y_LABEL,
-                SHMR_XLIM,
-                SHMR_YLIM,
+                curve.xlim,
+                curve.ylim,
             )
             _legend(ax, handles, labels)
     figure.subplots_adjust(left=0.06, right=0.99, top=0.93, bottom=0.07, wspace=0.72, hspace=0.3)

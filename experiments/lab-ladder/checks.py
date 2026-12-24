@@ -1340,7 +1340,9 @@ def _read_join_inputs(
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Read the three run files; return the documents and the ``modules.parameters`` of each.
 
-    A file that cannot be read or checked is an error of ``result`` and is left out of both.
+    A file that cannot be read or checked is an error of ``result``. It is left out of the
+    documents; its ``modules.parameters`` is kept when they were read before the check that failed
+    (a bad ``output`` section, for instance).
     """
     documents: dict[str, dict[str, Any]] = {}
     parameters: dict[str, dict[str, Any]] = {}
@@ -1365,8 +1367,11 @@ def _expected_values(
 ) -> dict[str, tuple[decimal.Decimal, str]]:
     """Return each parameter's value by its rule, and the text it is written as.
 
-    A parameter the join rung or the shipped run file lacks, or the shipped value of which is not
-    a plain decimal, is an error of ``result`` and has no entry.
+    A parameter that the join rung or the shipped run file lacks is an error of ``result``, as is a
+    shipped value that is not a plain decimal. The entry is missing only when the shipped run file
+    gives no usable value (it lacks the parameter or its value is not a plain decimal) or, for a
+    product rule, when ``hubble_h`` is unknown; a join rung that lacks the parameter still gets
+    its entry from a valid shipped value.
     """
     expected: dict[str, tuple[decimal.Decimal, str]] = {}
     for parameter, rule in spec.rules.items():
