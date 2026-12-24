@@ -29,7 +29,6 @@ from mimic_bench.design import (  # noqa: E402
     proposed_cells,
     proposed_design,
     same_design,
-    sobol_columns,
     sobol_design,
     sobol_design_text,
     substeps_drawn_unit,
@@ -37,7 +36,7 @@ from mimic_bench.design import (  # noqa: E402
 )
 
 MINI_SPEC = Path(__file__).resolve().parent / "specs" / "mini-store-test.yaml"
-"""The test calibration spec: 13 searched parameters, SubSteps a log range [10, 20], the inert
+"""The test calibration spec: 12 searched parameters, SubSteps a log range [10, 20], the inert
 control ``InertControl`` log in [0.1, 10], one design set ``test`` of 2 rows."""
 
 
@@ -62,26 +61,39 @@ class TestProposedDesign(unittest.TestCase):
         """Point A is every searched coordinate and the drawn SubSteps at 0.5; point B every
         searched coordinate at 0 and the drawn SubSteps at 1.
 
-        By hand: a log parameter's midpoint is sqrt(low high), a linear one's (low + high) / 2;
-        at 0 each is its low. SfrEfficiency [0.01, 0.25] log: sqrt(0.0025) = 0.05, low 0.01.
-        RecycleFraction [0.2, 0.6] linear: 0.4, low 0.2. SubSteps [10, 20] log: A's drawn value
-        is sqrt(200) = 14.142..., rounded half up to 14, so u_SubSteps = log10(14 / 10) /
-        log10(2) = 0.4854268271702417; B's is 20 exactly, u_SubSteps 1. The inert unit
-        coordinates are numpy's PCG64 draws seeded 7, and InertControl [0.1, 10] log is
-        10**(-1 + 2 u)."""
+        By hand: a log parameter's midpoint is sqrt(low high), a linear one's (low + high) / 2; at 0
+        each is its low. SfrEfficiency [0.001, 0.25] log: sqrt(0.001 x 0.25) = sqrt(0.00025) =
+        0.015811388300841896, low 0.001. ThresholdMajorMerger [0.1, 0.5] linear: 0.3, low 0.1.
+        RecycleFraction is held, so it has no column. SubSteps [10, 20] log, drawn over [9.5, 20.5]
+        (mapping 2, the default): A's drawn value is sqrt(9.5 x 20.5) = 13.955..., rounded half up
+        to 14, so u_SubSteps = log10(14 / 10) / log10(2) = 0.4854268271702417; B's is the end
+        20.5 less the 40-digit decimal arithmetic's rounding error, 20.4999..., which rounds half
+        up to 20, u_SubSteps 1. The inert unit coordinates are numpy's PCG64 draws seeded 7, and
+        InertControl [0.1, 10] log is 10**(-1 + 2 u)."""
         spec = self.load()
         dimension = len(spec.parameters.searched) + 1
         design = proposed_design(
             spec, "prop", [[0.5] * dimension, [0.0] * (dimension - 1) + [1.0]], 7
         )
-        self.assertEqual(list(design.columns), sobol_columns(spec))
+        searched = [p.name for p in spec.parameters.searched]
+        expected = ["row_id"] + [c for name in searched for c in (f"u_{name}", name)]
+        expected += [
+            "u_SubSteps_drawn",
+            "u_SubSteps",
+            "SubSteps",
+            "u_InertControl",
+            "InertControl",
+            "keep",
+        ]
+        self.assertEqual(list(design.columns), expected)
         self.assertEqual([row.row_id for row in design.rows], ["prop-0000", "prop-0001"])
         self.assertEqual({row.keep for row in design.rows}, {0})
         a, b = design.rows
-        self.assertAlmostEqual(a.value("SfrEfficiency"), 0.05, delta=1e-15)
-        self.assertAlmostEqual(b.value("SfrEfficiency"), 0.01, delta=1e-15)
-        self.assertAlmostEqual(a.value("RecycleFraction"), 0.4, delta=1e-15)
-        self.assertEqual(b.value("RecycleFraction"), 0.2)
+        self.assertAlmostEqual(a.value("SfrEfficiency"), 0.015811388300841896, delta=1e-15)
+        self.assertAlmostEqual(b.value("SfrEfficiency"), 0.001, delta=1e-15)
+        self.assertAlmostEqual(a.value("ThresholdMajorMerger"), 0.3, delta=1e-15)
+        self.assertEqual(b.value("ThresholdMajorMerger"), 0.1)
+        self.assertNotIn("RecycleFraction", design.columns)
         for parameter in spec.parameters.searched:
             low, high = parameter.range
             middle = math.sqrt(low * high) if parameter.scale == "log" else (low + high) / 2
@@ -247,9 +259,12 @@ class TestProposedDesign(unittest.TestCase):
     def test_a_fixed_substeps_is_a_constant_column_and_takes_no_coordinate(self):
         spec = self.load(substeps={"fixed": 12})
         design = proposed_design(spec, "prop", [[0.5] * len(spec.parameters.searched)], 0)
-        self.assertEqual(list(design.columns), sobol_columns(spec))
+        searched = [p.name for p in spec.parameters.searched]
+        expected = ["row_id"] + [c for name in searched for c in (f"u_{name}", name)]
+        expected += ["SubSteps", "u_InertControl", "InertControl", "keep"]
+        self.assertEqual(list(design.columns), expected)
         self.assertEqual(design.rows[0].value("SubSteps"), 12)
-        with self.assertRaisesRegex(SobolDesignError, "point 0 has 14"):
+        with self.assertRaisesRegex(SobolDesignError, "point 0 has 13"):
             proposed_design(spec, "prop", [[0.5] * (len(spec.parameters.searched) + 1)], 0)
 
     def test_known_bad_refused_inputs(self):
@@ -263,8 +278,8 @@ class TestProposedDesign(unittest.TestCase):
             (("test", [good], 0), ": 'test'"),
             (("TEST", [good], 0), "'TEST'"),
             (("prop", [], 0), "proposed set 'prop'"),
-            (("prop", [good[:-1]], 0), "point 0 has 13"),
-            (("prop", [good, [*good, 0.5]], 0), "point 1 has 15"),
+            (("prop", [good[:-1]], 0), "point 0 has 12"),
+            (("prop", [good, [*good, 0.5]], 0), "point 1 has 14"),
             (("prop", [[*good[:-1], 1.5]], 0), "coordinate 1.5"),
             (("prop", [[-0.1, *good[1:]]], 0), "coordinate -0.1"),
             (("prop", [[math.nan, *good[1:]]], 0), "coordinate nan"),

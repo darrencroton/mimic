@@ -18,9 +18,8 @@ three points, each equal to a target matching it to that row alone (worked by ha
 kind without it (``rowless``, the table kind's ``observed`` only) giving that column no value,
 which a check definition keeps and reports.
 
-This module also holds the fixture the error-model and fit-definition tests share:
-:class:`TargetCase`, the fixture repository of ``test_reduction`` with both ``selection_fraction``
-files, ``constant_fraction``'s and the further tables :data:`EXTRA_TABLES`.
+The error-model and fit-definition tests share :class:`fixtures.TargetCase`, which supplies the
+``selection_fraction`` files, ``constant_fraction``'s file and the further observation tables.
 """
 
 import math
@@ -287,7 +286,7 @@ class TestModelRunTarget(TargetCase):
 
     def test_a_kind_is_given_the_spec_only_when_it_asks_for_it(self):
         """``needs_spec`` is found by attribute: a kind with it true is called with ``spec=``, any
-        other is called as before, and a fit that does not use model_run reads no store."""
+        other is called without ``spec=``, and a fit that does not use model_run reads no store."""
         calls = []
 
         def observed(*arguments, **keywords):
@@ -491,7 +490,7 @@ class TestTableOutputSpace(TargetCase):
         ends, and the bin centres (10.0, 10.09825, 10.19700) are not all table centres: the middle
         bin's centre is 0.00025 from its row's 10.098. Each bin's row is the one whose coordinate
         falls in its [lo, hi): rows 2, 1, 0 (the table lists descending mass), log10_phi -2.6,
-        -2.8, -3.0. (Matching a row by coordinate == bin centre gave NaN for the middle bin.)"""
+        -2.8, -3.0. (Exact centre matching would miss the middle row.)"""
         fit = self.fit(
             fixture_spec_raw(),
             fit_raw(
@@ -632,8 +631,9 @@ class TestShippedTargets(unittest.TestCase):
         """smf_z1p25 (24 bins, unevenly spaced centres), smf_z2p25 (13), bhbm_z0 (4 bins, each
         holding at least min_count 10 objects) and sfrd (7 snapshots) have a finite value in every
         column. Expected NaN: smf_z0's [11.7, 11.8) and [11.8, 11.9), whose Baldry rows hold no
-        galaxy (phi 0, so no log10); smd's snapshots 48-27 each match several rows (one value per
-        column comes only from one row), so only snapshot 63 (row 33) has a value."""
+        galaxy (phi 0, so no log10); smf_z0_driver's [6, 6.25), [6.5, 6.75) and [11.75, 12),
+        whose rows of observations/driver2022_smf.csv (log10_mass 6.125, 6.625 and 11.875) have
+        empty log10_phi and err_log10_phi cells, the paper's "-" for a bin with no detections."""
         spec = load_calibration_spec(
             REPO_ROOT / "bench" / "mimic-bench" / "specs" / "sage16-calibration.yaml", REPO_ROOT
         )
@@ -652,11 +652,11 @@ class TestShippedTargets(unittest.TestCase):
             nan,
             {
                 "smf_z0": ["[11.7, 11.8)", "[11.8, 11.9)"],
+                "smf_z0_driver": ["[6, 6.25)", "[6.5, 6.75)", "[11.75, 12)"],
                 "bhbm_z0": [],
                 "sfrd": [],
                 "smf_z1p25": [],
                 "smf_z2p25": [],
-                "smd": ["snap048", "snap041", "snap037", "snap032", "snap027"],
             },
         )
 

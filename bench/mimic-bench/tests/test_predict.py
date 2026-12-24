@@ -196,9 +196,17 @@ class PredictCase(ReportCase):
 
     def predict(self, *options, region=None, fit=None):
         return self.main(
-            "--store", str(self.mine), "predict", "--spec", str(self.spec_path), "--fit",
-            str(fit or self.fit_path), "--region", str(region or self.directory), *options,
-        )  # fmt: skip
+            "--store",
+            str(self.mine),
+            "predict",
+            "--spec",
+            str(self.spec_path),
+            "--fit",
+            str(fit or self.fit_path),
+            "--region",
+            str(region or self.directory),
+            *options,
+        )
 
     def written(self, directory=None) -> list:
         return sorted((directory or self.directory).glob("predict-*.json"))
@@ -345,10 +353,18 @@ class TestBand(PredictCase):
         again = tmp_path(self) / "again"
         shutil.copytree(self.store, again)
         status, out, err = self.main(
-            "--store", str(again), "predict", "--spec", str(self.spec_path), "--fit",
-            str(self.fit_path), "--region", str(again / "regions" / self.region.name),
-            "--draws", str(DRAWS),
-        )  # fmt: skip
+            "--store",
+            str(again),
+            "predict",
+            "--spec",
+            str(self.spec_path),
+            "--fit",
+            str(self.fit_path),
+            "--region",
+            str(again / "regions" / self.region.name),
+            "--draws",
+            str(DRAWS),
+        )
         self.assertEqual(status, 0, err)
         [second] = self.written(again / "regions" / self.region.name)
         self.assertEqual((first.name, first.read_bytes()), (second.name, second.read_bytes()))
@@ -568,11 +584,26 @@ class TestConfirm(PredictCase):
         commands = {
             "predict": lambda: self.confirmed(0),
             "benchmark": lambda: self.main(
-                "--store", str(self.mine), "benchmark", *spec, "--emulator", self.emulator,
-                "--region", str(self.directory), "--size", "2", "--generations", "1",
-                "--starts", "1", "--polish-max-iterations", "1", "--workers", "4",
+                "--store",
+                str(self.mine),
+                "benchmark",
+                *spec,
+                "--emulator",
+                self.emulator,
+                "--region",
+                str(self.directory),
+                "--size",
+                "2",
+                "--generations",
+                "1",
+                "--starts",
+                "1",
+                "--polish-max-iterations",
+                "1",
+                "--workers",
+                "4",
             ),
-        }  # fmt: skip
+        }
         for name, command in commands.items():
             with self.subTest(command=name, inputs="changed"):
                 tree.write_bytes(original + b"\0")

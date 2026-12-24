@@ -15,9 +15,9 @@ kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x; the constant ``
 column is dropped. ``V_k(x)`` is the noise variance of the training run nearest to x, so the
 likelihood has a jump wherever the nearest run changes (:data:`PIECEWISE_NOTE`). A statistic may
 declare a ``sense`` (``upper`` or ``lower``, a limit; :func:`mimic_bench.fit_definition.sided`):
-its columns have the censored term ``w_s(k) ln Phi(d_k)`` in place of the bracket, ``Phi`` the
-standard normal CDF and ``d_k`` the standardised distance on the satisfied side
-(:data:`CENSORED_NOTE`), so a limit's term does not favour a smaller ``S_k``.
+its columns contribute ``w_s(k) ln Phi(d_k)`` to ``log L``, in place of the whole two-sided
+contribution, ``Phi`` the standard normal CDF and ``d_k`` the standardised distance on the
+satisfied side (:data:`CENSORED_NOTE`), so a limit's term has no ``ln S_k`` term.
 
 Prior (:func:`log_prior`). Flat in the sampled coordinates: each searched parameter's unit
 coordinate, linear in its scale coordinate (flat in log10 of the value for a ``log`` parameter), and
@@ -34,14 +34,37 @@ at its own value, draws can reach searched coordinates outside the region's rang
 
 Sampler (:func:`ensemble_sampler`). An ensemble sampler with the differential-evolution move (ter
 Braak 2006; :data:`MOVE`), the walkers updated in two halves, each moved along the difference of
-two walkers of the other, in the unit cube of the sampled coordinates. The starts
+two walkers of the other, in the unit cube of the sampled coordinates, each proposal's step drawn
+from a fixed mixture of two sizes (:data:`DE_MIXTURE`), and walkers far below the others reset
+during the burn-in only (:data:`RESET_NOTE`). The starts
 (:func:`choose_starts`) take their searched coordinates from distinct points of the region's sample
 and their inert coordinate from a uniform draw, redrawn while the start has no posterior density,
 then the region's value; fewer than half the starts keeping a drawn value is refused, because
 starts that share one inert value would leave it only by the move's small added noise. The chain
 stops when every coordinate converges and the retained draws reach a minimum (checks at
 :data:`CHECK_RULE`), or at the step limit; the first ``burn_fraction`` of the steps is burn-in. A
-coordinate that misses a condition is a :class:`Shortfall`, reported and never raised.
+check stops the chain only when its burn-in covers the last reset, so the retained chain holds no
+reset. A coordinate that misses a condition is a :class:`Shortfall`, reported and never raised.
+
+Validity of the move. The mixture's component is drawn independently of the walkers' positions
+and each component's proposal is symmetric (the pair (j, i) proposes the way back with the same
+step), so the Metropolis acceptance ``min(1, p(Y) / p(X_k))`` is unchanged and each half's update
+leaves the posterior invariant, as a single step size does.
+
+Bias of the resets. A reset moves a walker onto a copy of another, which is not a Markov move: it is
+allowed in the burn-in only, and judged by log p, not by mass. A reset does not mean the walker was
+stuck: with ``tau`` longer than a chunk, a chunk's mean log p is close to one draw, so walkers that
+mix normally also fall below the threshold in some chunks and are reset. Where a real mode of lower
+log p is one the move cannot cross back into once it is empty (for example behind a region of no or
+negligible density, or two modes far apart, as in test_posterior's ``TestTwoModes``), the walkers in
+it are moved out and none may return, so the retained chain undersamples that mode or misses it,
+and the split R-hat does not show it. The stall flag adds a second case, whatever the mode's log p:
+a mode too narrow for the move to step within, whose walkers accept nothing in a chunk. The
+posterior records each reset with the walker's position before it (``convergence.resets``), from
+which such a region can be found and its mass compared.
+The retained chain may begin right after the last reset, while the copied walkers lie close to
+their sources, which lowers the split R-hat and raises the ESS for a while; this matters only
+when the stop rule is met before twice the step of the last reset.
 
 Effective sample size (:func:`autocorrelation`). ESS = retained draws (steps times walkers) /
 ``tau``, ``tau`` from the walker-averaged autocorrelation function of :func:`_walker_acf` with
@@ -112,9 +135,14 @@ from mimic_bench.training import TrainingData
 from scipy.signal import fftconvolve
 from scipy.special import log_ndtr
 
-FORMAT_VERSION = 2
-"""The version of ``posterior.json``'s layout. Format 2 samples the inert coordinate as the chain's
-last column; format 1 conditioned it at the region's value."""
+FORMAT_VERSION = 3
+"""The version of ``posterior.json``'s layout. Format 3 records the step-size mixture and the
+burn-in resets in ``settings``, and the resets and the mixture's counts in ``convergence``.
+Format 2, the same layout without them (one step size, no resets), is read too. Format 1, which
+conditions the inert coordinate at the region's value, is refused."""
+
+READ_FORMATS = (2, 3)
+"""The ``posterior.json`` formats :func:`read_posterior` reads (:func:`refuse_format`)."""
 
 FORMAT_REMEDY = (
     "refit the emulator and compute a new region with --posterior (a written region is never "
@@ -126,9 +154,9 @@ POSTERIOR_JSON = "posterior.json"
 POSTERIOR_NPZ = "posterior-draws.npz"
 
 MOVE = "differential_evolution"
-"""The sampler's move, recorded in ``settings.move``. A posterior written before it records
-``settings.stretch_scale`` instead (the stretch move of Goodman and Weare 2010, scale 2); every
-reader still reads it."""
+"""The sampler's move, recorded in ``settings.move``. A posterior whose ``settings`` record
+``stretch_scale`` in place of the move fields (the stretch move of Goodman and Weare 2010, scale 2)
+is read too."""
 
 DE_SCALE = 2.38
 """The differential-evolution move's ``gamma`` is ``DE_SCALE / sqrt(2 D)`` for ``D`` sampled
@@ -140,6 +168,53 @@ DE_JITTER = 1e-2
 DE_NOISE = 1e-5
 """The sd, in unit coordinates, of the Gaussian added to each proposal, so the walkers' differences
 need not span every direction."""
+
+DE_MIXTURE = ((0.9, 0.25), (0.1, 1.0))
+"""The step-size mixture: ``(probability, factor)`` pairs, each proposal's ``gamma`` multiplied by
+the factor of one component drawn with its probability, independently of the walkers' positions
+(see the module docstring for why the posterior stays invariant). Mostly a quarter of the full
+step, which is accepted far more often where the posterior is narrow or bounded; sometimes the full
+step, which crosses the posterior's width."""
+
+DE_MIXTURE_RULE = (
+    "each proposal's gamma is de_scale / sqrt(2 D) x (1 + de_jitter N(0, 1)) x f, f the factor of "
+    "one de_mixture component drawn with its probability, independently of the walkers' "
+    "positions; each component's proposal is symmetric, so the Metropolis acceptance is "
+    "unchanged and the posterior invariant"
+)
+"""The statement of the move's step every output carries."""
+
+RESET_STEPS = 5_000
+"""The default last step at which a walker may be reset (:attr:`SamplerSettings.reset_steps`). The
+resets end at the smaller of this step and the step limit's burn-in, so the burn-in of a chain
+stopped at the step limit covers them too."""
+
+RESET_DELTA_RULE = "sqrt(D / 2), D the sampled coordinates"
+"""How :func:`reset_delta` sets the reset threshold: ``sqrt(D / 2)`` is the sd of one draw's log p
+under a D-dimensional Gaussian posterior, well above the spread of chunk means when ``tau`` is short
+against a chunk; when it is long, a chunk mean is close to one draw and mixing walkers cross the
+threshold too."""
+
+RESET_RULE = (
+    "at the end of each chunk up to step reset_until_step, a walker whose mean log p over the "
+    "chunk is more than reset_delta_logp below the median of the walkers' chunk means, or that "
+    "accepted no proposal in the chunk, is moved onto an exact copy (position and log p) of a "
+    "walker not so flagged, chosen uniformly from a stream of the posterior seed apart from the "
+    "move's; none is reset when every walker is flagged. A check stops the chain only when its "
+    "burn-in covers the last reset, so the retained chain holds no reset"
+)
+"""The statement of the resets every output carries."""
+
+RESET_NOTE = (
+    "a reset does not mean the walker was stuck: walkers that mix normally also fall that far "
+    "below the median in some chunks and are reset; resets bias the posterior where a real mode "
+    "of lower log p is one the move cannot cross back into once it is empty (for example behind "
+    "a region of no or negligible density): its walkers are moved out and none may return, so "
+    "the retained chain undersamples or misses that mode, and the split R-hat does not show it; "
+    "the same holds, whatever its log p, for a mode too narrow for the move to step within, whose "
+    "walkers accept nothing in a chunk; each event's position_before gives where a reset walker was"
+)
+"""The resets' caveat every output carries beside their events."""
 
 WALKERS_PER_DIMENSION = 4
 """The default walkers per sampled coordinate (the searched parameters and the inert one)."""
@@ -289,13 +364,14 @@ def sampled_parameters(spec: Any) -> tuple[Any, ...]:
 
 
 def refuse_format(document: Any, path: Any, error: type[ValueError]) -> None:
-    """Refuse a ``posterior.json`` of another layout than :data:`FORMAT_VERSION`, before reading
-    any other field; ``error`` names the file, the version found and :data:`FORMAT_REMEDY`."""
+    """Refuse a ``posterior.json`` of a layout not in :data:`READ_FORMATS`, before reading any
+    other field; ``error`` names the file, the version found and :data:`FORMAT_REMEDY`."""
     found = document.get("format_version") if isinstance(document, Mapping) else None
-    if type(found) is not int or found != FORMAT_VERSION:
+    if type(found) is not int or found not in READ_FORMATS:
+        readable = " or ".join(str(version) for version in READ_FORMATS)
         raise error(
-            f"{path}: a posterior of format version {found!r}, not {FORMAT_VERSION} (format "
-            f"{FORMAT_VERSION} samples the inert coordinate); {FORMAT_REMEDY}"
+            f"{path}: a posterior of format version {found!r}, not {readable} (each samples "
+            f"the inert coordinate); {FORMAT_REMEDY}"
         )
 
 
@@ -368,7 +444,8 @@ class PriorRegion:
     """The prior's support and what evaluates it (:func:`prior_region`).
 
     The support is the sampled unit box restricted to the non-implausible points of ``fit`` on
-    ``emulator``, each judged at its own inert value, at the region's SubSteps.
+    ``emulator``, each judged at its own inert value, at the region's SubSteps; the whole sampled
+    unit box when the region is empty.
 
     Attributes:
         sampled: The sampled coordinates' indices among the emulator's inputs, in the chain's
@@ -680,8 +757,9 @@ def shortfalls(
 ) -> tuple[Shortfall, ...]:
     """The coordinates that miss a convergence condition, each with every condition it misses.
 
-    The window and the ESS are always judged; the chain length only with ``steps`` (the retained
-    steps) and the split R-hat only with ``rhat`` (:func:`split_rhat`). The sampler passes both.
+    The window is always judged, and the ESS only when the window is found; the chain length only
+    with ``steps`` (the retained steps) and the split R-hat only with ``rhat``
+    (:func:`split_rhat`). The sampler passes both.
     """
     ess = correlation.ess
     dimension = ess.size
@@ -724,6 +802,8 @@ class SamplerSettings:
         walkers: None for :data:`WALKERS_PER_DIMENSION` times the sampled coordinates.
         burn_fraction: The fraction of steps discarded as burn-in, in [0, 1).
         seed: The sampler's seed (also the starts' choice), 0 to 2**32 - 1.
+        reset_steps: The last step at which a walker may be reset (:data:`RESET_NOTE`), 0 for
+            none; the resets also end at the step limit's burn-in (:meth:`reset_until`).
     """
 
     walkers: int | None = None
@@ -733,6 +813,12 @@ class SamplerSettings:
     burn_fraction: float = DEFAULT_BURN
     seed: int = 0
     chunk: int = CHUNK_STEPS
+    reset_steps: int = RESET_STEPS
+
+    def reset_until(self) -> int:
+        """The last step at which a walker may be reset: the smaller of :attr:`reset_steps` and
+        the step limit's burn-in, ``floor(burn_fraction x max_steps)``."""
+        return min(self.reset_steps, math.floor(self.burn_fraction * self.max_steps))
 
     def walkers_for(self, dimension: int) -> int:
         """The walkers for ``dimension`` sampled coordinates (:func:`sampled_dimension`)."""
@@ -743,8 +829,8 @@ class SamplerSettings:
 
         Raises:
             PosteriorError: For a walker count below twice the sampled coordinates or 4, a target,
-                minimum, step limit or chunk below 1, a burn-in fraction outside [0, 1) or a seed
-                outside [0, 2**32 - 1].
+                minimum, step limit or chunk below 1, a reset step below 0, a burn-in fraction
+                outside [0, 1) or a seed outside [0, 2**32 - 1].
         """
         walkers = self.walkers_for(dimension)
         if _not_int(walkers) or walkers < max(2 * dimension, 4):
@@ -761,6 +847,10 @@ class SamplerSettings:
         ):
             if _not_int(value) or value < 1:
                 raise PosteriorError(f"{label} must be a positive integer, found {value!r}")
+        if _not_int(self.reset_steps) or self.reset_steps < 0:
+            raise PosteriorError(
+                f"reset_steps must be a non-negative integer, found {self.reset_steps!r}"
+            )
         burn = self.burn_fraction
         if isinstance(burn, bool) or not isinstance(burn, (int, float)):
             raise PosteriorError(f"the burn-in fraction must be in [0, 1), found {burn!r}")
@@ -797,12 +887,74 @@ class SamplerSettings:
             "de_scale": DE_SCALE,
             "de_jitter": DE_JITTER,
             "de_noise": DE_NOISE,
+            "de_mixture": [
+                {"probability": probability, "factor": factor} for probability, factor in DE_MIXTURE
+            ],
+            "de_mixture_rule": DE_MIXTURE_RULE,
             "window_c": WINDOW_C,
+            "reset_steps": self.reset_steps,
+            "reset_until_step": self.reset_until(),
+            "reset_delta_logp": reset_delta(dimension),
+            "reset_delta_rule": RESET_DELTA_RULE,
+            "reset_stall_steps": self.chunk,
+            "reset_rule": RESET_RULE,
+            "stop_requires_burn_covers_last_reset": True,
         }
 
 
 def _not_int(value: Any) -> bool:
     return isinstance(value, bool) or not isinstance(value, int)
+
+
+def reset_delta(dimension: int) -> float:
+    """The reset threshold in log p for ``dimension`` sampled coordinates
+    (:data:`RESET_DELTA_RULE`)."""
+    return math.sqrt(dimension / 2.0)
+
+
+def step_factors(rng: np.random.Generator, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """``n`` proposals' step factors and the index of the :data:`DE_MIXTURE` component each was
+    drawn from: one uniform draw of ``rng`` per proposal, component ``k`` where it falls in the
+    ``k``-th band of the cumulative probabilities."""
+    probabilities = np.array([probability for probability, _ in DE_MIXTURE])
+    factors = np.array([factor for _, factor in DE_MIXTURE])
+    component = np.searchsorted(np.cumsum(probabilities), rng.random(n), side="right")
+    component = np.minimum(component, len(DE_MIXTURE) - 1)
+    return factors[component], component
+
+
+@dataclass(frozen=True)
+class Reset:
+    """One walker's reset (:data:`RESET_RULE`).
+
+    Attributes:
+        step: The steps run when it was reset (a chunk's end).
+        walker: The reset walker's index (0-based, in the chain's walker order).
+        source: The source walker's index (the walker it was copied from).
+        chunk_mean_logp: Its mean log p over the chunk.
+        median: The median of the walkers' chunk means.
+        accepts: Its accepted proposals in the chunk.
+        position_before: Its unit coordinates before the copy.
+    """
+
+    step: int
+    walker: int
+    source: int
+    chunk_mean_logp: float
+    median: float
+    accepts: int
+    position_before: tuple[float, ...]
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "step": self.step,
+            "walker": self.walker,
+            "source": self.source,
+            "chunk_mean_logp": self.chunk_mean_logp,
+            "median": self.median,
+            "accepts": self.accepts,
+            "position_before": list(self.position_before),
+        }
 
 
 @dataclass(frozen=True)
@@ -815,6 +967,9 @@ class Chain:
         steps: The steps taken in all, burn-in included.
         projected: The steps the stop rule was projected to need at the last check
             (:func:`projected_steps`).
+        resets: Every reset, in order (all in the burn-in).
+        component_proposals: The proposals drawn from each :data:`DE_MIXTURE` component.
+        component_accepts: Those accepted, per component.
     """
 
     chain: np.ndarray = field(repr=False)
@@ -828,6 +983,14 @@ class Chain:
     stopped: str
     rhat: np.ndarray | None = field(default=None, repr=False)
     projected: int | None = None
+    resets: tuple[Reset, ...] = ()
+    component_proposals: tuple[int, ...] = ()
+    component_accepts: tuple[int, ...] = ()
+
+    @property
+    def last_reset(self) -> int:
+        """The step of the last reset (0 when none)."""
+        return self.resets[-1].step if self.resets else 0
 
     @property
     def draws(self) -> int:
@@ -868,19 +1031,32 @@ def projected_steps(
 
 
 def progress_line(
-    steps: int, correlation: Autocorrelation, retained: int, projected: int | None
+    steps: int,
+    correlation: Autocorrelation,
+    retained: int,
+    projected: int | None,
+    withheld: int | None = None,
 ) -> str:
     """One convergence check's progress: the steps run, the largest ``tau`` estimate, the shortest
-    retained chain in ``tau`` and the steps the stop rule is projected to need."""
+    retained chain in ``tau`` and the steps the stop rule is projected to need; with ``withheld``
+    (the last reset's step), that the stop rule is met but the stop withheld because the burn-in
+    does not cover that reset."""
     usable = correlation._usable
     if not usable.any():
-        return f"posterior: {steps} steps; no tau estimate yet"
-    bound = "" if correlation.window_found[usable].all() else ", a lower bound"
-    shortest = float(np.nanmin(correlation.chain_taus(retained)))
-    return (
-        f"posterior: {steps} steps; largest tau {float(correlation.tau[usable].max()):.4g}{bound}; "
-        f"shortest chain {shortest:.3g} tau; projected need about {projected} steps"
-    )
+        line = f"posterior: {steps} steps; no tau estimate yet"
+    else:
+        bound = "" if correlation.window_found[usable].all() else ", a lower bound"
+        shortest = float(np.nanmin(correlation.chain_taus(retained)))
+        line = (
+            f"posterior: {steps} steps; largest tau {float(correlation.tau[usable].max()):.4g}"
+            f"{bound}; shortest chain {shortest:.3g} tau; projected need about {projected} steps"
+        )
+    if withheld is not None:
+        line += (
+            f"; stop withheld: the burn-in ({steps - retained} steps) does not cover the last "
+            f"reset at step {withheld}"
+        )
+    return line
 
 
 def ensemble_sampler(
@@ -898,11 +1074,21 @@ def ensemble_sampler(
 
     Each step moves the first half of the walkers, each by ``Y = X_k + gamma (X_i - X_j) + e``
     with ``X_i`` and ``X_j`` two distinct walkers of the second half drawn uniformly, ``gamma`` =
-    :data:`DE_SCALE` / sqrt(2 D) times ``1 + DE_JITTER N(0, 1)`` and ``e`` Gaussian of sd
-    :data:`DE_NOISE` in each coordinate, accepted with probability ``min(1, p(Y) / p(X_k))`` (the
-    proposal is symmetric: the pair (j, i) proposes the way back); then the second half against the
-    first, updated. A half never proposes from its own walkers, so each half's update leaves the
-    posterior invariant given the other's.
+    :data:`DE_SCALE` / sqrt(2 D) times ``1 + DE_JITTER N(0, 1)`` times the factor of a
+    :data:`DE_MIXTURE` component drawn independently of the positions (:func:`step_factors`) and
+    ``e`` Gaussian of sd :data:`DE_NOISE` in each coordinate, accepted with probability ``min(1,
+    p(Y) / p(X_k))`` (each component's proposal is symmetric: the pair (j, i) proposes the way back
+    with the same step); then the second half against the first, updated. A half never proposes
+    from its own walkers, so each half's update leaves the posterior invariant given the other's.
+
+    At the end of each chunk up to :meth:`SamplerSettings.reset_until`, walkers are reset by
+    :data:`RESET_RULE` (each a :class:`Reset`, and one progress line through ``report`` for each
+    chunk with a reset), from the third stream spawned from ``numpy.random.SeedSequence(seed)``
+    (:func:`choose_starts` takes the first two). A check whose burn-in does not cover the last reset
+    does not stop the chain; when it meets every other stop condition, its progress line says the
+    stop is withheld; the step limit's check always covers it. The retained chain may begin right
+    after the last reset (see the module docstring). The resets bias the posterior in the cases
+    :data:`RESET_NOTE` describes.
 
     Args:
         log_prob: The log posterior, vectorised: points of shape (n, D) to values of shape (n,).
@@ -926,6 +1112,12 @@ def ensemble_sampler(
     if np.unique(start, axis=0).shape[0] != walkers:
         raise PosteriorError("the walkers' starts are not distinct points")
     rng = np.random.default_rng(seed)
+    reset_rng = np.random.default_rng(np.random.SeedSequence(seed).spawn(3)[2])
+    reset_until = settings.reset_until()
+    delta = reset_delta(dimension)
+    resets: list[Reset] = []
+    proposals = np.zeros(len(DE_MIXTURE), dtype=np.int64)
+    taken = np.zeros(len(DE_MIXTURE), dtype=np.int64)
     position = start.copy()
     current = np.asarray(log_prob(position), dtype=np.float64)
     if not np.all(np.isfinite(current)):
@@ -950,12 +1142,15 @@ def ensemble_sampler(
             )
             positions = _grown(positions, capacity, steps)
             log_values = _grown(log_values, capacity, steps)
+        chunk_accepts = np.zeros(walkers, dtype=np.int64)
         for step in range(steps, steps + length):
             for moving, partners in (halves, halves[::-1]):
                 n = moving.size
                 i = rng.integers(partners.size, size=n)
                 j = (i + 1 + rng.integers(partners.size - 1, size=n)) % partners.size
                 scale = gamma * (1.0 + DE_JITTER * rng.standard_normal(n))
+                factor, component = step_factors(rng, n)
+                scale *= factor
                 difference = position[partners[i]] - position[partners[j]]
                 proposal = position[moving] + scale[:, None] * difference
                 proposal += DE_NOISE * rng.standard_normal((n, dimension))
@@ -964,9 +1159,28 @@ def ensemble_sampler(
                 position[moving[accept]] = proposal[accept]
                 current[moving[accept]] = new[accept]
                 accepted += int(accept.sum())
+                chunk_accepts[moving[accept]] += 1
+                proposals += np.bincount(component, minlength=len(DE_MIXTURE))
+                taken += np.bincount(component[accept], minlength=len(DE_MIXTURE))
             positions[step] = position
             log_values[step] = current
         steps += length
+        if steps <= reset_until:
+            done = reset_walkers(
+                position,
+                current,
+                log_values[steps - length : steps],
+                chunk_accepts,
+                steps,
+                delta,
+                reset_rng,
+            )
+            if done and report is not None:
+                report(
+                    f"posterior: {steps} steps; reset {len(done)} walker(s) "
+                    f"{[event.walker for event in done]} (burn-in, until step {reset_until})"
+                )
+            resets.extend(done)
         # A scheduled check within one chunk of the step limit is left to the limit's own.
         scheduled = steps >= next_check and settings.max_steps - steps >= settings.chunk
         if not scheduled and steps < settings.max_steps:
@@ -978,10 +1192,13 @@ def ensemble_sampler(
         short = shortfalls(correlation, settings.ess, rhat, retained.shape[0])
         enough = retained.shape[0] * walkers >= settings.min_draws
         projected = projected_steps(correlation, settings, walkers)
+        last_reset = resets[-1].step if resets else 0
+        met = not short and enough
+        withheld = last_reset if met and burn < last_reset else None
         if report is not None:
-            report(progress_line(steps, correlation, retained.shape[0], projected))
-        if (not short and enough) or steps >= settings.max_steps:
-            stopped = "converged" if not short and enough else "max_steps"
+            report(progress_line(steps, correlation, retained.shape[0], projected, withheld))
+        if (met and withheld is None) or steps >= settings.max_steps:
+            stopped = "converged" if met else "max_steps"
             return Chain(
                 chain=retained,
                 log_prob=log_values[burn:steps],
@@ -994,10 +1211,51 @@ def ensemble_sampler(
                 stopped=stopped,
                 rhat=rhat,
                 projected=projected,
+                resets=tuple(resets),
+                component_proposals=tuple(int(count) for count in proposals),
+                component_accepts=tuple(int(count) for count in taken),
             )
         # Release the check's view, so a buffer replaced when it next grows is freed at once.
         del retained
         next_check = max(steps + settings.chunk, math.ceil(CHECK_FACTOR * steps))
+
+
+def reset_walkers(
+    position: np.ndarray,
+    current: np.ndarray,
+    chunk_values: np.ndarray,
+    chunk_accepts: np.ndarray,
+    steps: int,
+    delta: float,
+    rng: np.random.Generator,
+) -> list[Reset]:
+    """Reset the walkers :data:`RESET_RULE` flags after the chunk whose log p are ``chunk_values``
+    (steps, walkers) and whose accepted proposals per walker are ``chunk_accepts``, in place, in
+    increasing walker order, each copied from a walker drawn uniformly by ``rng`` from those not
+    flagged; none when every walker is flagged."""
+    means = chunk_values.mean(axis=0)
+    median = float(np.median(means))
+    flagged = (means < median - delta) | (chunk_accepts == 0)
+    healthy = np.flatnonzero(~flagged)
+    if not flagged.any() or healthy.size == 0:
+        return []
+    done = []
+    for walker in np.flatnonzero(flagged):
+        source = int(healthy[rng.integers(healthy.size)])
+        done.append(
+            Reset(
+                steps,
+                int(walker),
+                source,
+                float(means[walker]),
+                median,
+                int(chunk_accepts[walker]),
+                tuple(float(v) for v in position[walker]),
+            )
+        )
+        position[walker] = position[source]
+        current[walker] = current[source]
+    return done
 
 
 def _grown(buffer: np.ndarray, capacity: int, filled: int) -> np.ndarray:
@@ -1344,8 +1602,12 @@ def check_levels(levels: Sequence[float]) -> tuple[float, ...]:
 
 
 def default_split_bounds(levels: Sequence[float]) -> tuple[float, float]:
-    """The central bounds of the largest level: ``((1 - L) / 2, 1 - (1 - L) / 2)``, so a truth's
-    ``q`` is inside exactly when the truth lies in the containment interval."""
+    """The central bounds of the largest level: ``((1 - L) / 2, 1 - (1 - L) / 2)``.
+
+    A truth's ``q`` (the fraction of draws below it) inside these bounds agrees with the truth
+    inside the level's interval, whose ends are interpolated between draws, except for a truth
+    between the two draws next to an end.
+    """
     tail = (1.0 - max(levels)) / 2.0
     return tail, 1.0 - tail
 
@@ -1740,6 +2002,22 @@ def convergence_json(
             }
             for entry in chain.shortfalls
         ],
+        "move_components": [
+            {"probability": probability, "factor": factor, "proposals": n, "accepted": a}
+            for (probability, factor), n, a in zip(
+                DE_MIXTURE,
+                chain.component_proposals or (None,) * len(DE_MIXTURE),
+                chain.component_accepts or (None,) * len(DE_MIXTURE),
+                strict=True,
+            )
+        ],
+        "resets": {
+            "count": len(chain.resets),
+            "last_step": chain.last_reset,
+            "retained_holds_none": chain.burn >= chain.last_reset,
+            "events": [event.as_json() for event in chain.resets],
+            "note": RESET_NOTE,
+        },
     }
 
 
@@ -1760,9 +2038,8 @@ def posterior_document(
     the convergence and the summary.
 
     ``conditioned`` holds only what the posterior conditions (SubSteps when it is an input).
-    ``settings`` holds ``senses``, the sense of each statistic whose usable columns the likelihood
-    used, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when one of those statistics has a
-    sense.
+    ``settings`` holds ``senses``, the sense of each one-sided statistic with a usable likelihood
+    column, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when there is such a statistic.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -2009,17 +2286,17 @@ def read_posterior(
     """The posterior written beside ``region`` (:func:`mimic_bench.region.read_region_directory`),
     read once (UTF-8) and checked; the caller holds the store lock.
 
-    The checks, in order: the format version (:func:`refuse_format`); the spec file's SHA-256 (the
-    region's), the fit identity, the reducer-set identity (when given), the region file's SHA-256,
-    the searched parameters (the region's), the inert coordinate's name (the spec's) and column
-    (the last), and the levels (:func:`check_levels`); the summary's rows
-    (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's scale and searched
-    range against the spec's sampled coordinate (:func:`sampled_parameters`); the draws file's
-    SHA-256; and its chain's shape: at least 2 steps of points of the searched parameters and the
-    inert coordinate. The levels a consumer needs are its own check. The scales and ranges are
-    checked because they come from the model's ranges file, which the spec's SHA-256 does not
-    cover; the other values the writer computed (the intervals, the chain's points) are not checked
-    again.
+    The checks, in order: the format version (:func:`refuse_format`); the presence of the recorded
+    fields; the levels (:func:`check_levels`); the spec file's SHA-256 (the region's), the fit
+    identity, the reducer-set identity (when given), the region file's SHA-256, the searched
+    parameters (the region's), and the inert coordinate's name (the spec's) and column (the last);
+    the summary's rows (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's
+    scale and searched range against the spec's sampled coordinate (:func:`sampled_parameters`);
+    the draws file's SHA-256; and its chain's shape: at least 2 steps of points of the searched
+    parameters and the inert coordinate. The levels a consumer needs are its own check. The scales
+    and ranges are checked because they come from the model's ranges file, which the spec's SHA-256
+    does not cover; the other values the writer computed (the intervals, the chain's points) are not
+    checked again.
 
     Raises:
         error: Naming the file and the field at fault.
@@ -2143,6 +2420,11 @@ def report_posterior(
     report(
         f"prior: {EMPTY_PRIOR if prior.empty else 'flat on the non-implausible region'}; the "
         "inert coordinate sampled flat on [0, 1]"
+    )
+    last = chain.last_reset
+    report(
+        f"resets: {len(chain.resets)} in the burn-in"
+        + (f", the last at step {last}, inside the {chain.burn} burned" if chain.resets else "")
     )
     if starts is not None:
         report(

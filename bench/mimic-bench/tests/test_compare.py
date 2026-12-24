@@ -148,10 +148,26 @@ class CompareCase(ReportCase):
         store = store or cls.mine
         before = set(os.listdir(store / "regions")) if (store / "regions").is_dir() else set()
         cls.command(
-            "--store", str(store), "region", "--spec", str(spec or cls.spec_path), "--fit",
-            str(fit_path), "--emulator", emulator or cls.emulator, "--n", "256", "--posterior",
-            "--ess", "20", "--min-draws", "400", "--max-steps", "60", *options,
-        )  # fmt: skip
+            "--store",
+            str(store),
+            "region",
+            "--spec",
+            str(spec or cls.spec_path),
+            "--fit",
+            str(fit_path),
+            "--emulator",
+            emulator or cls.emulator,
+            "--n",
+            "256",
+            "--posterior",
+            "--ess",
+            "20",
+            "--min-draws",
+            "400",
+            "--max-steps",
+            "60",
+            *options,
+        )
         [new] = set(os.listdir(store / "regions")) - before
         return store / "regions" / new
 
@@ -163,9 +179,17 @@ class CompareCase(ReportCase):
     @classmethod
     def compare(cls, out, *arguments, spec=None, fit=None):
         return cls.main(
-            "--store", str(cls.mine), "compare", "--spec", str(spec or cls.spec_path), "--fit",
-            str(fit or cls.fit_path), *arguments, "--out", str(out),
-        )  # fmt: skip
+            "--store",
+            str(cls.mine),
+            "compare",
+            "--spec",
+            str(spec or cls.spec_path),
+            "--fit",
+            str(fit or cls.fit_path),
+            *arguments,
+            "--out",
+            str(out),
+        )
 
     @classmethod
     def mine_digest(cls) -> dict:
@@ -189,10 +213,11 @@ class CompareCase(ReportCase):
             arg
             for side in "ab"
             for arg in (
-                f"--{side}-region", str(regions[side]),
+                f"--{side}-region",
+                str(regions[side]),
                 *(a for k, f in files.items() for a in (f"--{side}-{k}", str(f))),
             )
-        ]  # fmt: skip
+        ]
 
     @staticmethod
     def document(out) -> dict:
@@ -429,8 +454,8 @@ class TestSecondSpec(CompareCase):
         spec = load_calibration_spec(cls.b_spec, cls.root)
         cls.b_store = spec.store
         lines = []
-        with in_process_mimic():  # 12 searched parameters and SubSteps
-            write_proposed_design(spec, "train", np.random.default_rng(4).random((16, 13)).tolist())
+        with in_process_mimic():  # 11 searched parameters and SubSteps
+            write_proposed_design(spec, "train", np.random.default_rng(4).random((16, 12)).tolist())
             assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
             status = emulate_command(
                 cls.b_spec, cls.root, ["train"], restarts=0, report=lines.append
@@ -441,10 +466,17 @@ class TestSecondSpec(CompareCase):
             cls.other_fit_path, spec=cls.b_spec, store=spec.store, emulator=emulator
         )
         arguments = (
-            "--a-region", str(cls.own(cls.region)), "--b-region", str(cls.b_region),
-            "--b-spec", str(cls.b_spec), "--b-fit", str(cls.other_fit_path),
-            "--b-store", str(spec.store),
-        )  # fmt: skip
+            "--a-region",
+            str(cls.own(cls.region)),
+            "--b-region",
+            str(cls.b_region),
+            "--b-spec",
+            str(cls.b_spec),
+            "--b-fit",
+            str(cls.other_fit_path),
+            "--b-store",
+            str(spec.store),
+        )
         cls.out = base / "compare"
         cls.status, _, cls.stderr = cls.compare(cls.out, *arguments)
         cls.reasons = {name: f"the same quantity in both packages ({name})" for name in names}
@@ -502,9 +534,10 @@ class TestSecondSpec(CompareCase):
         names = [row["name"] for row in document["posteriors"]["coordinates"]]
         self.assertEqual(names, [*self.compared, "InertControl"])
         self.assertTrue(document["regions"]["shape"].startswith("withheld"))
-        recorded = {"file": str(self.correspondence), "sha256": sha256_bytes(
-            self.correspondence.read_bytes()
-        )}  # fmt: skip
+        recorded = {
+            "file": str(self.correspondence),
+            "sha256": sha256_bytes(self.correspondence.read_bytes()),
+        }
         self.assertEqual(parameters["correspondence"], recorded)
         self.assertEqual(document["files"]["correspondence"], recorded)
         self.assertEqual(parameters["from"]["correspondence"], recorded)
@@ -780,9 +813,16 @@ class TestOtherOutputs(CompareCase):
         region = str(self.own(self.region))
         out = tmp_path(self) / "compare"
         status, _, err = self.compare(
-            out, "--a-region", region, "--b-region", region, "--a-benchmark", str(unscored),
-            "--b-benchmark", str(self.own(self.benchmark)),
-        )  # fmt: skip
+            out,
+            "--a-region",
+            region,
+            "--b-region",
+            region,
+            "--a-benchmark",
+            str(unscored),
+            "--b-benchmark",
+            str(self.own(self.benchmark)),
+        )
         self.assertEqual(status, 0, err)
         benchmarks = self.document(out)["benchmarks"]
         self.assertEqual(list(benchmarks["withheld"]), ["best points"])
@@ -942,9 +982,15 @@ class TestRefusals(CompareCase):
         for option, file in (("check", self.check), ("confirm", self.confirm)):
             with self.subTest(option=option):
                 err = self.refused(
-                    "--a-region", region, "--b-region", region,
-                    f"--a-{option}", str(self.own(file)), f"--b-{option}", str(self.own(file)),
-                )  # fmt: skip
+                    "--a-region",
+                    region,
+                    "--b-region",
+                    region,
+                    f"--a-{option}",
+                    str(self.own(file)),
+                    f"--b-{option}",
+                    str(self.own(file)),
+                )
                 self.assertIn("--a-benchmark", err)
                 self.assertIn("--b-benchmark", err)
 
@@ -999,18 +1045,25 @@ class TestRefusals(CompareCase):
                     path.write_text(text)
                 with self.assertRaises(CompareError) as raised:
                     compare_document(a, b, load_correspondence(path))
-                for message in (str(raised.exception), self.refused(
-                    "--a-region", region, "--b-region", region, "--correspondence", str(path)
-                )):  # fmt: skip
+                for message in (
+                    str(raised.exception),
+                    self.refused(
+                        "--a-region", region, "--b-region", region, "--correspondence", str(path)
+                    ),
+                ):
                     self.assertIn(str(path), message)
                     for token in named if isinstance(named, tuple) else (named,):
                         self.assertIn(token, message)
 
     def test_a_benchmark_given_for_one_side_only(self):
         err = self.refused(
-            "--a-region", str(self.own(self.region)), "--b-region", str(self.own(self.region)),
-            "--a-benchmark", str(self.own(self.benchmark)),
-        )  # fmt: skip
+            "--a-region",
+            str(self.own(self.region)),
+            "--b-region",
+            str(self.own(self.region)),
+            "--a-benchmark",
+            str(self.own(self.benchmark)),
+        )
         self.assertIn("--a-benchmark", err)
         self.assertIn("--b-benchmark", err)
 

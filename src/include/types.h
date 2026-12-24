@@ -49,10 +49,11 @@ struct HaloInputView {
  *
  * `row_offset` is the unit's global row of the driver's local row 0: a created
  * record is encoded with row = host HaloNr + row_offset, so its identity is the
- * same whichever part of the unit a process holds. The distributed horizontal
- * driver sets it to the first row of the task's range in the current snapshot;
- * the vertical driver, a serial horizontal run and every hand-built space leave
- * it 0, where the encoded row is HaloNr itself.
+ * same whichever part of the unit a process holds. A partitioned (distributed or
+ * chunked) horizontal run sets it, per snapshot, to the first row of the range
+ * being swept; the vertical driver and an unpartitioned horizontal run leave it
+ * 0, where the encoded row is HaloNr itself, and a space built by hand sets its
+ * own.
  */
 struct RecordIdentitySpace {
   int64_t unit;

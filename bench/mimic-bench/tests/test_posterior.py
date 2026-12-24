@@ -25,15 +25,15 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
   depends on it, constrained where a column responds to it; the starts' inert draws, their
   fallback to the region's value and the refusal when fewer than half keep a draw; its optional
   truth; and its classification, which never makes a searched parameter degenerate;
-* the stop rule: the convergence gate on its own (a split R-hat above 1.1 or unavailable, or a
-  chain shorter than 50 tau, is a shortfall named as such), a two-mode target whose walkers never
-  cross between the modes reported not converged by its split R-hat, a curved ridge whose chain
-  length binds (it converges at 50 tau and would stop near 29 tau on the ESS alone, where it is now
-  short), and the checks' geometric spacing on views of the chain;
+* the stop rule: the convergence gate on its own (a split R-hat above 1.1 or unavailable, or a chain
+  shorter than 50 tau, is a shortfall named as such), a two-mode target whose walkers never cross
+  between the modes reported not converged by its split R-hat, a curved ridge whose chain length
+  binds (the ESS target is reached before the required 50 retained tau), and the checks' geometric
+  spacing on views of the chain;
 * the move's mixing on a flat 14-D box, at least five times faster than the stretch move's;
 * the stored draws thinned to at most 30,000 steps, the chain and its log posterior alike;
 * the starts (too few distinct ones refused) and ``region --posterior`` on test_validation's
-  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-2 layout,
+  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-3 layout,
   its convergence diagnostics (the estimator, each coordinate's split R-hat and chain length in
   tau, also printed), a posterior without them still read alike by the benchmark and the report,
   and its refusals.
@@ -164,7 +164,7 @@ from mimic_bench.region import (  # noqa: E402
 from mimic_bench.store_files import StoreLock  # noqa: E402
 
 FLOOR = 1e-10
-"""Every synthetic training run's noise variance: S = 1 + 1e-10 when var_emu is 1."""
+"""The noise variance of the synthetic training runs built on it: S = 1 + 1e-10 at var_emu 1."""
 
 
 def weighted_fit(spec, statistics, cut=3.0) -> FitDefinition:
@@ -221,7 +221,7 @@ class TestLogLikelihood(AnalyticCase):
         self.emulator = FakeEmulator(
             self.inputs,
             [C0, C1, C2],
-            lambda X: np.tile([1.0, 2.5, 3.0], (X.shape[0], 1)),
+            lambda x: np.tile([1.0, 2.5, 3.0], (x.shape[0], 1)),
             [0.05, 0.04, 0.10],
             [0.01, 0.0, 0.05],
         )
@@ -238,8 +238,8 @@ class TestLogLikelihood(AnalyticCase):
         assert_approx(value[0], self.EXPECTED, rel_tol=1e-12)
 
     def test_known_bad_the_weight_multiplies_the_chi2_term_only(self):
-        """Doubling s's weight (2 to 4) moves log L by -1/2 x 2 x (6.666667 + 12.121212) =
-        -18.787879 exactly; weighting ln S as well would move it by a further -1/2 x 2 x (ln 0.15
+        """Doubling s's weight (2 to 4) moves log L by exactly -1/2 x 2 x (1/0.15 + 4/0.33) =
+        -18.787879; weighting ln S as well would move it by a further -1/2 x 2 x (ln 0.15
         + ln 0.33) = +3.005783."""
         base = log_likelihood(self.emulator, self.training, self.fit_of(), [POINT])[0]
         doubled = log_likelihood(self.emulator, self.training, self.fit_of(4.0), [POINT])[0]
@@ -253,9 +253,9 @@ class TestLogLikelihood(AnalyticCase):
         same = log_likelihood(self.emulator, self.training, fit_, [[0.25, 0.15, 0.3, 0.6]])[0]
         self.assertEqual(same, log_likelihood(self.emulator, self.training, fit_, [POINT])[0])
         moved = log_likelihood(self.emulator, self.training, fit_, [[0.85, 0.85, 1.0, 0.0]])[0]
-        S = (0.05 + 0.01 + 0.09 + 0.05, 0.04 + 0.16 + 0.09 + 0.04, 0.10 + 0.05 + 0.25 + 0.04)
+        s = (0.05 + 0.01 + 0.09 + 0.05, 0.04 + 0.16 + 0.09 + 0.04, 0.10 + 0.05 + 0.25 + 0.04)
         expected = -0.5 * (
-            2 * (1 / S[0] + 4 / S[1]) + 0.5 / S[2] + sum(math.log(value) for value in S)
+            2 * (1 / s[0] + 4 / s[1]) + 0.5 / s[2] + sum(math.log(value) for value in s)
         )
         assert_approx(moved, expected, rel_tol=1e-12)
         self.assertNotEqual(moved, same)
@@ -280,7 +280,7 @@ class TestOneSidedLikelihood(AnalyticCase):
         self.emulator = FakeEmulator(
             self.inputs,
             [C0, C2],
-            lambda X: np.column_stack([X[:, 0], np.full(X.shape[0], 3.0)]),
+            lambda x: np.column_stack([x[:, 0], np.full(x.shape[0], 3.0)]),
             [0.05, 0.10],
             [0.01, 0.05],
         )
@@ -301,12 +301,27 @@ class TestOneSidedLikelihood(AnalyticCase):
         """_terms' second-largest I equals region.implausibility's for the ``upper`` fit, on both
         sides of the limit."""
         fit_ = self.fit_of("upper")
-        X = np.array([[alpha, 0.2, 1.0, 0.0] for alpha in (0.0, 0.1, 0.19, 0.2, 0.21, 0.6, 1.0)])
+        x = np.array([[alpha, 0.2, 1.0, 0.0] for alpha in (0.0, 0.1, 0.19, 0.2, 0.21, 0.6, 1.0)])
         columns = usable_columns(fit_, self.emulator, self.training)
         lookup = NoiseLookup(self.training, columns.columns)
-        terms = _terms(self.emulator, lookup, columns, column_weights(fit_, columns), X)
-        expected = implausibility(self.emulator, self.training, fit_, X).second
+        terms = _terms(self.emulator, lookup, columns, column_weights(fit_, columns), x)
+        expected = implausibility(self.emulator, self.training, fit_, x).second
         np.testing.assert_array_equal(terms.second, expected)
+
+    def test_known_good_the_ranking_i_of_a_limit_is_its_one_sided_residual(self):
+        """The limit's I is max(0, u_Alpha - 0.2) / sqrt(S0), 0 on the satisfied side; c2's is 1 /
+        sqrt(S2). Each column's V is its nearest run's in (u_Alpha, u_Gamma = 0.2): c0's is r0's
+        up to u_Alpha 0.8 (S0 0.15), r1's beyond (S0 0.20); c2's is r0's below 0.4 (S2 0.20), r2's
+        above (S2 0.44). The second-largest, the smaller of the two, is 0 at 0, 0.19 and 0.2;
+        0.01 / sqrt(0.15) = 0.0258199 at 0.21; 0.4 / sqrt(0.15) = 1.0327956 at 0.6; and at 1
+        c2's 1 / sqrt(0.44) = 1.5075567, below c0's 0.8 / sqrt(0.20) = 1.7888544."""
+        fit_ = self.fit_of("upper")
+        by_alpha = {0.0: 0.0, 0.19: 0.0, 0.2: 0.0, 0.21: 0.0258199, 0.6: 1.0327956, 1.0: 1.5075567}
+        x = np.array([[alpha, 0.2, 1.0, 0.0] for alpha in by_alpha])
+        columns = usable_columns(fit_, self.emulator, self.training)
+        lookup = NoiseLookup(self.training, columns.columns)
+        terms = _terms(self.emulator, lookup, columns, column_weights(fit_, columns), x)
+        assert_approx(terms.second, list(by_alpha.values()), abs_tol=1e-7)
 
     def test_known_good_the_censored_term_without_the_limits_ln_s(self):
         for alpha in (0.0, 0.19, 0.2, 0.21, 0.3):
@@ -365,8 +380,8 @@ class DiscPosteriorCase(AnalyticCase):
     def setUp(self):
         super().setUp()
         self.columns = [column("d0"), column("d1")]
-        X = [[0.1, 0.2, 0.3, 0.4], [0.6, 0.5, 0.2, 0.7], [0.9, 0.8, 0.9, 0.1]]
-        self.training = training(self.inputs, X, np.full((3, 2), FLOOR), self.columns)
+        x = [[0.1, 0.2, 0.3, 0.4], [0.6, 0.5, 0.2, 0.7], [0.9, 0.8, 0.9, 0.1]]
+        self.training = training(self.inputs, x, np.full((3, 2), FLOOR), self.columns)
         observed = [(c, 0.0, 0.0) for c in self.columns]
         self.fit = weighted_fit(self.spec, [("s", 1.0, 0.0, observed)])
 
@@ -376,7 +391,7 @@ class DiscPosteriorCase(AnalyticCase):
 
 
 class TestCheckDefinitionRefused(DiscPosteriorCase):
-    """R12: the likelihood, the prior and the weights refuse a check definition passed where a fit
+    """The likelihood, the prior and the weights refuse a check definition passed where a fit
     definition is needed (PosteriorError, exit 1 through the command line), naming the type found,
     before anything is predicted; the same calls with the fit definition are the known-good."""
 
@@ -578,9 +593,9 @@ class TestAutocorrelation(unittest.TestCase):
 
 
 def per_walker_tau(x: np.ndarray, c: float = WINDOW_C) -> float:
-    """The retired estimator, kept only as the control that must fail: each walker of ``x``
-    (steps, walkers) centred on its own mean and normalised by its own lag-0 term, averaged over
-    the walkers, with the same Sokal window."""
+    """The negative control for per-walker centring: each walker of ``x`` (steps, walkers) centred
+    on its own mean and normalised by its own lag-0 term, averaged over the walkers, with the same
+    Sokal window."""
     steps = x.shape[0]
     centred = x - x.mean(axis=0, keepdims=True)
     size = 1 << (2 * steps - 1).bit_length()
@@ -618,7 +633,7 @@ class TestAutocorrelationBias(unittest.TestCase):
 
 class TestSplitRhat(unittest.TestCase):
     """The split R-hat on 1,000 steps of 56 walkers, so m = 112 sequences of n = 500: for
-    independent N(0, 1) draws R^2 - 1 = (B / (n W) - 1) / n, whose sd is about sqrt(2 / (m - 1))
+    independent N(0, 1) draws R^2 - 1 = (B / W - 1) / n, whose sd is about sqrt(2 / (m - 1))
     / n = 2.7e-4, so R lies within about 1e-3 of 1 and 0.01 is a wide tolerance; walkers in two
     groups 5 sd apart (B / n about 6.3, so R about 2.7) and a mean drifting by 3 sd within every
     walker (W about 1.19, B / n about 0.57, so R about 1.2) each exceed 1.1."""
@@ -714,21 +729,21 @@ class GaussianCase(AnalyticCase):
     columns g0, g1 with mean L u, targets L MU, S = 1 + 1e-10 and weight 1, where L^T L is the
     precision, so -1/2 sum_k (E_k - z_k)^2 / S = -1/2 (u - MU)^T P (u - MU) / (1 + 1e-10) (a
     covariance inflated by 1e-10, negligible); ln S is constant. The cut is 1e9, so the region is
-    the whole box: no restriction. MU is 6 sd inside the box in each parameter (0.45 - 6 x 0.05 =
-    0.15, 0.55 + 5.6 x 0.08 = 1), so the box truncates a negligible mass."""
+    the whole box: no restriction. The nearest box faces are 9 sd from the Alpha mean and 5.625 sd
+    from the Gamma mean, so the box truncates a negligible mass."""
 
     def setUp(self):
         super().setUp()
-        self.L = np.linalg.cholesky(np.linalg.inv(COVARIANCE)).T
+        self.precision_factor = np.linalg.cholesky(np.linalg.inv(COVARIANCE)).T
         columns = [column("g0", "g"), column("g1", "g")]
-        L = self.L
+        precision_factor = self.precision_factor
         self.emulator = FakeEmulator(
-            self.inputs, columns, lambda X: X[:, :2] @ L.T, [1.0, 1.0], [0.0, 0.0]
+            self.inputs, columns, lambda x: x[:, :2] @ precision_factor.T, [1.0, 1.0], [0.0, 0.0]
         )
         self.training = training(
             self.inputs, [[0.5, 0.5, 0.5, 0.5]], np.full((1, 2), FLOOR), columns
         )
-        z = L @ MU
+        z = precision_factor @ MU
         observed = [(c, float(value), 0.0) for c, value in zip(columns, z, strict=True)]
         self.fit = weighted_fit(self.spec, [("g", 1.0, 0.0, observed)], cut=1e9)
 
@@ -811,7 +826,7 @@ class TestGaussianSampler(GaussianCase):
 
 
 class TestPriorRestriction(DiscPosteriorCase):
-    """Three columns: d0 and d1 the disc's (weight 1e-9, so they add at most 1e-9 x 2 x 7.7^2 to
+    """Three columns: d0 and d1 the disc's (weight 1e-9, so they add at most 1e-9 x 2 x 12.12^2 to
     -2 log L: nothing), and g with E = (u_Alpha - 0.8) / 0.1, z = 0, S = 1 (weight 1), a Gaussian
     in u_Alpha centred on the disc's edge at (0.8, 0.5), flat in u_Gamma. The second-largest of
     {I_d, I_d, I_g} is I_d whatever I_g is, so the region is still the disc. The likelihood's
@@ -821,8 +836,8 @@ class TestPriorRestriction(DiscPosteriorCase):
     def test_known_good_no_draw_outside_the_region(self):
         columns = [*self.columns, column("g", "t")]
 
-        def mean(X):
-            return np.column_stack([disc_mean(X), (X[:, 0] - 0.8) / 0.1])
+        def mean(x):
+            return np.column_stack([disc_mean(x), (x[:, 0] - 0.8) / 0.1])
 
         emulator = FakeEmulator(self.inputs, columns, mean, [1.0] * 3, [0.0] * 3)
         data = training(self.inputs, [[0.5, 0.5, 0.5, 0.5]], np.full((1, 3), FLOOR), columns)
@@ -854,7 +869,7 @@ class TestPriorRestriction(DiscPosteriorCase):
 class TestFlatLikelihood(AnalyticCase):
     """A box region: columns b0, b1 with I = 3 max(|u_Alpha - 0.4| / 0.2, |u_Gamma - 0.6| / 0.3),
     below 3 exactly inside [0.2, 0.6] x [0.3, 0.9]; weight 1e-12, so the chi^2 term moves log L
-    by at most 1e-12 x 2 x 7.5^2 / 2 (flat). The posterior is uniform on the box: in u_Alpha the
+    by at most 1e-12 x 2 x 9^2 / 2 (flat). The posterior is uniform on the box: in u_Alpha the
     central interval at level L is [0.2 + 0.4 (1 - L) / 2, 0.6 - 0.4 (1 - L) / 2], so 68% is
     [0.264, 0.536], 90% [0.22, 0.58], 99.74% [0.20052, 0.59948]; in u_Gamma width 0.6 about 0.6.
     A uniform quantile's Monte Carlo sd is sqrt(p (1 - p) / n_eff) x the width; the tolerance is
@@ -864,8 +879,8 @@ class TestFlatLikelihood(AnalyticCase):
     def test_known_good_intervals_match_the_regions_extent(self):
         columns = [column("b0"), column("b1")]
 
-        def mean(X):
-            value = 3 * np.maximum(np.abs(X[:, 0] - 0.4) / 0.2, np.abs(X[:, 1] - 0.6) / 0.3)
+        def mean(x):
+            value = 3 * np.maximum(np.abs(x[:, 0] - 0.4) / 0.2, np.abs(x[:, 1] - 0.6) / 0.3)
             return np.column_stack([value, value])
 
         emulator = FakeEmulator(self.inputs, columns, mean, [1.0, 1.0], [0.0, 0.0])
@@ -914,7 +929,7 @@ class TestAcceptanceFraction(unittest.TestCase):
         """A proposal is accepted when ln u < ln p(Y) - ln p(X_k), u uniform on [0, 1). With a
         constant ln p the right side is 0 exactly, and ln u < 0 for every u in [0, 1) (ln 0 =
         -inf): every proposal is accepted, 16 of 16, so the fraction is 1.0."""
-        chain = ensemble_sampler(lambda X: np.zeros(len(X)), self.STARTS, 4, 0, self.SETTINGS)
+        chain = ensemble_sampler(lambda x: np.zeros(len(x)), self.STARTS, 4, 0, self.SETTINGS)
         self.assertEqual(chain.steps, 4)
         self.assertEqual(chain.accepted, 1.0)
 
@@ -925,9 +940,9 @@ class TestAcceptanceFraction(unittest.TestCase):
         evaluation per walker and step, each half's two in one call."""
         calls = []
 
-        def first_call_only(X):
-            calls.append(len(X))
-            return np.zeros(len(X)) if len(calls) == 1 else np.full(len(X), -np.inf)
+        def first_call_only(x):
+            calls.append(len(x))
+            return np.zeros(len(x)) if len(calls) == 1 else np.full(len(x), -np.inf)
 
         chain = ensemble_sampler(first_call_only, self.STARTS, 4, 0, self.SETTINGS)
         self.assertEqual(chain.accepted, 0.0)
@@ -1186,20 +1201,20 @@ def inert_band_case(band, linear: bool):
     0``; 10, implausible, for ``d > 0`` where the band is 0). Both columns are equal, so the
     second-largest I is theirs whatever a third column gives: at the region's inert value 0.5 the
     region is the box [0.2, 0.6] x [0.3, 0.9], and with a sampled inert value a point is inside
-    the prior exactly when it is in that box and ``d < band(u_Alpha)``. With ``linear`` a column
-    g (statistic t, weight 1) has the mean ``(u_Inert - 0.5) / 0.1``, target 0 and S = 1 + 1e-10:
-    log L is then a Gaussian of sd 0.1 in the inert coordinate."""
+    the prior exactly when it is in that box and ``d == 0 or d < band(u_Alpha)``. With ``linear`` a
+    column g (statistic t, weight 1) has the mean ``(u_Inert - 0.5) / 0.1``, target 0 and S = 1 +
+    1e-10: log L is then a Gaussian of sd 0.1 in the inert coordinate."""
 
-    def mean(X):
-        box = np.maximum(np.abs(X[:, 0] - 0.4) / 0.2, np.abs(X[:, 1] - 0.6) / 0.3)
-        half = np.asarray(band(X[:, 0]), dtype=np.float64) * np.ones(X.shape[0])
-        d = np.abs(X[:, 3] - 0.5)
+    def mean(x):
+        box = np.maximum(np.abs(x[:, 0] - 0.4) / 0.2, np.abs(x[:, 1] - 0.6) / 0.3)
+        half = np.asarray(band(x[:, 0]), dtype=np.float64) * np.ones(x.shape[0])
+        d = np.abs(x[:, 3] - 0.5)
         with np.errstate(divide="ignore", invalid="ignore"):
             e = np.where(d == 0.0, 0.0, np.where(half > 0.0, d / half, 10.0))
         value = 3.0 * np.maximum(box, e)
         columns = [value, value]
         if linear:
-            columns.append((X[:, 3] - 0.5) / 0.1)
+            columns.append((x[:, 3] - 0.5) / 0.1)
         return np.column_stack(columns)
 
     return mean
@@ -1487,10 +1502,11 @@ class TestPosteriorDocumentInvariant(unittest.TestCase):
 
 
 def gate(rhat, steps=1000, walkers=56, tau=10.0) -> tuple[tuple, Chain]:
-    """Two coordinates whose window is found with tau ``tau`` (10): at ``steps`` retained steps of
-    ``walkers`` walkers the ESS is ``steps x walkers / 10`` (5,600 at the defaults, above the
-    target 1,000) and the chain ``steps / 10`` tau long (100, above 50). Returns the shortfalls
-    with the split R-hat ``rhat`` and a chain of those steps that records them."""
+    """Two coordinates whose window is found, the first with tau ``tau`` and the second with tau
+    10: at ``steps`` retained steps of ``walkers`` walkers the first's ESS is ``steps x walkers /
+    tau`` (5,600 at the defaults, above the target 1,000) and its chain ``steps / tau`` tau long
+    (100, above 50). Returns the shortfalls with the split R-hat ``rhat`` and a chain of those
+    steps that records them."""
     correlation = Autocorrelation(
         tau=np.array([tau, 10.0]),
         window=np.array([50, 50]),
@@ -1628,11 +1644,11 @@ class TestConvergenceGate(unittest.TestCase):
         self.assertEqual(convergence["stored_thinning"], 1)
 
 
-def two_modes(X: np.ndarray) -> np.ndarray:
+def two_modes(x: np.ndarray) -> np.ndarray:
     """log p of two well separated Gaussians in two dimensions, masses 0.9 and 0.1, sd 0.5,
     centred 16 sd apart at (-4, 0) and (4, 0)."""
-    first = -0.5 * np.sum((X - [-4.0, 0.0]) ** 2, axis=1) / 0.25 + math.log(0.9)
-    second = -0.5 * np.sum((X - [4.0, 0.0]) ** 2, axis=1) / 0.25 + math.log(0.1)
+    first = -0.5 * np.sum((x - [-4.0, 0.0]) ** 2, axis=1) / 0.25 + math.log(0.9)
+    second = -0.5 * np.sum((x - [4.0, 0.0]) ** 2, axis=1) / 0.25 + math.log(0.1)
     return np.logaddexp(first, second)
 
 
@@ -1642,8 +1658,11 @@ class TestTwoModes(unittest.TestCase):
     half, here two walkers of one mode, so it never jumps between the modes: none crosses, and the
     draws split 50/50 where the masses are 90/10. The ensemble-centred tau already rejects this
     chain (each walker sits about 4 sd from the ensemble mean, so no window is found within it);
-    the split R-hat, a second and independent guard, rejects it too (about 8.5 here, the walkers'
-    means disagreeing). Under 1 s on the development machine."""
+    the split R-hat, a second and independent guard, rejects it too (about 8 here, the walkers'
+    means disagreeing). The burn-in resets are off (``reset_steps=0``): this tests the
+    diagnostics, and the resets would move the lower mode's walkers into the other mode in the
+    burn-in (their bias, test_posterior_mixing's known limitation). Under 1 s on the development
+    machine."""
 
     def test_known_bad_walkers_kept_in_their_modes_are_not_converged(self):
         rng = np.random.default_rng(1)
@@ -1653,7 +1672,9 @@ class TestTwoModes(unittest.TestCase):
                 [4.0, 0.0] + 0.5 * rng.normal(size=(4, 2)),
             ]
         )
-        settings = SamplerSettings(walkers=8, ess=100, min_draws=1000, max_steps=4000)
+        settings = SamplerSettings(
+            walkers=8, ess=100, min_draws=1000, max_steps=4000, reset_steps=0
+        )
         chain = ensemble_sampler(two_modes, starts, 8, 0, settings)
         side = chain.chain[:, :, 0] > 0
         self.assertTrue(np.all(side == side[0]))  # no walker ever changes mode
@@ -1666,24 +1687,24 @@ class TestTwoModes(unittest.TestCase):
         self.assertGreater(float(chain.rhat[0]), RHAT_MAX)
 
 
-def banana(X: np.ndarray) -> np.ndarray:
+def banana(points: np.ndarray) -> np.ndarray:
     """log p of a curved ridge: x ~ N(0, 1), y = x^2 + N(0, 0.3^2). No linear map undoes its
-    curvature, so its tau is long for an ensemble move (about 86 steps at 56 walkers)."""
-    x, y = X[:, 0], X[:, 1]
+    curvature, so its tau is long for an ensemble move (about 730 steps at 56 walkers)."""
+    x, y = points[:, 0], points[:, 1]
     return -0.5 * x**2 - 0.5 * ((y - x * x) / 0.3) ** 2
 
 
 class TestStepLimit(unittest.TestCase):
-    """The stop rule on :func:`banana` with 56 walkers (4 x 14, the posterior's walkers for 13
-    searched parameters and the inert coordinate), the ESS target 1,000 and a minimum of 1,000
-    draws. With half the steps retained the ESS reaches 1,000 at ``2,000 tau / 56``, about 36 tau
-    of steps (18 retained), and 50 tau retained needs 100 tau of steps: the chain length binds
-    first. Measured on the development machine: tau about 86, converged at 9,500 steps (55 tau
-    retained) in about 0.5 s; on the ESS alone (the length rule set to 0) it would stop at 3,500
-    steps, 29 tau."""
+    """The stop rule on :func:`banana` with 56 walkers (4 x 14; the sage16 posterior has 52, 4 x
+    its 13 sampled coordinates, the 12 searched parameters and the inert one), the ESS target
+    1,000 and a minimum of 1,000 draws. With half the steps retained the ESS reaches 1,000 at
+    ``2,000 tau / 56``, about 36 tau of steps (18 retained), and 50 tau retained needs 100 tau of
+    steps: the chain length binds first. Measured on the development machine: tau about 730,
+    converged at 74,000 steps (51 tau retained) in about 5 s; on the ESS alone (the length rule set
+    to 0) it would stop at 24,000 steps, 19 tau."""
 
     WALKERS = 56
-    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=100_000)
+    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=200_000)
 
     def run_ridge(self, settings=SETTINGS) -> Chain:
         rng = np.random.default_rng(100)
@@ -1751,7 +1772,7 @@ class TestStepLimit(unittest.TestCase):
                 starts = np.random.default_rng(2).normal(size=(8, 2))
                 with mock.patch.object(posterior_module, "autocorrelation", side_effect=spy):
                     chain = ensemble_sampler(
-                        lambda X: -0.5 * np.sum(X * X, axis=1), starts, 8, 0, settings
+                        lambda x: -0.5 * np.sum(x * x, axis=1), starts, 8, 0, settings
                     )
                 self.assertEqual(
                     [length for length, _, _ in checked], [s - s // 2 for s in expected]
@@ -1771,7 +1792,7 @@ class TestStepLimit(unittest.TestCase):
         )
         runs = [
             ensemble_sampler(
-                lambda X: -0.5 * np.sum(X * X, axis=1), starts, 8, 0, replace(settings, chunk=chunk)
+                lambda x: -0.5 * np.sum(x * x, axis=1), starts, 8, 0, replace(settings, chunk=chunk)
             )
             for chunk in (5_000, CHUNK_STEPS)
         ]
@@ -1787,8 +1808,8 @@ class TestStepLimit(unittest.TestCase):
         limit of 100,000 draw for draw."""
         starts = np.random.default_rng(3).normal(size=(8, 2))
 
-        def gaussian(X):
-            return -0.5 * np.sum(X * X, axis=1)
+        def gaussian(x):
+            return -0.5 * np.sum(x * x, axis=1)
 
         chains = [
             ensemble_sampler(
@@ -1809,15 +1830,15 @@ class TestStepLimit(unittest.TestCase):
 class TestFlatBox(unittest.TestCase):
     """The posterior's kind of target at its size: a flat 14-D unit box (``-inf`` outside), 56
     walkers. The stretch move's tau there is about 5,500 steps, so it needs about 550,000 steps to
-    converge; the move's tau must be at least five times lower (measured about 160, converging under
-    the default stop rule at 19,000 steps in about 2 s)."""
+    converge; the move's tau must be at least five times lower (measured about 360 with the
+    step-size mixture, converging under the default stop rule at 37,500 steps in about 5 s)."""
 
     def test_known_good_tau_five_times_below_the_stretch_moves(self):
-        def flat(X):
-            return np.where(np.all((X >= 0.0) & (X <= 1.0), axis=1), 0.0, -np.inf)
+        def flat(x):
+            return np.where(np.all((x >= 0.0) & (x <= 1.0), axis=1), 0.0, -np.inf)
 
         starts = np.random.default_rng(0).random((56, 14))
-        settings = SamplerSettings(min_draws=1, max_steps=40_000)
+        settings = SamplerSettings(min_draws=1, max_steps=80_000)
         chain = ensemble_sampler(flat, starts, 56, 0, settings)
         self.assertEqual(chain.stopped, "converged", chain.shortfalls)
         self.assertLess(float(chain.autocorrelation.tau.max()), 5_500 / 5)
@@ -1858,9 +1879,8 @@ class TestStoredThinning(unittest.TestCase):
                 self.assertEqual(convergence_json(chain, ("Alpha",))["stored_thinning"], k)
 
     def test_the_draws_file_at_the_default_limit_from_shapes(self):
-        """At 300,000 steps half are retained, 150,000, stored every 5th: 30,000 steps of 56
-        walkers and 14 coordinates, 188,160,000 bytes of chain (and 13,440,000 of log posterior),
-        as a chain retaining 30,000 steps stored before."""
+        """At 300,000 steps half are retained, 150,000, stored every 5th: 30,000 steps of 56 walkers
+        and 14 coordinates, 188,160,000 bytes of chain (and 13,440,000 of log posterior)."""
         retained = int(DEFAULT_MAX_STEPS * (1 - DEFAULT_BURN))
         chain = replace(
             self.chain_of(1),
@@ -1965,8 +1985,8 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(len(document["starts"]["unit"]), 12)
         self.assertEqual({len(start) for start in document["starts"]["unit"]}, {3})
 
-    def test_known_good_format_2_round_trips(self):
-        """The written posterior.json is format 2 and its layout reads back: ``searched`` the
+    def test_known_good_format_3_round_trips(self):
+        """The written posterior.json is format 3 and its layout reads back: ``searched`` the
         searched parameters, ``inert`` the inert coordinate's name, input and column (the last),
         ``sampled`` both in the chain's order, ``conditioned`` SubSteps only (region.json still
         conditions the inert coordinate), the summary's rows the searched names then the inert
@@ -1977,7 +1997,7 @@ class TestPosteriorCommand(RegionCommandCase):
         document = json.loads(path.read_text())
         region_document = json.loads((path.parent / REGION_JSON).read_text())
         refuse_format(document, path, PosteriorError)  # accepted
-        self.assertEqual(document["format_version"], 2)
+        self.assertEqual(document["format_version"], 3)
         self.assertEqual(document["searched"], ["Alpha", "Gamma"])
         self.assertEqual(
             {k: document["inert"][k] for k in ("name", "input", "column", "region_value")},
@@ -2007,21 +2027,20 @@ class TestPosteriorCommand(RegionCommandCase):
             refuse_format(document, path, PosteriorError)
 
     def test_known_good_convergence_diagnostics_and_a_posterior_without_them(self):
-        """posterior.json (format 2) records the estimator and, per sampled coordinate, its split
+        """posterior.json (format 3) records the estimator and, per sampled coordinate, its split
         R-hat and its retained steps over tau, recomputed here from the stored chain; the printed
         line of each coordinate gives the same split R-hat. The same document with those fields
-        deleted is read by the benchmark's loader and by the report as before: the same
-        records, chain and report, apart from the posterior file's SHA-256. With the stop rule's
-        fields deleted too (its thresholds, the checks' spacing, the stored thinning and each
-        shortfall's kinds: a posterior written before the rule), both still read it, and the
-        report differs only in its posterior line, which gives each shortfall as an ESS figure,
-        as it did."""
+        deleted is read by the benchmark's loader and by the report alike: the same records, chain
+        and report, apart from the posterior file's SHA-256. With the stop rule's fields deleted too
+        (its thresholds, the checks' spacing, the stored thinning and each shortfall's kinds), both
+        still read it, and the report differs only in its posterior line, which gives each shortfall
+        as an ESS figure without an R-hat."""
         status, out, err = self.region("--posterior", *self.QUICK, fit=self.wide_path)
         self.assertEqual(status, 0, err)
         [path] = self.posterior_files()
         document = json.loads(path.read_text())
         self.assertEqual(document["format_version"], FORMAT_VERSION)
-        self.assertEqual(FORMAT_VERSION, 2)
+        self.assertEqual(FORMAT_VERSION, 3)
         convergence = document["convergence"]
         self.assertIn("ensemble mean", convergence["estimator"])
         self.assertIn("split potential scale reduction factor", convergence["estimator"])
@@ -2234,8 +2253,8 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(self.region_files(), [])
 
     def test_known_bad_too_few_distinct_starts_writes_nothing(self):
-        """A sample of 2 points has fewer than 8 distinct starts: exit 1 naming a larger --n,
-        after the sample is computed but before anything is written."""
+        """A sample of 2 points has fewer than the 12 distinct starts required by default: exit 1
+        naming a larger --n, after the sample is computed but before anything is written."""
         status, _, err = self.region("--n", "2", "--posterior", fit=self.wide_path)
         self.assertEqual(status, 1, err)
         self.assertIn("--n", err)
@@ -2243,10 +2262,11 @@ class TestPosteriorCommand(RegionCommandCase):
 
     def test_usage_mistakes_exit_2_and_usage_text(self):
         for arguments in (("--posterior", "--walkers", "0"), ("--posterior", "--ess", "-1")):
-            with contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(["region", "--spec", "s", "--fit", "f", "--emulator", "e", *arguments])
             self.assertEqual(caught.exception.code, 2)
+            self.assertIn("usage:", err.getvalue())
 
 
 class TestOneSidedPosteriorCommand(RegionCommandCase):

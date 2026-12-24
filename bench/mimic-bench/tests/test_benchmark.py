@@ -247,7 +247,7 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_good_format_3_end_to_end_then_every_run_reused(self):
         """Three searches of 5 particles and 1 batch, each polishing two starts for at most two
-        iterations: benchmark.json is format 3. Its settings drop polish_iterations and record the
+        iterations: benchmark.json is format 3. Its settings omit polish_iterations and record the
         search's settings (the polish start rule's version, k, separation, floors and metric
         version, :data:`mimic_bench.search.GATE_METRIC_VERSION`) and
         the polish's (method, version, constants and caps). Each search records its polish starts
@@ -635,10 +635,10 @@ class TestBenchmarkCommand(BenchmarkCase):
         )
 
     def test_an_unconverged_posterior_is_recorded_not_refused_and_a_disagreement_exits_0(self):
-        """A posterior short of its draws and of Alpha's and Gamma's convergence (Gamma's entry as
-        an older posterior wrote it, without ``kinds``, recorded as null): the benchmark runs,
-        records them and prints the not-converged line. With a score null fraction of 1e-12 the
-        searches' scores differ, a verdict of disagreement, and the exit status is still 0."""
+        """A posterior short of its draws and of Alpha's and Gamma's convergence (Gamma's entry
+        omits ``kinds``, which the benchmark records as null): the benchmark runs, records them and
+        prints the not-converged line. With a score null fraction of 1e-12 the searches' scores
+        differ, a verdict of disagreement, and the exit status is still 0."""
 
         def unconverged(document):
             document["convergence"] = {
@@ -903,7 +903,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIsNone(json.loads(path.read_text())["best"]["outside_region_box"][second])
         self.assertIn(f"{second} (zero-width box)", out)
 
-    def test_a_benchmark_from_before_the_domain_marker_is_never_rewritten(self):
+    def test_a_benchmark_without_search_domain_is_never_rewritten(self):
         """The same inputs as a stored benchmark whose settings lack ``search.domain`` give
         another settings hash, so the rerun writes a new directory and leaves the old file's bytes
         as they were."""
@@ -1016,7 +1016,7 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
         """A posterior of format 1 (the inert coordinate conditioned, the chain of the searched
-        parameters only), and a format-2 record stamped 1, 3, "2" or nothing: each refused
+        parameters only), and a format-2 record stamped 1, 4, "2" or nothing: each refused
         (exit 1) by the version check, naming the file, the version found and the remedy, never
         by a later shape check, before any set is stored."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
@@ -1027,7 +1027,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             del document["inert"]
 
         cases = [("format-1", format_1, stored[:, :, : len(names)], "1")]
-        for value in (1, 3, "2", None):
+        for value in (1, 4, "2", None):
 
             def stamp(document, value=value):
                 if value is None:
@@ -1052,7 +1052,8 @@ class TestBenchmarkCommand(BenchmarkCase):
         stored summary rewritten from that chain: the classification the agreement rests on
         (:func:`posterior_classes`) is the searched parameters' alone, the first parameter has no
         inert partner, and every class equals the one the same draws without the inert column
-        give (``|r|`` to 1e-12, the correlation of 13 columns against that of 14)."""
+        give (``|r|`` to 1e-12, the correlation of the two searched columns against their
+        correlation in all three columns)."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
         chain = np.load(self.region / "posterior-draws.npz")["chain"].copy()
         chain[:, :, -1] = chain[:, :, 0]
@@ -1422,7 +1423,7 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertIn(str(path), err)
         self.assertNotIn("not written", err)
 
-    def test_default_size(self):
+    def test_two_searched_parameters_default_to_thirteen_particles(self):
         self.assertEqual(len(self.spec.parameters.searched), 2)
         self.assertEqual(default_size(len(self.spec.parameters.searched)), 13)
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", self.emulator))
@@ -1543,8 +1544,8 @@ class TestBenchmarkGate(BenchmarkCase):
 
 
 class TestSearchControls(BenchmarkCase):
-    """The benchmark's searches through the store: determinism (C4), independence (C7), the
-    schedule, reruns, the runs cap and k (C8), the rounds' composition and the set numbering.
+    """The benchmark's searches through the store: determinism, independence, the schedule, reruns,
+    the runs cap and k, the rounds' composition and the set numbering.
 
     Each benchmark here is three searches of 4 particles and 1 batch over the unit cube of the
     two searched parameters (:data:`CONTROL`), polishing two starts at least a quarter of a gate
@@ -1635,8 +1636,8 @@ class TestSearchControls(BenchmarkCase):
         with mock.patch.object(searches_module, "run_round", recording):
             return call(), rounds
 
-    def test_c4_the_same_inputs_give_the_same_bytes(self):
-        """C4. The benchmark from nothing twice (a fresh store between, the same inputs at the same
+    def test_the_same_inputs_give_the_same_bytes(self):
+        """The benchmark from nothing twice (a fresh store between, the same inputs at the same
         paths) writes the same benchmark.json bytes, the second time at another worker count, and
         makes the same number of runs. A sensitivity check besides: other seeds write other
         bytes."""
@@ -1656,12 +1657,12 @@ class TestSearchControls(BenchmarkCase):
         other, _ = self.written("--seeds", "4,5,6")
         self.assertNotEqual(other, first)
 
-    def test_c8_lockstep_and_one_after_another_write_the_same_file(self):
-        """C8. The benchmark in lockstep rounds (every search's generation, then the next batch of
-        every unstopped polish of every search) and, from a fresh store, one search after
-        another (each search's rounds alone) write the same bytes and make the same runs. The
-        rounds themselves differ (the known-bad: a file that recorded them, or the round count,
-        would differ between the schedules)."""
+    def test_lockstep_and_one_after_another_write_the_same_file(self):
+        """The benchmark in lockstep rounds (every search's generation, then the next batch of every
+        unstopped polish of every search) and, from a fresh store, one search after another (each
+        search's rounds alone) write the same bytes and make the same runs. The rounds themselves
+        differ (the known-bad: a file that recorded them, or the round count, would differ between
+        the schedules)."""
         runs = self.runs_logged()
         (status, _), lockstep_rounds = self.rounds_of(self.command)
         self.assertEqual(status, 0)
@@ -1679,7 +1680,7 @@ class TestSearchControls(BenchmarkCase):
         self.assertNotEqual(lockstep_rounds, sequential_rounds)
         self.assertGreater(len(sequential_rounds), len(lockstep_rounds))
 
-    def test_c8_the_rounds_are_lockstep(self):
+    def test_the_rounds_are_lockstep(self):
         """The rounds, worked from the written records: the first holds the three searches'
         generation 1 in seed order; round 1 + t holds, search by search and start by start, the
         t-th set of every polish that has one. Known-bad: one search after another does not
@@ -1710,10 +1711,11 @@ class TestSearchControls(BenchmarkCase):
         self.assertNotEqual(sequential, expected)
         self.assertEqual(sequential[0], [swarms[0]["sets"][0]])
 
-    def test_c8_a_rerun_on_a_full_store_makes_no_run_and_the_same_bytes(self):
-        """C8. A rerun on the full store rewrites the same bytes, and the fake Mimic's run log (a
-        counting runner) shows no new run and no new set. Known-bad: the same counter shows the
-        runs a benchmark that asks for more (a second iteration) makes."""
+    def test_a_rerun_on_a_full_store_makes_no_run_and_the_same_bytes(self):
+        """A rerun on the full store gives the same ``benchmark.json`` bytes, adds no line to the
+        fake Mimic's run log (one line per run) and leaves the store's design files as they were.
+        Known-bad: the same run log shows the runs a benchmark that asks for more (a second
+        iteration) makes."""
         first, _ = self.written()
         before = (self.runs_logged(), self.designs())
         again, _ = self.written()
@@ -1722,11 +1724,11 @@ class TestSearchControls(BenchmarkCase):
         self.written("--polish-max-iterations", "2")
         self.assertGreater(self.runs_logged(), before[0])
 
-    def test_c8_a_runs_cap_of_one_stops_at_the_end_of_the_first_iteration(self):
-        """C8. --polish-max-runs 1 (with two iterations allowed): every polish stops "runs cap"
-        after exactly one iteration, which ran at least one run of its own; its rerun is identical
-        and makes no run. Known-bad: the same benchmark without the cap makes a second iteration
-        in every polish that did not converge or stop by its own rule."""
+    def test_a_runs_cap_of_one_stops_at_the_end_of_the_first_iteration(self):
+        """--polish-max-runs 1 (with two iterations allowed): every polish stops "runs cap" after
+        exactly one iteration, which ran at least one run of its own; its rerun is identical and
+        makes no run. Known-bad: the same benchmark without the cap makes a second iteration in
+        every polish that did not converge or stop by its own rule."""
         capped, document = self.written("--polish-max-iterations", "2", "--polish-max-runs", "1")
         polishes = [record for swarm in document["swarms"] for record in swarm["polishes"]]
         self.assertTrue(polishes)
@@ -1741,12 +1743,12 @@ class TestSearchControls(BenchmarkCase):
         for record in [r for swarm in uncapped["swarms"] for r in swarm["polishes"]]:
             self.assertEqual(len(record["iterations"]), 2, record["stop"])
 
-    def test_c8_k_3_is_a_prefix_of_k_4_and_reuses_its_sets(self):
-        """C8. A k = 4 benchmark (six particles, so four starts are found in every search), then a
-        k = 3 one: each search's polish starts and polish records at k = 3 equal the first three
-        at k = 4, its history equals k = 4's without start 4, and it stores no new set and makes
-        no run (its sets are k = 4's). Known-bad: k = 3 at another separation shares no polish
-        set (another <p>) and its starts after the first need not be k = 4's."""
+    def test_k_3_is_a_prefix_of_k_4_and_reuses_its_sets(self):
+        """A k = 4 benchmark (six particles, so four starts are found in every search), then a k = 3
+        one: each search's polish starts and polish records at k = 3 equal the first three at k = 4,
+        its history equals k = 4's without start 4, and it stores no new set and makes no run (its
+        sets are k = 4's). Known-bad: k = 3 at another separation shares no polish set (another <p>)
+        and its starts after the first need not be k = 4's."""
         status, out, err = self.main(*self.CONTROL, "--size", "6", "--starts", "4")
         self.assertEqual(status, 0, err + out)
         [four_path] = self.benchmark_files()
@@ -1780,14 +1782,14 @@ class TestSearchControls(BenchmarkCase):
         self.assertEqual(polish_sets & before[1], set())
         self.assertEqual(self.set_names() - before[1], polish_sets)
 
-    def test_c7_a_foreign_stored_run_near_a_start_changes_nothing(self):
-        """C7. The benchmark from nothing (bytes A); then, in a fresh store, a foreign run stored
-        first (a one-row proposed set at seed 1's first polish start moved by 0.02 of the unit
-        range, 0.05 of BOX, in the first parameter: within the polish's first fit radius, 2 x 0.10
-        of the unit-cube box) and the benchmark run again: the same bytes A, and the foreign run is
-        in no record. Known-bad: a polish whose model is fitted on every stored run (its own
-        evaluations, the foreign run and every other search's runs within its fit radius) changes
-        seed 1's start 1 polish."""
+    def test_a_foreign_stored_run_near_a_start_changes_nothing(self):
+        """The benchmark from nothing (bytes A); then, in a fresh store, a foreign run stored first
+        (a one-row proposed set at seed 1's first polish start moved by 0.02 of the unit range, 0.05
+        of BOX, in the first parameter: within the polish's first fit radius, 2 x 0.10 of the
+        unit-cube box) and the benchmark run again: the same bytes A, and the foreign run is in no
+        record. Known-bad: a polish whose model is fitted on every stored run (its own evaluations,
+        the foreign run and every other search's runs within its fit radius) changes seed 1's start
+        1 polish."""
         first, document = self.written()
         start = document["swarms"][0]["polish_starts"][0]
         foreign = [start["unit"][name] for name in document["searched"]]

@@ -6,6 +6,7 @@ Usage::
     python experiments/lab-ladder/checks.py verify-run RUN_DIR [--root DIR]
     python experiments/lab-ladder/checks.py last-rung-is-shipped PACKAGE BOX [--root DIR]
     python experiments/lab-ladder/checks.py one-group-apart PACKAGE BOX [--root DIR]
+    python experiments/lab-ladder/checks.py join-control BOX [--root DIR]
     python experiments/lab-ladder/checks.py no-stellar-mass RUN_DIR [--block-rows N]
     python experiments/lab-ladder/checks.py same-content OUTPUT_A OUTPUT_B [--control]
                                                          [--block-rows N]
@@ -14,9 +15,9 @@ Usage::
 
 Each command runs the function of the same name and prints one JSON object: ``check``,
 ``subject`` (the arguments), ``verdict``, ``reasons`` and ``differences`` (empty but for
-``same-content``, ``same-bytes`` and ``same-record``). The exit status is 0 for ``pass``, 1 for
-``fail``, 2 for ``error`` and 64 for a refused argument, which includes an option the check does
-not take.
+``join-control``, ``same-content``, ``same-bytes`` and ``same-record``). The exit status is 0 for
+``pass``, 1 for ``fail``, 2 for ``error`` and 64 for a refused argument, which includes an option
+the check does not take.
 
 ``fail`` means that the thing checked is wrong; a file that a run or a tree should hold but does
 not is wrong. ``error`` means that the check could not be made, because an input to it is absent
@@ -35,6 +36,7 @@ import argparse
 import contextlib
 import copy
 import datetime as dt
+import decimal
 import hashlib
 import json
 import math
@@ -834,7 +836,9 @@ def last_rung_is_shipped(package: str, box: str, root: Path = DEFAULT_ROOT) -> V
     """Decide whether a package's last rung is the run file the package ships, its own keys aside.
 
     The tree-file range, the output directory and the output snapshots are a rung's own. All else
-    is compared, in order but for the top-level keys.
+    is compared. The order of the top-level keys and of the keys directly under ``modules``
+    (``pre_timestep``, ``phases``, ``post_timestep``, ``parameters``) does not count; the order of
+    everything below them, the phases inside ``modules.phases`` included, does.
 
     Args:
         package: A package of the ladder.
@@ -1080,6 +1084,363 @@ def one_group_apart(package: str, box: str, root: Path = DEFAULT_ROOT) -> Verdic
 
 
 # ---------------------------------------------------------------------------------------------
+# join_control
+# ---------------------------------------------------------------------------------------------
+
+# The fields of the ladder's ``join_control``, and the rules by which it sets a parameter from the
+# shipped value of its package for the box: ``shipped`` takes the value itself,
+# ``shipped_times_hubble_h`` the value times the box's ``simulation.cosmology.hubble_h``.
+JOIN_CONTROL_FIELDS = ("name", "rung", "package", "parameters")
+JOIN_CONTROL_RULES = ("shipped", "shipped_times_hubble_h")
+
+# Where a run file of the ladder writes its run's output, before the box and the run's name.
+RUNS_DIRECTORY = "experiments/lab-ladder/work/runs"
+
+# A finite decimal written without an exponent: the form a value the join control reads must have.
+PLAIN_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+
+# A finite decimal in ASCII digits, with or without an exponent: the form a value must have to be
+# compared as a number in the differences.
+FINITE_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+class _PlainText(str):
+    """A plain (unquoted) scalar as the text it is written as, whatever YAML would read it as."""
+
+
+def _scalar_texts(node: yaml.Node, path: Path) -> Any:
+    """Convert a composed YAML node to ordered data whose every scalar is its written text.
+
+    A scalar's tag, implicit or explicit (``!!int``, ``!!bool``, ``!!null``, ...), is ignored by
+    this comparison: a plain scalar is a `_PlainText`, a quoted one a `str`. A key given
+    twice in one mapping, or a key that is not a scalar, is refused.
+    """
+    if isinstance(node, yaml.ScalarNode):
+        return _PlainText(node.value) if node.style is None else str(node.value)
+    if isinstance(node, yaml.SequenceNode):
+        return [_scalar_texts(item, path) for item in node.value]
+    mapping: dict[str, Any] = {}
+    for key_node, value_node in node.value:
+        line = key_node.start_mark.line + 1
+        if not isinstance(key_node, yaml.ScalarNode):
+            raise CheckError(f"{path} line {line}: a key is not a scalar")
+        key = _scalar_texts(key_node, path)
+        if key in mapping:
+            raise CheckError(f"{path} line {line}: key {str(key)!r} is given twice")
+        mapping[key] = _scalar_texts(value_node, path)
+    return mapping
+
+
+def _parse_texts(data: bytes, path: Path) -> dict[str, Any]:
+    """Parse a YAML document that is a mapping, keeping every scalar as its written text."""
+    try:
+        node = yaml.compose(data, Loader=yaml.SafeLoader)  # composed only: nothing is constructed
+    except (yaml.YAMLError, ValueError, TypeError) as err:
+        raise CheckError(f"{path} is not readable YAML: {' '.join(str(err).split())}") from err
+    return _mapping(None if node is None else _scalar_texts(node, path), str(path))
+
+
+@dataclass
+class _JoinControl:
+    """The ladder's ``join_control`` for one box, and the package of the join rung."""
+
+    name: str
+    rung: str
+    package: str
+    rules: dict[str, str]
+    join_package: str
+
+
+def _load_join_control(root: Path, box: str) -> _JoinControl:
+    """Read and check the ladder's ``join_control``: present, of its shape, and of this ladder.
+
+    ``rung`` must be the join rung, the first rung of the second of the ladder's two packages, and
+    ``package`` the first package; the name begins with the second package's name and a hyphen,
+    and is neither a shipped control's (``shipped-``) nor a rung's.
+    """
+    path = _ladder_path(root)
+    ladder = _load_yaml(path)
+    if box not in _mapping(ladder.get("boxes"), f"{path}: boxes"):
+        raise CheckError(f"{path} has no box {box!r}")
+    if "join_control" not in ladder:
+        raise CheckError(f"{path} has no join_control")
+    where = f"{path}: join_control"
+    spec = _mapping(ladder["join_control"], where)
+    unknown = sorted(str(key) for key in set(spec) - set(JOIN_CONTROL_FIELDS))
+    if unknown:
+        raise CheckError(f"{where} has the unknown field(s) {unknown}")
+    for key in JOIN_CONTROL_FIELDS:
+        if key not in spec:
+            raise CheckError(f"{where}.{key} is missing")
+    for key in ("name", "rung", "package"):
+        if not isinstance(spec[key], str) or not spec[key]:
+            raise CheckError(f"{where}.{key} is not a name")
+    rules = _mapping(spec["parameters"], f"{where}.parameters")
+    if not rules:
+        raise CheckError(f"{where}.parameters is empty")
+    for parameter, rule in rules.items():
+        if not isinstance(parameter, str):
+            raise CheckError(f"{where}.parameters: the key {parameter!r} is not a parameter's name")
+        if rule not in JOIN_CONTROL_RULES:
+            raise CheckError(
+                f"{where}.parameters.{parameter}: the rule {rule!r} is not one of "
+                f"{', '.join(JOIN_CONTROL_RULES)}"
+            )
+    packages = _mapping(ladder.get("packages"), f"{path}: packages")
+    if len(packages) != 2:
+        raise CheckError(f"{where} needs a ladder of two packages, and it has {len(packages)}")
+    first, second = packages
+    names = {}
+    for package in packages:
+        rungs = _mapping(packages[package], f"{path}: packages.{package}").get("rungs")
+        if not isinstance(rungs, list) or not rungs:
+            raise CheckError(f"{path}: packages.{package}.rungs is not a list of rungs")
+        names[package] = [
+            _mapping(rung, f"{path}: a rung of {package}").get("name") for rung in rungs
+        ]
+    name = spec["name"]
+    if name.startswith("shipped-") or not name.startswith(f"{second}-"):
+        raise CheckError(f"{where}.name {name!r} does not begin with {second}-, or is a control's")
+    if any(name in listed for listed in names.values()):
+        raise CheckError(f"{where}.name {name!r} is the name of a rung")
+    if spec["rung"] != names[second][0]:
+        raise CheckError(f"{where}.rung {spec['rung']!r} is not the join rung, {names[second][0]}")
+    if spec["package"] != first:
+        raise CheckError(f"{where}.package {spec['package']!r} is not the first package, {first}")
+    return _JoinControl(name, spec["rung"], first, dict(rules), second)
+
+
+def _plain_decimal(value: Any) -> decimal.Decimal | None:
+    """Read a plain scalar as a decimal, as the generator does; None unless it is written as a
+    finite decimal without an exponent."""
+    if isinstance(value, _PlainText) and PLAIN_DECIMAL.fullmatch(value):
+        return decimal.Decimal(value)
+    return None
+
+
+def _finite_decimal(value: Any) -> decimal.Decimal | None:
+    """Read a plain scalar as a decimal in ASCII digits, with or without an exponent (``5.84e-2``,
+    ``584e-4``); else None, so ``1_000`` and full-width digits are no number."""
+    if isinstance(value, _PlainText) and FINITE_DECIMAL.fullmatch(value):
+        return decimal.Decimal(value)
+    return None
+
+
+def _exact_product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal:
+    """Multiply two decimals with every digit of the product kept."""
+    digits = len(a.as_tuple().digits) + len(b.as_tuple().digits)
+    return decimal.Context(prec=digits + 1, traps=[decimal.Inexact, decimal.Rounded]).multiply(a, b)
+
+
+def _decimal_text(value: decimal.Decimal) -> str:
+    """Write a decimal as the generator writes a product: every digit, no exponent, no redundant
+    fractional zeros and at least one digit after the point (``0.0584``, ``1.0``, ``300.0``)."""
+    text = format(value, "f")
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    return f"{text}.0" if "." not in text else text
+
+
+def _side(value: Any, other: Any) -> str:
+    """Write one side of a difference, marking a quoted scalar whose text the other side shares."""
+    quoted = isinstance(value, str) and not isinstance(value, _PlainText)
+    if quoted and isinstance(other, _PlainText) and other == value:
+        return f"{value!r} (quoted)"
+    return _show(value)
+
+
+def _not_plain_decimal(value: Any) -> tuple[str, str]:
+    """Write a value the rules read as a plain decimal, and say why it is not one.
+
+    Returns:
+        The value's text, and the reason it is not a plain decimal, which is empty when it is one.
+    """
+    if _plain_decimal(value) is not None:
+        return str(value), ""
+    if isinstance(value, _PlainText):
+        return repr(str(value)), ", which is not a number written as a plain decimal"
+    if isinstance(value, str):
+        return repr(value), ", which is quoted and not a number written as a plain decimal"
+    return _show(value), ", which is not a number written as a plain decimal"
+
+
+def _box_hubble_h(root: Path, box: str) -> decimal.Decimal:
+    """Read a box's ``simulation.cosmology.hubble_h``, which must be a positive plain decimal."""
+    path = root / "simulations" / box / SIMULATION_INFO
+    value: Any = _parse_texts(_read_input(path), path)
+    for key in ("simulation", "cosmology", "hubble_h"):
+        value = value.get(key, ABSENT) if isinstance(value, dict) else ABSENT
+    hubble_h = _plain_decimal(value)
+    if hubble_h is None or hubble_h <= 0:
+        raise CheckError(
+            f"{path}: simulation.cosmology.hubble_h is {_show(value)}, not a positive decimal "
+            "written without an exponent"
+        )
+    return hubble_h
+
+
+def _set_aside(a: Any, b: Any, keys: Sequence[tuple[str, ...]]) -> tuple[Any, Any]:
+    """Return two run files with the keys at each path set aside on both.
+
+    A key both hold keeps its place with a blank value, so that the order of the keys around it is
+    still compared; a key one alone holds is taken out of both.
+    """
+    a, b = copy.deepcopy(a), copy.deepcopy(b)
+    for path in keys:
+        *sections, key = path
+        holders = [a, b]
+        for section in sections:
+            holders = [h.get(section) if isinstance(h, dict) else None for h in holders]
+        if all(isinstance(holder, dict) and key in holder for holder in holders):
+            for holder in holders:
+                holder[key] = "(set aside)"
+        else:
+            for holder in holders:
+                if isinstance(holder, dict):
+                    holder.pop(key, None)
+    return a, b
+
+
+def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
+    """Decide whether the join control's run file is the join rung's with the ladder's changes.
+
+    The ladder's ``join_control`` names the control, the join rung it is made from, the package
+    whose shipped run file for the box gives the values, and a rule for each parameter it sets.
+    The control's run file must equal the join rung's in every key but its output directory and
+    those parameters, each scalar as it is written (``012`` is not ``10``, ``on`` is not
+    ``true``). Its output directory must be its own, under the box and the control's name in
+    ``experiments/lab-ladder/work/runs``. Each parameter must equal, as a decimal, the shipped
+    value (rule ``shipped``) or the exact product of the shipped value and the box's ``hubble_h``
+    (rule ``shipped_times_hubble_h``), a value being read as a decimal only when written as one
+    without an exponent, as the generator reads it. Its ``model.name`` and ``simulation.name``
+    must be the join rung's package and the box. The differences list each named parameter whose
+    value is not the join rung's as a decimal in any finite form, with both values as written.
+    The product reads ``hubble_h`` from the box's simulation_info.yaml alone, so any of the three
+    run files read that sets ``simulation.cosmology.hubble_h``, which Mimic would run with
+    instead, or ``simulation.config``, from which Mimic would load the simulation defaults, is an
+    error.
+
+    Args:
+        box: A box of the ladder.
+        root: The repository root.
+    """
+    result = Verdict("join_control", {"box": box})
+    spec = None
+    with result.step("the ladder's join_control"):
+        spec = _load_join_control(root, box)
+    if spec is None:
+        return result
+
+    paths = {
+        "control": _runfile_path(root, box, spec.name),
+        "join": _runfile_path(root, box, spec.rung),
+        "shipped": _shipped_path(root, spec.package, box),
+    }
+    documents: dict[str, dict[str, Any]] = {}
+    parameters: dict[str, dict[str, Any]] = {}
+    for key, path in paths.items():
+        with result.step(str(path)):
+            document = _parse_texts(_read_input(path), path)
+            simulation = document.get("simulation")
+            if isinstance(simulation, dict):
+                cosmology = simulation.get("cosmology")
+                if isinstance(cosmology, dict) and "hubble_h" in cosmology:
+                    raise CheckError(
+                        f"{path}: simulation.cosmology.hubble_h is set, and the join control's "
+                        f"product reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+                    )
+                if "config" in simulation:
+                    raise CheckError(
+                        f"{path}: simulation.config is set, so Mimic would load the simulation "
+                        f"defaults, cosmology included, from that file, and the join control's "
+                        f"product reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+                    )
+            modules = _mapping(document.get("modules"), f"{path}: modules")
+            parameters[key] = _mapping(modules.get("parameters"), f"{path}: modules.parameters")
+            if key != "shipped":
+                _mapping(document.get("output"), f"{path}: output")
+            documents[key] = document
+    hubble_h = None
+    if "shipped_times_hubble_h" in spec.rules.values():
+        with result.step("the box's hubble_h"):
+            hubble_h = _box_hubble_h(root, box)
+    expected: dict[str, tuple[decimal.Decimal, str]] = {}
+    for parameter, rule in spec.rules.items():
+        for key in ("join", "shipped"):
+            if key in parameters and parameter not in parameters[key]:
+                result.errors.append(
+                    f"{paths[key]} has no parameter {parameter}, which join_control sets"
+                )
+        if "shipped" not in parameters or parameter not in parameters["shipped"]:
+            continue
+        shipped = _plain_decimal(parameters["shipped"][parameter])
+        if shipped is None:
+            result.errors.append(
+                f"{paths['shipped']}: parameter {parameter} is "
+                f"{_show(parameters['shipped'][parameter])}, not a decimal written without an "
+                "exponent"
+            )
+        elif rule == "shipped":
+            expected[parameter] = shipped, str(parameters["shipped"][parameter])
+        elif hubble_h is not None:
+            product = _exact_product(shipped, hubble_h)
+            expected[parameter] = product, _decimal_text(product)
+    if result.errors or len(documents) < len(paths):
+        return result
+
+    control, join = documents["control"], documents["join"]
+    own = [("output", "output_directory"), *(("modules", "parameters", p) for p in spec.rules)]
+    for what, path, a, b in _data_differences(*_set_aside(control, join, own)):
+        result.failures.append(
+            f"{what} of {_dotted(path) or 'the file'} is {_side(a, b)} in the join control's "
+            f"run file, and {_side(b, a)} in {spec.rung}'s"
+        )
+
+    directory = f"{RUNS_DIRECTORY}/{box}/{spec.name}/output"
+    held = control["output"].get("output_directory", ABSENT)
+    if not (isinstance(held, str) and held == directory):
+        result.failures.append(
+            f"output.output_directory is {_show(held)} in the join control's run file, and its own "
+            f"is {directory}"
+        )
+    for section, wanted, why in (
+        ("model", spec.join_package, f"the package of the join rung {spec.rung}"),
+        ("simulation", box, "the box"),
+    ):
+        value = control.get(section)
+        held = value.get("name", ABSENT) if isinstance(value, dict) else ABSENT
+        if not (isinstance(held, str) and held == wanted):
+            result.failures.append(
+                f"{section}.name is {_show(held)} in the join control's run file, and {why} is "
+                f"{wanted}"
+            )
+
+    for parameter, rule in spec.rules.items():
+        if parameter not in parameters["control"]:
+            result.failures.append(
+                f"the join control's run file has no parameter {parameter}, which join_control "
+                f"sets by the rule {rule}"
+            )
+            continue
+        text, joined = parameters["control"][parameter], parameters["join"][parameter]
+        value = _plain_decimal(text)
+        wanted, wanted_text = expected[parameter]
+        if value != wanted:
+            shown, why = _not_plain_decimal(text)
+            source = paths["shipped"].name
+            if rule == "shipped_times_hubble_h":
+                source += f" and hubble_h {hubble_h}"
+            result.failures.append(
+                f"parameter {parameter} is {shown} in the join control's run file{why}, and the "
+                f"rule {rule} gives {wanted_text} from {source}"
+            )
+        if _finite_decimal(text) is None or _finite_decimal(text) != _finite_decimal(joined):
+            result.differences.append(
+                {"parameter": parameter, "join": str(joined), "join_control": str(text)}
+            )
+    return result
+
+
+# ---------------------------------------------------------------------------------------------
 # no_stellar_mass
 # ---------------------------------------------------------------------------------------------
 
@@ -1275,7 +1636,10 @@ def _data_tallies(a: h5py.Dataset, b: h5py.Dataset, block_rows: int) -> list[_Fi
 def _refuse_indirect(dtype: np.dtype, where: str) -> None:
     """Refuse a type whose stored bytes are pointers: variable-length data and references."""
     if dtype.hasobject:
-        raise CheckError(f"{where} holds variable-length data or references, which have no bytes")
+        raise CheckError(
+            f"{where} holds variable-length data or references, which cannot be compared as "
+            "fixed-size byte payloads"
+        )
 
 
 class _Hdf5Comparison:
@@ -1328,7 +1692,8 @@ class _Hdf5Comparison:
 
     def members(self, a: h5py.Group, b: h5py.Group, where: str, above: tuple[Any, ...]) -> None:
         """Compare two groups' links, then what their hard links lead to."""
-        # Links are compared as links: none is followed, so an external target may be absent.
+        # Links are compared as links, and only a name that is a hard link in both groups is
+        # followed, so an external target may be absent.
         names = set(a), set(b)
         for name in sorted(names[0] | names[1]):
             path = f"{where.rstrip('/')}/{name}"
@@ -1695,8 +2060,8 @@ def same_content(
 
     There is nothing to compare, and the verdict is an error, when no ``Galaxies`` dataset (the
     table of one snapshot's galaxies, which Mimic writes in every per-file output even for none,
-    and which has one dimension) was compared: neither output holds an HDF5 output with one, or only one of them does. A
-    table of no row is a table, and is compared.
+    and which has one dimension) was compared: the outputs hold no such dataset at a common file
+    and object path. A table of no row is a table, and is compared.
 
     Args:
         output_a: One run's ``output/`` directory.
@@ -1926,11 +2291,11 @@ def same_record(run_dir_a: Path, run_dir_b: Path) -> Verdict:
     count. Each field is one of four kinds, and what may differ must have its form in both
     records, whether or not it differs:
 
-    - Provenance, compared by form: ``executable_sha256`` (64 hexadecimal digits),
-      ``source_commit`` (40), ``started`` and ``finished`` (a UTC time as 2026-12-15T06:30:51Z).
-      The two records may hold any values of that form.
-    - The executable: ``executable`` must be ``builds/<package>-<box>/mimic`` of the record's own
-      package and box, and ``command`` a list of texts that starts with the record's own
+    - Provenance, compared by form: ``executable_sha256`` (64 lowercase hexadecimal digits),
+      ``source_commit`` (40 lowercase hexadecimal digits), ``started`` and ``finished`` (a UTC
+      time as 2026-12-15T06:30:51Z). The two records may hold any values of that form.
+    - The executable: ``executable`` must end in ``builds/<package>-<box>/mimic`` of the record's
+      own package and box, and ``command`` a list of texts that starts with the record's own
       ``executable``. Those two may differ between the records; the rest of the command, from its
       second item on, must be equal.
     - Measurements, not compared: ``wall_seconds``, ``hash_seconds``, ``peak_memory_gb``,
@@ -2042,6 +2407,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_root(add(verify_run, ("run_dir", Path)))
     add_root(add(last_rung_is_shipped, ("package", str), ("box", str)))
     add_root(add(one_group_apart, ("package", str), ("box", str)))
+    add_root(add(join_control, ("box", str)))
     add_block_rows(add(no_stellar_mass, ("run_dir", Path)))
     content = add(same_content, ("output_a", Path), ("output_b", Path))
     content.add_argument(

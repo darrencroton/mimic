@@ -566,8 +566,8 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
     if best is not None:
         w.add(
             f"Empty region: {best['label']}, second-largest I "
-            f"{w.n(best['second_largest'], 'region')}, volume fraction below "
-            f"{w.n(best['rule_of_three_upper_bound'], 'region')} (rule of three).",
+            f"{w.n(best['second_largest'], 'region')}, rule-of-three value for the volume fraction "
+            f"{w.n(best['rule_of_three_upper_bound'], 'region')}.",
             "",
         )
     w.add(

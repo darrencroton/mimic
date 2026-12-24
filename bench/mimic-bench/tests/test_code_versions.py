@@ -3,17 +3,16 @@ the golden outputs that catch an unbumped behavioural change, and what a version
 
 Every expected identity and digest here is a literal, never computed by the code under test. The
 scoring-code value is the one the bench's stored benchmark carries. The ``sage16`` reducer-set,
-fit-definition and check-definition values pin the shipped spec as it has been since its
-observation tables were corrected against their papers (2026-12-15), when the code did not change;
-records stored before then carry the earlier values their docstrings give. The training value is
-synthetic (an all-zero data digest), so no stored record carries it.
-The golden outputs and the ``sham`` fit identity were computed from
-the code before the table existed, when each identity still hashed its files' bytes. Those
-historical values are asserted with every code version patched to 1 (:data:`VERSION_1`), so they
-hold whatever the live versions become; the bump controls advance from the live version, and the
-golden outputs are bound to it. Outside this file, ``test_store.py``'s ``TestRunSetUnchanged`` pins
-the fixture store's reduction file names and records, which carry the reducer-set identity, so a
-reducer-set bump also re-records its literals (:data:`REDUCER_SET_BUMP_NOTE`).
+fit-definition and check-definition values pin the shipped spec, Baldry and Driver fit definitions
+and check definition; each is computed from its file's loaded content and the code, so it moves when
+that content changes with the code unchanged. The training value is synthetic (an all-zero data
+digest), so no stored record carries it.
+The stored identities, the ``sham`` fit identity among them, are asserted with every code version
+patched to 1 (:data:`VERSION_1`), so they hold whatever the live versions become; the golden outputs
+and the bump controls use the live code versions. Outside this file, ``test_store.py``'s
+``TestRunSetUnchanged`` pins the fixture store's reduction file names and records, which carry the
+reducer-set identity, so a reducer-set bump also re-records its literals
+(:data:`REDUCER_SET_BUMP_NOTE`).
 
 The guard recomputes each row's source fingerprint (:func:`source_fingerprint`) from the file in
 the repository and fails, naming the file, its identities and both remedies, when
@@ -78,6 +77,7 @@ from mimic_bench.training import column_id, training_identity  # noqa: E402
 SPECS = BENCH_DIR / "specs"
 SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
 SAGE16_FIT = SPECS / "sage16-fit-core.yaml"
+SAGE16_DRIVER_FIT = SPECS / "sage16-fit-driver.yaml"
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
 SAGE16_CHECK = SPECS / "sage16-check-heldback.yaml"
@@ -87,15 +87,17 @@ SHAM_EXTENSION = "bench/mimic-bench/specs/extensions/double_schechter.py"
 VERSION_1 = {REDUCER_SET: 1, TRAINING: 1, FIT: 1}
 """The code versions the literals below are asserted under."""
 
-REDUCER_SET_IDENTITY = "afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71eb7bc8c2"
-"""The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its
-runs. Earlier: 3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
+REDUCER_SET_IDENTITY = "a6893519eaa45fd9f17370d938bf9fce3b706cc9c8789b3a9a502e3a7ecbadc8"
+"""The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its runs."""
 
-FIT_IDENTITY = "1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f"
-"""The ``sage16-fit-core`` fit identity. Earlier (the withdrawn benchmark parameter set's):
-75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
+FIT_IDENTITY = "2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423"
+"""The ``sage16-fit-core`` fit identity."""
 
-SYNTHETIC_TRAINING_IDENTITY = "4a44e968de41676d47e7d9953cc97cf512f10acfaf1f5fd34c7a3a02fd8e1602"
+DRIVER_FIT_IDENTITY = "15c97b5743b055b2101a9d35f9222c66c5c61ed634c427c8433b75d2fc1ab57e"
+"""The ``sage16-fit-driver`` fit identity, of ``specs/sage16-fit-driver.yaml`` against the shipped
+sage16 spec."""
+
+SYNTHETIC_TRAINING_IDENTITY = "8982ac32a914253c8c2540c7f5885358f837bf25afaed66071e6dbfe3add3b51"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code
 and a data digest of 64 zeros."""
 
@@ -106,9 +108,8 @@ it."""
 SHAM_FIT_IDENTITY = "1661f2159de73dc4bab6bed7535639da70d3f789ba5f752e9fcac0f7ed674bb8"
 """The extension-backed ``sham-fit`` identity against ``sham-calibration.yaml``."""
 
-CHECK_IDENTITY = "60d84f0db431393a0bc1a03c7265be94184bcc735b76e1d816a2cf13b96b58c6"
-"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks. Earlier:
-6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf."""
+CHECK_IDENTITY = "7b46c623cd96f50ee2da05fd73914bc88646249dffce0e4e90df549ed2969958"
+"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks."""
 
 REDUCER_SET_CODE = [
     ("reducers.py", "2546df5816ad400b84df5c3bdc065fb093d3e04c7ecb3365df8bb983152d616f"),
@@ -166,8 +167,7 @@ GOLDEN_OUTPUTS = {
 Two causes move an output. An edit to the identity's code: then the identity's version in
 ``code_versions.py`` is bumped and the next entry added, and an entry so recorded is never edited.
 Or drift under the code: a change to a fixture the output rests on (``tests/common.py``'s fake
-Mimic, ``test_training.py``'s store, ``test_fit_definition.py``'s fit, the fixtures they build on in
-``test_target_kinds.py``, ``test_reduction.py``, ``test_calibration_spec.py`` and
+Mimic, ``tests/fixtures.py``'s store and fit and the fixtures they build on,
 ``tests/specs/mini-store-test.yaml``, or the Sobol design of ``mimic_bench/design.py``) or to a
 pinned library such as numpy or scipy. To tell them apart, run the previous commit's identity code
 against the new fixtures or library: if its output moves the same way, the move is drift, and the
@@ -258,10 +258,11 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
         f"records {recorded}. If an edit to the identity's code moved it, bump "
         f"CODE_VERSIONS[{identity!r}] in code_versions.py and add the next entry, "
         f"{version + 1}: {digest!r} (an entry so recorded is never edited). If instead a fixture "
-        "the output rests on (tests/common.py, test_training.py, test_fit_definition.py and the "
-        "fixtures they build on, the Sobol design) or a pinned library (numpy, scipy) changed, run "
-        "the previous commit's identity code against the new fixtures or library: if its output "
-        f"moves the same way, it is drift, so re-record entry {version} without a bump." + note
+        "the output rests on (tests/common.py, tests/fixtures.py, "
+        "tests/specs/mini-store-test.yaml, the Sobol design) or a pinned library (numpy, scipy) "
+        "changed, run the previous commit's identity code against the new fixtures or library: "
+        f"if its output moves the same way, it is drift, so re-record entry {version} without a "
+        "bump." + note
     )
 
 
@@ -322,6 +323,10 @@ class TestStoredIdentities(unittest.TestCase):
         self.assertEqual(list(self.fit.identity_document["code"].items()), FIT_CODE)
         self.assertEqual(self.fit.identity, FIT_IDENTITY)
 
+    def test_fit_identity_of_the_shipped_sage16_driver_fit(self):
+        fit = load_fit_definition(SAGE16_DRIVER_FIT, self.spec)
+        self.assertEqual(fit.identity, DRIVER_FIT_IDENTITY)
+
     def test_check_identity_of_the_shipped_sage16_check(self):
         """The held-back check definition's identity is built from the same fit code."""
         check = load_check_definition(SAGE16_CHECK, self.spec)
@@ -337,12 +342,12 @@ class TestStoredIdentities(unittest.TestCase):
             training_identity(REDUCER_SET_IDENTITY, code, "0" * 64), SYNTHETIC_TRAINING_IDENTITY
         )
 
-    def test_scoring_code_sha256(self):
+    def test_scoring_digest_matches_the_stored_benchmark(self):
         self.assertEqual(scoring_code_sha256(self.spec, self.fit), SCORING_CODE_SHA256)
 
-    def test_an_extension_backed_fit_still_hashes_its_extension_live(self):
-        """The sham fit's identity is the one the code gave before the table; its extension file
-        is hashed from its bytes, under its repository-relative path."""
+    def test_an_extension_backed_fit_hashes_its_extension_bytes(self):
+        """The sham fit's identity at code version 1 is :data:`SHAM_FIT_IDENTITY`; its extension
+        file is hashed from its bytes, under its repository-relative path."""
         spec = load_calibration_spec(SHAM_SPEC, REPO_ROOT)
         fit = load_fit_definition(SHAM_FIT, spec)
         digest = hashlib.sha256((REPO_ROOT / SHAM_EXTENSION).read_bytes()).hexdigest()
@@ -350,8 +355,9 @@ class TestStoredIdentities(unittest.TestCase):
         self.assertEqual(fit.identity, SHAM_FIT_IDENTITY)
 
     def test_no_identity_function_reads_a_listed_file(self):
-        """Known-good: the recorder sees the fit definition's own files read. The identity
-        functions open none of the fourteen files, and the replaced mappings are gone."""
+        """Known-good: the recorder sees the fit definition's own files read. The identity functions
+        open none of the fourteen files, and ``reduction``, ``training`` and ``fit_definition``
+        expose no ``CODE_FILES``."""
         listed = {(REPO_ROOT / row.path).resolve() for row in CODE_TABLE}
         opened = []
         real_open = io.open
@@ -448,9 +454,10 @@ class TestGoldenOutputs(HandStoreCase):
     """What each identity's code computes on fixed fixtures, pinned per code version.
 
     The reducer set: :func:`reduce_run` of a fake-Mimic run of a fixed run file under the test
-    spec ``tests/specs/mini-store-test.yaml`` plus :data:`GOLDEN_MEDIAN`. Training:
-    ``test_training``'s hand-written store (sets ``a`` and ``b``). The fit:
-    ``test_fit_definition``'s known-good fit definition, its observed values and sigmas.
+    spec ``tests/specs/mini-store-test.yaml`` plus :data:`GOLDEN_MEDIAN` and
+    :data:`GOLDEN_SELECTED`. Training: :class:`fixtures.HandStoreCase`'s hand-written store (sets
+    ``a`` and ``b``). The fit: the known-good fit definition of :func:`fixtures.fit_spec_raw` and
+    :func:`fixtures.good_fit`, its observed values and sigmas.
     """
 
     def setUp(self):

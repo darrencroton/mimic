@@ -1,4 +1,4 @@
-"""Fixtures shared by several test modules, so that no test module imports another.
+"""Fixtures shared by several test modules.
 
 Each is the one definition its users import: fake Mimic roots and stores, spec and fit builders,
 emulator and region directories, and the case classes built on them.
@@ -1063,8 +1063,8 @@ _BUILT: dict = {}
 
 
 class ReportCase(unittest.TestCase):
-    """The stored outputs of the module docstring, made once per test process (``test_compare``
-    and ``test_predict`` share them), and the report of them all."""
+    """The stored outputs described in the test_report module docstring, made once per test
+    process (``test_compare`` and ``test_predict`` share them), and the report of them all."""
 
     @classmethod
     def setUpClass(cls):
@@ -1100,7 +1100,7 @@ class ReportCase(unittest.TestCase):
         cls.store = spec.store
         rng = np.random.default_rng(3)
         write_proposed_design(
-            spec, "train", [[*rng.random(13).tolist(), u] for u in rng.random(16)]
+            spec, "train", [[*rng.random(12).tolist(), u] for u in rng.random(16)]
         )
         assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
         lines = []
@@ -1327,7 +1327,7 @@ class StoreCase(unittest.TestCase):
                 status = cli.main(arguments)
         return status, out.getvalue(), err.getvalue()
 
-    def assertCounts(self, out: str, **expected: int) -> None:
+    def assert_counts(self, out: str, **expected: int) -> None:
         """The counts named in ``expected`` (``reused``, ``reduced``, ``run``, ``failed``,
         ``skipped``) are those on the summary line of ``out``."""
         counts = summary_counts(out)
@@ -1609,7 +1609,7 @@ class BenchmarkCase(unittest.TestCase):
 
     SEARCHED = 2
     """The parameters the fixture root's ``parameter_ranges.yaml`` searches: the first two. The
-    shipped file searches thirteen, and a polish over thirteen dimensions makes every benchmark
+    shipped file searches twelve, and a polish over twelve dimensions makes every benchmark
     several times slower for no gain here (``test_polish`` and :class:`TestBenchmarkWithMimic`
     cover the full dimension)."""
 
@@ -1778,15 +1778,17 @@ class FakeEmulator:
         return Prediction(tuple(self.columns[k] for k in picks), mean, var, self.nugget[picks])
 
 
-def training(inputs, X, V, columns) -> TrainingData:
-    X = np.asarray(X, dtype=np.float64)
-    V = np.asarray(V, dtype=np.float64)
+def training(inputs, x, v, columns) -> TrainingData:
+    """Training data for the fixture: every column supported, targets 0 where the variance is finite
+    and NaN elsewhere, and placeholder identities."""
+    x = np.asarray(x, dtype=np.float64)
+    v = np.asarray(v, dtype=np.float64)
     return TrainingData(
         sets=("fixture",),
         inputs=tuple(inputs),
-        X=X,
-        Y=np.where(np.isfinite(V), 0.0, np.nan),
-        V=V,
+        X=x,
+        Y=np.where(np.isfinite(v), 0.0, np.nan),
+        V=v,
         columns=tuple(columns),
         runs=(),
         excluded=(),
@@ -1844,8 +1846,8 @@ HAND_V = [
 """Three training runs r0, r1, r2 and their noise variances in c0, c1, c2, c3, c4.
 
 From POINT, in the searched coordinates (u_Alpha, u_Gamma): r0 at distance sqrt(0.02) = 0.141,
-r1 at sqrt(0.98) = 0.990, r2 at sqrt(0.18) = 0.424. In all four coordinates, r1 is nearest
-(sqrt(0.49 + 0.49 + 0 + 0.01) = 0.995 against r0's sqrt(0.01 + 0.01 + 1 + 0.81) = 1.353)."""
+r1 at sqrt(0.98) = 0.990, r2 at sqrt(0.18) = 0.424. In all four coordinates, r2 is nearest at
+sqrt(0.68) = 0.825, followed by r1 at sqrt(0.99) = 0.995 and r0 at sqrt(1.83) = 1.353."""
 
 
 class HandWorkedCase(AnalyticCase):
@@ -1857,7 +1859,7 @@ class HandWorkedCase(AnalyticCase):
         self.emulator = FakeEmulator(
             self.inputs,
             [C0, C1, C2, C3, C4],
-            lambda X: np.tile([1.0, 2.5, 3.0, 0.0, 0.0], (X.shape[0], 1)),
+            lambda x: np.tile([1.0, 2.5, 3.0, 0.0, 0.0], (x.shape[0], 1)),
             [0.05, 0.04, 0.10, 0.1, 0.1],
             [0.01, 0.0, 0.05, 0.0, 0.0],
             unsupported=[C4],
@@ -1873,10 +1875,10 @@ class HandWorkedCase(AnalyticCase):
         return fit(self.spec, statistics)
 
 
-def disc_mean(X: np.ndarray) -> np.ndarray:
+def disc_mean(x: np.ndarray) -> np.ndarray:
     """Two equal columns, 1 + 2 r^2 / R^2 with r the distance from (0.5, 0.5) in (u_Alpha,
     u_Gamma): with z = 0 and a total variance of 1, I < 3 exactly inside the disc of radius R."""
-    r2 = (X[:, 0] - 0.5) ** 2 + (X[:, 1] - 0.5) ** 2
+    r2 = (x[:, 0] - 0.5) ** 2 + (x[:, 1] - 0.5) ** 2
     value = 1.0 + 2.0 * r2 / RADIUS**2
     return np.column_stack([value, value])
 
@@ -1917,7 +1919,7 @@ class RegionCommandCase(CommandCase):
 
 
 class Refused(ValueError):
-    """The error class the shared readers are given in the reader tables (here and in
+    """The error class the shared readers are given in the reader tables (in test_region and
     test_posterior), to show they raise the caller's."""
 
 

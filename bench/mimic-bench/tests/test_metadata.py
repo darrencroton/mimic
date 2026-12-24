@@ -116,38 +116,55 @@ EXPECTED_RECORDS = [
 """The records :data:`GOOD_ENTRIES` must give, written out by hand in file order."""
 
 SAGE16_RULES = {
-    "SfrEfficiency": ["factor 5 either side", "0.05"],
-    "StarFormingDiskFactor": ["factor 5 below", "3.33 above", "3.0"],
-    "FeedbackReheatingEpsilon": ["factor 5 below", "3.33 above", "3.0"],
+    "SfrEfficiency": ["factor 5 above", "factor 50 below", "0.05"],
+    "StarFormingDiskFactor": ["factor 5 below", "10/3 above", "3.0"],
+    "FeedbackReheatingEpsilon": ["factor 5 below", "10/3 above", "3.0"],
     "FeedbackEjectionEfficiency": ["factor 5 either side", "0.3"],
     "ReIncorporationFactor": ["factor 5 either side", "0.15"],
-    "RadioModeEfficiency": ["factor 5 either side", "0.08"],
+    "RadioModeEfficiency": ["factor 5 above", "factor 50 below", "0.08"],
     "BlackHoleGrowthRate": ["factor 5 either side", "0.015"],
-    "QuasarModeEfficiency": ["factor 5 either side", "0.005"],
+    "QuasarModeEfficiency": ["factor 5 above", "factor 50 below", "0.005"],
     "FracZleaveDisk": ["from 0 to 0.6", "lower bound"],
-    "ThresholdMajorMerger": ["from 0.1 to 0.5", "factor 3 below", "1.67 above", "0.3"],
+    "ThresholdMajorMerger": ["from 0.1 to 0.5", "factor 3 below", "5/3 above", "0.3"],
     "ThresholdSatDisruption": ["factor 4 either side", "1.0"],
 }
-"""The words of the range rule each rewritten sage16 reason must state (the other two searched
-parameters, ``RecycleFraction`` and ``Yield``, keep a placeholder until their ranges are settled)."""
+"""The words of the range rule each sage16 reason set about the shipped value must state, each
+of them also stating that it is not a literature bound."""
+
+SAGE16_OTHER_REASONS = {
+    "RecycleFraction": ["0.43", "Chabrier (2003, PASP 115, 763)", "not searched"],
+    "Yield": ["Vincenzo", "Krumholz", "Peeples", "Griffith", "Chabrier"],
+}
+"""The words the two sage16 reasons not set about the shipped value must state: the recycling
+fraction held at the run file's value for a fixed initial mass function, and the yield range
+read from the literature."""
 
 SAGE16_EXPECTED = [
     ("GlobalBaryonFraction", (0.10, 0.20), "linear", False),
-    ("SfrEfficiency", (0.01, 0.25), "log", True),
+    ("SfrEfficiency", (0.001, 0.25), "log", True),
     ("StarFormingDiskFactor", (0.6, 10.0), "log", True),
     ("FeedbackReheatingEpsilon", (0.6, 10.0), "log", True),
     ("FeedbackEjectionEfficiency", (0.06, 1.5), "log", True),
     ("ReIncorporationFactor", (0.03, 0.75), "log", True),
-    ("RadioModeEfficiency", (0.016, 0.4), "log", True),
+    ("RadioModeEfficiency", (0.0016, 0.4), "log", True),
     ("BlackHoleGrowthRate", (0.003, 0.075), "log", True),
-    ("QuasarModeEfficiency", (0.001, 0.025), "log", True),
-    ("RecycleFraction", (0.2, 0.6), "linear", True),
-    ("Yield", (0.01, 0.05), "linear", True),
+    ("QuasarModeEfficiency", (0.0001, 0.025), "log", True),
+    ("RecycleFraction", (0.2, 0.6), "linear", False),
+    ("Yield", (0.015, 0.040), "log", True),
     ("FracZleaveDisk", (0.0, 0.6), "linear", True),
     ("ThresholdMajorMerger", (0.1, 0.5), "linear", True),
     ("ThresholdSatDisruption", (0.25, 4.0), "log", True),
 ]
-"""The sage16 entries as the slice contract lists them: name, range, scale, searched."""
+"""The sage16 entries, written out from the range file: name, range, scale, searched. Twelve are
+searched: the fourteen less GlobalBaryonFraction and RecycleFraction, which are held."""
+
+SAGE16_DESCRIPTIONS = {
+    "GlobalBaryonFraction": "Cosmic baryon fraction",
+    "Yield": "Metal yield per unit stellar mass formed",
+}
+"""The two sage16 descriptions that are not the run file's comment beside the parameter: that
+comment attributes the baryon fraction's 0.17 to Planck 2018, whose value it is not, and gives
+the yield per unit stellar mass where it is per unit mass of stars formed."""
 
 
 def ranges_text(entries: list[dict], header: str = "parameters:\n") -> str:
@@ -331,14 +348,15 @@ class TestSage16ParameterRanges(unittest.TestCase):
     """The real sage16 package read against its Millennium run file."""
 
     def test_sage16_package_declares_the_fourteen_entries(self):
-        """14 entries as listed, 13 searched, GlobalBaryonFraction held, defaults the run file's."""
+        """14 entries as listed, 12 searched, GlobalBaryonFraction and RecycleFraction held,
+        defaults the run file's."""
         template_path = REPO_ROOT / "models" / "sage16" / "input" / "sage16_millennium.yaml"
         records = read_parameter_ranges(REPO_ROOT / "models" / "sage16", template_path)
 
         self.assertEqual(len(records), 14)
-        self.assertEqual(sum(record.searched for record in records), 13)
+        self.assertEqual(sum(record.searched for record in records), 12)
         held = [record.name for record in records if not record.searched]
-        self.assertEqual(held, ["GlobalBaryonFraction"])
+        self.assertEqual(held, ["GlobalBaryonFraction", "RecycleFraction"])
         self.assertEqual([(r.name, r.range, r.scale, r.searched) for r in records], SAGE16_EXPECTED)
         reasons = {record.name: record.reason for record in records}
         for name, words in SAGE16_RULES.items():
@@ -347,23 +365,31 @@ class TestSage16ParameterRanges(unittest.TestCase):
                 for word in words:
                     self.assertIn(word, reasons[name])
                 self.assertIn("not a literature bound", reasons[name])
-        for name in ("RecycleFraction", "Yield"):
-            self.assertTrue(reasons[name])
+        for name, words in SAGE16_OTHER_REASONS.items():
+            with self.subTest(name=name):
+                for word in words:
+                    self.assertIn(word, reasons[name])
         self.assertEqual(
             records[0].reason,
-            "a property of the cosmology, not of the galaxy physics; "
-            "held at the run file's value",
+            "held at the run file's 0.17, the package's value; the cosmic baryon fraction is a "
+            "property of the cosmology, not of the galaxy physics. The range, a design choice "
+            "about the shipped value, is not searched.",
         )
 
         # Defaults read independently of the reader, with PyYAML's safe loader; descriptions
-        # are the run file's comment beside each parameter, word for word.
+        # are the run file's comment beside each parameter, word for word, but for the two of
+        # SAGE16_DESCRIPTIONS, each of which differs from that comment.
         text = template_path.read_text()
         run_file = yaml.safe_load(text)["modules"]["parameters"]
         comments = dict(re.findall(r"^ {4}(\w+): *\S+ +# *(.*?) *$", text, flags=re.MULTILINE))
         for record in records:
             with self.subTest(name=record.name):
                 self.assertEqual(record.default, run_file[record.name])
-                self.assertEqual(record.description, comments[record.name])
+                expected = SAGE16_DESCRIPTIONS.get(record.name, comments[record.name])
+                self.assertEqual(record.description, expected)
+        for name, description in SAGE16_DESCRIPTIONS.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(comments[name], description)
 
 
 def write_module(package: Path, directory: str, text: str) -> Path:
@@ -378,8 +404,8 @@ class TestReadParameterModules(unittest.TestCase):
     """The module map of a package: each parameter and the modules that declare it."""
 
     def test_known_good_three_modules(self):
-        """Two modules share Beta (listed sorted); a module with no parameters list, one with an
-        empty list and a utility directory with no dependencies add nothing."""
+        """Two modules share Beta (listed sorted); a module with an empty parameter list and a
+        utility directory with no dependencies add nothing."""
         package = tmp_path(self)
         write_module(
             package,
@@ -413,11 +439,33 @@ class TestReadParameterModules(unittest.TestCase):
 
 class TestShippedModuleMaps(unittest.TestCase):
     def test_every_shipped_package_reads(self):
-        packages = [path for path in sorted((REPO_ROOT / "models").iterdir()) if path.is_dir()]
-        self.assertTrue(packages)
+        """Each shipped package's map gives, for one parameter stated here, the modules that
+        declare it in the package's ``module_info.yaml`` files; ``halos-only`` has no module, so
+        its map is empty. A package without a row here fails the test. A directory of ``models/``
+        named ``archive`` or starting with ``_`` is no package, as Mimic's discovery passes it over
+        (``live_model_roots()`` in ``scripts/discovery.py``)."""
+        declared = {
+            "halos-only": None,
+            "hod": ("HODLogMmin", ("hod_populate",)),
+            "sage16": ("SfrEfficiency", ("sage_calculate_star_formation",)),
+            "sage26": ("SfrEfficiency", ("sage26_calculate_star_formation",)),
+            "sham": ("ShamMinVpeak", ("sham_rank_match",)),
+        }
+        packages = [
+            path
+            for path in sorted((REPO_ROOT / "models").iterdir())
+            if path.is_dir() and not path.name.startswith("_") and path.name != "archive"
+        ]
+        self.assertEqual([package.name for package in packages], sorted(declared))
         for package in packages:
             with self.subTest(package=package.name):
-                read_parameter_modules(package)
+                modules = read_parameter_modules(package)
+                self.assertIsInstance(modules, dict)
+                if declared[package.name] is None:
+                    self.assertEqual(modules, {})
+                else:
+                    parameter, names = declared[package.name]
+                    self.assertEqual(modules.get(parameter), names)
 
 
 if __name__ == "__main__":

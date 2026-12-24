@@ -1,8 +1,53 @@
 # The Ladder
 
-The ladder builds galaxy formation up one step at a time: each rung is a Mimic run that adds one group of physics modules, or restores one group of switches, to the rung before it, until the last rung is the shipped model. It is climbed with two model packages (`sage16`, then `sage26`) on three boxes: mini-Millennium, Millennium and mini-Uchuu. The `sage26` rungs run the shipped pipeline whole: the join and classic rungs hold its newer switches at their classic values, ram-pressure stripping among them, and each later rung restores one group, ram-pressure stripping last. This directory holds everything needed to make its run files, runs, tables and figures again.
+The ladder builds galaxy formation up one step at a time: each rung is a Mimic run that builds on the rung before it, until the last rung is the shipped model. It is climbed with two model packages (`sage16`, then `sage26`) on three boxes: mini-Millennium, Millennium and mini-Uchuu. A `sage16` rung adds one group of physics modules, and the first adds none. The `sage26` rungs run the shipped pipeline whole: the join rung sets the five switches under `classic_switches` in `ladder.yaml` to their classic values, ram-pressure stripping among them, and uses a fixed time step; the classic rung restores the shipped time-step keys; and each later rung restores one group of switches, ram-pressure stripping last. Beside the rungs, each box has one more run, the join control, which is not a rung ([The join control](#the-join-control)). This directory holds everything needed to make its run files, runs, tables and figures again.
 
 Every command below is run from the repository root.
+
+## The rungs
+
+There are 18 rungs, 11 of `sage16` and 7 of `sage26`. Each is named `<package>-<place>-<what it adds>`, and the part before the first hyphen is its model package. A `sage16` rung adds the modules of one group (the empty rung adds none), in the shipped order, with the parameters the group lists; a `sage26` rung runs the shipped `sage26` pipeline whole: the join rung holds the switches under `classic_switches` at their classic values with a fixed time step, the classic rung restores the shipped time-step keys, and each later rung restores one group of switches to their shipped values. The last rung of each package is the package's shipped run file for the box, apart from the keys that are a rung's own: its tree-file range, output directory and output snapshots.
+
+| Rung | What it adds to the rung before it |
+|---|---|
+| `sage16-00-empty` | nothing: no physics module, the halos alone |
+| `sage16-01-infall` | infall and satellite stripping (`sage_prepare_infall_budget`, `sage_apply_infall`, `sage_satellite_stripping`) |
+| `sage16-02-cooling` | cooling (`sage_calculate_cooling_budget`, `sage_apply_cooling`) |
+| `sage16-03-star-formation` | the disk scale radius, star formation with its supernova, and metal enrichment (`sage_set_disk_scale_radius`, `sage_calculate_star_formation`, `sage_apply_star_formation_supernova`, `sage_apply_metal_enrichment`) |
+| `sage16-04-reionization` | reionization (`sage_reionization`) |
+| `sage16-05-supernova` | supernova feedback (`sage_calculate_supernova_feedback`) |
+| `sage16-06-reincorporation` | reincorporation of ejected gas (`sage_reincorporation`) |
+| `sage16-07-mergers` | the merger clock, mergers and disruption, and starburst feedback in mergers (`sage_initialise_merger_clock`, `sage_resolve_mergers_and_disruption`, `sage_starburst_feedback`) |
+| `sage16-08-black-holes` | the quasar mode in mergers (`sage_quasar_mode`) |
+| `sage16-09-disk-instability` | disk instability, with its quasar mode and starburst feedback (`sage_disk_instability`, `sage_quasar_mode`, `sage_starburst_feedback`) |
+| `sage16-10-radio-mode` | radio-mode heating (`sage_radio_mode_heating`): the shipped `sage16` model |
+| `sage26-00-join` | the shipped `sage26` pipeline with `CGMrecipeOn`, `EnhancedStarFormationOn`, `SFprescription`, `FIREmodeOn` and `RamPressureStrippingOn` at their classic values, `0`, and a fixed time step (`TimestepScheme: fixed`, without `MinDynamicSubsteps` and `MaxDynamicSubsteps`) |
+| `sage26-01-classic` | the shipped time-step keys |
+| `sage26-02-cgm` | `CGMrecipeOn` |
+| `sage26-03-molecular` | `SFprescription` |
+| `sage26-04-fire` | `FIREmodeOn` |
+| `sage26-05-bursts` | `EnhancedStarFormationOn` |
+| `sage26-06-ram-pressure` | `RamPressureStrippingOn`: the shipped `sage26` model |
+
+`ladder.yaml` defines the rungs; this table describes them. The two structure switches of `sage26`, `ConcentrationOn` and `BulgeSizeOn`, are at their shipped values in every `sage26` rung, the join included, and so form no rung of their own.
+
+## The join control
+
+The join compares the last `sage16` rung, `sage16-10-radio-mode`, with the first `sage26` rung, `sage26-00-join`. The join control, `sage26-00-join-control`, is one more run on every box, made to compare with both: it is the join rung's run file with three parameters set as `sage16` sets them for that box. It is a control of the join, not a rung, so it is not in the table above, and no rung is made from it.
+
+- `FeedbackReheatingEpsilon` and `ReIncorporationFactor` take `sage16`'s shipped values for the box, from `models/sage16/input/sage16_<box>.yaml`.
+- `RadioModeEfficiency` takes `sage16`'s shipped value for the box times the box's `hubble_h` (`simulation.cosmology.hubble_h` in `simulations/<box>/simulation_info.yaml`), because the Bondi-Hoyle accretion rate of `sage26` is divided by `hubble_h` and that of `sage16` is not: `sage26` is normalised by `RadioModeEfficiency / h` and `sage16` by `RadioModeEfficiency` as it is. The product is computed in decimal arithmetic from the two values as written, and written as a plain decimal with no redundant fractional zeros and at least one digit after the decimal point.
+
+With the shipped run files of this repository the three values are 3.0, 0.15 and 0.0584 on mini-Millennium and Millennium (h = 0.73), where the radio value is the join rung's own, so the control differs from the join rung in two parameters; and 3.0, 0.15 and 0.054192 on mini-Uchuu (h = 0.6774), where it differs in all three. The join rung's values are 2.9, 0.19 and 0.0584 on every box.
+
+`ladder.yaml` states the control under `join_control`: its name, the rung it is made from (the join rung), the package whose shipped values it takes (`sage16`), and a rule for each parameter, `shipped` or `shipped_times_hubble_h`. It states no value: `generate.py` derives each one when it writes the run file, `runfiles/<box>/sage26-00-join-control.yaml`. A ladder without `join_control` has no join control, and every step works without it once its join-control run files, `runfiles/<box>/sage26-00-join-control.yaml`, are moved to `archive/`, as any run file the ladder does not name must be. A join-control run left in a work directory used again, `runs/<box>/sage26-00-join-control/`, is then no run of the ladder, which the command and the reducer refuse: move it to `archive/` too, or use another work directory.
+
+Each step handles the control as follows:
+
+- **Check.** `checks.py join-control BOX`, in the `check-runfiles` step, passes only when the control's run file equals the join rung's in every key but its output directory and the three parameters, its output directory is its own (`experiments/lab-ladder/work/runs/<box>/sage26-00-join-control/output`), its `model.name` and `simulation.name` are the join rung's package and the box, and each parameter equals the value its rule gives, compared as decimals. Its JSON lists each of the three parameters whose value differs from the join rung's, with both values. The `check-runs` step checks the control's run with `verify-run`, as it does every run.
+- **Run.** `drive.py run` makes it with the rungs of its box, in `runs/<box>/sage26-00-join-control/` in the work directory.
+- **Tables.** `reduce.py` writes its five tables of a rung under `tables/<box>/sage26-00-join-control/`, and four more per box: `join_control_match.csv` and `join_control_match_bins.csv` compare it with `sage16-10-radio-mode` as the join tables compare the join rung; `join_vs_control_match.csv` and `join_vs_control_match_bins.csv` compare it with the join rung. `SCHEMA.md` gives their columns and their place in `gaps.csv`.
+- **Figures.** `plot.py` draws it in the `sage26` panels of `smf_ladder`, `shmr_ladder` and `sfrd_ladder`, beside the join rung, as a reddish-purple dash-dot-dot line with square markers, and names it in their captions. `budget_ladder`, whose axis is the rungs, does not draw it. A box without its tables is drawn without it, and the captions say so.
 
 ## What you need
 
@@ -44,14 +89,14 @@ python experiments/lab-ladder/drive.py link --work "$WORK" --replace
 **Enough disk and time.** To measure what a whole-box ladder takes of each on your own machine, run one rung on one tree file first (the work link and that pair's build must be there); `drive.py status` then shows its time, memory and output size, and `ladder.py` gives the work directory's free space in the heading of its `run` step:
 
 ```bash
-python experiments/lab-ladder/drive.py run --box millennium --rung sage26-07-ram-pressure \
+python experiments/lab-ladder/drive.py run --box millennium --rung sage26-06-ram-pressure \
     --first-file 0 --last-file 0 --tag first
 python experiments/lab-ladder/drive.py status
 ```
 
 ## The one command
 
-See first what it would do. This reports everything that would stop it, prints the command of every step, and changes nothing:
+See first what it would do. This reports every refusal the command would make before the first step, prints the command of every step, and changes nothing:
 
 ```bash
 python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" \
@@ -74,7 +119,7 @@ python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" 
 
 `--box` takes one or more boxes. `--jobs N` sets how many runs, and later how many reductions, go side by side; each run is one process, and their memory adds up.
 
-The `reduce` step is given every run in the work directory, whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while any directory under `runs/` is failed, running or unreadable ([Clearing a run](#clearing-a-run)). A complete one that this invocation does not make enters the tables and figures unchecked, and the command warns of it by name. If it is a run of a box you did not name, name that box too, or use another work directory. A directory under `runs/` that is no rung or no box of the ladder, as after a rung is renamed, or a link there that leads to no directory, makes the reducer refuse the whole product, so the command refuses it before the first step whatever its state: move it to `archive/`. The runs of a box you did not name are read as the reducer will read them, and refused for what it would refuse; the controls (`shipped-*`) there are passed over, as the reducer passes them over.
+The `reduce` step is given every run in the work directory but the shipped controls (`shipped-*`), whichever boxes are named, and it fails on one that is not complete. So the command refuses to start while any such run is failed, running or unreadable ([Clearing a run](#clearing-a-run)). The shipped controls of the boxes you name are judged before the first step as every run there is: the command refuses to start while one is failed, running or unreadable. A complete run of a rung or the join control that this invocation does not make enters the tables and figures unchecked, and the command warns of it by name. If it is a run of a box you did not name, name that box too, or use another work directory. A directory under `runs/` that is not a rung, the join control or a shipped control (`shipped-*`), or of no box of the ladder, as after a rung is renamed, or a link there that leads to no directory, makes the reducer refuse the whole product, so the command refuses it before the first step whatever its state: move it to `archive/`. The runs of a box you did not name are read as the reducer will read them, and refused for what it would refuse; the controls (`shipped-*`) there are passed over, as the reducer passes them over.
 
 The first step that fails stops the command, which names the step and exits with a non-zero status: a failed step's own status is passed on, so a status of 2 can come from a step that refused (the driver, say) as well as from the command's own refusal before the first step. Standard error tells them apart: a refusal before the first step is printed as `refused:` lines, and a step that stopped the command as `stopped at step N of 8, NAME:` and its reason. An interrupt (Ctrl-C, SIGTERM or SIGHUP) is passed on to the step that is running, and the driver then stops its runs and records them as failed.
 
@@ -85,7 +130,7 @@ To continue after either, clear the runs that did not finish ([Clearing a run](#
 | Step | Command | What it writes, and where |
 |---|---|---|
 | `generate` | `generate.py` | The run files, `experiments/lab-ladder/runfiles/<box>/<run name>.yaml`. They are committed, so on a clean checkout nothing changes. |
-| `check-runfiles` | `checks.py` | `checks.json` in the work directory: that each last rung is the shipped run file, and that consecutive rungs differ by one group. |
+| `check-runfiles` | `checks.py` | `checks.json` in the work directory: that each last rung is the shipped run file, that consecutive rungs differ by one group, and that each box's join control is the join rung with the ladder's three changes. |
 | `link` | `drive.py link --work DIR` | The link `experiments/lab-ladder/work`, when it is absent. |
 | `build` | `drive.py build` | `builds/<package>-<box>/` in the work directory: the executable, `build.log`, and `build.json` (the commit, whether a source file was modified, the toolchain, the exit status and the reason of a failure, the executable's digest, the start and end times). Only for the pairs whose build cannot be kept. |
 | `run` | `drive.py run` | `runs/<box>/<run name>/` in the work directory: Mimic's `output/`, `run.log`, `run.json` (state, times, memory, digests) and `manifest.sha256`. |
@@ -99,12 +144,15 @@ A build's source is every tracked file outside `experiments/lab-ladder/`. A buil
 
 ## Rerunning one step
 
-`--dry-run` prints the exact command of every step, to be run from the repository root. These are the steps on mini-Millennium:
+`--dry-run` prints the exact command of every step, to be run from the repository root. These are the steps on mini-Millennium, with one of the `check-runs` step's checks, the `verify-run` of one run, shown for all of them:
 
 ```bash
 python experiments/lab-ladder/generate.py
 python experiments/lab-ladder/checks.py last-rung-is-shipped sage16 mini-millennium
 python experiments/lab-ladder/checks.py one-group-apart sage16 mini-millennium
+python experiments/lab-ladder/checks.py last-rung-is-shipped sage26 mini-millennium
+python experiments/lab-ladder/checks.py one-group-apart sage26 mini-millennium
+python experiments/lab-ladder/checks.py join-control mini-millennium
 python experiments/lab-ladder/drive.py link --work "$WORK"
 python experiments/lab-ladder/drive.py build --pair sage16:mini-millennium \
     --pair sage26:mini-millennium
@@ -181,7 +229,7 @@ The whole command can be given again instead, once the tables and the figures ar
 
 ## Where things are defined
 
-- **The ladder**: `ladder.yaml` says which rungs there are, what each adds, and the boxes. It states structure only; every module entry and parameter value comes from the shipped run files, `models/<package>/input/<package>_<box>.yaml`.
+- **The ladder**: `ladder.yaml` says which rungs there are, what each adds, the boxes, and the join control. It states structure and two kinds of value only, the classic values of the `sage26` switches (`classic_switches`) and a rung's own time-step settings (`timestep`, which only the join rung has); every module entry and every other parameter value comes from the shipped run files, `models/<package>/input/<package>_<box>.yaml`, and the join control's from those of `sage16` and the box's `hubble_h`.
 - **The tables**: `SCHEMA.md`, in this directory, defines every table and column.
 - **The checks**: `checks.py` defines each verdict, in the documentation of the function of that name. A verdict is `pass`, `fail` (the thing checked is wrong) or `error` (the check could not be made), and only `pass` lets the command go on.
 - **The driver**: `drive.py` says, at its top, what it keeps for each build and run and when it refuses one.

@@ -1,6 +1,6 @@
 """``plant points`` (:mod:`mimic_bench.plant`): the parameter vectors truths will be planted at.
 
-* A known-good control reproduces, under design mapping 1, the three points a stored points file
+* A known-good control reproduces, under design mapping 1, the one point a stored points file
   holds for the shipped ``sage16`` spec, the example rule and one seed.
 * The selection function is checked on hand-built candidates: each rule rejects a candidate for its
   own reason and accepts a neighbour just on the other side of its threshold.
@@ -19,6 +19,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shlex
@@ -84,118 +85,46 @@ SAGE26_SPEC = BENCH_DIR / "specs" / "sage26-calibration.yaml"
 SHAM_SPEC = BENCH_DIR / "specs" / "sham-calibration.yaml"
 EXAMPLE_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
 SEED = 1327570842907815265938988023227171616451694205381
-"""The integer value of the 40-hex commit ``e88a55e162e472b108141ccd344e499b02e499c5``."""
+"""Fixed integer seed for the mapping-1 control."""
 
 CONTROL = {
     "P1": {
-        "candidate_index": 56,
-        "numerics": 10,
-        "inert": 0.35242567025125027,
+        "candidate_index": 62,
+        "inert": 0.6213571690022945,
         "unit": [
-            0.784099985845387,
-            0.6582049233838916,
-            0.5894676288589835,
-            0.8911012504249811,
-            0.95,
-            0.6715469062328339,
-            0.5985954171046615,
-            0.20192862302064896,
-            0.5525369578972459,
-            0.1962236063554883,
-            0.7514667343348265,
-            0.6230352576822042,
-            0.6724003190174699,
+            0.10867846850305796,
+            0.6163111496716738,
+            0.2471677055582404,
+            0.45081943180412054,
+            0.5540941646322608,
+            0.18461942486464977,
+            0.7366087501868606,
+            0.4675629734992981,
+            0.5620678653940558,
+            0.2671540565788746,
+            0.6672252081334591,
+            0.4171098256483674,
         ],
         "physical": [
-            0.12477418476718162,
-            3.8227695060152334,
-            3.1505874277425194,
-            1.0564704159512848,
-            0.6385049418905885,
-            0.13896398849338867,
-            0.02060258607758552,
-            0.0019155085773054903,
-            0.42101478315889834,
-            0.017848944254219533,
-            0.45088004060089587,
-            0.3492141030728817,
-            1.6128377098393358,
-        ],
-    },
-    "P2": {
-        "candidate_index": 118,
-        "numerics": 10,
-        "inert": 0.7963520837947726,
-        "unit": [
-            0.16339695639908314,
-            0.7122901529073715,
-            0.4749906463548541,
-            0.8901733998209238,
-            0.6924981297925115,
-            0.1434050602838397,
-            0.2599690752103925,
-            0.7661998309195042,
-            0.8267245218157768,
-            0.10773677192628384,
-            0.685584963299334,
-            0.27206203807145357,
-            0.3313282513990998,
-        ],
-        "physical": [
-            0.01692073183333865,
-            4.451046005028368,
-            2.2830634306159365,
-            1.053319830669895,
-            0.27873537928904185,
-            0.025385846744805252,
-            0.006926955951594468,
-            0.0117788095090581,
-            0.5306898087263108,
-            0.014309470877051353,
-            0.4113509779796004,
-            0.20882481522858143,
-            0.6264681224327807,
-        ],
-    },
-    "P3": {
-        "candidate_index": 146,
-        "numerics": 30,
-        "inert": 0.9793022107332945,
-        "unit": [
-            0.26420447416603565,
-            0.6604789001867175,
-            0.8011424513533711,
-            0.3010059576481581,
-            0.7108718669041991,
-            0.21163786947727203,
-            0.7058929782360792,
-            0.6394994361326098,
-            0.1825265772640705,
-            0.4209890943020582,
-            0.35076701641082764,
-            0.34195458982139826,
-            0.7038289066404104,
-        ],
-        "physical": [
-            0.023406797876309646,
-            3.8473045730565207,
-            5.71513051652389,
-            0.1581027854653774,
-            0.2957178081108148,
-            0.03162110394130974,
-            0.029101628396558433,
-            0.007833968975388232,
-            0.2730106309056282,
-            0.026839563772082332,
-            0.21046020984649658,
-            0.2367818359285593,
-            1.7596830855670151,
+            0.0018222352674827746,
+            3.3977408999056,
+            1.2026875142998479,
+            0.25607652680426396,
+            0.17853018541646437,
+            0.004434312417875917,
+            0.032125958746882136,
+            0.0013218676088481867,
+            0.026032423158333828,
+            0.16029243394732476,
+            0.3668900832533837,
+            0.7946763432808029,
         ],
     },
 }
-"""Copied from the stored points file (SHA-256 ``cda2d4bc...``; 144 of 147 candidates rejected), the
-values under mapping 1 in the venv's scipy 1.18.1 and numpy 2.3.4: the 13 searched parameters'
-unit and physical values in spec order."""
+"""The point :func:`mimic_bench.plant.points_document` gives the shipped spec, the example rule and
+:data:`SEED` under mapping 1 (62 of 63 candidates rejected), in the venv's scipy 1.18.1 and numpy
+2.3.4: the 12 searched parameters' unit and physical values in spec order. The spec holds SubSteps,
+so the point has no ``numerics`` coordinate."""
 
 
 def run(arguments):
@@ -222,31 +151,36 @@ def points_arguments(out, seed=7, *extra, rule=None, spec=MINI_STORE_SPEC):
 
 
 class TestControl(unittest.TestCase):
-    """The shipped spec, the example rule and the commit-derived seed give the stored points."""
+    """The shipped spec, the example rule and the fixed seed give the stored points."""
 
     def test_known_good_the_stored_points_are_reproduced_under_mapping_1(self):
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
         rule, _ = load_rule(EXAMPLE_RULE, spec)
         document = plant.points_document(spec, rule, SEED, 1)
         self.assertEqual(document["mapping"], 1)
-        self.assertEqual(sum(sum(r.values()) for r in document["rejections"].values()), 144)
+        self.assertEqual(sum(sum(r.values()) for r in document["rejections"].values()), 62)
         self.assertEqual([p["label"] for p in document["points"]], list(CONTROL))
         for point in document["points"]:
             want = CONTROL[point["label"]]
             self.assertEqual(point["candidate_index"], want["candidate_index"])
-            self.assertEqual(point["numerics"], want["numerics"])
+            self.assertNotIn("numerics", point)
             self.assertEqual(point["inert"]["unit"], want["inert"])
             self.assertEqual(list(point["unit"].values()), want["unit"])
-            self.assertEqual(list(point["physical"].values()), want["physical"])
-        self.assertEqual(document["points"][0]["unit"]["ReIncorporationFactor"], 0.95)
+            # A physical value is its unit coordinate mapped through the parameter's scale, and a
+            # log scale's last bit is the C library's logarithm and exponential, which can differ by
+            # one unit in the last place between platforms; the unit coordinates are exact.
+            physical = list(point["physical"].values())
+            self.assertEqual(len(physical), len(want["physical"]))
+            for got, expected in zip(physical, want["physical"], strict=True):
+                self.assertTrue(
+                    math.isclose(got, expected, rel_tol=1e-14, abs_tol=0.0), (got, expected)
+                )
 
     def test_the_example_rule_loads_through_the_reader(self):
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
         rule, _ = load_rule(EXAMPLE_RULE, spec)
-        self.assertEqual(
-            (rule.count, rule.numerics, rule.fixed),
-            (3, (10, 10, 30), ("ReIncorporationFactor", 0.95)),
-        )
+        self.assertEqual((rule.count, rule.numerics, rule.fixed), (1, (), None))
+        self.assertEqual(rule.identifiable, ("SfrEfficiency", "BlackHoleGrowthRate"))
 
 
 NAMES = ["a", "b", "c"]
@@ -469,7 +403,7 @@ class TestCommand(unittest.TestCase):
         self.assertEqual(
             document["libraries"], {"numpy": np.__version__, "scipy": scipy.__version__}
         )
-        self.assertEqual(document["sobol"], {"dimension": 14, "candidates": 1024})
+        self.assertEqual(document["sobol"], {"dimension": 13, "candidates": 1024})
         names = [p.name for p in self.spec.parameters.searched]
         for point in document["points"]:
             self.assertEqual(list(point["physical"]), names)
@@ -477,12 +411,15 @@ class TestCommand(unittest.TestCase):
     def test_the_mappings_give_the_same_candidates_and_differ_where_they_map(self):
         one, two = (plant.points_document(self.spec, self.rule_read, 7, m) for m in (1, 2))
         self.assertEqual((one["mapping"], two["mapping"]), (1, 2))
+        linear_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "linear"]
+        log_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "log"]
+        self.assertTrue(linear_scaled)
         for left, right in zip(one["points"], two["points"], strict=True):
             self.assertEqual(left["candidate_index"], right["candidate_index"])
             self.assertEqual(left["unit"], right["unit"])
             self.assertNotEqual(left["u_numerics_drawn"], right["u_numerics_drawn"])
-            self.assertEqual(left["physical"]["Yield"], right["physical"]["Yield"])  # linear
-        log_scaled = [p.name for p in self.spec.parameters.searched if p.scale == "log"]
+            for name in linear_scaled:  # a linear parameter maps the same under both mappings
+                self.assertEqual(left["physical"][name], right["physical"][name], name)
         self.assertTrue(
             any(
                 left["physical"][name] != right["physical"][name]
@@ -671,10 +608,23 @@ class BuildCase(unittest.TestCase):
     @classmethod
     def build(cls, points, store, out, *, spec=None, fit=None, point="P1", leading=()):
         return invoke(
-            cls.root, *leading, "plant", "build", "--spec", str(spec or cls.spec_path), "--fit",
-            str(fit or cls.fit_path), "--points", str(points), "--point", point,
-            "--planted-store", str(store), "--out", str(out),
-        )  # fmt: skip
+            cls.root,
+            *leading,
+            "plant",
+            "build",
+            "--spec",
+            str(spec or cls.spec_path),
+            "--fit",
+            str(fit or cls.fit_path),
+            "--points",
+            str(points),
+            "--point",
+            point,
+            "--planted-store",
+            str(store),
+            "--out",
+            str(out),
+        )
 
     def planted_store(self, mapping=2):
         """A copy of the planted store that has run its point, for a test to corrupt."""
@@ -1089,7 +1039,7 @@ class TestControls(BuildCase):
 
     def test_a_truth_that_is_not_the_points_is_refused(self):
         truth = yaml.safe_load((self.outs[2] / "truth.yaml").read_text())
-        truth["Yield"] *= 1.5
+        truth["Yield"] *= 1.01
         path = self.base / "truth.yaml"
         path.write_text(yaml.safe_dump(truth, sort_keys=False))
         with self.assertRaises(PlantError) as caught:
@@ -1113,9 +1063,13 @@ def fragments():
             "inert": inert,
             "intervals": [{"level": 0.9, "width_fraction_of_searched_range": width}],
             "truth": {
-                "physical": 1.0, "unit": 0.5, "q": 0.5, "q_first_half": 0.5, "q_second_half": 0.5,
+                "physical": 1.0,
+                "unit": 0.5,
+                "q": 0.5,
+                "q_first_half": 0.5,
+                "q_second_half": 0.5,
             },
-        }  # fmt: skip
+        }
 
     def column(residual):
         return {"statistic": "s", "label": f"[{residual})", "residual": residual}
@@ -1144,6 +1098,8 @@ def fragments():
 
 
 def judged(records, second=1.0, identifiable=("a",)):
+    """plant.score_gates on the records against GATES, implausibility cut 3, with ``second`` the
+    planted point's second-largest implausibility."""
     return plant.score_gates(
         records["posterior"],
         records["benchmark"],
@@ -1223,12 +1179,13 @@ BOUNDARIES = [
         put("benchmark", "agreement", "parameters", 0, "spread", 0.21),
     ),
 ]
-"""Per clause, the masked columns being two and the implausibility cut 3.0: a known-good change at
-the boundary and a known-bad one just beyond it (the implausibility clause is given the value just
-below the cut and the cut itself; the scores clause, the benchmark's own judgement, its recorded
-flag). The containment level is 0.90, so a truth is inside from q 0.05 to q 0.95; ``b``'s bad row
-places one half of the chain outside, and ``c``, which is neither identifiable nor constrained, is
-judged all the same."""
+"""Per clause, the masked columns being two and the implausibility cut 3.0: a known-good change and
+a known-bad one either side of the clause's threshold where it has one (the implausibility clause
+is given the value just below the cut and the cut itself; the inert width, which must exceed 0.80,
+is given 0.81 and 0.80; the scores clause, the benchmark's own judgement, its recorded flag). The
+containment level is 0.90, so a truth is inside from q 0.05 to q 0.95; ``b``'s bad row places one
+half of the chain outside, and ``c``, which is neither identifiable nor constrained, is judged all
+the same."""
 
 
 def clause_flags(result):
@@ -1242,10 +1199,10 @@ def clause_flags(result):
 
 
 class TestGates(unittest.TestCase):
-    """Each clause's known-good and known-bad control at its boundary, on hand-built records: the
-    known-bad one fails that clause and its gate only, and the verdict with it."""
+    """Each clause's known-good and known-bad control on hand-built records: the known-bad one
+    fails that clause and its gate only, and the verdict with it."""
 
-    def test_each_clause_passes_at_its_boundary_and_fails_just_beyond_it(self):
+    def test_each_clause_passes_its_known_good_control_and_fails_its_known_bad_one(self):
         cut = 3.0
         for gate, path, good, bad in BOUNDARIES:
             for change, second, passes in (
@@ -1274,9 +1231,14 @@ class TestGates(unittest.TestCase):
         rows.insert(0, {**copy.deepcopy(rows[0]), "name": "pass"})
         summary_row("pass", "width", 0.81)(records)
         result = plant.score_gates(
-            records["posterior"], records["benchmark"], records["sensitivity"], GATES,
-            ["pass"], 3.0, 1.0,
-        )  # fmt: skip
+            records["posterior"],
+            records["benchmark"],
+            records["sensitivity"],
+            GATES,
+            ["pass"],
+            3.0,
+            1.0,
+        )
         self.assertFalse(result["gates"]["recovery"]["clauses"]["width"]["pass"]["pass"])
         self.assertEqual((result["gates"]["recovery"]["pass"], result["verdict"]), (False, "FAIL"))
 
@@ -1339,7 +1301,7 @@ class TestGates(unittest.TestCase):
         self.assertTrue(plant.convergence_clause({"converged": True, "estimator": "tau"})["pass"])
         with self.assertRaises(PlantError) as caught:
             plant.convergence_clause({"converged": True})
-        self.assertIn("--region", str(caught.exception))
+        self.assertIn("records no convergence estimator", str(caught.exception))
 
 
 class TestExecutables(unittest.TestCase):
@@ -1535,9 +1497,23 @@ class ScoreCase(unittest.TestCase):
         cls.other_sensitivity = cls.analyse(cls.other_emulator)
         regions = set((store / "regions").iterdir())
         cls.command(
-            "region", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator", cls.emulator,
-            "--n", "256", "--seed", "3", "--substeps", "10", "--posterior", "--max-steps", "60",
-        )  # fmt: skip
+            "region",
+            "--spec",
+            str(cls.spec),
+            "--fit",
+            str(cls.fit),
+            "--emulator",
+            cls.emulator,
+            "--n",
+            "256",
+            "--seed",
+            "3",
+            "--substeps",
+            "10",
+            "--posterior",
+            "--max-steps",
+            "60",
+        )
         [cls.other_region] = set((store / "regions").iterdir()) - regions
 
     @classmethod
@@ -1546,9 +1522,19 @@ class ScoreCase(unittest.TestCase):
         out_text, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out_text), contextlib.redirect_stderr(err):
             status = plant.run_command(
-                cls.real_spec, cls.root, fit or cls.real_fit, cls.rule, cls.points, 7,
-                cls.planted_store, out, ["train"], workers=4, settings=settings, **options,
-            )  # fmt: skip
+                cls.real_spec,
+                cls.root,
+                fit or cls.real_fit,
+                cls.rule,
+                cls.points,
+                7,
+                cls.planted_store,
+                out,
+                ["train"],
+                workers=4,
+                settings=settings,
+                **options,
+            )
         return status, out_text.getvalue(), err.getvalue()
 
     @classmethod
@@ -1568,9 +1554,17 @@ class ScoreCase(unittest.TestCase):
     def analyse(cls, emulator, *extra):
         before = set((cls.base / "store" / "emulators" / emulator).glob("sensitivity-*.json"))
         cls.command(
-            "sensitivity", "--spec", str(cls.spec), "--emulator", emulator, "--n", "64",
-            "--draws", "2", *extra,
-        )  # fmt: skip
+            "sensitivity",
+            "--spec",
+            str(cls.spec),
+            "--emulator",
+            emulator,
+            "--n",
+            "64",
+            "--draws",
+            "2",
+            *extra,
+        )
         [path] = (
             set((cls.base / "store" / "emulators" / emulator).glob("sensitivity-*.json")) - before
         )
@@ -1579,10 +1573,17 @@ class ScoreCase(unittest.TestCase):
     @classmethod
     def score(cls, out, **changes):
         options = {
-            "spec": cls.spec, "fit": cls.fit, "truth": cls.truth, "region": cls.region,
-            "benchmark": cls.benchmark, "sensitivity": cls.sensitivity, "rule": cls.rule,
-            "points": cls.points, "point": "P1", "out": out,
-        }  # fmt: skip
+            "spec": cls.spec,
+            "fit": cls.fit,
+            "truth": cls.truth,
+            "region": cls.region,
+            "benchmark": cls.benchmark,
+            "sensitivity": cls.sensitivity,
+            "rule": cls.rule,
+            "points": cls.points,
+            "point": "P1",
+            "out": out,
+        }
         options.update(changes)
         arguments = [item for key, value in options.items() for item in (f"--{key}", str(value))]
         return invoke(cls.root, "plant", "score", *arguments)
@@ -1617,11 +1618,16 @@ class TestRun(ScoreCase):
 
     CLAUSES = {
         "recovery": {
-            "implausibility", "width", "containment", "convergence", "chi2_per_bin", "residual",
+            "implausibility",
+            "width",
+            "containment",
+            "convergence",
+            "chi2_per_bin",
+            "residual",
         },
         "inert": {"total_index", "width"},
         "agreement": {"scores", "parameters"},
-    }  # fmt: skip
+    }
 
     def test_the_control_passes_every_point_with_every_clause_judged_and_passing(self):
         self.assertEqual(self.status, 0, self.stderr)
@@ -1672,9 +1678,17 @@ class TestRun(ScoreCase):
         runs, before = len(log.read_text().splitlines()), files_under(*watched)
         with self.assertRaises((PlantError, PosteriorError)) as caught:
             plant.run_command(
-                self.real_spec, self.root, self.real_fit, rule, points, None, self.planted_store,
-                out, ["train"], settings=settings,
-            )  # fmt: skip
+                self.real_spec,
+                self.root,
+                self.real_fit,
+                rule,
+                points,
+                None,
+                self.planted_store,
+                out,
+                ["train"],
+                settings=settings,
+            )
         changed = files_under(*watched) != before
         return caught.exception, len(log.read_text().splitlines()) - runs, changed
 
@@ -1720,10 +1734,24 @@ class TestRun(ScoreCase):
             write_proposed_design(spec, "held", [[0.5, 0.5, 0.5], [0.2, 0.7, 0.1], [0.8, 0.3, 0.9]])
             self.command("run", "--spec", str(self.real_spec), "--set", "held", "--workers", "3")
             status, _, err = invoke(
-                self.root, "plant", "run", "--spec", str(self.real_spec), "--fit", str(fit),
-                "--rule", str(self.rule), "--points", str(self.points), "--planted-store",
-                str(self.planted_store), "--out", str(out), "--train", "train",
-            )  # fmt: skip
+                self.root,
+                "plant",
+                "run",
+                "--spec",
+                str(self.real_spec),
+                "--fit",
+                str(fit),
+                "--rule",
+                str(self.rule),
+                "--points",
+                str(self.points),
+                "--planted-store",
+                str(self.planted_store),
+                "--out",
+                str(out),
+                "--train",
+                "train",
+            )
             self.assertEqual((status, "--validate" in err, out.exists()), (1, True, False))
             with self.assertRaises(ValidationError):  # 21 pairs: the group clauses fail
                 self.run_control(out, fit, validate="held")
@@ -1762,10 +1790,24 @@ class TestRun(ScoreCase):
         for truth, substeps, named in ((self.truth, "20", "--truth"), (malformed, "10", "ten")):
             with self.subTest(named=named):
                 status, _, err = invoke(
-                    self.root, "region", "--spec", str(self.spec), "--fit", str(self.fit),
-                    "--emulator", self.emulator, "--n", "256", "--seed", "2", "--substeps",
-                    substeps, "--posterior", "--truth", str(truth),
-                )  # fmt: skip
+                    self.root,
+                    "region",
+                    "--spec",
+                    str(self.spec),
+                    "--fit",
+                    str(self.fit),
+                    "--emulator",
+                    self.emulator,
+                    "--n",
+                    "256",
+                    "--seed",
+                    "2",
+                    "--substeps",
+                    substeps,
+                    "--posterior",
+                    "--truth",
+                    str(truth),
+                )
                 self.assertEqual(status, 1, err)
                 self.assertIn(named, err)
         self.assertEqual(sorted((self.base / "store" / "regions").iterdir()), regions)
@@ -1781,11 +1823,16 @@ class TestScore(ScoreCase):
     def test_the_document_records_its_inputs_executables_and_the_stored_flags(self):
         inputs = self.document["inputs"]
         files = {
-            "spec": self.spec, "fit": self.fit, "truth": self.truth, "rule": self.rule,
-            "points": self.points, "region": self.region / "region.json",
-            "posterior": self.region / "posterior.json", "benchmark": self.benchmark,
+            "spec": self.spec,
+            "fit": self.fit,
+            "truth": self.truth,
+            "rule": self.rule,
+            "points": self.points,
+            "region": self.region / "region.json",
+            "posterior": self.region / "posterior.json",
+            "benchmark": self.benchmark,
             "sensitivity": self.sensitivity,
-        }  # fmt: skip
+        }
         run = self.document["planted_run"]
         files["planted_run"] = Path(run["store"]) / "runs" / run["key"] / "record.json"
         for tag, path in files.items():
@@ -1986,6 +2033,177 @@ class TestScoreRefusals(ScoreCase):
         other = tmp_path(self) / "rule.yaml"
         other.write_text(yaml.safe_dump(rule))
         self.refused("gates.inert.total_index", rule=other)
+
+
+def twin_region(source, target, seed, change=None):
+    """A copy of region directory ``source`` at ``target`` recorded as computed at region seed
+    ``seed``: ``region.json``'s ``settings.seed``, and ``posterior.json``'s
+    ``region_settings.seed`` and ``region.sha256``, rewritten; ``change``, when given, alters the
+    posterior document further before it is written. The draws are ``source``'s, byte for byte."""
+    shutil.copytree(source, target)
+    region = json.loads((target / "region.json").read_text())
+    region["settings"]["seed"] = seed
+    data = (json.dumps(region, indent=2) + "\n").encode("utf-8")
+    (target / "region.json").write_bytes(data)
+    posterior = json.loads((target / "posterior.json").read_text())
+    posterior["region"]["sha256"] = hashlib.sha256(data).hexdigest()
+    posterior["region_settings"]["seed"] = seed
+    if change is not None:
+        change(posterior)
+    (target / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
+    return target
+
+
+def short_of_chain_length(posterior):
+    """Record a posterior as short only of chain length in its first coordinate."""
+    entry = posterior["convergence"]["parameters"][0]
+    entry["chain_taus"] = 30.0
+    posterior["convergence"]["converged"] = False
+    posterior["convergence"]["shortfall"] = [
+        {
+            "name": entry["name"],
+            "reason": "chain length 30 tau, below 50 tau",
+            "kinds": ["chain_length"],
+        }
+    ]
+
+
+class TestScoreWithAnIndependentRegion(ScoreCase):
+    """``plant score --independent-region``: the recovery gate's convergence clause is the posterior
+    agreement rule on the two posteriors, and without the option the format-1 score uses the primary
+    posterior's recorded convergence flag. The independent regions are copies of P1's (its draws, so
+    the quantiles agree exactly) recorded at other region seeds, one of them short of chain length;
+    P1's second region (seed 3, 60 steps) is a real unconverged posterior."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        twins = class_tmp_path(cls)
+        cls.twin = twin_region(cls.region, twins / "seed-5", 5)
+        cls.short = twin_region(cls.region, twins / "seed-6", 6, short_of_chain_length)
+
+        def other_emulator(posterior):
+            posterior["emulator"] = "f" * 64
+
+        def other_n(posterior):
+            posterior["region_settings"]["n"] = 512
+
+        cls.other_emulator_twin = twin_region(cls.region, twins / "seed-7", 7, other_emulator)
+        cls.other_n_twin = twin_region(cls.region, twins / "seed-8", 8, other_n)
+
+    def scored(self, independent):
+        out = tmp_path(self) / "score.json"
+        status, printed, err = self.score(out, **{"independent-region": independent})
+        self.assertEqual(status, 0, err)
+        return json.loads(out.read_text()), printed
+
+    def test_known_good_without_the_option_the_score_is_format_1_with_the_recorded_flag(self):
+        out = tmp_path(self) / "score.json"
+        status, printed, err = self.score(out)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out.read_bytes(), self.out.read_bytes())  # plant run's own score
+        document = json.loads(out.read_text())
+        self.assertEqual(document["format_version"], 1)
+        self.assertEqual(
+            set(document["inputs"]),
+            {
+                "spec",
+                "template",
+                "ranges",
+                "fit",
+                "region",
+                "region.npz",
+                "posterior",
+                "draws",
+                "benchmark",
+                "sensitivity",
+                "truth",
+                "rule",
+                "points",
+                "planted_run",
+            },
+        )
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual(clause, {"value": True, "threshold": True, "pass": True})
+        self.assertNotIn("posterior agreement", printed)
+
+    def test_known_good_an_agreeing_converged_independent_posterior_passes_in_converged_mode(self):
+        document, printed = self.scored(self.twin)
+        self.assertEqual(document["format_version"], 2)
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual(
+            (clause["value"], clause["threshold"], clause["pass"], clause["mode"]),
+            (0.0, 0.02, True, "converged"),
+        )
+        record = clause["posterior_agreement"]
+        self.assertEqual(record["posteriors"]["independent"]["region_seed"], 5)
+        self.assertEqual(record["posteriors"]["primary"]["region_seed"], 1)
+        for tag, name in (
+            ("region", "region.json"),
+            ("region.npz", "region.npz"),
+            ("posterior", "posterior.json"),
+            ("draws", "posterior-draws.npz"),
+        ):
+            entry = document["inputs"][f"independent_{tag}"]
+            self.assertEqual(
+                (Path(entry["path"]), entry["sha256"]),
+                (self.twin / name, sha256_of(self.twin / name)),
+            )
+        self.assertEqual(document["verdict"], "PASS")
+        self.assertIn("; convergence by posterior agreement: PASS (mode converged;", printed)
+
+    def test_known_good_an_independent_posterior_short_of_chain_length_alone_passes(self):
+        document, _ = self.scored(self.short)
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual((clause["pass"], clause["mode"]), (True, "agreement"))
+        independent = clause["posterior_agreement"]["posteriors"]["independent"]
+        self.assertEqual(
+            (independent["converged"], independent["unmet"], independent["shortfall"][0]["kinds"]),
+            (False, [], ["chain_length"]),
+        )
+
+    def test_the_agreement_text_follows_the_not_tested_text_on_the_printed_line(self):
+        def vacuous(inputs):
+            if inputs.benchmark is not None:  # the primary's inputs: the independent has none
+                raw_field(inputs.benchmark, "agreement")["vacuous"] = True
+
+        out = tmp_path(self) / "score.json"
+        with altered_inputs(vacuous):
+            status, printed, err = self.score(out, **{"independent-region": self.twin})
+        self.assertEqual(status, 0, err)
+        document = json.loads(out.read_text())
+        self.assertEqual((document["verdict"], len(document["not_tested"])), ("PASS", 1))
+        self.assertTrue(printed.startswith(f"plant score: {plant.NOT_TESTED} ("), printed)
+        self.assertLess(
+            printed.index("; not tested: "),
+            printed.index("; convergence by posterior agreement: PASS (mode converged;"),
+        )
+
+    def test_known_bad_an_unconverged_independent_posterior_fails_the_recovery_gate(self):
+        document, printed = self.scored(self.other_region)
+        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertFalse(clause["pass"])
+        record = clause["posterior_agreement"]
+        self.assertEqual(record["posteriors"]["primary"]["unmet"], [])
+        self.assertTrue(record["posteriors"]["independent"]["unmet"])
+        self.assertGreater(record["largest_difference"]["value"], 0)  # its own draws are compared
+        self.assertEqual(
+            (document["gates"]["recovery"]["pass"], document["verdict"]), (False, "FAIL")
+        )
+        self.assertTrue(printed.startswith("plant score: FAIL ("), printed)
+
+    def test_known_bad_an_independent_posterior_of_another_calibration_or_seed_is_refused(self):
+        for independent, named in (
+            (self.region, "region_settings.seed"),
+            (self.other_emulator_twin, "emulator"),
+            (self.other_n_twin, "region_settings.n"),
+        ):
+            with self.subTest(named=named):
+                out = tmp_path(self) / "score.json"
+                status, _, err = self.score(out, **{"independent-region": independent})
+                self.assertEqual(status, 1, err)
+                self.assertIn(f"{independent / 'posterior.json'}: {named} ", err)
+                self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":

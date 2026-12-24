@@ -2,7 +2,7 @@
 
 A fixture repository (a model package with its parameter ranges and template, a simulation's
 metadata and scale-factor list, and five small observation tables) is written to a temporary
-directory; the known-good spec is checked field by field and each refusal is a one-change copy
+directory; the known-good spec is checked field by field and each refusal uses a variant
 of it. The real ``specs/sage16-calibration.yaml`` is loaded against this repository, and the
 defects a spec can carry (a wrong snapshot, mislabelled bins, an h slip) are each shown refused.
 A spec without the optional ``substeps`` or ``switches`` is loaded, its ``held_fixed`` listed,
@@ -253,7 +253,7 @@ class TestKnownGood(LoaderCase):
 
 
 class TestRefusals(LoaderCase):
-    """One known-bad case per refusal, each a one-change copy of the known-good spec."""
+    """One known-bad case per refusal, each a variant of the known-good spec."""
 
     def changed(self, edit) -> dict:
         """A copy of the known-good spec with ``edit(raw)`` applied."""
@@ -282,27 +282,28 @@ class TestRefusals(LoaderCase):
         text = yaml.safe_dump(good_spec(), sort_keys=False) + "model: fixmodel\n"
         self.assert_refused(text, "model:")
 
-    def test_model_mismatch(self):
-        """A spec model that is not the template's ``model.name`` is refused."""
-        raw = self.changed(lambda raw: raw.update(model="other"))
-        self.assert_refused(raw, "template:", "model.name", "'other'")
-
-    def test_simulation_mismatch(self):
-        """A spec simulation that is not the template's ``simulation.name`` is refused."""
-        raw = self.changed(lambda raw: raw.update(simulation="millennium"))
-        self.assert_refused(raw, "template:", "simulation.name")
+    def test_template_identity_mismatches_are_refused(self):
+        """A spec model or simulation that is not the template's ``model.name`` or
+        ``simulation.name`` is refused, naming the field (and the model refused by value)."""
+        for key, value, keys in (
+            ("model", "other", ("model.name", "'other'")),
+            ("simulation", "millennium", ("simulation.name",)),
+        ):
+            with self.subTest(key=key):
+                raw = good_spec()
+                raw[key] = value
+                self.assert_refused(raw, "template:", *keys)
 
     # Box and substeps.
 
-    def test_box_outside_the_simulation_range(self):
-        """A last file beyond the simulation's ``input.last_file`` (7) is refused."""
-        raw = self.changed(lambda raw: raw["box"].update(last_file=8))
-        self.assert_refused(raw, "box:")
-
-    def test_box_reversed(self):
-        """A first file after the last file is refused."""
-        raw = self.changed(lambda raw: raw["box"].update(first_file=4))
-        self.assert_refused(raw, "box:")
+    def test_invalid_box_is_refused(self):
+        """A last file beyond the simulation's ``input.last_file`` (7), or a first file after the
+        last file, is refused."""
+        for change in ({"last_file": 8}, {"first_file": 4}):
+            with self.subTest(change=change):
+                raw = good_spec()
+                raw["box"].update(change)
+                self.assert_refused(raw, "box:")
 
     def test_bad_substeps(self):
         """Reversed or non-integer bounds, a linear scale, and a fixed value of 0 are refused."""
@@ -532,23 +533,15 @@ class TestRefusals(LoaderCase):
         )
         self.assert_refused(raw, "statistics[0].target.witnesses[0].expected")
 
-    def test_density_witness_for_phi_converted_with_h_power_0(self):
-        """On a table with no stated h power, phi converted with h_power 0 fails its witness."""
-
-        def edit(raw):
-            self.target(raw)["table"] = "fixmf_ns"
-            self.target(raw)["conversion"]["y"]["h_power"] = 0
-
-        self.assert_refused(self.changed(edit), "statistics[0].target.witnesses[1].expected")
-
-    def test_mass_witness_catches_h_power_0_alone(self):
-        """With no stated h power, the mass converted with h_power 0 fails its witness."""
-
-        def edit(raw):
-            self.target(raw)["table"] = "fixmf_ns"
-            self.target(raw)["conversion"]["x"]["h_power"] = 0
-
-        self.assert_refused(self.changed(edit), "statistics[0].target.witnesses[0].expected")
+    def test_zero_h_power_fails_the_corresponding_witness(self):
+        """On a table with no stated h power, phi (witness 1) or the mass alone (witness 0)
+        converted with h_power 0 fails its witness."""
+        for coord, index in (("y", 1), ("x", 0)):
+            with self.subTest(coord=coord):
+                raw = good_spec()
+                self.target(raw)["table"] = "fixmf_ns"
+                self.target(raw)["conversion"][coord]["h_power"] = 0
+                self.assert_refused(raw, f"statistics[0].target.witnesses[{index}].expected")
 
     # Bins.
 
@@ -679,13 +672,17 @@ class TestOptionalSubstepsAndSwitches(LoaderCase):
                 self.with_substeps(text)
                 self.assert_refused(self.without("substeps"), "substeps:", "SubSteps")
 
-    def test_the_real_spec_holds_its_ranges_held_parameter_and_its_switch(self):
+    def test_the_real_spec_holds_its_ranges_held_parameters_and_its_switch(self):
+        """Three held values, in the template's order: GlobalBaryonFraction, held by sage16's
+        ranges at the run file's 0.17; the switch AGNrecipe at the template's 2; and
+        RecycleFraction, held by sage16's ranges at the run file's 0.43."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
         self.assertEqual(
             spec.held_fixed,
             (
                 HeldValue("modules.parameters.GlobalBaryonFraction", 0.17, HELD_BY_RANGES),
                 HeldValue("modules.parameters.AGNrecipe", 2, HELD_SWITCH),
+                HeldValue("modules.parameters.RecycleFraction", 0.43, HELD_BY_RANGES),
             ),
         )
 
@@ -1001,39 +998,58 @@ class TestSage16Spec(LoaderCase):
             {statistic.name: list(statistic.snapshots) for statistic in spec.statistics},
             {
                 "smf_z0": [63],
+                "smf_z0_driver": [63],
                 "bhbm_z0": [63],
                 "sfrd": [63, 58, 48, 41, 37, 32, 27],
-                "smf_z1p25": [37],
-                "smf_z2p25": [32],
-                "smd": [63, 48, 41, 37, 32, 27],
+                "smf_z1p25": [38],
+                "smf_z2p25": [31],
             },
         )
         self.assertEqual(spec.inert_control, InertControl("InertControl", (0.1, 10.0), "log"))
         self.assertEqual(spec.switches, (Switch("AGNrecipe", 2),))
-        self.assertEqual(len(spec.parameters.searched), 13)
-        self.assertEqual([p.name for p in spec.parameters.held], ["GlobalBaryonFraction"])
+        self.assertEqual(spec.substeps, Substeps(10, None, None))
+        # sage16's ranges hold 14 entries, 2 of them held, so 12 are searched.
+        self.assertEqual(len(spec.parameters.searched), 12)
         self.assertEqual(
-            spec.design, Design(20261124, (DesignSet("design", 1280), DesignSet("validation", 256)))
+            [p.name for p in spec.parameters.held], ["GlobalBaryonFraction", "RecycleFraction"]
+        )
+        self.assertEqual(
+            spec.design,
+            Design(
+                20261218,
+                (
+                    DesignSet("design", 1280),
+                    DesignSet("validation", 256),
+                    DesignSet("pilot", 128),
+                    DesignSet("design2", 1280),
+                    DesignSet("validation2", 256),
+                ),
+            ),
         )
 
-    def test_real_spec_smd_declares_the_tables_asymmetric_errors(self):
-        """The smd target declares the table's err_minus and err_plus as err_low and
-        err_high (the keys the Muzzin targets use), each a log10 ``none`` conversion; the
-        statistic's snapshots, its value column and its matches are unchanged. Known-bad: the
-        same declaration naming a column the table lacks is refused."""
+    def test_real_spec_smf_z1p25_declares_the_tables_asymmetric_errors(self):
+        """The smf_z1p25 target declares the table's err_low_log10_phi and err_up_log10_phi as
+        err_low and err_high, each a log10 ``none`` conversion, beside its value column and its
+        snapshots. Known-bad: the same declaration naming a column the table lacks is refused."""
         spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
-        smd = next(statistic for statistic in spec.statistics if statistic.name == "smd")
-        target = smd.target
-        self.assertEqual((target.err_low, target.err_high), ("err_minus", "err_plus"))
-        self.assertEqual((target.y, target.err), ("log10_rho", None))
-        self.assertEqual(list(smd.snapshots), [63, 48, 41, 37, 32, 27])
-        muzzin = next(s for s in spec.statistics if s.name == "smf_z1p25").target
+        muzzin = next(statistic for statistic in spec.statistics if statistic.name == "smf_z1p25")
+        target = muzzin.target
         self.assertEqual(
-            (muzzin.err_low, muzzin.err_high), ("err_low_log10_phi", "err_up_log10_phi")
+            (target.err_low, target.err_high), ("err_low_log10_phi", "err_up_log10_phi")
+        )
+        self.assertEqual((target.y, target.err), ("log10_phi", None))
+        self.assertEqual(list(muzzin.snapshots), [38])
+        errors = {c.role: c for c in target.conversions if c.role in ("err_low", "err_high")}
+        self.assertEqual(
+            {role: (c.column, c.function, c.scale) for role, c in errors.items()},
+            {
+                "err_low": ("err_low_log10_phi", "none", "log10"),
+                "err_high": ("err_up_log10_phi", "none", "log10"),
+            },
         )
         raw = self.real()
-        self.statistic(raw, "smd")["target"]["err_low"] = "err_lower"
-        self.assert_refused(raw, "statistics[5].target", "err_lower", repo_root=REPO_ROOT)
+        self.statistic(raw, "smf_z1p25")["target"]["err_low"] = "err_lower"
+        self.assert_refused(raw, "statistics[4].target", "err_lower", repo_root=REPO_ROOT)
 
     def test_real_spec_witnesses(self):
         """The Baldry witnesses at row 30 (log10_mass 10.05, phi 0.0058246, sigma_phi 0.00012380 at
@@ -1052,16 +1068,19 @@ class TestSage16Spec(LoaderCase):
         self.assertAlmostEqual(0.0058246 * (0.73 / 0.7) ** 3, 0.006606030373760934, places=15)
         self.assertAlmostEqual(0.00012380 * (0.73 / 0.7) ** 3, 0.0001404090513119534, places=17)
         by_name = {statistic.name: statistic.target for statistic in spec.statistics}
-        # Driver row 9, -1.29 + log10(0.73 / 0.7); Muzzin row 84, 10.021 - 2 log10(0.73 / 0.7)
-        # - 0.04 and -2.540 + 3 log10(0.73 / 0.7); Marchesini row 25, 8.26 + log10(0.73 / 0.7)
-        # - 0.0492.
+        # Driver et al. (2022) row 7, 10.125 - 2 log10(0.73 / 0.7) and -2.274 + 3 log10(0.73 / 0.7);
+        # Driver et al. (2018) row 9, -1.29 + log10(0.73 / 0.7); Muzzin row 84,
+        # 10.021 - 2 log10(0.73 / 0.7) - 0.04 and -2.540 + 3 log10(0.73 / 0.7).
         expected = {
+            "smf_z0_driver": [
+                (7, "log10_mass", 10.125 - 2 * math.log10(0.73 / 0.7)),
+                (7, "log10_phi", -2.274 + 3 * math.log10(0.73 / 0.7)),
+            ],
             "sfrd": [(9, "log10_sfrd", -1.29 + math.log10(0.73 / 0.7))],
             "smf_z1p25": [
                 (84, "log10_mass", 10.021 - 2 * math.log10(0.73 / 0.7) - 0.04),
                 (84, "log10_phi", -2.540 + 3 * math.log10(0.73 / 0.7)),
             ],
-            "smd": [(25, "log10_rho", 8.26 + math.log10(0.73 / 0.7) - 0.0492)],
         }
         for name, witnesses in expected.items():
             got = by_name[name].witnesses
@@ -1099,7 +1118,7 @@ class TestSage16Spec(LoaderCase):
         """sfrd snapshot 48 (z = 0.509) matched to Driver row 9 (0.82-1.00) is refused."""
         raw = self.real()
         self.statistic(raw, "sfrd")["target"]["matches"][2]["rows"] = [9]
-        self.assert_refused(raw, "statistics[2].target.matches[2].rows[0]", repo_root=REPO_ROOT)
+        self.assert_refused(raw, "statistics[3].target.matches[2].rows[0]", repo_root=REPO_ROOT)
 
 
 if __name__ == "__main__":

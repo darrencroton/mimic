@@ -1,6 +1,6 @@
 """The command line: the commands it offers and how a stage's refusal is reported.
 
-``--help`` lists exactly the fourteen commands, an unknown command exits 2 as argparse's usage
+``--help`` lists exactly the fifteen commands, an unknown command exits 2 as argparse's usage
 error, and ``run`` meeting a :class:`~mimic_bench.capture.CaptureError` prints
 ``error: <message>`` and exits 2 rather than raising a traceback.
 """
@@ -46,13 +46,14 @@ COMMANDS = (
     "compare",
     "trend",
     "predict",
+    "posterior-agree",
     "plant",
 )
 """The command-line stages, in the order ``--help`` lists them."""
 
 
 class TestCommands(unittest.TestCase):
-    """The command line offers exactly the fourteen commands."""
+    """The command line offers exactly the fifteen commands."""
 
     def test_help_lists_exactly_the_commands(self):
         result = subprocess.run(
@@ -151,19 +152,16 @@ class TestReadmeUsage(unittest.TestCase):
             for stage in stages:
                 self.assertTrue(checked[f"{command} {stage}"], f"{command} {stage}")
 
-    def test_control_an_option_removed_from_a_usage_block_is_reported(self):
-        option = "--workers"
-        start = self.README.index("### run\n")
-        end = self.README.index(option, start)
-        text = self.README[:end] + self.README[end + len(option) :]
-        self.assertEqual(self.disagreements(text), [f"run: {option}"])
-
-    def test_control_an_option_removed_from_a_nested_usage_line_is_reported(self):
-        option = "--seed"
-        start = self.README.index("plant points --spec")
-        end = self.README.index(option, start)
-        text = self.README[:end] + self.README[end + len(option) :]
-        self.assertEqual(self.disagreements(text), [f"plant points: {option}"])
+    def test_missing_usage_option_names_its_stage(self):
+        for anchor, option, stage in (
+            ("### run\n", "--workers", "run"),
+            ("plant points --spec", "--seed", "plant points"),
+        ):
+            with self.subTest(stage=stage):
+                start = self.README.index(anchor)
+                end = self.README.index(option, start)
+                text = self.README[:end] + self.README[end + len(option) :]
+                self.assertEqual(self.disagreements(text), [f"{stage}: {option}"])
 
 
 def write_spec(directory: Path, store: Path) -> Path:
@@ -199,7 +197,7 @@ class TestStageErrors(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         self.assertFalse((root / "fake_mimic_runs.log").exists())
 
-    def test_an_interruption_exits_2_with_a_message_for_every_command(self):
+    def test_region_and_adopt_interruptions_exit_2_with_default_and_custom_messages(self):
         """Ctrl-C ends a command with ``error: <message>`` and exit 2, never a traceback: the
         message is the command's own (``adopt``) or the default (``region``, which sets none)."""
         cases = (

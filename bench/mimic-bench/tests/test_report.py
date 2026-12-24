@@ -71,7 +71,7 @@ TAG = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
 
 def untraced(markdown: str, free_text=()) -> list[str]:
     """Every number in ``markdown`` outside code spans and ``free_text`` (the parameters'
-    descriptions and reasons) that no tag follows: what the ruling forbids."""
+    descriptions and reasons) that no source tag follows."""
     text = re.sub(r"`[^`]*`", " ", markdown)
     for phrase in free_text:
         text = text.replace(phrase, " ")
@@ -119,7 +119,7 @@ class TestKnownGood(ReportCase):
         for line in lines:
             self.assertIn("not judged", line)
 
-    def test_a_document_without_the_block_renders_its_sections_as_before(self):
+    def test_omitting_validation_removes_only_the_validation_lines_and_their_blank_lines(self):
         """The region and benchmark sections rendered from the loaded documents, and again with
         ``validation`` removed from each: they differ by that line (and the blank after it)."""
         inputs = report_module.load_inputs(
@@ -159,9 +159,8 @@ class TestKnownGood(ReportCase):
         return "\n".join(w.lines)
 
     def test_the_region_section_states_the_interval_scope_and_the_stored_stop_rule(self):
-        """The scope is printed for any region, one stored before it was recorded included (no
-        ``interval_scope``, no ``warnings`` renders without error); the stop-rule line only when
-        the change block records ``stop_below``."""
+        """The scope is printed for any region, including one without ``interval_scope`` or
+        ``warnings``; the stop-rule line only when the change block records ``stop_below``."""
         stored_format = self.region_section(without=("warnings", "volume.interval_scope"))
         self.assertIn("sampling only, this emulator", stored_format)
         self.assertNotIn("Stopping rule", stored_format)
@@ -499,9 +498,9 @@ class TestKnownGood(ReportCase):
             self.markdown,
         )
 
-    def test_a_confirmation_stored_before_the_scores_renders_as_it_did(self):
+    def test_a_confirmation_without_scores_reports_sigma_differences_only(self):
         """A file with no ``fit``, ``scores``, ``rule_version`` or ``difference`` fields prints the
-        statistics table with its original columns, the column table of the sigma-unit difference
+        statistics table with its five columns, the column table of the sigma-unit difference
         and no score."""
         document = self.json_of(self.confirm)
         for key in ("fit", "scores", "rule_version"):
@@ -724,8 +723,8 @@ class TestRefusals(ReportCase):
 
     def test_known_bad_altered_or_mismatched_inputs(self):
         """A region.npz whose SHA-256 is not the recorded one; a confirmation without
-        --benchmark; a check of another run than the benchmark's best; a spec edited after the
-        outputs were written; an --out that exists; a width threshold out of range."""
+        --benchmark; a check of another run than the benchmark's best; an --out that exists; a width
+        threshold out of range."""
         copy = tmp_path(self) / "region"
         shutil.copytree(self.region, copy)
         (copy / "region.npz").write_bytes(b"altered")
@@ -898,11 +897,11 @@ class TestRefusals(ReportCase):
                     self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
 
     def test_the_null_control_and_verdict_are_printed_only_when_the_benchmark_records_them(self):
-        """A benchmark of the earliest layout (no ``verdict``, ``agreement.null`` or
-        ``posterior.convergence``) prints no null-control paragraph; a current one prints the
-        null's best scores and spread, the scores' rule, the verdict and the vacuous flag; one
-        written under the absolute score rule (a margin and fraction, a null judged by them)
-        prints that rule and whether the null's scores agreed, as recorded."""
+        """A benchmark without ``verdict``, ``agreement.null`` or ``posterior.convergence`` prints
+        no null-control paragraph; one with the null-fraction rule prints the null's best scores and
+        spread, the scores' rule, the verdict and the vacuous flag; one written under the absolute
+        score rule (a margin and fraction, a null judged by them) prints that rule and whether the
+        null's scores agreed, as recorded."""
         document = self.json_of(self.benchmark)
         null, verdict = document["agreement"]["null"], document["verdict"]
         scores = ", ".join(cell(score, "benchmark") for score in null["best_scores"])
@@ -993,7 +992,7 @@ class TestRefusals(ReportCase):
     def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
         """A format-1 posterior (the inert coordinate conditioned, listed in ``conditioned``, the
         chain of the searched parameters only, no ``inert`` record), and the written one stamped
-        3: each refused, exit 1, by the version check before any other field (naming the file,
+        4: each refused, exit 1, by the version check before any other field (naming the file,
         the version found and the remedy), nothing written."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
         stored = np.load(self.region / "posterior-draws.npz")["chain"]
@@ -1004,12 +1003,12 @@ class TestRefusals(ReportCase):
             document["conditioned"]["u_" + self.spec.inert_control.name] = 0.5
             document["summary"]["parameters"] = document["summary"]["parameters"][:-1]
 
-        def format_3(document):
-            document["format_version"] = 3
+        def format_4(document):
+            document["format_version"] = 4
 
         for name, change, chain, found in (
             ("format-1", format_1, stored[:, :, : len(names)], 1),
-            ("format-3", format_3, None, 3),
+            ("format-4", format_4, None, 4),
         ):
             with self.subTest(case=name):
                 copy = self.region_copy(name, change, chain)
@@ -1247,8 +1246,9 @@ class TestRefusals(ReportCase):
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
     def test_a_scale_only_override_keeps_the_ranges_tag(self):
-        """A spec overriding SfrEfficiency's scale only (its range still the ranges file's) and
-        Yield's range: the first range is tagged [ranges], the second [spec]."""
+        """A spec overriding SfrEfficiency's scale only (its range still the ranges file's,
+        [0.001, 0.25]) and Yield's range only (its scale still the ranges file's, log): the first
+        range is tagged [ranges], the second [spec]."""
         raw = yaml.safe_load(self.spec_path.read_text())
         raw["parameters"]["overrides"] = [
             {"name": "SfrEfficiency", "scale": "linear"},
@@ -1265,8 +1265,8 @@ class TestRefusals(ReportCase):
         )
         self.assertEqual(status, 0, err)
         markdown = (out / "report.md").read_text(encoding="utf-8")
-        self.assertIn("| 0.01 [ranges] to 0.25 [ranges] | `linear` |", markdown)
-        self.assertIn("| 0.012 [spec] to 0.05 [spec] | `linear` |", markdown)
+        self.assertIn("| 0.001 [ranges] to 0.25 [ranges] | `linear` |", markdown)
+        self.assertIn("| 0.012 [spec] to 0.05 [spec] | `log` |", markdown)
         self.assertEqual(untraced(markdown, self.free_text()), [])
 
     def test_known_bad_a_region_of_other_spec_bytes_than_the_report_cites(self):

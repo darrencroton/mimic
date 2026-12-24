@@ -51,6 +51,7 @@ from mimic_bench.posterior import (
     PosteriorError,
     SamplerSettings,
 )
+from mimic_bench.posterior_agreement import PosteriorAgreementError, agreement_command
 from mimic_bench.predict import DEFAULT_DRAWS, PredictError, predict_command
 from mimic_bench.region import DEFAULT_INERT, DEFAULT_N, RegionError, region_command
 from mimic_bench.report import report_command
@@ -115,6 +116,7 @@ REFUSED_INPUT_ERRORS = (
     CompareError,
     TrendError,
     PredictError,
+    PosteriorAgreementError,
     PlantError,
     TreeLayoutError,
 )
@@ -414,6 +416,11 @@ def _run_predict(args: argparse.Namespace) -> int:
     )
 
 
+def _run_posterior_agree(args: argparse.Namespace) -> int:
+    """Run the ``posterior-agree`` stage."""
+    return agreement_command(args.spec, REPO_ROOT, args.fit, args.region)
+
+
 def _run_plant(args: argparse.Namespace) -> int:
     """Run one of the ``plant`` stages: ``run``, ``points``, ``build`` or ``score``."""
     if args.plant_stage == "run":
@@ -449,6 +456,7 @@ def _run_plant(args: argparse.Namespace) -> int:
             args.points,
             args.point,
             args.out,
+            independent=args.independent_region,
         )
     if args.plant_stage == "build":
         return build_command(
@@ -875,8 +883,8 @@ def build_parser() -> argparse.ArgumentParser:
         stages,
         "check",
         _run_check,
-        "one stored run against a check definition's held-back statistics, every matched table "
-        "row its own point",
+        "one stored run against a check definition's held-back statistics, one point per matched "
+        "table row, or per bin for a table of objects",
     )
     check.add_argument(
         "--check", type=Path, required=True, help="check definition (YAML, held-back statistics)"
@@ -1108,6 +1116,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_timeout(predicted, "each run")
 
+    agreed = _stage(
+        stages,
+        "posterior-agree",
+        _run_posterior_agree,
+        "judge a posterior against an independent one of the same calibration (another region "
+        "seed): each converged or short only of chain length, and their central quantiles "
+        "agreeing; writes nothing",
+        fit=FIT_HELP,
+    )
+    agreed.add_argument(
+        "--region",
+        type=Path,
+        action="append",
+        required=True,
+        help="a region directory written by region --posterior; give it twice, the primary "
+        "first, then the independent one",
+    )
+
     planted = stages.add_parser(
         "plant", help="the planted-truth control: run it whole, or choose, build and score truths"
     )
@@ -1157,8 +1183,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--region-seed",
         type=_count(0),
         default=0,
-        help="the regions' --seed (default 0); another seed names new regions, so a rerun "
-        "samples new posteriors",
+        help="the regions' --seed (default 0); another seed selects different region "
+        "directories for points without a completed score",
     )
     control.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     _add_timeout(control, "one run")
@@ -1224,6 +1250,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scored.add_argument("--points", type=Path, required=True, help="points.json of plant points")
     scored.add_argument("--point", required=True, help="the point's label in the file (P1, ...)")
+    scored.add_argument(
+        "--independent-region",
+        type=Path,
+        help="a region directory of the same planted calibration at another region seed: the "
+        "recovery gate's convergence is then judged by posterior agreement with it "
+        "(posterior-agree's rule) instead of the posterior's converged flag",
+    )
     scored.add_argument(
         "--out",
         type=Path,

@@ -1,0 +1,76 @@
+# Fit definition: the z = 0 stellar mass function of specs/sage16-calibration.yaml against Driver
+# et al. (2022) alone (smf_z0_driver, the same model galaxies as smf_z0 in Driver's 0.25 dex bins).
+# specs/sage16-fit-core.yaml fits the model against Baldry et al. (2008); this definition fits it
+# against the second survey, so that a calibration's dependence on the survey it is fitted to can
+# be measured.
+#
+# Read by mimic_bench.fit_definition.load_fit_definition against the spec, which checks every
+# statistic (it must have a target and not be held back), every masked column (its target value
+# and sigma must be finite) and every error model (its requirements and scales against the
+# statistic's target). Scalars follow YAML 1.2 (only true/false are booleans).
+name: sage16-fit-driver
+
+statistics:
+  # The bins lying wholly inside specs/sage16-fit-core.yaml's mass range, 9.0 <= log10 M < 11.3 in
+  # the table's coordinates: [9.0, 9.25) to [11.0, 11.25), declared centres 9.125 to 11.125
+  # (9 bins). The error is the table's err_log10_phi, a log10 error as published. The table is
+  # taken as published, without the paper's +0.0807 dex (the spec says why); the scatter between
+  # surveys below carries what that leaves.
+  - name: smf_z0_driver
+    weight: 1
+    # The model discrepancy in dex: two measured terms added in quadrature,
+    # sqrt(0.011776^2 + 0.030460^2) = 0.032657.
+    # * 0.011776, the partial-box offset. The spec's statistics were reduced from runs on tree
+    #   files 0-7 and on the whole Millennium box at six parameter points (the shipped point and
+    #   five points of a Sobol design over the searched ranges), SubSteps held at 10. At each
+    #   point the whole box's log10 phi less that of files 0-7 is averaged over the masked bins
+    #   with inverse-variance weights from both runs' counting noise; the term is the root of the
+    #   mean over the points of that average squared less its noise variance (0 if negative),
+    #   a bin empty in either run being left out.
+    # * 0.030460, the scatter between surveys. The 0.1 dex bins of Baldry et al. (2008) are summed
+    #   by overlap onto this table's 0.25 dex bins, both at H0 = 70 as published: with no IMF
+    #   shift (Baldry et al.'s masses, each galaxy's log M a mean of Kroupa and Chabrier
+    #   estimates, against this table's Chabrier) and neither survey's normalisation (this table's
+    #   +0.0807 dex, Baldry et al.'s factor 1.13), so the term carries the two surveys'
+    #   differences of mass convention and normalisation. Over these nine bins it is the root of
+    #   half the mean of the squared difference in log10 phi less the two tables' statistical
+    #   variances (0 if negative).
+    # The table's error and each run's counting noise are counted by the bench, not here.
+    sigma_disc: 0.032657
+    error_model: {kind: table_log, column: err_log10_phi}
+    mask:
+      centres: [9.125, 9.375, 9.625, 9.875, 10.125, 10.375, 10.625, 10.875, 11.125]
+
+# The three-sigma cut on a point's second-largest implausibility, the manual's example value.
+implausibility_cut: 3
+
+# The manual's starting thresholds (bench/mimic-bench/README.md, Choosing thresholds), set for
+# about 34 masked columns validated on 256 held-out runs; here 9 columns on 256. Every column's
+# sharpness is judged, and the manual asks for wider margins with more columns; with fewer, the
+# largest is expected to sit no higher, so the starting coverage_min, sharpness_max and
+# min_runs are taken unchanged. substeps_bins is for a spec whose SubSteps range is 1 to 200
+# (log): four bins of 256 held-out runs expect at least about 56 runs each, above the 30
+# runs a bin needs, and 9 columns give up to about 500 pairs there, above the 200 pairs it
+# needs (Sizing a design and a held-out set). A bin's coverage scatters more than the whole
+# set's, so the manual asks for more margin in coverage_min there: an exact emulator's
+# coverage is 0.9545, and over a bin of about 55 runs, as a range spec's Sobol validation
+# set gives (at least 55), its standard deviation is about 0.028 even if each run's pairs
+# moved together, so 0.88 lies about 2.7 of those below it; a bin with fewer runs, as a
+# wave's hold-out may give, leaves less. Against a spec that holds SubSteps, as
+# specs/sage16-calibration.yaml does, the key is accepted and not applied, so one definition
+# serves both.
+#
+# false_exclusion_max is 0.075, above the starting 0.05, so that the clause tests a target
+# fraction of 0.05 over the 256 runs of a held-out set, where the fraction is a count: an
+# emulator whose true fraction is 0.05 falsely excludes more than 12 of 256 runs (the most
+# that 0.05 allows) about half the time but more than 19 (the most that 0.075 allows) about 3
+# times in 100, and one whose true fraction is 0.08 excludes at most 19 about 42 times in 100.
+validation:
+  coverage_min: 0.88
+  false_exclusion_max: 0.075
+  sharpness_max: 1.3
+  min_runs: 200
+  substeps_bins: 4
+
+# The relative change of the region's volume below which another wave is not needed.
+wave_stop_change: 0.1
