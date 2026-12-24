@@ -810,26 +810,27 @@ class Refusals(unittest.TestCase):
         (self.root / "models" / "sage16" / "input" / "sage16_millennium.yaml").unlink()
         self.assertIn("sage16_millennium.yaml", self.refused())
 
-    def test_shipped_file_that_sets_hubble_h_is_refused_and_other_cosmology_is_not(self) -> None:
-        # Mimic runs with a run file's hubble_h in place of the box's, which the join control's
-        # product reads. sage16's file gives the control its values; sage26's makes the join rung.
-        for package, key, refused in (
-            ("sage16", "hubble_h", True),
-            ("sage26", "hubble_h", True),
-            ("sage26", "omega_matter", False),  # last: it writes the run files
+    def test_shipped_file_that_sets_hubble_h_or_config_is_refused_and_other_cosmology_is_not(
+        self,
+    ) -> None:
+        # Mimic runs with a run file's hubble_h in place of the box's, and loads the simulation
+        # defaults from the file simulation.config names, which the join control's product does
+        # not read. sage16's file gives the control its values; sage26's makes the join rung.
+        cosmology = "  cosmology:\n    {}: 0.5\n"
+        for package, setting, refusal in (
+            ("sage16", cosmology.format("hubble_h"), "simulation.cosmology.hubble_h is set"),
+            ("sage26", cosmology.format("hubble_h"), "simulation.cosmology.hubble_h is set"),
+            ("sage26", "  config: other/simulation_info.yaml\n", "simulation.config is set"),
+            ("sage26", cosmology.format("omega_matter"), None),  # last: it writes the run files
         ):
-            with self.subTest(package=package, key=key):
+            with self.subTest(package=package, setting=setting):
                 path = self.root / "models" / package / "input" / f"{package}_millennium.yaml"
                 original = path.read_text()
                 old = "simulation:\n  name: millennium\n"
-                self.edit_shipped(
-                    package, old, f"{old}  cosmology:\n    {key}: 0.5\n", "millennium"
-                )
+                self.edit_shipped(package, old, old + setting, "millennium")
                 try:
-                    if refused:
-                        self.assertIn(
-                            f"{path}: simulation.cosmology.hubble_h is set", self.refused()
-                        )
+                    if refusal:
+                        self.assertIn(f"{path}: {refusal}", self.refused())
                     else:
                         self.generated()
                 finally:

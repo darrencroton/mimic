@@ -10,12 +10,17 @@
 # file records where the values came from; it does not judge the statistics the spec holds back.
 #
 # What the verdicts do and do not establish. The fits' `false_exclusion_max` of 0.075 was chosen
-# with this emulator's 13 false exclusions in 256 held-out runs on `validation2` known, so its
+# with this emulator's 13 false exclusions in 256 held-out runs on `validation2` known (the
+# `false_exclusion` count and denominator of the validation record under `store_entries`), so its
 # validation pass is not a blind test. The held-back check (`sage16-check-heldback`) of the best
 # run fails three of its four statistics (chi-squared per point: `smf_z1p25` 19.80, `smf_z2p25`
-# 9.83, `bhbm_z0` 7.14); `sfrd` passes at 0.81. The best run was made by the executable with
-# SHA-256 7a28fe0a8b6036df6c8a1e2de07c7cd4e66faa4ea49b36040672792d7237ce09, built at commit
-# 3697b8bac5ebb0db1b14cec34f829195622efb32, which the run store adopted.
+# 9.83, `bhbm_z0` 7.14); `sfrd` passes at 0.81. Those numbers are the check record in the run
+# store, `checks/7b46c623cd96f50ee2da05fd73914bc88646249dffce0e4e90df549ed2969958-e711e1b8655c0bf65bd344abe194489deff14f16a0083eab2ef2f87231b2b02a/check.json`
+# (SHA-256 3fefdc00bd46d3cebc30a56df02bf4d1f8b19f8b9779964162f4e119f5b1025a), which is not among
+# the store entries below. The best run was made by the executable with SHA-256
+# 7a28fe0a8b6036df6c8a1e2de07c7cd4e66faa4ea49b36040672792d7237ce09, built at commit
+# 3697b8bac5ebb0db1b14cec34f829195622efb32, as the `attempts` of the best run's stored
+# `record.json` (under `best_run` below) record.
 #
 # `parameters` are the searched parameters in the spec's order, dimensionless, copied from the
 # physical point (not the unit coordinates) of the `best` block of the benchmark's

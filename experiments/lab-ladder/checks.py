@@ -836,7 +836,9 @@ def last_rung_is_shipped(package: str, box: str, root: Path = DEFAULT_ROOT) -> V
     """Decide whether a package's last rung is the run file the package ships, its own keys aside.
 
     The tree-file range, the output directory and the output snapshots are a rung's own. All else
-    is compared, in order but for the top-level keys and the phases under ``modules``.
+    is compared. The order of the top-level keys and of the keys directly under ``modules``
+    (``pre_timestep``, ``phases``, ``post_timestep``, ``parameters``) does not count; the order of
+    everything below them, the phases inside ``modules.phases`` included, does.
 
     Args:
         package: A package of the ladder.
@@ -1314,7 +1316,8 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     value is not the join rung's as a decimal in any finite form, with both values as written.
     The product reads ``hubble_h`` from the box's simulation_info.yaml alone, so any of the three
     run files read that sets ``simulation.cosmology.hubble_h``, which Mimic would run with
-    instead, is an error.
+    instead, or ``simulation.config``, from which Mimic would load the simulation defaults, is an
+    error.
 
     Args:
         box: A box of the ladder.
@@ -1338,12 +1341,19 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
         with result.step(str(path)):
             document = _parse_texts(_read_input(path), path)
             simulation = document.get("simulation")
-            cosmology = simulation.get("cosmology") if isinstance(simulation, dict) else None
-            if isinstance(cosmology, dict) and "hubble_h" in cosmology:
-                raise CheckError(
-                    f"{path}: simulation.cosmology.hubble_h is set, and the join control's product "
-                    f"reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
-                )
+            if isinstance(simulation, dict):
+                cosmology = simulation.get("cosmology")
+                if isinstance(cosmology, dict) and "hubble_h" in cosmology:
+                    raise CheckError(
+                        f"{path}: simulation.cosmology.hubble_h is set, and the join control's "
+                        f"product reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+                    )
+                if "config" in simulation:
+                    raise CheckError(
+                        f"{path}: simulation.config is set, so Mimic would load the simulation "
+                        f"defaults, cosmology included, from that file, and the join control's "
+                        f"product reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+                    )
             modules = _mapping(document.get("modules"), f"{path}: modules")
             parameters[key] = _mapping(modules.get("parameters"), f"{path}: modules.parameters")
             if key != "shipped":

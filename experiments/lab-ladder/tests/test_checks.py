@@ -1712,22 +1712,26 @@ class JoinControlTests(LadderCase):
             checks.main(["join-control"])
         self.assertEqual(stop.exception.code, 64)
 
-    def test_run_file_that_sets_hubble_h_is_an_error_and_other_cosmology_is_not(self) -> None:
-        # Mimic runs with a run file's hubble_h in place of the box's, from which the product is
-        # computed.
+    def test_run_file_that_sets_hubble_h_or_config_is_an_error_and_other_cosmology_is_not(
+        self,
+    ) -> None:
+        # Mimic runs with a run file's hubble_h in place of the box's, and loads the simulation
+        # defaults from the file simulation.config names; the product is computed from the box's
+        # simulation_info.yaml alone.
         paths = (self.control(), self.rung(JOIN), self.shipped("sage16"))
         old = f"simulation:\n  name: {BOXES[0]}\n"
         for path in paths:
-            with self.subTest(path.name):
-                text = path.read_text()
-                replace_text(path, old, f"{old}  cosmology:\n    hubble_h: 0.5\n")
-                try:
-                    self.errors(
-                        self.judge(),
-                        rf"^{re.escape(str(path))}: simulation\.cosmology\.hubble_h is set",
-                    )
-                finally:
-                    path.write_text(text)
+            for setting, refusal in (
+                ("  cosmology:\n    hubble_h: 0.5\n", "simulation.cosmology.hubble_h is set"),
+                ("  config: other/simulation_info.yaml\n", "simulation.config is set"),
+            ):
+                with self.subTest(path.name, refusal=refusal):
+                    text = path.read_text()
+                    replace_text(path, old, old + setting)
+                    try:
+                        self.errors(self.judge(), rf"^{re.escape(str(path))}: {refusal}")
+                    finally:
+                        path.write_text(text)
         for path in paths:
             replace_text(path, old, f"{old}  cosmology:\n    omega_matter: 0.5\n")
         self.passes(self.judge())
