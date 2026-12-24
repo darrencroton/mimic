@@ -16,5 +16,8 @@ module:
       - test_unit_sham_mass_function.c
       - test_unit_sham_target_table.c
       - test_unit_sham_scatter.c
+      - test_unit_sham_population.c
+      - test_unit_sham_ranking.c
+      - test_unit_sham_assignment.c
     integration:
       - test_integration_sham_history_pipeline.py

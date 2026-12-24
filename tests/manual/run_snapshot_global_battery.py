@@ -163,6 +163,18 @@ GROUPS = (
                 "sham scatter unit tests",
                 SHAM_MODULES / "_tests/test_unit_sham_scatter.c",
             ),
+            Test(
+                "sham population unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_population.c",
+            ),
+            Test(
+                "sham ranking unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_ranking.c",
+            ),
+            Test(
+                "sham assignment unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_assignment.c",
+            ),
         ),
     ),
     Group(

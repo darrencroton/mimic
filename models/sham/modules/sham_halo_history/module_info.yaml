@@ -15,6 +15,10 @@ module:
     - ../../shared/sham_mass_function.c
     - ../../shared/sham_target_table.c
     - ../../shared/sham_scatter.c
+    - ../../shared/sham_population.c
+    - ../../shared/sham_rank_property.c
+    - ../../shared/sham_ranking.c
+    - ../../shared/sham_assignment.c
 
   dependencies:
     properties:
