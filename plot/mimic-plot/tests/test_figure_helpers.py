@@ -558,7 +558,12 @@ def test_black_hole_mass_function_skips_without_assigned_black_holes():
     """A run that assigned no black hole mass, its module listed or not, skips the figure with a
     reason; a run with assigned rows draws it."""
     parameters = {"ShamBlackHoleTarget" + name: v for name, v in unprefixed(TARGET).items()}
-    listed = {"EnabledModules": {"parameters": parameters}}
+    listed = {
+        "EnabledModules": {
+            "post_snapshot": [{"sham_match_black_hole_mass": "process_snapshot"}],
+            "parameters": parameters,
+        }
+    }
     cases = (
         # What a run without the module writes, which has none of its parameters either
         ("not listed", {}, 0.0, [-3] * 5),

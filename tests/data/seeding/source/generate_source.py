@@ -37,8 +37,8 @@ hand-worked tables follow from it:
   and the rows that reach snapshot 4 fit in the initial workspace, so only the rows reserved
   for the new galaxies can make it grow.
 
-``check_cases`` asserts the links and the input conditions that these cases need; what becomes of
-their galaxies is for the test to check.
+``check_cases`` asserts that the trees are well formed, and selected links and input conditions that
+these cases need; what becomes of their galaxies is for the test to check.
 """
 
 import os
@@ -181,7 +181,8 @@ def _links(halos):
 
 
 def check_cases():
-    """Assert the trees' links and the input conditions of the cases the module docstring names."""
+    """Assert that the trees are well formed, and selected links and input conditions of the
+    cases."""
     for tree, halos in TREES.items():
         named = {halo.name: halo for halo in halos}
         assert len(named) == len(halos), f"{tree}: two halos share a name"

@@ -19,11 +19,11 @@ The trees are committed ones, chosen by the compiled simulation package, and any
     tests/data/seeding/dataset
 
 Every test is not applicable (NA) under any other package. No expected value comes from a Mimic
-run: the counts are read from the tree files by this test's own readers, and the worked trees'
-rows are literals worked out by hand from the trees that tests/data/seeding/source/
-generate_source.py describes (its docstring says what each tree is for), or, for the large FoF
-group, derived from that description. The two layouts hold the same trees, so one table serves
-both drivers.
+run: the counts are read from the tree files by this test's own readers, with the L-Halo record
+layout taken from the converter, and the worked trees' rows are literals worked out by hand from the
+trees that tests/data/seeding/source/generate_source.py describes (its docstring says what each tree
+is for), or, for the large FoF group, derived from that description. The two layouts hold the same
+trees, so one table serves both drivers.
 
 Test cases on the first set of trees:
   - test_seeded_run_has_one_galaxy_per_halo: the counts above, at every snapshot, setting on
@@ -140,7 +140,8 @@ TREES = {
 
 SEEDING_DIR = TEST_DATA_DIR / "seeding"
 
-#: The worked trees' description: TREES, one list of halos per tree, and their identities.
+#: The worked trees' description: TREES, one list of halos per tree, and their identities. It also
+#: holds the L-Halo record layout, LHALO_RECORD.
 WORKED = load_module_from_path(
     SEEDING_DIR / "source" / "generate_source.py", "seeding_fixture_source"
 )
