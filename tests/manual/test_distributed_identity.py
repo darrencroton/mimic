@@ -151,7 +151,7 @@ from framework.fs import remove_tree  # noqa: E402
 MODELS = ("halos-only", "sage16", "sage26", "sham", "hod")
 # Models with chunked legs; models whose fixture run file is refused under chunking (it configures
 # modules.post_snapshot); and the variant run file whose chunked legs stand in for a refused one
-# (hod without its audit, so its full-halo creation path is gated). sham has no chunkable form.
+# (hod without its audit, so its full-halo creation path is gated). sham has no chunked legs here.
 CHUNKED_MODELS = ("halos-only", "sage16", "sage26", "hod")
 CHUNK_REFUSED_MODELS = ("sham", "hod")
 CHUNKED_RUN_FILE = {"hod": "forest_blocks_hod_chunked.yaml"}
@@ -514,8 +514,10 @@ class Gate(Battery):
             for quantity, snapshot, assigned, beyond in SHAM_AUDIT_RE.findall(output)
         ]
         expected = [(quantity, snapshot) for snapshot in snapshots for quantity in SHAM_QUANTITIES]
-        ok = sorted(audit[:2] for audit in audits) == sorted(expected) and all(
-            assigned >= 1 and beyond >= 1 for _, _, assigned, beyond in audits
+        ok = (
+            bool(expected)
+            and sorted(audit[:2] for audit in audits) == sorted(expected)
+            and all(assigned >= 1 and beyond >= 1 for _, _, assigned, beyond in audits)
         )
         self.marker(
             ok,

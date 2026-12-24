@@ -14,7 +14,7 @@ matrices. The tables are made up.
 Test cases:
   - test_every_row_follows_the_definitions: rank, status and mass of every row of every run of RUNS
   - test_log_lines: the setup, floor and audit lines of the same runs
-  - test_shipped_run_file: the run file as shipped gives the masses the package has always given
+  - test_shipped_run_file: the run file as shipped gives the reference masses of zero scatter
   - test_shipped_coefficients_are_published: the run file's target is the published function
   - test_repeat_and_seed: a repeated run is identical, and a new seed changes the scatter alone
   - test_refused_runs: a run refused at startup reads no snapshot and writes no file
@@ -63,9 +63,8 @@ REDSHIFTS = 1.0 / np.loadtxt(FIXTURE / "data" / "worked_ascii" / "worked_ascii.a
 #: Largest difference in log10 mass [dex]: what the engine promises, plus a float's rounding.
 MASS_TOLERANCE = 1.0e-5 + 1.0e-7
 
-#: What the package's earlier matching module gave ranks 0 to 5 [1e10 Msun/h] and how many rows it
-#: gave a mass at each snapshot, on the target and floor of the shipped run file with
-#: model.seed_all_subhalos on.
+#: Reference masses of ranks 0 to 5 [1e10 Msun/h], and how many rows are assigned at each snapshot,
+#: for the target and floor of the shipped run file with model.seed_all_subhalos on.
 EARLIER_MASSES = (
     30.581985473632812,
     27.083635330200195,
@@ -75,7 +74,7 @@ EARLIER_MASSES = (
     22.968687057495117,
 )
 EARLIER_ASSIGNED = (0, 1, 1, 1, 6, 4)
-EARLIER_TOLERANCE = 1.0e-4  # [dex], the accuracy of that module's tabulated target
+EARLIER_TOLERANCE = 1.0e-4  # [dex], the accuracy of the reference masses
 
 TEMP_DIR = None
 
@@ -95,7 +94,8 @@ SCHECHTER = {
     "ShamTargetRedshiftMax": 0.2,
 }
 
-#: Tables by name: h, powers of h in mass and density, log10 masses, and log10 phi by redshift.
+#: Tables by name: h, powers of h in mass and density, log10(M / Msun), and by redshift
+#: log10(phi / (Mpc^-3 dex^-1)), masses and densities at the table's h.
 TABLES = {
     # Steep and changing with redshift, with more objects than the fixture has halos.
     "evolving": (
@@ -221,9 +221,9 @@ def _execute(name, parameters, snapshots=None, pre_timestep=None):
     return returncode, stdout + stderr, output_dir
 
 
-def _run(name, parameters, snapshots=None):
-    """Run to completion; return ({snapshot: Galaxies rows}, log lines of the module)."""
-    returncode, log, output_dir = _execute(name, parameters, snapshots)
+def _read(name, execution, snapshots=None):
+    """Check that a run completed; return ({snapshot: Galaxies rows}, log lines of the module)."""
+    returncode, log, output_dir = execution
     assert returncode == 0, f"{name}: the run failed (rc={returncode}):\n{log}"
     assert check_no_memory_leaks(log), f"{name}: the run leaked memory"
     rows = {}
@@ -236,10 +236,21 @@ def _run(name, parameters, snapshots=None):
     return rows, [line for line in log.splitlines() if line.startswith(prefixes)]
 
 
+def _run(name, parameters, snapshots=None):
+    """Run to completion; return what _read() does."""
+    return _read(name, _execute(name, parameters, snapshots), snapshots)
+
+
+@functools.lru_cache(maxsize=None)
+def _shared_execution(name):
+    """The _execute() of one run of RUNS, made once whether or not it completes."""
+    return _execute(name, RUNS[name], OUTPUT_SNAPSHOTS.get(name))
+
+
 @functools.lru_cache(maxsize=None)
 def _shared_run(name):
-    """One run of RUNS, made once and used by every test that reads it."""
-    return _run(name, RUNS[name], OUTPUT_SNAPSHOTS.get(name))
+    """What _read() gives for one run of RUNS, used by every test that reads it."""
+    return _read(name, _shared_execution(name), OUTPUT_SNAPSHOTS.get(name))
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +299,8 @@ def gaussian(seed, stream, snapshot, galaxy_id):
 def formation_redshift(history):
     """Redshift at which a mass history first reached half its last value; None if unresolved."""
     seen = [(s, float(mass)) for s, mass in enumerate(history) if mass != -1.0]
+    if not seen:
+        return None
     half = seen[-1][1] / 2.0
     if half <= 0.0 or seen[0][1] > half:
         return None
@@ -332,7 +345,8 @@ def rank_value(row, snapshot, parameters):
 def tie_parameter(parameters):
     """The bits that tell two uses of one property apart."""
     if "ShamStellarMassAlpha" in parameters:
-        return int(np.float64(parameters["ShamStellarMassAlpha"]).view(np.uint64))
+        # + 0.0 because -0 and 0 are one parameter
+        return int(np.float64(parameters["ShamStellarMassAlpha"] + 0.0).view(np.uint64))
     return epoch_snapshot(parameters) if "ShamStellarMassEpoch" in parameters else 0
 
 
@@ -585,8 +599,12 @@ def test_every_row_follows_the_definitions():
 def _fields(line):
     """The keys and values of a log line; source= is last and may hold spaces."""
     head, _, source = line.partition(" source=")
-    fields = dict(item.split("=", 1) for item in head.split(" ")[2:])
-    return {**fields, "source": source} if source else fields
+    pairs = [item.split("=", 1) for item in head.split(" ")[2:]]
+    if source:
+        pairs.append(("source", source))
+    fields = dict(pairs)
+    assert len(fields) == len(pairs), f"a key is given twice: {line!r}"
+    return fields
 
 
 def _assert_fields(where, fields, expected):
@@ -689,10 +707,10 @@ def test_shipped_run_file():
     """
     Test the shipped run file with nothing changed but its output directory.
 
-    Expected: each snapshot assigns as many rows as the package's earlier matching module did, and
-              the row of each rank in ShamVpeak has its mass within EARLIER_TOLERANCE.
-    Validates: the shipped pipeline and parameters, and that zero scatter, a fixed floor and the
-               Schechter target keep the package's results.
+    Expected: each snapshot assigns EARLIER_ASSIGNED rows, and the row of each rank in ShamVpeak has
+              its mass of EARLIER_MASSES within EARLIER_TOLERANCE.
+    Validates: the shipped pipeline and parameters: zero scatter, a fixed floor and the Schechter
+               target.
     """
     rows = _run("shipped", None)[0]
     for snapshot, assigned in enumerate(EARLIER_ASSIGNED):
@@ -742,6 +760,9 @@ def test_repeat_and_seed():
     other, _ = _run("reseeded", {**parameters, "ShamSeed": 43})
     assert first_lines == again_lines, "the log lines of the repeated run differ"
     changed = 0
+    # Two independent draws of width 0.2 dex round to one float with probability at most
+    # log10(1 + 2^-23) / (0.2 sqrt(2 pi)) = 1.04e-7, so all 13 masses differ with probability
+    # above 0.999998.
     for snapshot, rows in first.items():
         for field in rows.dtype.names:
             where = f"snapshot {snapshot}, {field}"
@@ -764,7 +785,7 @@ def test_refused_runs():
     Validates: the module's return code from init() reaches the exit status. Every refusal is tested
                in test_unit_sham_match_stellar_mass.c.
     """
-    returncode, log, output_dir = _execute("accepted", RUNS["schechter"])
+    returncode, log, output_dir = _shared_execution("schechter")
     assert returncode == 0, f"the accepted run failed (rc={returncode}):\n{log}"
     for line in OPENED_LINES:
         assert line in log, f"a run that completes does not log {line!r}:\n{log}"
@@ -815,7 +836,7 @@ def test_run_without_a_floor():
 
 
 def main():
-    """Run every test in a temporary directory of its own."""
+    """Run every test in one temporary directory, with a subdirectory per run."""
     global TEMP_DIR
     TEMP_DIR = Path(tempfile.mkdtemp(prefix="mimic_sham_match_"))
     try:

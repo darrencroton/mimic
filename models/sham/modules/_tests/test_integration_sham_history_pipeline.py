@@ -241,9 +241,15 @@ def _run(name, pre_timestep=None, seed_all_subhalos=True):
 
 
 @functools.lru_cache(maxsize=None)
+def _history_run():
+    """The _run() of the shipped pipeline, made once whether or not it completes."""
+    return _run("history")
+
+
+@functools.lru_cache(maxsize=None)
 def _history_rows():
     """{(snapshot, UniqueGalaxyID): output record} of the run with the shipped pipeline."""
-    returncode, log, output_dir = _run("history")
+    returncode, log, output_dir = _history_run()
     assert returncode == 0, f"the run failed (rc={returncode}):\n{log}"
     assert check_no_memory_leaks(log), "the run leaked memory"
     rows = {}
@@ -378,7 +384,7 @@ def test_broken_pipelines_are_refused_at_startup():
 
 
 def main():
-    """Run every test in a temporary directory of its own."""
+    """Run every test in one temporary directory, with a subdirectory per run."""
     global TEMP_DIR
     TEMP_DIR = Path(tempfile.mkdtemp(prefix="mimic_sham_history_"))
     try:

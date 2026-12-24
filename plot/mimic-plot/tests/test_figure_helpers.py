@@ -240,7 +240,8 @@ def test_target_mass_function_converts_to_the_simulation_h():
     for h_sim, log_ms, phi1, phi2 in worked:
         got = SHAM_TARGET.schechter_mass_function(log_mass, unprefixed(TARGET), h_sim)
         expected = schechter(log_mass, log_ms, phi1, phi2)
-        # The quoted values carry five significant figures, which bounds the agreement.
+        # The log masses are quoted to five decimals and the densities to six figures, which bounds
+        # the agreement.
         assert np.allclose(got, expected, rtol=3e-4, atol=0.0), (h_sim, got / expected)
 
 
@@ -422,13 +423,14 @@ def test_table_target_is_read_at_the_output_or_a_fixed_redshift():
                     f"{prefix}TargetRedshift": given,
                 }
                 seen = matched_figure(figure, parameters, output_z)
+                case = (prefix, given, output_z, seen["legend"])
                 x, log_phi = seen["line"]
-                assert np.allclose([x[0], x[-1]], [log_mass[0], log_mass[-1]]), (x[0], x[-1])
+                assert np.allclose([x[0], x[-1]], [log_mass[0], log_mass[-1]]), (case, x[0], x[-1])
                 got = np.interp(log_mass, x, log_phi)
                 want = np.array(expected[read_at]) + 3.0 * log2
-                assert np.allclose(got, want, rtol=0.0, atol=1e-9), (prefix, given, got, want)
-                assert f"Target (table at z = {read_at:.3f})" in seen["legend"], seen["legend"]
-                assert "mass floor" not in seen["legend"], seen["legend"]
+                assert np.allclose(got, want, rtol=0.0, atol=1e-9), (case, got, want)
+                assert f"Target (table at z = {read_at:.3f})" in seen["legend"], case
+                assert "mass floor" not in seen["legend"], case
 
 
 def test_table_target_without_a_mass_function_draws_no_line():
@@ -458,8 +460,9 @@ def test_unread_table_path_with_dollar_signs_is_shown_as_it_is():
             legend = matched_figure(figure, parameters, 0.0)["legend"]
             (entry,) = [label for label in legend if label.startswith("Target")]
             # With no unescaped dollar sign matplotlib draws the text, each \$ as a dollar sign
-            assert "$" not in entry.replace(r"\$", ""), entry
-            assert entry.replace(r"\$", "$") == f"Target table not read:\n{path}", entry
+            assert "$" not in entry.replace(r"\$", ""), (prefix, path, entry)
+            shown = entry.replace(r"\$", "$")
+            assert shown == f"Target table not read:\n{path}", (prefix, path, entry)
 
 
 def test_schechter_target_runs_from_the_floor_in_both_figures():
@@ -468,13 +471,14 @@ def test_schechter_target_runs_from_the_floor_in_both_figures():
         parameters = {prefix + name: value for name, value in unprefixed(TARGET).items()}
         seen = matched_figure(figure, parameters, 0.0)
         x, log_phi = seen["line"]
-        assert x[0] == TARGET["ShamTargetLogMassFloor"], x[0]
+        case = (prefix, x[0], x[-1], seen["legend"])
+        assert x[0] == TARGET["ShamTargetLogMassFloor"], case
         # log10 Ms = 10.66 + 2 log10(0.7 / 1.0) and phi scales by (1.0 / 0.7)^3
         log_ms = 10.66 + 2.0 * math.log10(0.7)
         want = np.log10(schechter(x, log_ms, 3.96e-3 / 0.7**3, 0.79e-3 / 0.7**3))
         assert np.allclose(log_phi, want, rtol=0.0, atol=1e-9), prefix
-        assert math.isclose(x[-1], log_ms + math.log10(120.0)), x[-1]
-        assert {"Target (double Schechter)", "mass floor"} <= set(seen["legend"])
+        assert math.isclose(x[-1], log_ms + math.log10(120.0)), case
+        assert {"Target (double Schechter)", "mass floor"} <= set(seen["legend"]), case
 
 
 def test_model_bins_fill_the_displayed_range_and_use_their_true_width():
@@ -499,7 +503,7 @@ def test_table_named_by_an_unquoted_number_is_not_opened():
     """YAML reads an unquoted 2026.10 as 2026.1, which names another table than Mimic opens."""
     with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
         Path("2026.10").write_text(TABLE_TEXT)
-        # A table that differs: one dex higher everywhere at z = 0 and log10 M = 9
+        # A table that differs: one dex higher at its point z = 0, log10 M = 9
         Path("2026.1").write_text(TABLE_TEXT.replace("0.0  9.0 -2.0", "0.0  9.0 -1.0"))
         run = "ShamStellarMassTargetTable: {}\nShamStellarMassTargetRedshift: snapshot\n"
 
@@ -546,20 +550,26 @@ def test_schechter_term_without_a_density_does_not_overflow():
     values = unprefixed(dict(TARGET, ShamTargetPhi2=0.0, ShamTargetAlpha2=-200.5))
     log_mass = np.linspace(8.0, 12.0, 9)
     got = SHAM_TARGET.schechter_mass_function(log_mass, values, 0.7)
-    want = SHAM_TARGET.schechter_mass_function(log_mass, dict(values, Alpha2=-1.47), 0.7)
+    want = schechter(log_mass, 10.66, 3.96e-3, 0.0)
     assert np.all(np.isfinite(got)) and np.allclose(got, want, rtol=1e-12, atol=0.0), got
 
 
 def test_black_hole_mass_function_skips_without_assigned_black_holes():
-    """A run that matched no black hole, listed or not, skips the figure with a reason."""
-    sample = np.rec.fromarrays(
-        [np.zeros(5, dtype=np.float32), np.full(5, -3, dtype=np.int32)],
-        names=["BlackHoleMass", "BlackHoleMassStatus"],
-    )
-    with mock.patch.object(SHAM_BHMF, "save_and_close_figure") as save:
-        path, skipped = SHAM_BHMF.plot(sample, 1.0e6, {"hubble_h": 0.7}, {})
-    assert path is None and "sham_match_black_hole_mass" in skipped, (path, skipped)
-    assert not save.called
+    """A run that assigned no black hole mass, its module listed or not, skips the figure with a
+    reason; the same run with assigned rows draws it."""
+    parameters = {"ShamBlackHoleTarget" + name: v for name, v in unprefixed(TARGET).items()}
+    params = {"EnabledModules": {"parameters": parameters}}
+    for case, statuses in (("not listed", [-3] * 5), ("listed", [0, -1, -2, 0, -2])):
+        # Positive masses, so that the status alone decides
+        sample = np.rec.fromarrays(
+            [np.ones(5, dtype=np.float32), np.array(statuses, dtype=np.int32)],
+            names=["BlackHoleMass", "BlackHoleMassStatus"],
+        )
+        with mock.patch.object(SHAM_BHMF, "save_and_close_figure") as save:
+            path, skipped = SHAM_BHMF.plot(sample, 1.0e6, {"hubble_h": 0.7}, params)
+        assert path is None and not save.called, (case, path)
+        assert "sham_match_black_hole_mass" in skipped, (case, skipped)
+    assert "model" in matched_figure(SHAM_BHMF, parameters, 0.0), "assigned rows are not drawn"
 
 
 def main():

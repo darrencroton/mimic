@@ -32,7 +32,7 @@ Test cases on the first set of trees:
   - test_run_properties_record_the_setting: RunProperties/SeedAllSubhalos is the integer 1 in
     the master and every per-file output when on, and in none of them when off or absent
   - test_false_is_the_same_as_absent: the two runs write identical galaxy tables and the same
-    RunProperties attributes
+    names of master RunProperties attributes
 
 Test cases on the worked trees:
   - test_worked_trees_give_the_expected_rows: every output row, setting on and absent
@@ -42,7 +42,8 @@ Test cases on the worked trees:
     empty without the setting carries a different galaxy with it
   - test_seeding_grows_the_workspace: the large group's new galaxies outgrow the FoF workspace
 
-Each configuration (setting on, false and absent) is run once per set of trees and shared.
+The first set of trees is run with the setting on, false and absent, and the worked trees with it on
+and absent. Each run is made once and shared.
 """
 
 import functools
@@ -85,29 +86,6 @@ FOREST_BLOCKS = (
     REPO_ROOT / "simulations" / "mini-millennium-horizontal" / "_tests" / "data" / "forest_blocks"
 )
 
-#: The L-Halo binary halo record of trees_063.0 (104 bytes, packed).
-LHALO_RECORD = np.dtype(
-    [
-        ("Descendant", "<i4"),
-        ("FirstProgenitor", "<i4"),
-        ("NextProgenitor", "<i4"),
-        ("FirstHaloInFOFgroup", "<i4"),
-        ("NextHaloInFOFgroup", "<i4"),
-        ("Len", "<i4"),
-        ("Masses", "<f4", 3),
-        ("Pos", "<f4", 3),
-        ("Vel", "<f4", 3),
-        ("VelDisp", "<f4"),
-        ("Vmax", "<f4"),
-        ("Spin", "<f4", 3),
-        ("MostBoundID", "<i8"),
-        ("SnapNum", "<i4"),
-        ("FileNr", "<i4"),
-        ("SubhaloIndex", "<i4"),
-        ("SubHalfMass", "<f4"),
-    ]
-)
-
 
 class Trees(NamedTuple):
     """The committed trees one package runs on."""
@@ -122,7 +100,7 @@ def _count_lhalo_halos():
     data = LHALO_TREES.read_bytes()
     ntrees, nhalos = np.frombuffer(data, "<i4", 2)
     tree_sizes = np.frombuffer(data, "<i4", ntrees, offset=8)
-    halos = np.frombuffer(data, LHALO_RECORD, offset=8 + 4 * int(ntrees))
+    halos = np.frombuffer(data, WORKED.LHALO_RECORD, offset=8 + 4 * int(ntrees))
     assert len(halos) == nhalos == tree_sizes.sum(), "trees_063.0 is not laid out as expected"
 
     # FirstHaloInFOFgroup counts from the start of the halo's own tree
@@ -292,10 +270,11 @@ def _expected_counts():
 
 
 @functools.lru_cache(maxsize=None)
-def _run(name, *, worked):
+def _execute(name, *, worked):
     """Run configuration `name` once, on the worked trees or the package's others, writing every
-    snapshot; return its output directory and its log. `worked` is a required keyword, so that a
-    configuration has one cache key however it is reached."""
+    snapshot; return (returncode, stdout, stderr, output directory), whether or not it completes.
+    `worked` is a required keyword, so that a configuration has one cache key however it is
+    reached."""
     trees = _trees()
     nsnapshots, input_overrides = trees.nsnapshots, trees.input_overrides
     if worked:
@@ -314,7 +293,12 @@ def _run(name, *, worked):
     config["input"] = {**(config.get("input") or {}), **input_overrides}
     param_file.write_text(yaml.safe_dump(config, sort_keys=False))
 
-    returncode, stdout, stderr = run_mimic(param_file)
+    return *run_mimic(param_file), output_dir
+
+
+def _run(name, *, worked):
+    """Check that a configuration's run completed; return its output directory and its log."""
+    returncode, stdout, stderr, output_dir = _execute(name, worked=worked)
     assert returncode == 0, f"run '{name}' failed (rc={returncode}):\n{stdout}\n{stderr}"
     assert check_no_memory_leaks(stdout, stderr), f"run '{name}' leaked memory"
     return output_dir, stdout + stderr
@@ -356,8 +340,8 @@ def _large_group_rows(seeded):
     """The expected rows of the large_group tree, derived from its description.
 
     Its central's galaxy is created at snapshot 3 and carries on at 4. With the setting on, each
-    satellite of snapshot 3 also gets a galaxy, which is an orphan of the central at 4 if the
-    satellite descends to it and ends with a satellite that has no descendant.
+    satellite of snapshot 3 also gets a galaxy. Those whose satellite merges into C4 are orphans at
+    4; the others have no row there, as their satellite has no descendant.
     """
     tree = list(WORKED.TREES).index("large_group")
     halos = WORKED.TREES["large_group"]
@@ -407,12 +391,12 @@ def _chain_start(halos, halo):
 
 def test_seeded_run_has_one_galaxy_per_halo():
     """
-    Test that a seeded run gives every input halo a galaxy at every snapshot.
+    Test the numbers of Type 0 and Type 1 galaxies of a seeded run at every snapshot.
 
     Expected: at each output snapshot, as many Type 0 rows as the trees have FoF centrals and as
               many Type 1 rows as they have other halos.
-    Validates: creation on satellites, and the later Type changes of the galaxies created there,
-               under the compiled package's driver.
+    Validates: as many galaxies of each Type as halos of its kind, under the compiled package's
+               driver.
     """
     expected = _expected_counts()
     assert sum(others for _, others in expected.values()) > 0, "the trees hold no satellite"
@@ -470,8 +454,9 @@ def test_false_is_the_same_as_absent():
     Test that `seed_all_subhalos: false` is the default.
 
     Expected: the run with false and the run without the key write the same galaxy tables, byte
-              for byte and in the same order, and the same RunProperties attribute names.
-    Validates: the setting off changes no output.
+              for byte and in the same order, and the same names of master RunProperties
+              attributes.
+    Validates: the setting off changes no galaxy and adds no attribute to the master file.
     """
     false, absent = _galaxies("false"), _galaxies("absent")
     assert set(false) == set(absent), f"snapshots differ: {sorted(false)}, {sorted(absent)}"
