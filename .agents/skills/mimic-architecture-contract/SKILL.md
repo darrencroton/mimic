@@ -112,6 +112,8 @@ Two structures carry the state and are easy to confuse:
 
 Galaxy types through inheritance: 0 = central, 1 = satellite, 2 = orphan (subhalo lost), 3 = consumed by merger (skipped, never output). On the 0→1 transition, `infallMvir`, `infallVvir`, and `infallVmax` are recorded. `make_orphan()` zeros `Mvir` and `Len` but preserves `Rvir` and `Vvir` — orphan dynamics still need them. Do not "clean up" that asymmetry; `module_create_record()` builds its staged rows through the same function (exported from `inheritance.h`), so created rows are Type 2 orphans of their host.
 
+Galaxy creation is one rule in one function, `descendant_gets_new_galaxy()` (src/core/inheritance.c): a halo that no progenitor galaxy reaches gets a new galaxy when it is its FoF group's central or, with `model.seed_all_subhalos: true`, whatever its place in the group. Both drivers call it to reserve the workspace row and `inherit_descendant_halos()` calls it to create the galaxy; never restate the rule in a driver, because a reservation that disagrees with the creation overruns the workspace. So with the setting off (the default) a satellite branch may hold no galaxy, and with it on a Type 1 or 2 galaxy may have unset (`-1`) infall values because it was never a central.
+
 ## 3. Invariants
 
 Breaking any row below is a defect even if the build and quick tests stay green. The framework enforces some at runtime; the rest are contracts you must keep by hand.
@@ -207,7 +209,7 @@ Written 2026-07-04 against Mimic v1.0 (tagged 2026-06-29); the reader/driver sea
 ```bash
 # Data-flow function names still exist where stated
 grep -rn "run_processing_driver\|process_halo_evolution\|execute_module_pipeline" src/core/ src/module_system/ --include="*.c" -l
-grep -n "inherit_descendant_halos\|make_orphan\|set_local_centrals\|reset_galaxy_snapshot_accumulators" src/core/inheritance.c
+grep -n "inherit_descendant_halos\|descendant_gets_new_galaxy\|make_orphan\|set_local_centrals\|reset_galaxy_snapshot_accumulators" src/core/inheritance.c
 grep -rn "marshal_workspace_to_output_buffer" src/core/ -l
 
 # ID scheme and multiplier; created-record identity and the creation gate

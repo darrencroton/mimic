@@ -20,6 +20,12 @@ tests/data/
 │   │                          trees_fixture.0, profile.yaml, fixture.a_list
 │   └── dataset/               convert_trees.py output: snapshot_000-003.h5,
 │                              forests.h5, fixture.a_list
+├── seeding/                   Hand-worked trees for model.seed_all_subhalos
+│   ├── regenerate.sh          Rebuilds every file below but the generator
+│   ├── source/                generate_source.py (the trees' description) and what
+│   │                          it writes: trees_seeding.0 (L-Halo), seeding.a_list
+│   └── dataset/               convert_trees.py output: snapshot_000-004.h5,
+│                              forests.h5, seeding.a_list
 └── output/
     ├── baseline/              COMMITTED reference outputs (see below)
     │   ├── binary/            + metadata/ (schema, configs, version)
@@ -50,6 +56,22 @@ No simulation package declares `tree_type: lhalo_hdf5`, so `lhalo_hdf5/` is the 
 The dataset is converter output, never hand-edited. `source/generate_source.py` writes the L-Halo source `source/trees_fixture.0`, and `regenerate.sh` converts it with `convert/mimic-convert/convert_trees.py` (`ingest`, `transpose`, `write`, `report`), using `source/profile.yaml` (the mini-Millennium profile plus the one extra; `column_mapping_sha256` `db55a0b67806da507789ee60f9057ded4285e05d0d0df57564a52f765cc43406`), `source/fixture.a_list` (the first four mini-Millennium scale factors) and `simulations/mini-millennium/simulation_info.yaml` for the physical header values. The report stage's producer validation battery must pass.
 
 The whole `dataset/` directory is about 116 KB on disk: the converter sizes each version 3 chunk to `max(1, min(n_rows, 65536))` rows, so a handful of halos does not materialise a 65,536-row chunk (before 2026-09-29 the converter wrote fixed `(65536,)` chunks and each non-empty snapshot file was about 9.5 MB). Only three of the four snapshots hold halos; the fourth is deliberately empty to carry the descendant gap, and that is a topology choice, no longer a size constraint.
+
+## The galaxy-seeding fixture
+
+`seeding/` holds five small trees over five snapshots, 1,232 halos in all, in both layouts, so one table of expected galaxies checks `model.seed_all_subhalos` under both drivers. Each tree is one case, described with its expected outcome in the docstring of `source/generate_source.py`:
+
+| Tree | Case |
+| --- | --- |
+| `satellite_born_without_progenitor` | A satellite with no progenitor that later merges into its central |
+| `satellite_becomes_central` | A satellite with no progenitor whose branch is later a central, then a satellite again |
+| `branch_skips_a_snapshot` | A satellite with no progenitor whose branch is missing from one snapshot |
+| `empty_first_progenitor` | A descendant whose `FirstProgenitor` holds a galaxy only with the setting on |
+| `large_group` | A FoF group of 1,200 satellites with no progenitor, which outgrows the initial FoF workspace; 200 of them merge into the central and the rest have no descendant |
+
+It is read by `tests/integration/test_galaxy_seeding.py`: the L-Halo source under `SIMULATION=mini-millennium`, the dataset under `SIMULATION=mini-millennium-horizontal`. The test also imports the generator for the trees' description, so its derived expectations come from there and never from a Mimic run; its literal rows were worked out by hand, so an edit to the trees needs them worked out again.
+
+`regenerate.sh` runs the generator, which asserts that every case is still present, and converts the source with `convert/mimic-convert/convert_trees.py` under the mini-Millennium profile and `simulation_info.yaml`. It rebuilds the committed files byte for byte.
 
 ## Regenerating a baseline
 

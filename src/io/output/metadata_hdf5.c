@@ -215,6 +215,35 @@ static void write_unique_galaxy_id_multiplier(hid_t parent_group_id) {
 }
 
 /**
+ * @brief   Record that every halo with no progenitor galaxy was given one, if it was
+ *
+ * @param   parent_group_id   HDF5 group ID of a RunProperties group
+ *
+ * Writes the integer attribute SeedAllSubhalos = 1 when model.seed_all_subhalos
+ * is on. Nothing is written when it is off, so the output of a run without the
+ * setting carries no trace of it. The master file and every per-file output call
+ * this, since each is meant to be readable alone.
+ */
+static void write_seed_all_subhalos(hid_t parent_group_id) {
+  if (!MimicConfig.SeedAllSubhalos) {
+    return;
+  }
+
+  hsize_t dims = 1;
+  hid_t dataspace_id = H5Screate_simple(1, &dims, NULL);
+  hid_t attribute_id = H5Acreate(parent_group_id, "SeedAllSubhalos", H5T_NATIVE_INT, dataspace_id,
+                                 H5P_DEFAULT, H5P_DEFAULT);
+  if (attribute_id < 0) {
+    FATAL_ERROR("Failed to create SeedAllSubhalos attribute in HDF5 output");
+  }
+  if (H5Awrite(attribute_id, H5T_NATIVE_INT, &MimicConfig.SeedAllSubhalos) < 0) {
+    FATAL_ERROR("Failed to write SeedAllSubhalos attribute to HDF5 output");
+  }
+  H5Aclose(attribute_id);
+  H5Sclose(dataspace_id);
+}
+
+/**
  * @brief   Writes redshift array to HDF5 file
  *
  * @param   parent_group_id   HDF5 group ID to create Redshifts dataset in
@@ -776,6 +805,7 @@ void write_perfile_metadata(hid_t file_id) {
   write_rate_transfers(props_group_id);              /* Configuration: rate phase, if any */
   write_parameters_metadata(props_group_id);         /* Configuration */
   write_unique_galaxy_id_multiplier(props_group_id); /* Configuration: identity encoding */
+  write_seed_all_subhalos(props_group_id);           /* Configuration: only when on */
   write_redshifts(props_group_id);                   /* Auxiliary */
 
   /* Field schema (names, units, descriptions) is identical across snapshots,
@@ -984,6 +1014,7 @@ void store_run_properties(hid_t master_file_id) {
   write_rate_transfers(props_group_id);      /* Configuration: rate phase, if any */
   write_rate_integration(props_group_id);    /* Rate settings and step statistics, if any */
   write_parameters_metadata(props_group_id); /* Configuration: parameter values */
+  write_seed_all_subhalos(props_group_id);   /* Configuration: galaxy creation, only when on */
   write_redshifts(props_group_id);           /* Auxiliary: snapshot mapping */
 
   /* Field schema, written once (generated snippet targets `group_id`) */

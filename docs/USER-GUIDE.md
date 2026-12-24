@@ -287,6 +287,24 @@ The section is refused at startup, naming the key, when it has an unknown or non
 
 `model.name` and `simulation.name` are package names, not display labels. Mimic derives `models/<model.name>/model_properties.yaml`, `simulations/<simulation.name>/simulation_info.yaml`, and `simulations/<simulation.name>/halo_properties.yaml` from them. These package paths are not user-overridable because the executable is generated and compiled for exactly one model/simulation pair.
 
+**A galaxy on every subhalo: `model.seed_all_subhalos`.** By default Mimic creates a galaxy only on a FoF central that inherits none from its progenitors. A subhalo that first appears in the trees as a satellite therefore starts empty, and its branch holds no galaxy until one of its descendants is a central or inherits a galaxy from another progenitor. Setting this optional key to `true` creates a galaxy on every input halo that inherits none, central or satellite, so that every resolved subhalo carries a galaxy from the first snapshot of its branch:
+
+```yaml
+model:
+  name: halos-only
+  seed_all_subhalos: true   # optional; default false
+```
+
+The key accepts exactly `true` or `false`; anything else is refused at startup. It works the same with vertical and horizontal input. Use it for a model that needs one galaxy per resolved subhalo, such as subhalo abundance matching; leave it off otherwise. When it is on, expect the following:
+
+- **Unset infall values.** A galaxy created on a satellite was never a central, so its `infallMvir`, `infallVvir` and `infallVmax` hold the unset value `-1`. They stay unset if it becomes an orphan straight away, and are set only when it has become a central and is then a satellite or an orphan. Exclude `-1` before using them.
+- **A different main branch.** A halo's galaxy comes from its `FirstProgenitor` when that halo holds one. A galaxy newly created on the `FirstProgenitor` therefore takes the main branch, and the galaxy that carried on without the setting, from another progenitor, can become an orphan (Type 2) instead. The descendant's `UniqueGalaxyID` then differs between the two runs.
+- **More orphans.** Each galaxy created on a satellite whose subhalo later merges away becomes an orphan like any other, so the number of Type 2 galaxies can rise as well as the number of Type 1.
+- **Replaced galaxies.** A halo that receives no galaxy from any progenitor gets a new one, whatever the reason. If a module has consumed the only galaxy of a subhalo, in a merger for example, a descendant of that subhalo may start again with a new galaxy at the next snapshot, where without the setting only a FoF central would.
+- **Untested physics.** The shipped physics packages have not been tested with the setting on.
+
+HDF5 output records the setting as the integer attribute `RunProperties/SeedAllSubhalos` = 1, in the master file and in every per-file output. A run with the setting off carries no such attribute, and its output is the same as that of a run without the key.
+
 `simulation.config` is optional and defaults to `simulations/<simulation.name>/simulation_info.yaml`. Add it only when a run should use an alternate simulation metadata file, such as a small test fixture with the same compiled simulation package:
 
 ```yaml
@@ -762,7 +780,7 @@ A horizontal run's master links one partition file per requested output snapshot
   File005/Galaxies -> model_005.hdf5:/Snap005/Galaxies
 ```
 
-`RunProperties/EnabledModules`, `RunProperties/Parameters`, and `RunProperties/EventContracts` are the main reproducibility datasets: months later, you can recover exactly which physics pipeline and parameter values produced a file without finding the original run YAML. The master file's `RunProperties` group also carries the run's settings as attributes, among them the substep rule: `SubSteps`, `TimestepScheme`, `MinDynamicSubsteps` and `MaxDynamicSubsteps` (a file written by an earlier build lacks `MinDynamicSubsteps`).
+`RunProperties/EnabledModules`, `RunProperties/Parameters`, and `RunProperties/EventContracts` are the main reproducibility datasets: months later, you can recover exactly which physics pipeline and parameter values produced a file without finding the original run YAML. The master file's `RunProperties` group also carries the run's settings as attributes, among them the substep rule: `SubSteps`, `TimestepScheme`, `MinDynamicSubsteps` and `MaxDynamicSubsteps` (a file written by an earlier build lacks `MinDynamicSubsteps`). `SeedAllSubhalos` = 1 is there, and in every per-file output, only when `model.seed_all_subhalos` is on.
 
 **Rate phase records.** When the run file configures a rate phase (a phase of `process_rates` modules, integrated under `modules.rate_integration`), and only then, two more records are written; a run without one carries neither, and `hdf5_format_version` is the same either way.
 

@@ -182,6 +182,8 @@ The default full suite uses mini-Millennium simulation data, automatically downl
 
 Location: `simulations/mini-millennium/snapshots/`
 
+`tests/integration/test_galaxy_seeding.py` checks `model.seed_all_subhalos` (a galaxy on every input halo) with no physics modules, for any model, under `SIMULATION=mini-millennium` (vertical driver) and `SIMULATION=mini-millennium-horizontal` (horizontal driver); it reports NA under any other package. It runs on two sets of committed trees: larger ones, where it counts one galaxy per halo, and the hand-worked fixture `tests/data/seeding/`, where it compares every output row with an expected table. [tests/data/README.md](data/README.md#the-galaxy-seeding-fixture) describes the fixture and how to rebuild it.
+
 The micro-Uchuu full-validation suites use their package `simulation_info.yaml` data paths. Tests that require locally mounted production data should skip cleanly when that data is absent.
 
 ## Writing Tests

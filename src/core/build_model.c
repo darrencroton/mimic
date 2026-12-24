@@ -341,6 +341,7 @@ int64_t join_progenitor_halos(struct HaloInputView view, int64_t halonr, int64_t
                               int unit) {
   int current_snap;
   int64_t first_occupied, ngal, nprogenitors, required;
+  const int is_fof_central = (halonr == mimic_tree_get_FirstHaloInFOFgroup(view, halonr));
   struct FoFWorkspace *ws = vertical_fof_workspace();
   struct InheritanceDescendant descendant;
   struct InheritanceProgenitorGalaxy *progenitors = NULL;
@@ -350,7 +351,7 @@ int64_t join_progenitor_halos(struct HaloInputView view, int64_t halonr, int64_t
 
   nprogenitors = count_progenitor_galaxies(view, halonr);
   required = ngalstart + nprogenitors;
-  if (nprogenitors == 0 && halonr == mimic_tree_get_FirstHaloInFOFgroup(view, halonr)) {
+  if (descendant_gets_new_galaxy(nprogenitors, is_fof_central, MimicConfig.SeedAllSubhalos)) {
     required++;
   }
   fof_workspace_reserve(ws, required);
@@ -368,7 +369,7 @@ int64_t join_progenitor_halos(struct HaloInputView view, int64_t halonr, int64_t
   descendant.virial_mass = get_virial_mass(view, halonr);
   descendant.virial_radius = get_virial_radius(view, halonr);
   descendant.virial_velocity = get_virial_velocity(view, halonr);
-  descendant.is_fof_central = (halonr == mimic_tree_get_FirstHaloInFOFgroup(view, halonr));
+  descendant.is_fof_central = is_fof_central;
   descendant.unique_galaxy_id = make_unique_galaxy_id(halonr, unit);
   descendant.halo_payload = make_halo_init_payload(view, halonr);
 

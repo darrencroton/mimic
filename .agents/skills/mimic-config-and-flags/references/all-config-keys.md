@@ -17,11 +17,12 @@ Exhaustive per-key reference for Mimic's YAML configuration, transcribed from `s
 
 All numeric scalars use strict parsers (`get_strict_int_value`, `get_strict_int64_value`, `get_strict_double_value`): trailing junk, overflow, or non-finite values are fatal with the field name in the message.
 
-## `model:` section — valid keys: `name`
+## `model:` section — valid keys: `name`, `seed_all_subhalos`
 
 | Key | Type | Behavior |
 |---|---|---|
 | `model.name` | string | Required. Derives `models/<name>/` and `models/<name>/model_properties.yaml`. Validation: must equal the compiled-in `MIMIC_COMPILED_MODEL` or startup errors with "Run file selects model.name='X' but this executable was built with MODEL=Y" |
+| `model.seed_all_subhalos` | exactly `true` or `false` | Optional, default `false`; reset to 0 at the top of every `read_parameter_file()` and stored in `MimicConfig.SeedAllSubhalos`. `true` makes `descendant_gets_new_galaxy()` (`src/core/inheritance.c`) create a galaxy on every halo that no progenitor galaxy reaches, satellites included; `false` creates one on FoF centrals only. Both drivers honour it. Fatal otherwise: `model.seed_all_subhalos must be true or false, got '<v>'`; non-scalar: `... must be a scalar, true or false`. HDF5 output carries the int attribute `RunProperties/SeedAllSubhalos` = 1, in the master and every per-file output, only when it is on. What it changes in a catalogue: `docs/USER-GUIDE.md`, Run File Structure |
 
 ## `simulation:` section — valid keys: `name`, `config`, `cosmology`, `box_size`, `particle_mass`, `unique_galaxy_id_multiplier`
 
