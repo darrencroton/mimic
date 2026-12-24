@@ -1,9 +1,9 @@
 # Mimic SHAM Galaxy Properties Metadata
 #
-# The subhalo abundance matching package declares the stellar mass it assigns
-# and the outcome of the assignment, the two peak proxies it accumulates along
-# each resolved branch, the flag that marks rows outside the matched sample, and
-# the halo history of each branch.
+# The subhalo abundance matching package declares the stellar and black hole
+# masses it assigns and the outcome of each assignment, the two peak proxies it
+# accumulates along each resolved branch, the flag that marks rows outside the
+# matched sample, and the halo history of each branch.
 # Every other output field (positions, velocities, masses, identities) is core
 # or simulation catalogue data.
 #
@@ -42,6 +42,34 @@ galaxy_properties:
     notes: >-
       Written by sham_match_stellar_mass; -3 on every row of a run without it and of a snapshot that
       is not in the output list. enum ShamStatus in shared/sham_assignment.h names the values.
+
+  # =============================================================================
+  # BLACK HOLE MASS
+  # =============================================================================
+
+  - name: BlackHoleMass
+    type: float
+    units: 1e10 Msun/h
+    description: Black hole mass
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # As StellarMass; scatter has no upper limit
+    sentinels: [0.0]  # No mass assigned
+
+  - name: BlackHoleMassStatus
+    type: int
+    units: dimensionless
+    description: >-
+      Outcome of the black hole mass matching (1 = mass assigned, 0 = not in the catalogue, -1 =
+      rank property unresolved, -2 = beyond the target mass function, -3 = not matched)
+    output: true
+    init_source: default
+    init_value: -3  # SHAM_STATUS_NOT_MATCHED
+    output_source: galaxy_property
+    range: [-3, 1]
+    notes: Written by sham_match_black_hole_mass, as StellarMassStatus is by its module.
 
   # =============================================================================
   # SHAM PROXIES AND SAMPLE FLAG

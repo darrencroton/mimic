@@ -4,7 +4,7 @@
  *
  * A matching module gives every halo of an output snapshot a mass and a status, through the
  * operations that sham_population.h lists. A matched quantity is a module that supplies only what
- * makes it different, as a struct ShamMatchDefinition: its names, its random stream and how it
+ * makes it different, as a struct ShamMatchDefinition: its names, its random streams and how it
  * stores a result. Its init() reads its parameters into a struct ShamMatchParameters, each by its
  * literal name because scripts/lint_parameter_usage.py looks for the names there, and passes them
  * to sham_matching_init(). Everything is checked here, so two modules refuse the same values with
@@ -40,6 +40,13 @@ struct ShamMatchDefinition {
   const char *parameter_prefix; /**< Of its own parameters: "ShamStellarMass" for ...Property */
   const char *schechter_prefix; /**< Of its Schechter target's: "ShamTarget" for ...LogMstar */
   const char *scatter_stream;   /**< Such as SHAM_STREAM_STELLAR_MASS_SCATTER */
+
+  /**
+   * Stream of the noise that loosens the quantity's order from that of its rank property, such as
+   * SHAM_STREAM_BLACK_HOLE_MASS_COUPLING. NULL for a quantity that has no ...RhoS parameter and
+   * always keeps the order.
+   */
+  const char *coupling_stream;
 
   /** Store an enum ShamStatus and a mass, 1e10 Msun/h, in the quantity's own properties */
   void (*store)(struct GalaxyData *galaxy, int status, float mass);
@@ -90,6 +97,7 @@ struct ShamMatchParameters {
   struct ShamOptionalDouble alpha;                                    /**< XAlpha */
   struct ShamOptionalDouble epoch;                                    /**< XEpoch, a redshift */
   double scatter;                                                     /**< XScatter */
+  double rho_s;                                                       /**< XRhoS, if coupled */
   struct ShamOptionalString target_table;                             /**< XTargetTable */
   struct ShamOptionalString target_redshift;                          /**< XTargetRedshift */
   struct ShamOptionalDouble schechter[SHAM_NUM_SCHECHTER_PARAMETERS]; /**< By its own prefix */
@@ -138,6 +146,7 @@ struct ShamMatching {
   struct ShamFloorRule floor;
   const struct ShamRankProperty *property;
   struct ShamRankParameters rank_parameters;
+  double rho_s;    /**< Correlation of the coupling; not read without a coupling stream */
   double sigma;    /**< Scatter, dex */
   int num_targets; /**< 1, or MimicConfig.NOUT in the order of ListOutputSnaps */
   struct ShamTarget *targets;
@@ -164,9 +173,9 @@ void sham_matching_free(struct ShamMatching *matching);
  * @brief   Match one snapshot: the body of a matching module's process_snapshot()
  *
  * First stores SHAM_STATUS_NOT_MATCHED and a mass of 0 in every row, at every snapshot. At an
- * output snapshot it then selects, ranks and assigns, stores every row's status and mass, and logs
- * the floor and the audit line on the root task. If that fails on any task, every task returns -1
- * and every row keeps what was stored first.
+ * output snapshot it then selects, ranks, couples if the quantity has a coupling, and assigns,
+ * stores every row's status and mass, and logs the floor and the audit line on the root task. If
+ * that fails on any task, every task returns -1 and every row keeps what was stored first.
  *
  * @param   matching    Settings from sham_matching_init()
  * @param   ctx         Snapshot context

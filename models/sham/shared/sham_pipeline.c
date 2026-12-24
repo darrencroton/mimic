@@ -29,6 +29,7 @@ const char *const sham_survival_modules[] = {
 
 const char *const sham_matching_modules[] = {
     "sham_match_stellar_mass",
+    "sham_match_black_hole_mass",
     NULL,
 };
 

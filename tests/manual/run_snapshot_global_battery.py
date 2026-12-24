@@ -20,9 +20,9 @@ groups, one per pair):
   halos-only-v3  halos-only x mini-millennium-horizontal:
                  tests/integration/test_snapshot_phase.py
   sham           sham x micro-uchuu-ascii-horizontal: the package's C unit tests and the cases of
-                 the sham_rank_match and sham_match_stellar_mass Python integration tests; then
-                 sham x mini-millennium-horizontal: the integration test of the halo-history
-                 pipeline
+                 the sham_rank_match, sham_match_stellar_mass and sham_match_black_hole_mass Python
+                 integration tests; then sham x mini-millennium-horizontal: the integration test of
+                 the halo-history pipeline
   hod            hod x micro-uchuu-ascii-horizontal: the hod_populate C unit test and the fixture
                  cases of its Python integration test (the vertical mini-Millennium cases run in
                  the integration tier of a hod x mini-millennium build)
@@ -59,6 +59,7 @@ UNIT_DIR = REPO_ROOT / "tests" / "unit"
 SHAM_MODULES = Path("models/sham/modules")
 SHAM_TESTS = SHAM_MODULES / "sham_rank_match" / "_tests"
 STELLAR_MASS_TESTS = SHAM_MODULES / "sham_match_stellar_mass" / "_tests"
+BLACK_HOLE_MASS_TESTS = SHAM_MODULES / "sham_match_black_hole_mass" / "_tests"
 HOD_TESTS = Path("models/hod/modules/hod_populate/_tests")
 MARKER_RE = re.compile(r"^MIMIC_RESULT: (PASS|WARN|FAIL|ERROR|SKIP|NA)\b.*$", re.MULTILINE)
 MAKE_STATE = ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")  # what a group's builds must not inherit
@@ -140,6 +141,14 @@ GROUPS = (
             Test(
                 "sham_match_stellar_mass integration tests",
                 STELLAR_MASS_TESTS / "test_integration_sham_match_stellar_mass.py",
+            ),
+            Test(
+                "sham_match_black_hole_mass unit tests",
+                BLACK_HOLE_MASS_TESTS / "test_unit_sham_match_black_hole_mass.c",
+            ),
+            Test(
+                "sham_match_black_hole_mass integration tests",
+                BLACK_HOLE_MASS_TESTS / "test_integration_sham_match_black_hole_mass.py",
             ),
             Test(
                 "sham_halo_history unit tests",

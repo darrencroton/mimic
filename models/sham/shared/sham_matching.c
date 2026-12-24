@@ -36,7 +36,7 @@ static const char *const schechter_names[SHAM_NUM_SCHECHTER_PARAMETERS] = {
 };
 
 // ============================================================================
-// POPULATION AND RANK PROPERTY
+// POPULATION, RANK PROPERTY AND COUPLING
 // ============================================================================
 
 /** @brief Check the seed, the scatter switch and the floor */
@@ -160,6 +160,28 @@ static int set_property(const struct ShamMatchDefinition *def, const struct Sham
     matching->rank_parameters.alpha = p->alpha.value + 0.0; /* -0.0 is read as 0.0 */
   }
   return p->epoch.given ? set_epoch(def, p->epoch.value, &matching->rank_parameters.epoch) : 0;
+}
+
+/** @brief Check the correlation of a coupled quantity with its rank property, which is set */
+static int set_coupling(const struct ShamMatchDefinition *def, const struct ShamMatchParameters *p,
+                        struct ShamMatching *matching) {
+  if (def->coupling_stream == NULL) {
+    return 0;
+  }
+  if (!(p->rho_s >= -1.0 && p->rho_s <= 1.0)) {
+    ERROR_LOG("%s: %sRhoS = %.17g must be from -1 to 1", def->module, def->parameter_prefix,
+              p->rho_s);
+    return -1;
+  }
+  if (p->rho_s != 1.0 && matching->property->resolved != NULL) {
+    ERROR_LOG("%s: %sRhoS = %.17g cannot be used with %sProperty = %s, which some rows may not "
+              "have resolved; only 1 keeps those rows last",
+              def->module, def->parameter_prefix, p->rho_s, def->parameter_prefix,
+              matching->property->name);
+    return -1;
+  }
+  matching->rho_s = p->rho_s + 0.0; /* -0.0 is read as 0.0 */
+  return 0;
 }
 
 // ============================================================================
@@ -396,14 +418,16 @@ static const char *count_value(LogValue text, bool available, int64_t value) {
 static void log_setup(const struct ShamMatching *matching, const char *source) {
   const bool has_alpha = strcmp(matching->property->name, ALPHA_PROPERTY) == 0;
   const bool has_epoch = strcmp(matching->property->name, EPOCH_PROPERTY) == 0;
+  const bool has_coupling = matching->definition->coupling_stream != NULL;
   const int epoch = matching->rank_parameters.epoch;
-  LogValue alpha, epoch_snapshot, epoch_redshift;
+  LogValue alpha, epoch_snapshot, epoch_redshift, rho_s;
   INFO_LOG("SHAM setup quantity=%s property=%s alpha=%s epoch_snapshot=%s epoch_redshift=%s "
-           "scatter=%.17g rho_s=unavailable target=%s source=%s",
+           "scatter=%.17g rho_s=%s target=%s source=%s",
            matching->definition->log_name, matching->property->name,
            real_value(alpha, has_alpha, matching->rank_parameters.alpha),
            count_value(epoch_snapshot, has_epoch, epoch),
            real_value(epoch_redshift, has_epoch, MimicConfig.ZZ[epoch]), matching->sigma,
+           real_value(rho_s, has_coupling, matching->rho_s),
            (source != NULL) ? "table" : "schechter", (source != NULL) ? source : "unavailable");
 }
 
@@ -459,6 +483,7 @@ int sham_matching_init(const struct ShamMatchDefinition *definition,
   memset(&table, 0, sizeof(table));
   const bool ready = set_population(definition, parameters, matching) == 0 &&
                      set_property(definition, parameters, matching) == 0 &&
+                     set_coupling(definition, parameters, matching) == 0 &&
                      set_targets(definition, parameters, &table, matching) == 0;
   if (ready) {
     matching->definition = definition;
@@ -556,6 +581,7 @@ int sham_matching_process(const struct ShamMatching *matching, const struct Snap
     return -1;
   }
 
+  const char *coupling_stream = matching->definition->coupling_stream;
   struct ShamPopulation catalogue;
   struct ShamSelection selection;
   struct ShamRanking ranking = {0};
@@ -564,6 +590,11 @@ int sham_matching_process(const struct ShamMatching *matching, const struct Snap
   if (rc == 0) {
     rc = sham_rank_rows(ctx, &catalogue, matching->property, &matching->rank_parameters,
                         matching->seed, &ranking, NULL);
+  }
+  if (rc == 0 && coupling_stream != NULL) {
+    /* if this fails, the ranking is still released below */
+    rc = sham_couple_ranks(ctx, &catalogue, matching->rho_s, coupling_stream, matching->seed,
+                           &ranking, NULL);
   }
   if (rc == 0) {
     rc = assign_and_store(matching, ctx, &catalogue, &ranking, &assignment);

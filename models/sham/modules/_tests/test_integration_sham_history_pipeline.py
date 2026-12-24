@@ -19,7 +19,7 @@ other package.
 Test cases:
   - test_every_property_matches_the_table: every row of every snapshot, joined on UniqueGalaxyID
   - test_lost_branches_leave_the_output: no Type 2 row, and no row of a branch after it is lost
-  - test_unmatched_rows_say_so: the mass, status and flag of a run without a matching module
+  - test_unmatched_rows_say_so: the masses, statuses and flag of a run without a matching module
   - test_broken_pipelines_are_refused_at_startup: the executable refuses a missing survival
     module, the wrong order and the setting off, and writes no output
 """
@@ -326,12 +326,20 @@ def test_unmatched_rows_say_so():
     """
     Test the matched properties of a run that lists no matching module.
 
-    Expected: StellarMass 0, StellarMassStatus -3 (not matched) and ShamGhost 1 on every row.
+    Expected: StellarMass and BlackHoleMass 0, their statuses -3 (not matched) and ShamGhost 1 on
+              every row.
     Validates: the defaults reach the output, for new rows and for inherited ones.
     """
+    expected = {
+        "StellarMass": 0.0,
+        "StellarMassStatus": -3,
+        "ShamGhost": 1,
+        "BlackHoleMass": 0.0,
+        "BlackHoleMassStatus": -3,
+    }
     for (snap, unique_id), record in _history_rows().items():
-        found = tuple(record[name] for name in ("StellarMass", "StellarMassStatus", "ShamGhost"))
-        assert found == (0.0, -3, 1), f"snapshot {snap}, ID {unique_id}: {found}"
+        found = {name: record[name] for name in expected}
+        assert found == expected, f"snapshot {snap}, ID {unique_id}: {found}"
 
 
 def test_broken_pipelines_are_refused_at_startup():
