@@ -32,8 +32,8 @@ lies on it, and is marked ``(= <earlier rung>)`` in the legend and listed in the
 rung is a position of its own, so a rung with at least one drawn density whose densities equal an
 earlier rung's exactly is marked ``(= <earlier rung>)`` on its tick and listed under "Rungs whose
 densities equal an earlier rung's exactly:", and is not said to lie on it; a rung with no drawn
-density is marked as equal to none. ``SCHEMA.md`` describes
-every table, and the plan of the figures' rules is in the constants below.
+density is marked as equal to none. ``SCHEMA.md`` describes every table, and the plan of the
+figures' rules is in the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
 an axis (a table that is missing is reported on standard error; a value outside an axis on standard
