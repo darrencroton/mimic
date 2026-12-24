@@ -136,10 +136,10 @@ from scipy.signal import fftconvolve
 from scipy.special import log_ndtr
 
 FORMAT_VERSION = 3
-"""The version of ``posterior.json``'s layout. Format 3 adds the step-size mixture and the burn-in
-resets to ``settings`` and the resets and the mixture's counts to ``convergence``; format 2, the
-same layout without them (one step size, no resets), is read too; format 1 conditioned the inert
-coordinate at the region's value and is refused."""
+"""The version of ``posterior.json``'s layout. Format 3 records the step-size mixture and the
+burn-in resets in ``settings``, and the resets and the mixture's counts in ``convergence``.
+Format 2, the same layout without them (one step size, no resets), is read too. Format 1, which
+conditions the inert coordinate at the region's value, is refused."""
 
 READ_FORMATS = (2, 3)
 """The ``posterior.json`` formats :func:`read_posterior` reads (:func:`refuse_format`)."""
@@ -154,9 +154,9 @@ POSTERIOR_JSON = "posterior.json"
 POSTERIOR_NPZ = "posterior-draws.npz"
 
 MOVE = "differential_evolution"
-"""The sampler's move, recorded in ``settings.move``. A posterior written before it records
-``settings.stretch_scale`` instead (the stretch move of Goodman and Weare 2010, scale 2); every
-reader still reads it."""
+"""The sampler's move, recorded in ``settings.move``. A posterior whose ``settings`` record
+``stretch_scale`` in place of the move fields (the stretch move of Goodman and Weare 2010, scale 2)
+is read too."""
 
 DE_SCALE = 2.38
 """The differential-evolution move's ``gamma`` is ``DE_SCALE / sqrt(2 D)`` for ``D`` sampled
@@ -927,8 +927,8 @@ class Reset:
 
     Attributes:
         step: The steps run when it was reset (a chunk's end).
-        walker: The walker reset.
-        source: The walker it was copied from.
+        walker: The reset walker's index (0-based, in the chain's walker order).
+        source: The source walker's index (the walker it was copied from).
         chunk_mean_logp: Its mean log p over the chunk.
         median: The median of the walkers' chunk means.
         accepts: Its accepted proposals in the chunk.
@@ -1080,12 +1080,13 @@ def ensemble_sampler(
     from its own walkers, so each half's update leaves the posterior invariant given the other's.
 
     At the end of each chunk up to :meth:`SamplerSettings.reset_until`, walkers are reset by
-    :data:`RESET_RULE` (each a :class:`Reset`, with a progress line through ``report``), from the
-    third stream spawned from ``numpy.random.SeedSequence(seed)`` (:func:`choose_starts` takes the
-    first two). A check whose burn-in does not cover the last reset does not stop the chain, and its
-    progress line says so; the step limit's check always covers it. The retained chain may begin
-    right after the last reset (see the module docstring). The resets bias the posterior in the
-    cases :data:`RESET_NOTE` describes.
+    :data:`RESET_RULE` (each a :class:`Reset`, and one progress line through ``report`` for each
+    chunk with a reset), from the third stream spawned from ``numpy.random.SeedSequence(seed)``
+    (:func:`choose_starts` takes the first two). A check whose burn-in does not cover the last reset
+    does not stop the chain; when it meets every other stop condition, its progress line says the
+    stop is withheld; the step limit's check always covers it. The retained chain may begin right
+    after the last reset (see the module docstring). The resets bias the posterior in the cases
+    :data:`RESET_NOTE` describes.
 
     Args:
         log_prob: The log posterior, vectorised: points of shape (n, D) to values of shape (n,).

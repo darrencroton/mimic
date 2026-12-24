@@ -1018,13 +1018,13 @@ def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
     """The posterior's recorded ``converged`` flag.
 
     Raises:
-        PlantError: If the posterior records no ``estimator``: it was written before the estimator
-            was corrected, and its flag does not say what a convergence claim needs.
+        PlantError: If the posterior records no ``estimator``, without which its ``converged``
+            flag does not say what a convergence claim needs.
     """
     if "estimator" not in convergence:
         raise PlantError(
-            "--region: the posterior records no convergence estimator (it predates the corrected "
-            "estimator); rerun region --posterior"
+            "--region: the posterior records no convergence estimator; compute a new region with "
+            "region --posterior and another --seed"
         )
     converged = convergence["converged"] is True
     return _clause(converged, True, converged)
@@ -1181,11 +1181,11 @@ def inert_gate(
 
 def agreement_gate(benchmark: Mapping[str, Any]) -> dict[str, Any]:
     """Gate ``agreement``: the benchmark judged its best scores to agree (its recorded
-    ``scores_agree``, by the rule it records: relative to its null control, or the absolute rule
-    of a benchmark written before it; the clause carries the recorded spread and allowed spread),
-    and each parameter the benchmark classifies constrained has its recorded ``spread`` at most
-    its recorded 68% width. An agreement the benchmark flags ``vacuous``, or one with no
-    constrained parameter, is listed as not tested."""
+    ``scores_agree``, by the rule it records: relative to its null control, or the absolute rule of
+    a benchmark that records ``score_margin`` and ``score_fraction`` instead; the clause carries the
+    recorded spread and allowed spread), and each parameter the benchmark classifies constrained has
+    its recorded ``spread`` at most its recorded 68% width. An agreement the benchmark flags
+    ``vacuous``, or one with no constrained parameter, is listed as not tested."""
     agreement = benchmark["agreement"]
     entries = {entry["name"]: entry for entry in agreement["parameters"]}
     parameters = {}
