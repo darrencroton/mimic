@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+
+"""
+What the mass function figures of the matched quantities share: the target and the model line.
+
+The target is evaluated here and nowhere else, as the matching module builds it
+(shared/sham_mass_function.c and shared/sham_target_table.c, parameters read by
+shared/sham_matching.c):
+
+- A double Schechter target is converted once to the simulation's h (log10 Ms by
+  2 log10(h_obs / h), phi1 and phi2 by (h / h_obs)^3) and runs from the floor to 120 Ms.
+- A table target is read at the output's own redshift, or at the fixed one of
+  <quantity>TargetRedshift. log10 phi is linear in z at fixed mass between two redshifts and
+  linear in log10 M between two masses; a value given at h_ref with power p of h is
+  (h / h_ref)^p times that at h. It runs over the table's own masses.
+
+Densities are per comoving Mpc^3 and per dex at the simulation's h, with no factor of 1+z, the
+units of calculate_mass_function(). A table's path is taken from the directory the plotter runs
+in, as Mimic takes it from the directory it was started in.
+"""
+
+import textwrap
+from dataclasses import dataclass
+
+import numpy as np
+from output_utils import calculate_mass_function, read_module_parameters
+
+# Width of a mass function bin [dex]
+BINWIDTH_DEX = 0.1
+
+# A Schechter function ends at this many times its characteristic mass
+# (SHAM_SCHECHTER_MAX_MASS_RATIO).
+SCHECHTER_MAX_MASS_RATIO = 120.0
+
+# Points of a drawn target line
+TARGET_POINTS = 1000
+
+# The value of <quantity>TargetRedshift that reads a table at each output's own redshift
+REDSHIFT_OF_SNAPSHOT = "snapshot"
+
+SCHECHTER_NAMES = ("LogMstar", "Phi1", "Alpha1", "Phi2", "Alpha2", "Hubble", "LogMassFloor")
+
+TARGET_COLOUR = "#c44e52"
+
+# Characters of a path that fit on one line of the legend
+PATH_WIDTH = 56
+
+
+@dataclass(frozen=True)
+class MatchedQuantity:
+    """The parameter prefixes of one matched quantity."""
+
+    prefix: str  # of <prefix>TargetTable and <prefix>TargetRedshift
+    schechter_prefix: str  # of the Schechter parameters
+
+    @property
+    def table_name(self):
+        return f"{self.prefix}TargetTable"
+
+    @property
+    def redshift_name(self):
+        return f"{self.prefix}TargetRedshift"
+
+
+STELLAR_MASS = MatchedQuantity("ShamStellarMass", "ShamTarget")
+BLACK_HOLE_MASS = MatchedQuantity("ShamBlackHoleMass", "ShamBlackHoleTarget")
+
+
+@dataclass
+class Target:
+    """A target line, or the words that say why there is none."""
+
+    label: str
+    log_mass: np.ndarray = None  # log10(M / Msun) at the simulation's h; None for no line
+    phi: np.ndarray = None  # Mpc^-3 dex^-1
+    floor: float = None  # lowest mass of a Schechter target
+
+
+def schechter_mass_function(log_mass, values, hubble_sim):
+    """
+    Evaluate a double Schechter target per dex at the simulation's h.
+
+    Args:
+        log_mass: Array of log10(M/Msun) at h_sim
+        values: Dict keyed by SCHECHTER_NAMES
+        hubble_sim: The simulation's h
+
+    Returns:
+        Number density per dex in Mpc^-3 dex^-1, between the floor and 120 Ms
+    """
+    h_obs = values["Hubble"]
+    h_ratio = hubble_sim / h_obs
+    x = 10.0 ** (np.asarray(log_mass, dtype=np.float64) - schechter_log_mstar(values, hubble_sim))
+    return (
+        np.log(10.0)
+        * np.exp(-x)
+        * (
+            values["Phi1"] * h_ratio**3 * x ** (values["Alpha1"] + 1.0)
+            + values["Phi2"] * h_ratio**3 * x ** (values["Alpha2"] + 1.0)
+        )
+    )
+
+
+def schechter_log_mstar(values, hubble_sim):
+    """log10 Ms [Msun] at the simulation's h."""
+    return values["LogMstar"] + 2.0 * np.log10(values["Hubble"] / hubble_sim)
+
+
+def read_table(path):
+    """
+    Read a target table file (sham_target_table.h states its form).
+
+    Args:
+        path: The path as the run file gives it
+
+    Returns:
+        (header, redshifts, log_masses, log_phi): header maps "h", "mass_h_power" and
+        "phi_h_power" to numbers; log_phi has one row per redshift and one column per mass
+
+    Raises:
+        OSError: the file cannot be opened
+        ValueError: it is not a table
+    """
+    header = {}
+    rows = []
+    with open(path, "r", encoding="utf-8") as stream:
+        for line in stream:
+            line = line.rstrip("\r\n")
+            if line.startswith("#"):
+                for key in ("h", "mass_h_power", "phi_h_power"):
+                    if line.startswith(f"# {key}:"):
+                        header[key] = float(line.split(":", 1)[1])
+            elif line.strip():
+                z, log_mass, log_phi = (float(word) for word in line.split())
+                rows.append((z, log_mass, log_phi))
+
+    if len(header) != 3 or not rows:
+        raise ValueError(f"{path}: a header line or the rows are missing")
+    rows.sort()
+    redshifts = np.unique([row[0] for row in rows])
+    log_masses = np.unique([row[1] for row in rows])
+    grid = [(z, m) for z in redshifts for m in log_masses]
+    if [row[:2] for row in rows] != grid or len(log_masses) < 2:
+        raise ValueError(f"{path}: the rows are not a grid of redshifts and masses")
+    log_phi = np.array([row[2] for row in rows]).reshape(len(redshifts), len(log_masses))
+    return header, redshifts, log_masses, log_phi
+
+
+def _schechter_target(values, hubble_sim):
+    floor = values["LogMassFloor"]
+    top = schechter_log_mstar(values, hubble_sim) + np.log10(SCHECHTER_MAX_MASS_RATIO)
+    log_mass = np.linspace(floor, top, TARGET_POINTS)
+    return Target(
+        "Target (double Schechter)",
+        log_mass,
+        schechter_mass_function(log_mass, values, hubble_sim),
+        floor,
+    )
+
+
+def _table_target(path, redshift_text, hubble_sim, redshift):
+    if str(redshift_text) == REDSHIFT_OF_SNAPSHOT:
+        z = redshift
+    else:
+        try:
+            z = float(redshift_text)
+        except (TypeError, ValueError):
+            z = None
+    if z is None:
+        return Target("Target table: no redshift to read it at")
+
+    try:
+        header, redshifts, log_masses, log_phi = read_table(path)
+    except (OSError, ValueError):
+        return Target("Target table not read:\n" + textwrap.fill(str(path), PATH_WIDTH))
+    if not redshifts[0] <= z <= redshifts[-1]:
+        return Target(f"Target table has no z = {z:.3g}")
+
+    log_h_ratio = np.log10(hubble_sim / header["h"])
+    nodes = log_masses + header["mass_h_power"] * log_h_ratio
+    at_z = [np.interp(z, redshifts, log_phi[:, m]) for m in range(len(log_masses))]
+    at_z = np.array(at_z) + header["phi_h_power"] * log_h_ratio
+    log_mass = np.union1d(np.linspace(nodes[0], nodes[-1], TARGET_POINTS), nodes)
+    return Target(
+        f"Target (table at z = {z:.3f})", log_mass, 10.0 ** np.interp(log_mass, nodes, at_z)
+    )
+
+
+def read_target(params, quantity, hubble_sim, redshift):
+    """
+    The target of a matched quantity, from the run's modules.parameters.
+
+    Args:
+        params: Mimic params dict
+        quantity: A MatchedQuantity
+        hubble_sim: The simulation's h
+        redshift: The output's redshift, or None if unknown
+
+    Returns:
+        (target, missing): a Target and an empty list, or None and the names of the Schechter
+        parameters that a run without a table lacks
+    """
+    module_parameters = (params.get("EnabledModules") or {}).get("parameters") or {}
+    if quantity.table_name in module_parameters:
+        return (
+            _table_target(
+                module_parameters[quantity.table_name],
+                module_parameters.get(quantity.redshift_name),
+                hubble_sim,
+                redshift,
+            ),
+            [],
+        )
+    names = [quantity.schechter_prefix + name for name in SCHECHTER_NAMES]
+    values, missing = read_module_parameters(params, names)
+    if missing:
+        return None, missing
+    prefix_length = len(quantity.schechter_prefix)
+    values = {name[prefix_length:]: value for name, value in values.items()}
+    return _schechter_target(values, hubble_sim), []
+
+
+def draw_target(ax, target):
+    """Draw the target line and, for a Schechter target, its floor; or name why there is none."""
+    if target.log_mass is None:
+        ax.plot([], [], " ", label=target.label)
+        return
+    ax.plot(target.log_mass, target.phi, "-", color=TARGET_COLOUR, lw=2, label=target.label)
+    if target.floor is not None:
+        ax.axvline(target.floor, color="0.5", ls=":", lw=1.5, clip_on=False, label="mass floor")
+
+
+def draw_model(ax, log_mass, volume, hubble_h, x_min, x_max, label, verbose=False):
+    """
+    Draw the mass function of a sample of log10(M/Msun), binned from x_min to x_max.
+
+    Empty bins have nothing to show on the log axis: they are left as gaps, not bridged. A line
+    needs two points, so a populated bin between two empty ones gets a marker.
+    """
+    xaxis, phi = calculate_mass_function(log_mass, volume, hubble_h, BINWIDTH_DEX, x_min, x_max)
+    if verbose:
+        print(f"  mi={x_min}, ma={x_max}")
+        print(f"  members={len(log_mass)}, min mass={min(log_mass)}, max mass={max(log_mass)}")
+        print(f"  volume={volume}, hubble_h={hubble_h}")
+    populated = phi > 0.0
+    beside = np.pad(populated, 1)
+    isolated = populated & ~beside[:-2] & ~beside[2:]
+    ax.plot(
+        xaxis,
+        np.where(populated, phi, np.nan),
+        "k-",
+        marker="o" if isolated.any() else None,
+        markevery=isolated,
+        label=label,
+    )

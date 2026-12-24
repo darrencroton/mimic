@@ -96,7 +96,7 @@ No parameter is converted through `parameter_units.yaml`; the package has none.
 - `modules/`: the four modules, each with its README and tests.
 - `shared/`: the method, each file with its definitions in the header: the histories (`sham_history`), the order rule (`sham_pipeline`), the candidates (`sham_population`), the rank properties and the ordering (`sham_rank_property`, `sham_ranking`, `sham_random`), the targets (`sham_mass_function`, `sham_target_table`), the deconvolution (`sham_scatter`), the assignment (`sham_assignment`), and the parameters and steps the matching modules have in common (`sham_matching`).
 - `modules/_tests/`: the package's C test fixture `sham_test_fixtures.h`, the unit tests of the shared files and the integration test of the history pipeline.
-- `plots/`: eight snapshot figures for `mimic-plot.py` (no evolution figures; the registry in `plots/figures/__init__.py` is the source of truth), run with `mimic_venv/bin/python plot/mimic-plot/mimic-plot.py --param-file models/sham/input/sham_micro-uchuu-horizontal.yaml` on that run's output (see [Plots](#plots)).
+- `plots/`: nine snapshot figures for `mimic-plot.py` (no evolution figures; the registry in `plots/figures/__init__.py` is the source of truth), run with `mimic_venv/bin/python plot/mimic-plot/mimic-plot.py --param-file models/sham/input/sham_micro-uchuu-horizontal.yaml` on that run's output (see [Plots](#plots)).
 
 ## Build, Run, and Test
 
@@ -133,7 +133,7 @@ make MODEL=sham SIMULATION=micro-uchuu-horizontal
 
 ## Plots
 
-The package registers eight snapshot figures and no evolution figures (`plots/figures/__init__.py` is the source of truth). The SHAM figures need the output of a run that lists `sham_match_stellar_mass`: without it there are no stellar masses to draw. Every SHAM figure selects the sample with `ShamGhost == 0` and reads stellar mass as `log10(StellarMass * 1e10 / h)` in physical `Msun`. Run them on the real-box output:
+The package registers nine snapshot figures and no evolution figures (`plots/figures/__init__.py` is the source of truth). The figures of stellar mass (`stellar_mass_function` and the three `sham_*` figures) need the output of a run that lists `sham_match_stellar_mass`; they select the sample with `ShamGhost == 0` and read stellar mass as `log10(StellarMass * 1e10 / h)` in physical `Msun`. `black_hole_mass_function` needs a run that lists `sham_match_black_hole_mass`; it selects the rows with `BlackHoleMassStatus == 1` and reads `log10(BlackHoleMass * 1e10 / h)`. A figure without a row to draw is skipped with its reason. Run them on the real-box output:
 
 ```bash
 mimic_venv/bin/python plot/mimic-plot/mimic-plot.py \
@@ -142,13 +142,21 @@ mimic_venv/bin/python plot/mimic-plot/mimic-plot.py \
 
 | Figure | Content |
 |---|---|
-| `stellar_mass_function` | The sample's stellar mass function against the configured double Schechter target (read from `modules.parameters` and converted to the simulation's `h` exactly as the module converts it), the Baldry et al. (2008) band and a dotted line at `ShamTargetLogMassFloor`. If the target is a table, neither line is drawn and the legend says so |
+| `stellar_mass_function` | The sample's stellar mass function against the run's target and the Baldry et al. (2008) band |
+| `black_hole_mass_function` | The mass function of the matched black holes against the run's target |
 | `sham_stellar_halo_relation` | Stellar mass against `ShamMpeak` and `ShamVpeak`, centrals (Type 0) and satellites (Type 1) separately, with the running median and 16th-84th percentile band |
 | `sham_satellite_fraction` | The Type 1 fraction of the sample against stellar mass (the model keeps no Type 2 rows) |
 | `sham_correlation_function` | `xi(r)` by stellar-mass threshold (profile key `mass_thresholds`, default `10^10` and `10^10.5 Msun`) from the shared `correlation_function` helper, each sample labelled with its number density; needs the whole box |
 | `halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution` | Halo diagnostics, unchanged |
 
-The profiles are `plots/profiles/default.yaml` and `micro-uchuu-horizontal_plot_profile.yaml`.
+Both mass function figures draw the target as the module builds it, per comoving `Mpc^3` and per dex at the simulation's `h`; with scatter the masses are meant to follow that function, not the deconvolved one. A double Schechter target is converted to the simulation's `h`, drawn from the quantity's `...TargetLogMassFloor` (the dotted line) to `120 M*`. A table target is drawn over its own masses, converted as its header declares, at the redshift the module reads it: the output's own for `...TargetRedshift: snapshot`, otherwise the fixed one. A table's path is taken from the directory the plotter is run in, so run it from the directory Mimic was started in; if the table cannot be read, the legend names the path and the figure has no target line, as it has none for a redshift outside the table. The shipped run with both kinds of target is the black hole fixture run:
+
+```bash
+mimic_venv/bin/python plot/mimic-plot/mimic-plot.py \
+  --param-file models/sham/input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml
+```
+
+The two figures share `plots/figures/matched_mass_function.py`, so a further matched quantity gets a figure of its own from a `MatchedQuantity` entry there, a module like `black_hole_mass_function.py`, and its registry and profile entries. The profiles are `plots/profiles/default.yaml` and `micro-uchuu-horizontal_plot_profile.yaml`.
 
 ## Adapting This Package
 
@@ -437,7 +445,7 @@ The integration test needs the pairs line taken out of `test_log_lines()`: the `
 
 10. The fuzzer, `scripts/fuzz_pipeline.py`, names the modules in patterns that a search for the module names misses. In `_VALIDATION_PATTERN`, change `sham_match_(?:stellar|black_hole)_mass` to `sham_match_(?:stellar|black_hole|gas)_mass`, and `Required model parameter 'ShamBlackHole` to `Required model parameter 'Sham(?:BlackHole|Gas)`.
 11. `modules/_tests/test_integration_sham_history_pipeline.py`: `test_unmatched_rows_say_so()` lists what a run without matching modules writes. Add `"GasMass": 0.0` and `"GasMassStatus": -3` to its `expected`, and name them in its docstring. That list names properties and not modules, so search for those too: `git grep -n "BlackHoleMass" -- models/sham tests scripts` shows every place that names the black hole mass's, and each needs a decision for yours.
-12. Every other list, count or sentence about the modules. On this page: the opening sentence, which says what the package assigns; *A run lists up to four modules* and the module table under it; the [Output Contract](#output-contract) table; under [Parameters](#parameters), the list and *which both matching modules read*; under [Package Contents](#package-contents), *the two matched quantities*, *the four modules* and the run files; and *the two matching modules* under [Build, Run, and Test](#build-run-and-test). The case counts and *two matching modules* in `tests/README.md` and `.agents/skills/mimic-validation-and-qa/SKILL.md`, under `make tests-snapshot-global`, change too, and a search for `sham_match_` misses them. `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
+12. Every other list, count or sentence about the modules. On this page: the opening sentence, which says what the package assigns; *A run lists up to four modules* and the module table under it; the [Output Contract](#output-contract) table; under [Parameters](#parameters), the list and *which both matching modules read*; under [Package Contents](#package-contents), *the two matched quantities*, *the four modules* and the run files; the sentences under [Plots](#plots) that say which module each figure needs; and *the two matching modules* under [Build, Run, and Test](#build-run-and-test). The case counts and *two matching modules* in `tests/README.md` and `.agents/skills/mimic-validation-and-qa/SKILL.md`, under `make tests-snapshot-global`, change too, and a search for `sham_match_` misses them. `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
 
 **Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`, `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-gas.yaml`, and `python3 scripts/fuzz_pipeline.py --model sham --simulation micro-uchuu-ascii-horizontal --runs 300`, which must end with `0 failed`. (`--seed` replays that one seed and ignores `--runs`.)
 

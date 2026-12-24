@@ -3,15 +3,17 @@
 
 Covers: the HOD occupation law() (and its mean_lambda and mean_ncen parts), host_lookup(),
 the unmatched-satellite count of realised_occupation(),
-nfw_enclosed_fraction(), the SHAM stellar-mass-function target_mass_function() with its
-conversion to the simulation's h, what that figure says of a Schechter target and of a table, and
-that its model shows in every populated bin.
+nfw_enclosed_fraction(), the target line of the SHAM stellar and black hole mass functions (a
+double Schechter function converted to the simulation's h from its floor, a table read with its
+h conversion at the output's or a fixed redshift, and what is said when there is no line), the
+skip without black holes, and that the stellar figure's model shows in every populated bin.
 Needs no Mimic output.
 """
 
 import importlib
 import math
 import sys
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -41,7 +43,10 @@ def load_figure_package(model):
 HOD = load_figure_package("hod")
 HOD_OCCUPATION = HOD.hod_occupation
 HOD_PROFILE = HOD.hod_satellite_profile
-SHAM_SMF = load_figure_package("sham").stellar_mass_function
+SHAM = load_figure_package("sham")
+SHAM_SMF = SHAM.stellar_mass_function
+SHAM_BHMF = SHAM.black_hole_mass_function
+SHAM_TARGET = SHAM.matched_mass_function
 
 OCCUPATION = {
     "HODLogMmin": 12.0,
@@ -212,6 +217,11 @@ def schechter(log_mass, log_ms, phi1, phi2):
     return np.log(10.0) * np.exp(-x) * (phi1 * x ** slopes[0] + phi2 * x ** slopes[1])
 
 
+def unprefixed(target):
+    """The Schechter values of a ShamTarget* dict, keyed as the figures' helper reads them."""
+    return {name[len("ShamTarget") :]: value for name, value in target.items()}
+
+
 def test_target_mass_function_converts_to_the_simulation_h():
     """The h conversion gives the converted parameters worked out for two simulations.
 
@@ -224,7 +234,7 @@ def test_target_mass_function_converts_to_the_simulation_h():
         (0.73, 10.62355, 4.49127e-3, 8.95987e-4),
     )
     for h_sim, log_ms, phi1, phi2 in worked:
-        got = SHAM_SMF.target_mass_function(log_mass, TARGET, h_sim)
+        got = SHAM_TARGET.schechter_mass_function(log_mass, unprefixed(TARGET), h_sim)
         expected = schechter(log_mass, log_ms, phi1, phi2)
         # The quoted values carry five significant figures, which bounds the agreement.
         assert np.allclose(got, expected, rtol=3e-4, atol=0.0), (h_sim, got / expected)
@@ -233,7 +243,9 @@ def test_target_mass_function_converts_to_the_simulation_h():
 def test_target_mass_function_is_unconverted_at_the_published_h():
     """At h_sim = ShamTargetHubble the published parameters apply unchanged."""
     log_mass = np.linspace(8.0, 12.0, 9)
-    got = SHAM_SMF.target_mass_function(log_mass, TARGET, TARGET["ShamTargetHubble"])
+    got = SHAM_TARGET.schechter_mass_function(
+        log_mass, unprefixed(TARGET), TARGET["ShamTargetHubble"]
+    )
     expected = schechter(log_mass, 10.66, 3.96e-3, 0.79e-3)
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0)
 
@@ -317,16 +329,136 @@ def stellar_mass_function_legend(parameters):
     return labels, skipped
 
 
-def test_stellar_mass_function_draws_a_schechter_target_and_names_a_table():
-    """The target line and its floor are drawn from the parameters; a table is said to be left out."""
+def test_stellar_mass_function_draws_a_schechter_target_and_names_an_unread_table():
+    """The target line and its floor are drawn from the parameters; an unread table is named."""
     drawn, skipped = stellar_mass_function_legend(TARGET)
     assert skipped is None and {"Target (double Schechter)", "mass floor"} <= set(drawn), drawn
     table = {"ShamStellarMassTargetTable": "a/table.txt", "ShamStellarMassTargetRedshift": "0"}
     named, skipped = stellar_mass_function_legend(table)
-    assert skipped is None and "Target: a table (not drawn)" in named, (named, skipped)
+    assert skipped is None and "Target table not read:\na/table.txt" in named, (named, skipped)
     assert not {"Target (double Schechter)", "mass floor"} & set(named), named
     labels, skipped = stellar_mass_function_legend({})
     assert not labels and "ShamTargetLogMstar" in skipped, (labels, skipped)
+
+
+# A made-up table: two redshifts and two masses, given at h = 0.5 with masses going as h^-2 and
+# densities as h^3.
+TABLE_TEXT = """# source: made up for this test
+# h: 0.5
+# mass_h_power: -2
+# phi_h_power: 3
+# z  log10 M  log10 phi
+1.0 10.0 -7.0
+0.0  9.0 -2.0
+0.0 10.0 -3.0
+1.0  9.0 -4.0
+"""
+TABLE_H_SIM = 1.0  # so that masses move by -2 log10 2 and densities by 3 log10 2
+
+
+def matched_figure(figure, parameters, redshift):
+    """The target line (x, log10 y) and the legend of a mass function figure, without saving it."""
+    if figure is SHAM_SMF:
+        names, flag = ["StellarMass", "ShamGhost"], 0
+    else:
+        names, flag = ["BlackHoleMass", "BlackHoleMassStatus"], 1
+    sample = np.rec.fromarrays(
+        [np.logspace(-1.0, 1.0, 20, dtype=np.float32), np.full(20, flag, dtype=np.int32)],
+        names=names,
+    )
+    seen = {}
+
+    def keep(fig, *_args, **_kwargs):
+        axes = fig.axes[0]
+        seen["legend"] = [text.get_text() for text in axes.get_legend().get_texts()]
+        for line in axes.lines:
+            if line.get_label().startswith("Target") and len(line.get_xdata()) > 0:
+                x, y = line.get_data()
+                seen["line"] = (np.asarray(x), np.log10(y))
+        return "not saved"
+
+    params = {"EnabledModules": {"parameters": parameters}}
+    metadata = {"hubble_h": TABLE_H_SIM, "redshift": redshift}
+    with mock.patch.object(figure, "save_and_close_figure", keep):
+        _, skipped = figure.plot(sample, 1.0e6, metadata, params)
+    assert skipped is None, skipped
+    return seen
+
+
+def test_table_target_is_read_at_the_output_or_a_fixed_redshift():
+    """Values worked out by hand from a made-up table, at two redshifts and between them."""
+    log2 = math.log10(2.0)
+    # table log10 M = 9, 9.5 and 10, and log10 phi there at z = 0, 0.25 and 1
+    log_mass = np.array([9.0, 9.5, 10.0]) - 2.0 * log2
+    expected = {0.0: [-2.0, -2.5, -3.0], 0.25: [-2.5, -3.25, -4.0], 1.0: [-4.0, -5.5, -7.0]}
+    with tempfile.TemporaryDirectory() as directory:
+        path = str(Path(directory) / "table.txt")
+        Path(path).write_text(TABLE_TEXT)
+        for figure, prefix in ((SHAM_SMF, "ShamStellarMass"), (SHAM_BHMF, "ShamBlackHoleMass")):
+            for output_z, given, read_at in (
+                (0.0, "snapshot", 0.0),
+                (0.25, "snapshot", 0.25),
+                (1.0, "snapshot", 1.0),
+                (1.0, 0.25, 0.25),
+            ):
+                parameters = {
+                    f"{prefix}TargetTable": path,
+                    f"{prefix}TargetRedshift": given,
+                }
+                seen = matched_figure(figure, parameters, output_z)
+                x, log_phi = seen["line"]
+                assert np.allclose([x[0], x[-1]], [log_mass[0], log_mass[-1]]), (x[0], x[-1])
+                got = np.interp(log_mass, x, log_phi)
+                want = np.array(expected[read_at]) + 3.0 * log2
+                assert np.allclose(got, want, rtol=0.0, atol=1e-9), (prefix, given, got, want)
+                assert f"Target (table at z = {read_at:.3f})" in seen["legend"], seen["legend"]
+                assert "mass floor" not in seen["legend"], seen["legend"]
+
+
+def test_table_target_without_a_mass_function_draws_no_line():
+    """A redshift outside the table, or a file that is no table, leaves the line out and says so."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "table.txt"
+        path.write_text(TABLE_TEXT)
+        parameters = {
+            "ShamStellarMassTargetTable": str(path),
+            "ShamStellarMassTargetRedshift": "snapshot",
+        }
+        seen = matched_figure(SHAM_SMF, parameters, 2.0)
+        assert "line" not in seen and "Target table has no z = 2" in seen["legend"], seen
+        path.write_text("not a table\n")
+        seen = matched_figure(SHAM_SMF, parameters, 0.0)
+        assert "line" not in seen, seen["legend"]
+        # The path is wrapped to fit the figure
+        named = [text.replace("\n", "") for text in seen["legend"]]
+        assert f"Target table not read:{path}" in named, seen["legend"]
+
+
+def test_schechter_target_runs_from_the_floor_in_both_figures():
+    """The drawn line starts at the floor and follows the formula at the simulation's h."""
+    for figure, prefix in ((SHAM_SMF, "ShamTarget"), (SHAM_BHMF, "ShamBlackHoleTarget")):
+        parameters = {prefix + name: value for name, value in unprefixed(TARGET).items()}
+        seen = matched_figure(figure, parameters, 0.0)
+        x, log_phi = seen["line"]
+        assert x[0] == TARGET["ShamTargetLogMassFloor"], x[0]
+        # log10 Ms = 10.66 + 2 log10(0.7 / 1.0) and phi scales by (1.0 / 0.7)^3
+        log_ms = 10.66 + 2.0 * math.log10(0.7)
+        want = np.log10(schechter(x, log_ms, 3.96e-3 / 0.7**3, 0.79e-3 / 0.7**3))
+        assert np.allclose(log_phi, want, rtol=0.0, atol=1e-9), prefix
+        assert math.isclose(x[-1], log_ms + math.log10(120.0)), x[-1]
+        assert {"Target (double Schechter)", "mass floor"} <= set(seen["legend"])
+
+
+def test_black_hole_mass_function_skips_without_assigned_black_holes():
+    """A run that matched no black hole, listed or not, skips the figure with a reason."""
+    sample = np.rec.fromarrays(
+        [np.zeros(5, dtype=np.float32), np.full(5, -3, dtype=np.int32)],
+        names=["BlackHoleMass", "BlackHoleMassStatus"],
+    )
+    with mock.patch.object(SHAM_BHMF, "save_and_close_figure") as save:
+        path, skipped = SHAM_BHMF.plot(sample, 1.0e6, {"hubble_h": 0.7}, {})
+    assert path is None and "sham_match_black_hole_mass" in skipped, (path, skipped)
+    assert not save.called
 
 
 def main():
@@ -346,7 +478,11 @@ def main():
             test_target_mass_function_is_unconverted_at_the_published_h,
             test_stellar_mass_function_shows_separated_bins,
             test_stellar_mass_function_draws_a_continuous_model_as_a_line,
-            test_stellar_mass_function_draws_a_schechter_target_and_names_a_table,
+            test_stellar_mass_function_draws_a_schechter_target_and_names_an_unread_table,
+            test_table_target_is_read_at_the_output_or_a_fixed_redshift,
+            test_table_target_without_a_mass_function_draws_no_line,
+            test_schechter_target_runs_from_the_floor_in_both_figures,
+            test_black_hole_mass_function_skips_without_assigned_black_holes,
         ],
         "Figure package helpers (test_figure_helpers.py)",
     )
