@@ -57,7 +57,8 @@ struct ShamAssignment {
  * @brief   Assign masses to a ranked population
  *
  * Every row of the snapshot receives a status and a mass. Fails if a mass cannot be stored as a
- * finite positive float, and then writes neither.
+ * finite positive float, or the ranking has another number of rows than the population, and then
+ * writes neither.
  *
  * Scratch: 8 bytes per row of the population, and 24 more if @p record is given.
  *

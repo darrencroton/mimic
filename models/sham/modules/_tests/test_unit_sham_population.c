@@ -228,7 +228,8 @@ int test_refused_rows(void) {
       {"at the last edge", 10000.0f, true, 77, "UniqueGalaxyID 77"},
       {"above the last edge", 20000.0f, true, 77, "UniqueGalaxyID 77"},
       {"no galaxy", 100.0f, false, 77, "UniqueGalaxyID 77"},
-      {"repeated ID", 100.0f, true, 2, "UniqueGalaxyID 2 is on row 1 and again on row 3"},
+      {"ID repeated on this task", 100.0f, true, 2,
+       "UniqueGalaxyID 2 is on row 1 and again on row 3"},
   };
   const struct ShamFloorRule rule = {.fixed = true, .velocity = 80.0};
   for (size_t c = 0; c < COUNT(cases); c++) {

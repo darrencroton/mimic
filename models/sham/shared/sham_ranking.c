@@ -35,7 +35,7 @@ static int64_t *rank_keys(const char *operation, const struct SnapshotContext *c
                           const struct SnapshotRankKey *keys) {
   int64_t *ranks = mymalloc_cat((size_t)population->count * sizeof(*ranks), MEM_UTILITY);
   if (module_snapshot_rank(ctx, keys, population->count, ranks) != 0) {
-    /* the collective knows a repeated ID by its hash alone */
+    /* the collective knows an ID repeated on this task by its hash alone */
     (void)sham_population_repeats_id(operation, population);
     ERROR_LOG("SHAM %s: snapshot %d could not be ranked", operation, ctx->snapshot_number);
     myfree(ranks);
@@ -73,6 +73,20 @@ static bool build_property_keys(const struct SnapshotContext *ctx,
     }
   }
   return true;
+}
+
+/** @brief Write ranks by row of the snapshot, -1 outside the population, unless not wanted */
+static void write_ranks(const struct ShamPopulation *population, const int64_t *ranks,
+                        int64_t *by_row) {
+  if (by_row == NULL) {
+    return;
+  }
+  for (int64_t row = 0; row < population->num_halos; row++) {
+    by_row[row] = -1;
+  }
+  for (int64_t i = 0; i < population->count; i++) {
+    by_row[population->rows[i]] = ranks[i];
+  }
 }
 
 int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
@@ -114,13 +128,8 @@ int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulatio
   ranking->rank = ranks;
   ranking->num_ranked = totals[0];
   ranking->num_resolved = totals[1];
-  if (record != NULL && record->rank != NULL) {
-    for (int64_t row = 0; row < population->num_halos; row++) {
-      record->rank[row] = -1;
-    }
-    for (int64_t i = 0; i < population->count; i++) {
-      record->rank[population->rows[i]] = ranks[i];
-    }
+  if (record != NULL) {
+    write_ranks(population, ranks, record->rank);
   }
   return 0;
 }
@@ -231,7 +240,8 @@ static void build_coupling_keys(const struct SnapshotContext *ctx,
 }
 
 int sham_couple_ranks(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
-                      double rho_s, const char *stream, int64_t seed, struct ShamRanking *ranking) {
+                      double rho_s, const char *stream, int64_t seed, struct ShamRanking *ranking,
+                      const struct ShamRowRecord *record) {
   if (!sham_context_valid("couple", ctx) || !correlation_valid(rho_s, ranking->property)) {
     return -1;
   }
@@ -244,25 +254,24 @@ int sham_couple_ranks(const struct SnapshotContext *ctx, const struct ShamPopula
   if (sham_any_task_failed("couple", ctx, failed)) {
     return -1;
   }
-  if (rho_s == 1.0) {
-    return 0;
-  }
   if (rho_s == -1.0) {
     for (int64_t i = 0; i < ranking->count; i++) {
       ranking->rank[i] = ranking->num_ranked - 1 - ranking->rank[i];
     }
-    return 0;
+  } else if (rho_s != 1.0) {
+    struct SnapshotRankKey *keys =
+        mymalloc_cat((size_t)population->count * sizeof(*keys), MEM_UTILITY);
+    build_coupling_keys(ctx, population, ranking, rho_s, stream, seed, keys);
+    int64_t *coupled = rank_keys("couple", ctx, population, keys);
+    myfree(keys);
+    if (coupled == NULL) {
+      return -1;
+    }
+    myfree(ranking->rank);
+    ranking->rank = coupled;
   }
-
-  struct SnapshotRankKey *keys =
-      mymalloc_cat((size_t)population->count * sizeof(*keys), MEM_UTILITY);
-  build_coupling_keys(ctx, population, ranking, rho_s, stream, seed, keys);
-  int64_t *coupled = rank_keys("couple", ctx, population, keys);
-  myfree(keys);
-  if (coupled == NULL) {
-    return -1;
+  if (record != NULL) {
+    write_ranks(population, ranking->rank, record->final_rank);
   }
-  myfree(ranking->rank);
-  ranking->rank = coupled;
   return 0;
 }

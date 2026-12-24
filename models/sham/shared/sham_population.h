@@ -15,7 +15,8 @@
  * its rows, of which it may have none. Every total returned is over all tasks and the same on each.
  * An operation returns 0, or -1 on every task when any task failed, after logging the reason and
  * before writing to anything but its own result structure, which is then empty. No result depends
- * on the order of the rows. UniqueGalaxyID must be unique over all tasks.
+ * on the order of the rows. UniqueGalaxyID must be unique: a repeat on one task is refused, but
+ * that none occurs on two tasks is the caller's to ensure, as such a repeat may go unnoticed.
  *
  * The catalogue is every row of Type 0 or 1 whose ShamVpeak is at or above a floor. The floor is a
  * fixed value, or is found from the completeness of the snapshot in bins of ShamVpeak whose edges
@@ -74,7 +75,7 @@ struct ShamSelection {
  */
 struct ShamRowRecord {
   int64_t *rank;              /**< From sham_rank_rows(); -1 outside the population */
-  int64_t *final_rank;        /**< From sham_assign_masses(), after any coupling; -1 as above */
+  int64_t *final_rank;        /**< From sham_couple_ranks() and sham_assign_masses(); -1 as above */
   double *log_mass;           /**< log10 M [Msun] before scatter; NAN unless the status is 1 */
   double *deviate;            /**< Gaussian deviate of the scatter; NAN unless the status is 1 */
   double *scattered_log_mass; /**< log10 M [Msun] after scatter; NAN unless the status is 1 */
@@ -119,7 +120,7 @@ bool sham_context_valid(const char *operation, const struct SnapshotContext *ctx
 bool sham_population_valid(const char *operation, const struct ShamPopulation *population);
 
 /**
- * @brief   Whether a population holds a UniqueGalaxyID twice, naming the rows if so
+ * @brief   Whether a population repeats a UniqueGalaxyID on this task, naming the rows if so
  *
  * Scratch: 8 bytes per row of the population.
  */

@@ -362,9 +362,9 @@ int test_part_of_a_snapshot(void) {
   TEST_ASSERT_EQUAL(sham_rank_rows(&ctx, &empty, property, NULL, SEED, &ranking, NULL), 0,
                     "no rows");
   TEST_ASSERT(ranking.num_ranked == 0 && ranking.num_resolved == 0, "no ranks");
-  TEST_ASSERT_EQUAL(
-      sham_couple_ranks(&ctx, &empty, 0.6, SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking), 0,
-      "nor any to couple");
+  TEST_ASSERT_EQUAL(sham_couple_ranks(&ctx, &empty, 0.6, SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED,
+                                      &ranking, NULL),
+                    0, "nor any to couple");
   sham_ranking_free(&ranking);
   check_memory_leaks();
   return TEST_PASS;
@@ -372,7 +372,8 @@ int test_part_of_a_snapshot(void) {
 
 /**
  * @test   test_refused_rows
- * @brief  A value that cannot be ranked, a missing galaxy and a repeated ID fail and name the row
+ * @brief  A value that cannot be ranked, a missing galaxy and an ID repeated on this task fail and
+ *         name the row
  */
 int test_refused_rows(void) {
   enum Defect { MASS, NO_GALAXY, SAME_ID, NOT_A_ROW };
@@ -387,7 +388,7 @@ int test_refused_rows(void) {
       {"infinite", MASS, INFINITY, "row 2 (UniqueGalaxyID 3)"},
       {"infinite as a float", MASS, 1.0e39, "row 2 (UniqueGalaxyID 3)"},
       {"missing galaxy", NO_GALAXY, 1.0, "row 2 (UniqueGalaxyID 3)"},
-      {"repeated ID", SAME_ID, 1.0, "UniqueGalaxyID 1 is on row 0 and again on row 2"},
+      {"ID repeated on this task", SAME_ID, 1.0, "UniqueGalaxyID 1 is on row 0 and again on row 2"},
       {"not a row", NOT_A_ROW, 1.0, "row 4 of the population"},
   };
   const struct SnapshotContext ctx = sham_test_context(SNAPSHOT);
@@ -478,7 +479,8 @@ int test_coupling(void) {
                                        SEED, &ranking, NULL),
                         0, "ranked");
       TEST_ASSERT_EQUAL(sham_couple_ranks(&ctx, &population, cases[c].rho_s,
-                                          SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking),
+                                          SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking,
+                                          NULL),
                         0, "coupled");
       for (int i = 0; i < MAX_ROWS; i++) {
         TEST_ASSERT_EQUAL(ranking.rank[i], cases[c].rank[orders[o][i] - 1], "a coupled rank");
@@ -523,12 +525,117 @@ int test_refused_coupling(void) {
     memcpy(before, ranking.rank, sizeof(before));
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
     const int rc = sham_couple_ranks(&ctx, &population, cases[c].rho_s,
-                                     SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking);
+                                     SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking, NULL);
     const bool logged = strstr(sham_captured_log(), "SHAM couple: rho_S") != NULL;
     TEST_ASSERT_EQUAL(rc == 0, cases[c].accepted, cases[c].property);
     TEST_ASSERT(logged != cases[c].accepted, "a refusal says so");
     if (!cases[c].accepted) {
       TEST_ASSERT(memcmp(ranking.rank, before, sizeof(before)) == 0, "the ranks stay");
+    }
+    sham_ranking_free(&ranking);
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_coupled_ranks_alone
+ * @brief  Ranks before and after coupling by row of the snapshot, with no target; rows outside the
+ *         population have none
+ */
+int test_coupled_ranks_alone(void) {
+  static const struct {
+    double rho_s;
+    int64_t rank[MAX_ROWS]; /* of the row of rank 0, 1, ... before */
+  } cases[] = {
+      {1.0, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}},
+      {-1.0, {11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0}},
+      {0.6, {0, 1, 4, 6, 10, 2, 9, 5, 3, 8, 11, 7}},
+  };
+  /* the ID on each row of the snapshot; those above 100 are not in the population */
+  static const int ids[] = {101, 6, 11, 102, 4, 9, 2, 103, 104, 7, 12, 5, 105, 10, 3, 8, 1, 106};
+  enum { NUM_HALOS = COUNT(ids) };
+  static struct Halo snapshot[NUM_HALOS];
+  static struct GalaxyData snapshot_galaxies[NUM_HALOS];
+  int64_t inside[MAX_ROWS];
+  int64_t count = 0;
+  for (int row = 0; row < NUM_HALOS; row++) {
+    sham_test_row(&snapshot[row], &snapshot_galaxies[row], 0, ids[row],
+                  2000.0f - 10.0f * (float)ids[row]);
+    if (ids[row] <= MAX_ROWS) {
+      inside[count++] = row;
+    }
+  }
+  const struct ShamPopulation population = {snapshot, NUM_HALOS, inside, count};
+  const struct SnapshotContext ctx = sham_test_context(SNAPSHOT);
+  for (size_t c = 0; c < COUNT(cases); c++) {
+    int64_t before[NUM_HALOS] = {0};
+    int64_t after[NUM_HALOS] = {0};
+    const struct ShamRowRecord record = {.rank = before, .final_rank = after};
+    struct ShamRanking ranking;
+    TEST_ASSERT_EQUAL(sham_rank_rows(&ctx, &population, sham_find_rank_property("vpeak"), NULL,
+                                     SEED, &ranking, &record),
+                      0, "ranked");
+    TEST_ASSERT_EQUAL(after[1], 0, "ranking leaves the final rank alone");
+    TEST_ASSERT_EQUAL(sham_couple_ranks(&ctx, &population, cases[c].rho_s,
+                                        SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking,
+                                        &record),
+                      0, "coupled");
+    for (int row = 0; row < NUM_HALOS; row++) {
+      const bool in = ids[row] <= MAX_ROWS;
+      TEST_ASSERT_EQUAL(before[row], in ? ids[row] - 1 : -1, "a rank before");
+      TEST_ASSERT_EQUAL(after[row], in ? cases[c].rank[ids[row] - 1] : -1, "a rank after");
+    }
+    sham_ranking_free(&ranking);
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_failed_coupling_writes_nothing
+ * @brief  A ranking of another number of rows, and an ID repeated on this task, leave the ranks and
+ *         the record as they were
+ */
+int test_failed_coupling_writes_nothing(void) {
+  static const struct {
+    const char *name;
+    double rho_s;
+    int64_t count; /* of the population coupled; five rows are ranked */
+    int repeated;  /* row given the ID of row 0 after the ranking, or 0 */
+    const char *message;
+  } cases[] = {
+      {"fewer rows, kept", 1.0, 4, 0, "SHAM couple: 5 ranks for a population of 4 rows"},
+      {"fewer rows, reversed", -1.0, 4, 0, "SHAM couple: 5 ranks for a population of 4 rows"},
+      {"more rows, drawn", 0.6, 6, 0, "SHAM couple: 5 ranks for a population of 6 rows"},
+      {"ID repeated on this task", 0.6, 5, 3, "UniqueGalaxyID 1 is on row 0 and again on row 3"},
+  };
+  const struct SnapshotContext ctx = sham_test_context(SNAPSHOT);
+  for (size_t c = 0; c < COUNT(cases); c++) {
+    fill_equal(6, 1, 1);
+    struct ShamPopulation population = whole_snapshot(6);
+    population.count = 5;
+    struct ShamRanking ranking;
+    TEST_ASSERT_EQUAL(sham_rank_rows(&ctx, &population, sham_find_rank_property("vpeak"), NULL,
+                                     SEED, &ranking, NULL),
+                      0, "ranked");
+    int64_t before[5];
+    memcpy(before, ranking.rank, sizeof(before));
+    population.count = cases[c].count;
+    if (cases[c].repeated != 0) {
+      halos[cases[c].repeated].UniqueGalaxyID = halos[0].UniqueGalaxyID;
+    }
+    int64_t after[6] = {-9, -9, -9, -9, -9, -9};
+    const struct ShamRowRecord record = {.final_rank = after};
+    TEST_ASSERT(sham_capture_log(), "a log file is needed");
+    const int rc = sham_couple_ranks(&ctx, &population, cases[c].rho_s,
+                                     SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking, &record);
+    const char *log = sham_captured_log();
+    TEST_ASSERT(rc != 0, cases[c].name);
+    TEST_ASSERT(strstr(log, cases[c].message) != NULL, cases[c].name);
+    TEST_ASSERT(memcmp(ranking.rank, before, sizeof(before)) == 0, "the ranks stay");
+    for (int i = 0; i < 6; i++) {
+      TEST_ASSERT_EQUAL(after[i], -9, "the record stays");
     }
     sham_ranking_free(&ranking);
   }
@@ -557,6 +664,8 @@ int main(void) {
   TEST_RUN(test_normal_quantile);
   TEST_RUN(test_coupling);
   TEST_RUN(test_refused_coupling);
+  TEST_RUN(test_coupled_ranks_alone);
+  TEST_RUN(test_failed_coupling_writes_nothing);
 
   TEST_SUMMARY();
   return TEST_RESULT();

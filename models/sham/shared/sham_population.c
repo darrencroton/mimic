@@ -73,7 +73,7 @@ static int compare_ids(const void *a, const void *b) {
 /** @brief Row number of entry i of a list, or i itself when the list is every row (NULL) */
 static int64_t listed_row(const int64_t *rows, int64_t i) { return (rows != NULL) ? rows[i] : i; }
 
-/** @brief Whether an ID occurs twice in a list of rows, every row if NULL; logs the first two */
+/** @brief Whether an ID repeats in a list of this task's rows, all if NULL; logs the first two */
 static bool repeats_id(const char *operation, const struct Halo *halos, const int64_t *rows,
                        int64_t count) {
   if (count < 2) {
