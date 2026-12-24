@@ -7,10 +7,11 @@ module:
 
   supported_processing_modes: [process_full_halo]
 
-  # sham_halo_history.c is implicit. The shared source is listed here and by no other module: the
+  # sham_halo_history.c is implicit. The shared sources are listed here and by no other module: the
   # unit-test runner links every listed file, so a second entry would link it twice.
   additional_files:
     - ../../shared/sham_history.c
+    - ../../shared/sham_pipeline.c
 
   dependencies:
     properties:

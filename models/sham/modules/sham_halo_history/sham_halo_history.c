@@ -10,7 +10,8 @@
  * that merged since it was last observed: the module compares it with the branch
  * it merged into at the time the lost one peaked, and adds a major merger's
  * smaller mass to the surviving branch. shared/sham_history.h defines what is
- * read from the history.
+ * read from the history. The survival module listed after this one then decides
+ * whether the Type 2 row stays; shared/sham_pipeline.h states that order.
  *
  * Every mass is the row's Mvir rounded to float before it is compared or stored,
  * so a stored peak and a later mass are compared at one precision.
@@ -31,9 +32,7 @@
 #include "module_system/parameter_helpers.h"
 
 #include "shared/sham_history.h"
-
-/** Configured name of this module */
-#define SHAM_HISTORY_MODULE_NAME "sham_halo_history"
+#include "shared/sham_pipeline.h"
 
 /** ShamSnapResolved of a branch that has not been resolved yet (its init_value) */
 #define SHAM_SNAP_NOT_RESOLVED (-1)
@@ -219,6 +218,9 @@ static void observe_branch(struct Halo *halo, int snapshot) {
 int sham_halo_history_init(void) {
   history_ready = false;
 
+  if (sham_check_pipeline_order(sham_survival_modules) != 0) {
+    return -1;
+  }
   if (!MimicConfig.SeedAllSubhalos) {
     ERROR_LOG("%s needs model.seed_all_subhalos: true; without it a halo that first appears as a "
               "satellite has no galaxy to carry its history",

@@ -54,30 +54,10 @@ extern int sham_halo_history_cleanup(void);
 static struct Halo rows[MAX_ROWS];
 static struct GalaxyData galaxies[MAX_ROWS];
 
-static FILE *log_file = NULL;
-static char log_text[1 << 14];
-
-/** @brief Route every log line at INFO and above into a file */
-static void capture_log(void) {
-  log_file = tmpfile();
-  initialize_error_handling(LOG_LEVEL_INFO, log_file);
-}
-
-/** @brief Stop capturing and return what was logged */
-static const char *captured_log(void) {
-  fflush(log_file);
-  rewind(log_file);
-  const size_t n = fread(log_text, 1, sizeof(log_text) - 1, log_file);
-  log_text[n] = '\0';
-  fclose(log_file);
-  log_file = NULL;
-  initialize_error_handling(LOG_LEVEL_WARNING, NULL);
-  return log_text;
-}
-
 /** @brief A valid configuration; a NULL parameter value leaves that parameter out */
 static void configure(const char *particles, const char *ratio) {
   reset_config();
+  sham_list_history_pipeline();
   MimicConfig.SeedAllSubhalos = 1;
   MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
   if (particles != NULL) {
@@ -194,10 +174,10 @@ int test_init_refusals(void) {
     MimicConfig.SeedAllSubhalos = cases[k].seed;
     MimicConfig.Snaplistlen = cases[k].snapshots;
     start_branch(0, 0, 1);
-    capture_log();
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
     const int init_rc = sham_halo_history_init();
     const int process_rc = step(0, 1);
-    const char *log = captured_log();
+    const char *log = sham_captured_log();
     const char *key = cases[k].refused_key;
     const bool as_expected = (key == NULL)
                                  ? (init_rc == 0 && process_rc == 0)
@@ -209,9 +189,9 @@ int test_init_refusals(void) {
     }
     TEST_ASSERT_EQUAL(sham_halo_history_cleanup(), 0, "cleanup succeeds");
   }
-  capture_log();
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
   TEST_ASSERT(step(0, 1) != 0, "process() is refused after cleanup");
-  (void)captured_log();
+  (void)sham_captured_log();
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -686,9 +666,9 @@ int test_validation_before_any_write(void) {
     static struct GalaxyData galaxies_before[3];
     memcpy(rows_before, rows, sizeof(rows_before));
     memcpy(galaxies_before, galaxies, sizeof(galaxies_before));
-    capture_log();
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
     const int rc = step(1, 3);
-    const char *log = captured_log();
+    const char *log = sham_captured_log();
     if (c == CASE_VALID || c == CASE_MVIR_AT_FLOAT_LIMIT) {
       TEST_ASSERT_EQUAL(rc, 0, "good rows, and a mass of exactly the largest float, are accepted");
       TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 8.0, "and the step does its work");
@@ -704,12 +684,12 @@ int test_validation_before_any_write(void) {
 
   start_branch(0, 0, 501);
   set_halo(0, 0, 8.0, 100.0f, 90.0, 30);
-  capture_log();
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
   TEST_ASSERT(step(-1, 1) != 0, "a snapshot before the history is refused");
   TEST_ASSERT(step(MIMIC_SNAPSHOT_ARRAY_LENGTH, 1) != 0, "and one past its end");
   TEST_ASSERT(sham_halo_history_process(NULL, rows, 1) != 0, "and a missing context");
   TEST_ASSERT(step(1, 0) != 0, "and an empty workspace");
-  (void)captured_log();
+  (void)sham_captured_log();
   TEST_ASSERT_EQUAL(step(MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 1), 0, "the last snapshot is accepted");
   const struct Entry history[] = {{MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 8.0f}};
   TEST_ASSERT(history_is(0, history, 1), "and recorded in the last element");
@@ -725,26 +705,33 @@ int test_validation_before_any_write(void) {
 /**
  * @test   test_registered_dispatch
  * @brief  The generated registration runs the module in pre_timestep over a core workspace
+ *
+ * The third row was lost since the last snapshot. Its merger is counted before the survival
+ * module, which the order rule puts after this one, retires the row.
  */
 int test_registered_dispatch(void) {
+  enum { NUM_ROWS = 3 };
   configure("20", "0.25");
+  MimicConfig.pre_timestep = NULL; /* module_system_cleanup() frees the phase: allocate it */
+  MimicConfig.num_pre_timestep = 0;
   MimicConfig.SubSteps = 1;
   ensure_modules_registered();
   test_pre_timestep_add("sham_halo_history", PROCESSING_MODE_FULL_HALO);
+  test_pre_timestep_add("sham_retire_orphans", PROCESSING_MODE_FULL_HALO);
   TEST_ASSERT_EQUAL(module_system_init(), 0, "module_system_init succeeds");
 
   struct GalaxyPool *pool = galaxy_pool_create(8);
   struct FoFWorkspace workspace;
   memset(&workspace, 0, sizeof(workspace));
-  workspace.halos = mymalloc_cat(2 * sizeof(struct Halo), MEM_HALOS);
-  memset(workspace.halos, 0, 2 * sizeof(struct Halo));
-  workspace.count = 2;
-  workspace.capacity = 2;
-  workspace.base_count = 2;
+  workspace.halos = mymalloc_cat(NUM_ROWS * sizeof(struct Halo), MEM_HALOS);
+  memset(workspace.halos, 0, NUM_ROWS * sizeof(struct Halo));
+  workspace.count = NUM_ROWS;
+  workspace.capacity = NUM_ROWS;
+  workspace.base_count = NUM_ROWS;
   workspace.pool = pool;
   workspace.identity =
       (struct RecordIdentitySpace){.unit = 5, .rows_per_unit = 10, .fits = true, .units = 6};
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < NUM_ROWS; i++) {
     struct Halo *h = &workspace.halos[i];
     h->Type = i;
     h->UniqueGalaxyID = 100 + i;
@@ -756,6 +743,12 @@ int test_registered_dispatch(void) {
     h->galaxy = galaxy_pool_alloc(pool);
     init_galaxy_defaults(h->galaxy);
   }
+  workspace.halos[0].galaxy->ShamMpeakHistory[2] = 10.0f;
+  workspace.halos[2].CentralHalo = 0;
+  workspace.halos[2].Mvir = 0.0;
+  workspace.halos[2].Len = 0;
+  workspace.halos[2].galaxy->ShamMpeakHistory[2] = 5.0f;
+  workspace.halos[2].galaxy->ShamMpeak = 5.0f;
   struct ModuleContext context;
   memset(&context, 0, sizeof(context));
   context.snapshot_number = 3;
@@ -770,6 +763,8 @@ int test_registered_dispatch(void) {
   TEST_ASSERT(workspace.halos[0].galaxy->ShamWasSatellite == 0 &&
                   workspace.halos[1].galaxy->ShamWasSatellite == 1,
               "and tells the satellite from the central");
+  TEST_ASSERT(workspace.halos[0].galaxy->ShamMajorMergerMass == 5.0 && workspace.halos[2].Type == 3,
+              "the lost branch's merger is counted, and then its row is retired");
 
   TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "module_system_cleanup succeeds");
   fof_workspace_destroy(&workspace);

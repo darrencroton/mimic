@@ -1,0 +1,319 @@
+/**
+ * @file    test_unit_sham_pipeline_order.c
+ * @brief   Unit tests for the order rule of the sham pipeline (shared/sham_pipeline.h)
+ *
+ * - every violation of the rule, and the pipelines it accepts, as rows of one table. Each row runs
+ *   the shared check, and the init() of every module it lists that must call that check
+ * - two survival modules in one run, with a list that has a second entry, since the package has one
+ * - the same rule through the core's startup, with the pipeline of sham_rank_match, which lists
+ *   neither module and must start as if the rule did not exist
+ */
+
+#include "framework/test_framework.h"
+#include "core/module_interface.h"
+#include "core/module_registry.h"
+#include "framework/test_phase_config.h"
+#include "include/globals.h"
+#include "include/types.h"
+#include "util/error.h"
+#include "util/memory.h"
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Shared SHAM test fixture boilerplate (counters, config reset, parameter and log helpers) */
+#include "modules/_tests/sham_test_fixtures.h"
+
+#include "shared/sham_pipeline.h"
+
+extern int sham_halo_history_init(void);
+extern int sham_halo_history_cleanup(void);
+extern int sham_retire_orphans_init(void);
+extern int sham_retire_orphans_cleanup(void);
+
+#define HISTORY "sham_halo_history"
+#define RETIRE "sham_retire_orphans"
+#define RANK "sham_rank_match"
+#define OTHER "another_module"
+#define SECOND_SURVIVAL "sham_second_survival"
+
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+/** Entries one phase of a table row can hold; the first NULL ends the list */
+#define MAX_ENTRIES 4
+
+/** One pipeline and the outcome the rule gives it */
+struct PipelineCase {
+  const char *name;
+  const char *pre_timestep[MAX_ENTRIES];
+  const char *substep_phase[MAX_ENTRIES]; /* the phase named "physics" */
+  const char *post_timestep[MAX_ENTRIES];
+  const char *post_snapshot[MAX_ENTRIES];
+  const char *refusal; /* wording the message must hold; NULL when the rule must accept */
+};
+
+/* ============================================================================
+ * FIXTURES
+ * ============================================================================ */
+
+static struct PhaseModuleConfig phases[4][MAX_ENTRIES];
+static struct ModulePhaseConfig physics_phase = {.name = "physics"};
+
+/** @brief Fill one static phase array and return its length */
+static int fill_phase(struct PhaseModuleConfig *phase, const char *const *names,
+                      enum ProcessingMode mode) {
+  int n = 0;
+  for (; n < MAX_ENTRIES && names[n] != NULL; n++) {
+    phase[n] = (struct PhaseModuleConfig){.module_name = (char *)names[n], .processing_mode = mode};
+  }
+  return n;
+}
+
+/** @brief Whether any phase of the row lists the module */
+static bool lists(const struct PipelineCase *row, const char *module) {
+  const char *const *const row_phases[] = {row->pre_timestep, row->substep_phase,
+                                           row->post_timestep, row->post_snapshot};
+  for (size_t p = 0; p < COUNT(row_phases); p++) {
+    for (int n = 0; n < MAX_ENTRIES && row_phases[p][n] != NULL; n++) {
+      if (strcmp(row_phases[p][n], module) == 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** @brief A configuration valid for both modules, with the row's pipeline */
+static void configure(const struct PipelineCase *row) {
+  reset_config();
+  MimicConfig.SeedAllSubhalos = 1;
+  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
+  sham_add_parameter("ShamHistoryMinParticles", "20");
+  sham_add_parameter("ShamMajorMergerRatio", "0.25");
+
+  MimicConfig.pre_timestep = phases[0];
+  MimicConfig.num_pre_timestep =
+      fill_phase(phases[0], row->pre_timestep, PROCESSING_MODE_FULL_HALO);
+  physics_phase.modules = phases[1];
+  physics_phase.num_modules = fill_phase(phases[1], row->substep_phase, PROCESSING_MODE_FULL_HALO);
+  MimicConfig.substep_phases = &physics_phase;
+  MimicConfig.num_substep_phases = 1;
+  MimicConfig.post_timestep = phases[2];
+  MimicConfig.num_post_timestep =
+      fill_phase(phases[2], row->post_timestep, PROCESSING_MODE_FULL_HALO);
+  MimicConfig.post_snapshot = phases[3];
+  MimicConfig.num_post_snapshot =
+      fill_phase(phases[3], row->post_snapshot, PROCESSING_MODE_SNAPSHOT);
+}
+
+/** @brief Whether a call that returned rc and logged log did what the row expects */
+static bool as_expected(const struct PipelineCase *row, const char *caller, int rc,
+                        const char *log) {
+  const bool right = (row->refusal == NULL)
+                         ? rc == 0
+                         : rc != 0 && strstr(log, "SHAM pipeline order: ") != NULL &&
+                               strstr(log, row->refusal) != NULL;
+  if (!right) {
+    fprintf(stderr, "%s: %s returned %d, log: %s\n", row->name, caller, rc, log);
+  }
+  return right;
+}
+
+/* ============================================================================
+ * TESTS
+ * ============================================================================ */
+
+/**
+ * @test   test_every_violation_is_refused
+ * @brief  Each pipeline of the table is accepted or refused, by the check and by both init()s
+ */
+int test_every_violation_is_refused(void) {
+  static const struct PipelineCase cases[] = {
+      {.name = "the two modules alone", .pre_timestep = {HISTORY, RETIRE}},
+      {.name = "other modules before, between and after",
+       .pre_timestep = {OTHER, HISTORY, OTHER, RETIRE},
+       .substep_phase = {OTHER},
+       .post_timestep = {OTHER},
+       .post_snapshot = {OTHER}},
+
+      {.name = "history without a survival module",
+       .pre_timestep = {HISTORY},
+       .refusal = HISTORY " needs exactly one survival module after it"},
+      {.name = "a survival module without history",
+       .pre_timestep = {RETIRE},
+       .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 0"},
+      {.name = "history twice",
+       .pre_timestep = {HISTORY, HISTORY, RETIRE},
+       .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 2"},
+      {.name = "history again after the survival module",
+       .pre_timestep = {HISTORY, RETIRE, HISTORY},
+       .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 2"},
+      {.name = "one survival module twice",
+       .pre_timestep = {HISTORY, RETIRE, RETIRE},
+       .refusal = RETIRE " must be listed exactly once in modules.pre_timestep (found 2"},
+      {.name = "the survival module first",
+       .pre_timestep = {RETIRE, HISTORY},
+       .refusal = RETIRE " must come after " HISTORY},
+
+      {.name = "history in a substep phase only",
+       .pre_timestep = {RETIRE},
+       .substep_phase = {HISTORY},
+       .refusal = HISTORY " is listed in phase 'physics'"},
+      {.name = "history in a substep phase too",
+       .pre_timestep = {HISTORY, RETIRE},
+       .substep_phase = {HISTORY},
+       .refusal = HISTORY " is listed in phase 'physics'"},
+      {.name = "history in post_timestep too",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_timestep = {HISTORY},
+       .refusal = HISTORY " is listed in phase 'post_timestep'"},
+      {.name = "history in post_snapshot too",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_snapshot = {HISTORY},
+       .refusal = HISTORY " is listed in phase 'post_snapshot'"},
+      {.name = "the survival module in a substep phase too",
+       .pre_timestep = {HISTORY, RETIRE},
+       .substep_phase = {OTHER, RETIRE},
+       .refusal = RETIRE " is listed in phase 'physics'"},
+      {.name = "the survival module in post_timestep only",
+       .pre_timestep = {HISTORY},
+       .post_timestep = {RETIRE},
+       .refusal = RETIRE " is listed in phase 'post_timestep'"},
+      {.name = "the survival module in post_snapshot too",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_snapshot = {RETIRE},
+       .refusal = RETIRE " is listed in phase 'post_snapshot'"},
+
+      {.name = "rank match in pre_timestep",
+       .pre_timestep = {HISTORY, RETIRE, RANK},
+       .refusal = RANK " cannot be listed with " HISTORY},
+      {.name = "rank match in a substep phase",
+       .pre_timestep = {HISTORY, RETIRE},
+       .substep_phase = {RANK},
+       .refusal = RANK " cannot be listed with " HISTORY},
+      {.name = "rank match in post_timestep",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_timestep = {RANK},
+       .refusal = RANK " cannot be listed with " HISTORY},
+      {.name = "rank match in post_snapshot",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_snapshot = {RANK},
+       .refusal = RANK " cannot be listed with " HISTORY},
+      {.name = "rank match in place of the survival module",
+       .pre_timestep = {HISTORY, RANK},
+       .post_snapshot = {RANK},
+       .refusal = RANK " cannot be listed with " HISTORY},
+  };
+  static const struct {
+    const char *module;
+    int (*init)(void);
+    int (*cleanup)(void);
+  } callers[] = {
+      {HISTORY, sham_halo_history_init, sham_halo_history_cleanup},
+      {RETIRE, sham_retire_orphans_init, sham_retire_orphans_cleanup},
+  };
+
+  for (size_t k = 0; k < COUNT(cases); k++) {
+    configure(&cases[k]);
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = sham_check_pipeline_order(sham_survival_modules);
+    TEST_ASSERT(as_expected(&cases[k], "the check", rc, sham_captured_log()), cases[k].name);
+
+    for (size_t c = 0; c < COUNT(callers); c++) {
+      if (!lists(&cases[k], callers[c].module)) {
+        continue;
+      }
+      TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+      const int init_rc = callers[c].init();
+      TEST_ASSERT(as_expected(&cases[k], callers[c].module, init_rc, sham_captured_log()),
+                  cases[k].name);
+      callers[c].cleanup();
+    }
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_two_survival_modules_are_refused
+ * @brief  A list with a second survival module accepts either and refuses both together
+ */
+int test_two_survival_modules_are_refused(void) {
+  static const char *const survival_modules[] = {RETIRE, SECOND_SURVIVAL, NULL};
+  static const struct PipelineCase cases[] = {
+      {.name = "the first survival module", .pre_timestep = {HISTORY, RETIRE}},
+      {.name = "the second survival module", .pre_timestep = {HISTORY, SECOND_SURVIVAL}},
+      {.name = "both",
+       .pre_timestep = {HISTORY, RETIRE, SECOND_SURVIVAL},
+       .refusal = RETIRE " and " SECOND_SURVIVAL " are both survival modules"},
+      {.name = "the second in post_timestep",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_timestep = {SECOND_SURVIVAL},
+       .refusal = SECOND_SURVIVAL " is listed in phase 'post_timestep'"},
+      {.name = "the second before history",
+       .pre_timestep = {SECOND_SURVIVAL, HISTORY},
+       .refusal = SECOND_SURVIVAL " must come after " HISTORY},
+  };
+  for (size_t k = 0; k < COUNT(cases); k++) {
+    configure(&cases[k]);
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = sham_check_pipeline_order(survival_modules);
+    TEST_ASSERT(as_expected(&cases[k], "the check", rc, sham_captured_log()), cases[k].name);
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_startup_applies_the_rule
+ * @brief  module_system_init() starts sham_rank_match's own pipeline and refuses it beside history
+ */
+int test_startup_applies_the_rule(void) {
+  ensure_modules_registered();
+
+  set_sham_test_parameters(NULL, NULL); /* model.seed_all_subhalos is off, as in its run files */
+  test_pre_timestep_add(RANK, PROCESSING_MODE_FULL_HALO);
+  test_post_snapshot_add(RANK, PROCESSING_MODE_SNAPSHOT);
+  TEST_ASSERT_EQUAL(module_system_init(), 0, "sham_rank_match starts without the other modules");
+  TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "and cleans up");
+
+  set_sham_test_parameters(NULL, NULL);
+  MimicConfig.SeedAllSubhalos = 1;
+  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
+  sham_add_parameter("ShamHistoryMinParticles", "20");
+  sham_add_parameter("ShamMajorMergerRatio", "0.25");
+  test_pre_timestep_add(RANK, PROCESSING_MODE_FULL_HALO);
+  test_pre_timestep_add(HISTORY, PROCESSING_MODE_FULL_HALO);
+  test_pre_timestep_add(RETIRE, PROCESSING_MODE_FULL_HALO);
+  test_post_snapshot_add(RANK, PROCESSING_MODE_SNAPSHOT);
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+  const int rc = module_system_init();
+  const char *log = sham_captured_log();
+  TEST_ASSERT(rc != 0 && strstr(log, RANK " cannot be listed with " HISTORY) != NULL,
+              "the three together are refused at startup");
+  module_system_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * MAIN
+ * ============================================================================ */
+
+int main(void) {
+  printf("%s", BLUE);
+  printf("============================================================\n");
+  printf("Test Suite: the order of the sham pipeline\n");
+  printf("============================================================\n");
+  printf("%s", NC);
+
+  init_memory_system(0);
+  initialize_error_handling(LOG_LEVEL_WARNING, NULL);
+
+  TEST_RUN(test_every_violation_is_refused);
+  TEST_RUN(test_two_survival_modules_are_refused);
+  TEST_RUN(test_startup_applies_the_rule);
+
+  TEST_SUMMARY();
+  return TEST_RESULT();
+}

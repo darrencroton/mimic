@@ -17,12 +17,14 @@
 #ifndef SHAM_TEST_FIXTURES_H
 #define SHAM_TEST_FIXTURES_H
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "core/module_registry.h"
 #include "include/globals.h"
 #include "include/types.h"
+#include "util/error.h"
 
 /* Test statistics (required for TEST_RUN macro) */
 static int passed = 0;
@@ -57,6 +59,46 @@ static inline void sham_add_parameter(const char *name, const char *value) {
   const int i = MimicConfig.NumModelParams++;
   snprintf(MimicConfig.ModelParams[i].param_name, MAX_STRING_LEN, "%s", name);
   snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
+}
+
+/**
+ * Test fixture: list the package's shortest history pipeline in pre_timestep, for a test that
+ * calls a module's init() directly. The array is static, so reset_config() is enough to drop it;
+ * a test that goes on to module_system_cleanup() builds its own with test_pre_timestep_add().
+ */
+static inline void sham_list_history_pipeline(void) {
+  static struct PhaseModuleConfig pipeline[] = {
+      {.module_name = "sham_halo_history", .processing_mode = PROCESSING_MODE_FULL_HALO},
+      {.module_name = "sham_retire_orphans", .processing_mode = PROCESSING_MODE_FULL_HALO},
+  };
+  MimicConfig.pre_timestep = pipeline;
+  MimicConfig.num_pre_timestep = 2;
+}
+
+/** Log file and text of sham_capture_log() and sham_captured_log() */
+static FILE *sham_log_file = NULL;
+static char sham_log_text[1 << 14];
+
+/** Route every log line at INFO and above into a file; false, changing nothing, without one */
+static inline bool sham_capture_log(void) {
+  sham_log_file = tmpfile();
+  if (sham_log_file == NULL) {
+    return false;
+  }
+  initialize_error_handling(LOG_LEVEL_INFO, sham_log_file);
+  return true;
+}
+
+/** Stop a successful sham_capture_log() and return what was logged */
+static inline const char *sham_captured_log(void) {
+  fflush(sham_log_file);
+  rewind(sham_log_file);
+  const size_t n = fread(sham_log_text, 1, sizeof(sham_log_text) - 1, sham_log_file);
+  sham_log_text[n] = '\0';
+  fclose(sham_log_file);
+  sham_log_file = NULL;
+  initialize_error_handling(LOG_LEVEL_WARNING, NULL);
+  return sham_log_text;
 }
 
 /** The nine sham_rank_match parameters in run-file order */
