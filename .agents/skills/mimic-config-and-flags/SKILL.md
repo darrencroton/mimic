@@ -93,6 +93,7 @@ Summary table; full per-key semantics, parse behavior, and the simulation_info-v
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `model.name` | string | required | Must match the compiled model (`MIMIC_COMPILED_MODEL`) or startup fails |
+| `model.seed_all_subhalos` | exactly `true` or `false` | `false` | `true` creates a galaxy on every halo that inherits none, satellites included (`false`: FoF centrals only). Run-file only; `MimicConfig.SeedAllSubhalos`. Recorded as `RunProperties/SeedAllSubhalos` = 1 only when on. Consequences: `docs/USER-GUIDE.md`, Run File Structure |
 | `simulation.name` | string | required | Selects `simulations/<name>/`; loads its `simulation_info.yaml` |
 | `simulation.config` | string | from sim pkg | Path to the simulation_info file (rarely overridden) |
 | `simulation.cosmology.omega_matter` | double | sim pkg | Ωm |
@@ -196,6 +197,8 @@ ls models/*/parameter_units.yaml
 grep -rn "MIMIC_BASELINE_RTOL" tests/framework/harness.py; grep -n "NO_COLOR" scripts/console.py scripts/lib/colors.sh
 # Registered reader names (the valid input.tree_type values), both registries
 grep -n "\.name = " src/io/vertical/*.c src/io/horizontal/*.c
+# The galaxy-creation setting: whitelist entry, reset, parse, the rule, the HDF5 record
+grep -rn "seed_all_subhalos\|SeedAllSubhalos" src/core src/io/output src/include/types.h
 # The identity multiplier: whitelist entry, parse, default seeding, vertical rejection
 grep -n "unique_galaxy_id_multiplier\|UniqueGalaxyIDMultiplier" src/core/read_parameter_file.c src/include/types.h
 ```
