@@ -723,8 +723,8 @@ class TestRefusals(ReportCase):
 
     def test_known_bad_altered_or_mismatched_inputs(self):
         """A region.npz whose SHA-256 is not the recorded one; a confirmation without
-        --benchmark; a check of another run than the benchmark's best; a spec edited after the
-        outputs were written; an --out that exists; a width threshold out of range."""
+        --benchmark; a check of another run than the benchmark's best; an --out that exists; a width
+        threshold out of range."""
         copy = tmp_path(self) / "region"
         shutil.copytree(self.region, copy)
         (copy / "region.npz").write_bytes(b"altered")

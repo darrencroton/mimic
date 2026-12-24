@@ -275,7 +275,7 @@ class TestSage26Spec(unittest.TestCase):
         cls.spec = load_calibration_spec(SAGE26_SPEC, REPO_ROOT)
         cls.sage16 = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
 
-    def test_sage26_uses_the_full_mini_millennium_box_at_ten_substeps(self):
+    def test_sage26_uses_the_full_mini_millennium_box_and_holds_substeps_at_ten(self):
         spec = self.spec
         self.assertEqual((spec.model, spec.simulation), ("sage26", "mini-millennium"))
         self.assertEqual(

@@ -38,8 +38,10 @@ bounding box); for every pair of searched parameters the non-implausible fractio
 :data:`GRID` x :data:`GRID` grid of their unit square (NaN for a cell with no sample point); and
 the shipped point (each searched parameter at the template's value) with its verdict. When no
 sampled point is non-implausible it also holds the best attainable point (the sample point with the
-smallest second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three upper bound
-``3 / n`` on the volume fraction, since "empty" is a Monte Carlo verdict.
+smallest second-largest ``I``), labelled :data:`BEST_ATTAINABLE`, and the rule-of-three value
+``3 / n`` on the volume fraction, since "empty" is a Monte Carlo verdict. ``3 / n`` is a 95% upper
+bound for independent uniform draws; the sample is scrambled Sobol, for which it is not a
+guaranteed bound.
 
 Waves (:func:`propose_wave`). ``n_runs + n_holdout`` points are drawn without replacement from the
 non-implausible sample points; when SubSteps is a range each row also gets a SubSteps coordinate
@@ -527,7 +529,11 @@ class Region:
 
     @property
     def rule_of_three(self) -> float:
-        """``3 / n``: the rule-of-three 95% upper bound on the fraction when the region is empty."""
+        """``3 / n``: the rule-of-three value for the fraction when the region is empty.
+
+        It is a 95% upper bound for independent uniform draws; the region's sample is scrambled
+        Sobol, for which it is not a guaranteed bound.
+        """
         return 3.0 / self.n
 
     @property
@@ -1255,7 +1261,7 @@ def propose_wave(
     if result.count == 0:
         raise RegionError(
             f"{result.path}: the region is empty (no non-implausible point among {result.n}; the "
-            f"volume fraction is below {result.rule_of_three:.3g} by the rule of three), so no "
+            f"rule-of-three value for the volume fraction is {result.rule_of_three:.3g}), so no "
             "wave can be drawn from it"
         )
     if result.count < wanted:
@@ -1388,7 +1394,7 @@ def report_region(
             f"{name} {value:.6g}" for name, value in zip(result.names, best.physical, strict=True)
         )
         report(
-            f"{BEST_ATTAINABLE} (rule-of-three upper bound on the volume fraction "
+            f"{BEST_ATTAINABLE} (rule-of-three value for the volume fraction "
             f"{result.rule_of_three:.3g}): second-largest I {best.second:.4g}, largest "
             f"{best.largest:.4g}, at {values}"
         )

@@ -776,8 +776,8 @@ def sensitivity_command(
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
         EmulatorError: If the emulator is unknown or fails verification.
         SensitivityError: If the settings, the SubSteps value or the emulator are refused.
-        RegionError: If the emulator is stale: its training sets now give another training
-            identity than its recorded one (:func:`mimic_bench.region.emulator_training`).
+        RegionError: If the emulator is stale: its training sets give a training identity other
+            than its recorded one (:func:`mimic_bench.region.emulator_training`).
         TrainingError, SobolDesignError: If the spec's store does not exist, or the emulator's
             training sets cannot be read.
         StoreLockedError: If the store is locked.

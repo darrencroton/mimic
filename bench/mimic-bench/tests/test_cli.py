@@ -197,7 +197,7 @@ class TestStageErrors(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue())
         self.assertFalse((root / "fake_mimic_runs.log").exists())
 
-    def test_an_interruption_exits_2_with_a_message_for_every_command(self):
+    def test_region_and_adopt_interruptions_exit_2_with_default_and_custom_messages(self):
         """Ctrl-C ends a command with ``error: <message>`` and exit 2, never a traceback: the
         message is the command's own (``adopt``) or the default (``region``, which sets none)."""
         cases = (

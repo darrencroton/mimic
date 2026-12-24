@@ -2,7 +2,7 @@
 
 A fixture repository (a model package with its parameter ranges and template, a simulation's
 metadata and scale-factor list, and five small observation tables) is written to a temporary
-directory; the known-good spec is checked field by field and each refusal is a one-change copy
+directory; the known-good spec is checked field by field and each refusal uses a variant
 of it. The real ``specs/sage16-calibration.yaml`` is loaded against this repository, and the
 defects a spec can carry (a wrong snapshot, mislabelled bins, an h slip) are each shown refused.
 A spec without the optional ``substeps`` or ``switches`` is loaded, its ``held_fixed`` listed,
@@ -253,7 +253,7 @@ class TestKnownGood(LoaderCase):
 
 
 class TestRefusals(LoaderCase):
-    """One known-bad case per refusal, each a one-change copy of the known-good spec."""
+    """One known-bad case per refusal, each a variant of the known-good spec."""
 
     def changed(self, edit) -> dict:
         """A copy of the known-good spec with ``edit(raw)`` applied."""

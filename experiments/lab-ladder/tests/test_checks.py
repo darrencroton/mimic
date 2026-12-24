@@ -993,7 +993,7 @@ class LastRungTests(LadderCase):
         path.write_text(text[:start] + text[end:])
         self.fails(self.judge("sage16"), r"value of output is \(absent\)", 1)
 
-    def test_order_of_sub_keys_counts_and_of_top_level_keys_does_not(self) -> None:
+    def test_output_key_order_matters_and_top_level_order_does_not(self) -> None:
         path = self.rung("sage16-10-radio-mode")
         text = path.read_text()
         start, end = text.index("model:\n"), text.index("output:\n")
@@ -1030,9 +1030,8 @@ class LastRungTests(LadderCase):
         assert_unreadable_inputs_are_errors(self, "sage16-10-radio-mode", "a: [1")
 
 
-# A ladder of four rungs with, beside it, the run files a person would write for it. It has what
-# the real one has not: one module under two modes, a new phase between two others, and a rung in
-# the middle with a time step of its own.
+# A three-rung ladder and hand-written run files. It exercises one module in two modes, an early
+# phase before a late phase, and a middle rung with its own time step.
 SMALL_LADDER = """boxes:
   mini-millennium: {snapshots: shipped}
 packages:
@@ -1713,6 +1712,26 @@ class JoinControlTests(LadderCase):
             checks.main(["join-control"])
         self.assertEqual(stop.exception.code, 64)
 
+    def test_run_file_that_sets_hubble_h_is_an_error_and_other_cosmology_is_not(self) -> None:
+        # Mimic runs with a run file's hubble_h in place of the box's, from which the product is
+        # computed.
+        paths = (self.control(), self.rung(JOIN), self.shipped("sage16"))
+        old = f"simulation:\n  name: {BOXES[0]}\n"
+        for path in paths:
+            with self.subTest(path.name):
+                text = path.read_text()
+                replace_text(path, old, f"{old}  cosmology:\n    hubble_h: 0.5\n")
+                try:
+                    self.errors(
+                        self.judge(),
+                        rf"^{re.escape(str(path))}: simulation\.cosmology\.hubble_h is set",
+                    )
+                finally:
+                    path.write_text(text)
+        for path in paths:
+            replace_text(path, old, f"{old}  cosmology:\n    omega_matter: 0.5\n")
+        self.passes(self.judge())
+
     def test_ladder_of_one_package_is_an_error(self) -> None:
         text = self.ladder.read_text()
         self.ladder.write_text(text[: text.index("\n  sage26:\n")] + "\n")
@@ -1959,7 +1978,7 @@ class SameContentTests(SameContentCase):
                     )
                     self.fails(self.judge(), f"model_000.hdf5: .*Version attribute {key}", 1)
 
-    def test_every_tag_git_allows_is_a_version(self) -> None:
+    def test_versions_accept_release_tags_and_commit_forms(self) -> None:
         commit = "ef1cd8e9"
         for value, passes in (
             ("v1.8", True),
@@ -2496,7 +2515,7 @@ class ControlTests(SameContentCase):
                 self.write_control(text.replace(old, new))
                 self.fails(self.judge(control=True), pattern)
 
-    def test_file_path_must_lead_to_the_copy(self) -> None:
+    def test_file_path_basename_must_match_the_run_file_copy(self) -> None:
         self.write_control()
         edit_json(self.b / INFO, "parameters", "file_path", value="runfiles/another.yaml")
         self.fails(self.judge(control=True), r"parameters\.file_path", 1)

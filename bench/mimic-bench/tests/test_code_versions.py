@@ -167,8 +167,7 @@ GOLDEN_OUTPUTS = {
 Two causes move an output. An edit to the identity's code: then the identity's version in
 ``code_versions.py`` is bumped and the next entry added, and an entry so recorded is never edited.
 Or drift under the code: a change to a fixture the output rests on (``tests/common.py``'s fake
-Mimic, ``test_training.py``'s store, ``test_fit_definition.py``'s fit, the fixtures they build on in
-``test_target_kinds.py``, ``test_reduction.py``, ``test_calibration_spec.py`` and
+Mimic, ``tests/fixtures.py``'s store and fit and the fixtures they build on,
 ``tests/specs/mini-store-test.yaml``, or the Sobol design of ``mimic_bench/design.py``) or to a
 pinned library such as numpy or scipy. To tell them apart, run the previous commit's identity code
 against the new fixtures or library: if its output moves the same way, the move is drift, and the
@@ -259,10 +258,11 @@ def golden_failure(identity: str, digest: str, golden=GOLDEN_OUTPUTS) -> str | N
         f"records {recorded}. If an edit to the identity's code moved it, bump "
         f"CODE_VERSIONS[{identity!r}] in code_versions.py and add the next entry, "
         f"{version + 1}: {digest!r} (an entry so recorded is never edited). If instead a fixture "
-        "the output rests on (tests/common.py, test_training.py, test_fit_definition.py and the "
-        "fixtures they build on, the Sobol design) or a pinned library (numpy, scipy) changed, run "
-        "the previous commit's identity code against the new fixtures or library: if its output "
-        f"moves the same way, it is drift, so re-record entry {version} without a bump." + note
+        "the output rests on (tests/common.py, tests/fixtures.py, "
+        "tests/specs/mini-store-test.yaml, the Sobol design) or a pinned library (numpy, scipy) "
+        "changed, run the previous commit's identity code against the new fixtures or library: "
+        f"if its output moves the same way, it is drift, so re-record entry {version} without a "
+        "bump." + note
     )
 
 
@@ -454,9 +454,10 @@ class TestGoldenOutputs(HandStoreCase):
     """What each identity's code computes on fixed fixtures, pinned per code version.
 
     The reducer set: :func:`reduce_run` of a fake-Mimic run of a fixed run file under the test
-    spec ``tests/specs/mini-store-test.yaml`` plus :data:`GOLDEN_MEDIAN`. Training:
-    ``test_training``'s hand-written store (sets ``a`` and ``b``). The fit:
-    ``test_fit_definition``'s known-good fit definition, its observed values and sigmas.
+    spec ``tests/specs/mini-store-test.yaml`` plus :data:`GOLDEN_MEDIAN` and
+    :data:`GOLDEN_SELECTED`. Training: :class:`fixtures.HandStoreCase`'s hand-written store (sets
+    ``a`` and ``b``). The fit: the known-good fit definition of :func:`fixtures.fit_spec_raw` and
+    :func:`fixtures.good_fit`, its observed values and sigmas.
     """
 
     def setUp(self):

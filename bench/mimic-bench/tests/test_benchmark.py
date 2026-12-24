@@ -1052,7 +1052,8 @@ class TestBenchmarkCommand(BenchmarkCase):
         stored summary rewritten from that chain: the classification the agreement rests on
         (:func:`posterior_classes`) is the searched parameters' alone, the first parameter has no
         inert partner, and every class equals the one the same draws without the inert column
-        give (``|r|`` to 1e-12, the correlation of 13 columns against that of 14)."""
+        give (``|r|`` to 1e-12, the correlation of the two searched columns against their
+        correlation in all three columns)."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
         chain = np.load(self.region / "posterior-draws.npz")["chain"].copy()
         chain[:, :, -1] = chain[:, :, 0]
@@ -1711,9 +1712,10 @@ class TestSearchControls(BenchmarkCase):
         self.assertEqual(sequential[0], [swarms[0]["sets"][0]])
 
     def test_a_rerun_on_a_full_store_makes_no_run_and_the_same_bytes(self):
-        """A rerun on the full store rewrites the same bytes, and the fake Mimic's run log (a
-        counting runner) shows no new run and no new set. Known-bad: the same counter shows the runs
-        a benchmark that asks for more (a second iteration) makes."""
+        """A rerun on the full store gives the same ``benchmark.json`` bytes, adds no line to the
+        fake Mimic's run log (one line per run) and leaves the store's design files as they were.
+        Known-bad: the same run log shows the runs a benchmark that asks for more (a second
+        iteration) makes."""
         first, _ = self.written()
         before = (self.runs_logged(), self.designs())
         again, _ = self.written()

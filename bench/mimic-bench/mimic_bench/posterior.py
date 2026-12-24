@@ -15,9 +15,9 @@ kept, unweighted, because ``var_emu_k`` and ``V_k`` depend on x; the constant ``
 column is dropped. ``V_k(x)`` is the noise variance of the training run nearest to x, so the
 likelihood has a jump wherever the nearest run changes (:data:`PIECEWISE_NOTE`). A statistic may
 declare a ``sense`` (``upper`` or ``lower``, a limit; :func:`mimic_bench.fit_definition.sided`):
-its columns have the censored term ``w_s(k) ln Phi(d_k)`` in place of the bracket, ``Phi`` the
-standard normal CDF and ``d_k`` the standardised distance on the satisfied side
-(:data:`CENSORED_NOTE`), so a limit's term does not favour a smaller ``S_k``.
+its columns contribute ``w_s(k) ln Phi(d_k)`` to ``log L``, in place of the whole two-sided
+contribution, ``Phi`` the standard normal CDF and ``d_k`` the standardised distance on the
+satisfied side (:data:`CENSORED_NOTE`), so a limit's term has no ``ln S_k`` term.
 
 Prior (:func:`log_prior`). Flat in the sampled coordinates: each searched parameter's unit
 coordinate, linear in its scale coordinate (flat in log10 of the value for a ``log`` parameter), and
@@ -444,7 +444,8 @@ class PriorRegion:
     """The prior's support and what evaluates it (:func:`prior_region`).
 
     The support is the sampled unit box restricted to the non-implausible points of ``fit`` on
-    ``emulator``, each judged at its own inert value, at the region's SubSteps.
+    ``emulator``, each judged at its own inert value, at the region's SubSteps; the whole sampled
+    unit box when the region is empty.
 
     Attributes:
         sampled: The sampled coordinates' indices among the emulator's inputs, in the chain's
@@ -756,8 +757,9 @@ def shortfalls(
 ) -> tuple[Shortfall, ...]:
     """The coordinates that miss a convergence condition, each with every condition it misses.
 
-    The window and the ESS are always judged; the chain length only with ``steps`` (the retained
-    steps) and the split R-hat only with ``rhat`` (:func:`split_rhat`). The sampler passes both.
+    The window is always judged, and the ESS only when the window is found; the chain length only
+    with ``steps`` (the retained steps) and the split R-hat only with ``rhat``
+    (:func:`split_rhat`). The sampler passes both.
     """
     ess = correlation.ess
     dimension = ess.size
@@ -1600,8 +1602,12 @@ def check_levels(levels: Sequence[float]) -> tuple[float, ...]:
 
 
 def default_split_bounds(levels: Sequence[float]) -> tuple[float, float]:
-    """The central bounds of the largest level: ``((1 - L) / 2, 1 - (1 - L) / 2)``, so a truth's
-    ``q`` is inside exactly when the truth lies in the containment interval."""
+    """The central bounds of the largest level: ``((1 - L) / 2, 1 - (1 - L) / 2)``.
+
+    A truth's ``q`` (the fraction of draws below it) inside these bounds agrees with the truth
+    inside the level's interval, whose ends are interpolated between draws, except for a truth
+    between the two draws next to an end.
+    """
     tail = (1.0 - max(levels)) / 2.0
     return tail, 1.0 - tail
 
@@ -2032,9 +2038,8 @@ def posterior_document(
     the convergence and the summary.
 
     ``conditioned`` holds only what the posterior conditions (SubSteps when it is an input).
-    ``settings`` holds ``senses``, the sense of each statistic whose usable columns the likelihood
-    used, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when one of those statistics has a
-    sense.
+    ``settings`` holds ``senses``, the sense of each one-sided statistic with a usable likelihood
+    column, and ``likelihood`` gains :data:`CENSORED_NOTE`, only when there is such a statistic.
 
     Raises:
         RuntimeError: If the summary's last row is not its one inert row (an internal failure:
@@ -2281,17 +2286,17 @@ def read_posterior(
     """The posterior written beside ``region`` (:func:`mimic_bench.region.read_region_directory`),
     read once (UTF-8) and checked; the caller holds the store lock.
 
-    The checks, in order: the format version (:func:`refuse_format`); the spec file's SHA-256 (the
-    region's), the fit identity, the reducer-set identity (when given), the region file's SHA-256,
-    the searched parameters (the region's), the inert coordinate's name (the spec's) and column
-    (the last), and the levels (:func:`check_levels`); the summary's rows
-    (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's scale and searched
-    range against the spec's sampled coordinate (:func:`sampled_parameters`); the draws file's
-    SHA-256; and its chain's shape: at least 2 steps of points of the searched parameters and the
-    inert coordinate. The levels a consumer needs are its own check. The scales and ranges are
-    checked because they come from the model's ranges file, which the spec's SHA-256 does not
-    cover; the other values the writer computed (the intervals, the chain's points) are not checked
-    again.
+    The checks, in order: the format version (:func:`refuse_format`); the presence of the recorded
+    fields; the levels (:func:`check_levels`); the spec file's SHA-256 (the region's), the fit
+    identity, the reducer-set identity (when given), the region file's SHA-256, the searched
+    parameters (the region's), and the inert coordinate's name (the spec's) and column (the last);
+    the summary's rows (:func:`check_summary_rows`) and values (:func:`summary_of`), each row's
+    scale and searched range against the spec's sampled coordinate (:func:`sampled_parameters`);
+    the draws file's SHA-256; and its chain's shape: at least 2 steps of points of the searched
+    parameters and the inert coordinate. The levels a consumer needs are its own check. The scales
+    and ranges are checked because they come from the model's ranges file, which the spec's SHA-256
+    does not cover; the other values the writer computed (the intervals, the chain's points) are not
+    checked again.
 
     Raises:
         error: Naming the file and the field at fault.

@@ -1168,8 +1168,9 @@ static int64_t horizontal_process_fof_group(struct HorizontalDriverState *state,
   int64_t fofhalo = central;
 
   /* This group's galaxies live in its generation's pool, and any record it
-   * creates is identified in the run's published space: only .unit is this
-   * snapshot's; rows_per_unit, fits and units are run-wide. */
+   * creates is identified in the run's published space: .unit, and .row_offset
+   * in a partitioned run, are this snapshot's; rows_per_unit, fits and units
+   * are run-wide. */
   ws->pool = cur->pool;
   ws->identity = state->identity;
   ws->count = 0;

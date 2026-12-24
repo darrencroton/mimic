@@ -404,8 +404,8 @@ class TestReadParameterModules(unittest.TestCase):
     """The module map of a package: each parameter and the modules that declare it."""
 
     def test_known_good_three_modules(self):
-        """Two modules share Beta (listed sorted); a module with no parameters list, one with an
-        empty list and a utility directory with no dependencies add nothing."""
+        """Two modules share Beta (listed sorted); a module with an empty parameter list and a
+        utility directory with no dependencies add nothing."""
         package = tmp_path(self)
         write_module(
             package,
@@ -443,7 +443,7 @@ class TestShippedModuleMaps(unittest.TestCase):
         declare it in the package's ``module_info.yaml`` files; ``halos-only`` has no module, so
         its map is empty. A package without a row here fails the test. A directory of ``models/``
         named ``archive`` or starting with ``_`` is no package, as Mimic's discovery passes it over
-        (``scripts/discovery.py:189``)."""
+        (``live_model_roots()`` in ``scripts/discovery.py``)."""
         declared = {
             "halos-only": None,
             "hod": ("HODLogMmin", ("hod_populate",)),

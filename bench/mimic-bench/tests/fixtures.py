@@ -1063,8 +1063,8 @@ _BUILT: dict = {}
 
 
 class ReportCase(unittest.TestCase):
-    """The stored outputs of the module docstring, made once per test process (``test_compare``
-    and ``test_predict`` share them), and the report of them all."""
+    """The stored outputs described in the test_report module docstring, made once per test
+    process (``test_compare`` and ``test_predict`` share them), and the report of them all."""
 
     @classmethod
     def setUpClass(cls):
@@ -1846,8 +1846,8 @@ HAND_V = [
 """Three training runs r0, r1, r2 and their noise variances in c0, c1, c2, c3, c4.
 
 From POINT, in the searched coordinates (u_Alpha, u_Gamma): r0 at distance sqrt(0.02) = 0.141,
-r1 at sqrt(0.98) = 0.990, r2 at sqrt(0.18) = 0.424. In all four coordinates, r1 is nearest
-(sqrt(0.49 + 0.49 + 0 + 0.01) = 0.995 against r0's sqrt(0.01 + 0.01 + 1 + 0.81) = 1.353)."""
+r1 at sqrt(0.98) = 0.990, r2 at sqrt(0.18) = 0.424. In all four coordinates, r2 is nearest at
+sqrt(0.68) = 0.825, followed by r1 at sqrt(0.99) = 0.995 and r0 at sqrt(1.83) = 1.353."""
 
 
 class HandWorkedCase(AnalyticCase):
@@ -1919,7 +1919,7 @@ class RegionCommandCase(CommandCase):
 
 
 class Refused(ValueError):
-    """The error class the shared readers are given in the reader tables (here and in
+    """The error class the shared readers are given in the reader tables (in test_region and
     test_posterior), to show they raise the caller's."""
 
 

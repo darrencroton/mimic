@@ -6,7 +6,8 @@ Usage::
     python experiments/lab-ladder/generate.py            # write runfiles/<box>/<run name>.yaml
     python experiments/lab-ladder/generate.py --check    # write nothing; exit 1 on a difference
 
-``ladder.yaml`` states structure only. Every module entry, parameter value and time-step key is
+``ladder.yaml`` states the structure and two kinds of value only: the classic switch values and a
+rung's time-step settings. Every module entry and every other parameter value and time-step key is
 read at run time from the shipped run file ``models/<package>/input/<package>_<box>.yaml``, and
 the whole-box tree-file range from ``simulations/<box>/simulation_info.yaml``. A ladder that does
 not match a shipped run file is refused, naming the offender, and nothing is written.
@@ -127,7 +128,7 @@ def load_yaml(path: Path) -> Value:
 
     Raises:
         LadderError: The file is missing, is not valid YAML, repeats a key in one mapping, or
-            holds a quoted scalar, an alias, an anchor or a merge key.
+            holds a quoted or block scalar value, an alias or a merge key.
     """
     source = str(path)
     try:
@@ -147,7 +148,7 @@ def load_yaml(path: Path) -> Value:
 def _refuse_aliases(node: yaml.Node, source: str, seen: set[int]) -> None:
     """Refuse a node reached twice, which is how the composer represents an alias."""
     if id(node) in seen:
-        raise LadderError(f"{source}: anchors and aliases are not supported")
+        raise LadderError(f"{source}: aliases are not supported")
     seen.add(id(node))
     if isinstance(node, yaml.SequenceNode):
         for item in node.value:
@@ -259,9 +260,21 @@ def shipped_path(root: Path, package: str, box: str) -> Path:
 
 
 def load_shipped(root: Path, package: str, box: str) -> dict[str, Value]:
-    """Read a shipped run file and check the shape the generator relies on."""
+    """Read a shipped run file and check the shape the generator relies on.
+
+    Every run file of the ladder is made from a shipped run file, and the join control's product
+    reads ``hubble_h`` from the box's simulation_info.yaml, so a shipped run file that sets
+    ``simulation.cosmology.hubble_h``, which Mimic would run with instead, is refused.
+    """
     path = shipped_path(root, package, box)
     shipped = _require_mapping(load_yaml(path), str(path))
+    simulation = shipped.get("simulation")
+    cosmology = simulation.get("cosmology") if isinstance(simulation, dict) else None
+    if isinstance(cosmology, dict) and "hubble_h" in cosmology:
+        raise LadderError(
+            f"{path}: simulation.cosmology.hubble_h is set; the ladder reads hubble_h from "
+            f"simulations/{box}/simulation_info.yaml alone, so a run file may not override it"
+        )
     modules = _require_mapping(shipped.get("modules"), f"{path}: modules")
     if tuple(modules) != MODULES_KEYS:
         raise LadderError(
@@ -489,7 +502,9 @@ def resolve_claims(
             unknown = set(spec) - {"phase", "module", "mode"}
             phase, module = spec.get("phase"), spec.get("module")
             if unknown or not isinstance(phase, str) or not isinstance(module, str):
-                raise LadderError(f"{name}: entry {spec} needs phase and module, and nothing else")
+                raise LadderError(
+                    f"{name}: entry {spec} requires phase and module and permits an optional mode"
+                )
             label = f"{phase}:{module}" + (f":{spec['mode']}" if "mode" in spec else "")
             matches = [
                 t

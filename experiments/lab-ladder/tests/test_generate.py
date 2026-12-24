@@ -810,6 +810,31 @@ class Refusals(unittest.TestCase):
         (self.root / "models" / "sage16" / "input" / "sage16_millennium.yaml").unlink()
         self.assertIn("sage16_millennium.yaml", self.refused())
 
+    def test_shipped_file_that_sets_hubble_h_is_refused_and_other_cosmology_is_not(self) -> None:
+        # Mimic runs with a run file's hubble_h in place of the box's, which the join control's
+        # product reads. sage16's file gives the control its values; sage26's makes the join rung.
+        for package, key, refused in (
+            ("sage16", "hubble_h", True),
+            ("sage26", "hubble_h", True),
+            ("sage26", "omega_matter", False),  # last: it writes the run files
+        ):
+            with self.subTest(package=package, key=key):
+                path = self.root / "models" / package / "input" / f"{package}_millennium.yaml"
+                original = path.read_text()
+                old = "simulation:\n  name: millennium\n"
+                self.edit_shipped(
+                    package, old, f"{old}  cosmology:\n    {key}: 0.5\n", "millennium"
+                )
+                try:
+                    if refused:
+                        self.assertIn(
+                            f"{path}: simulation.cosmology.hubble_h is set", self.refused()
+                        )
+                    else:
+                        self.generated()
+                finally:
+                    path.write_text(original)
+
     # --- the join control ---------------------------------------------------------------------
 
     def edit_info(self, box: str, old: str, new: str) -> None:

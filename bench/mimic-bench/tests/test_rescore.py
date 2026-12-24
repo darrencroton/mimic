@@ -500,9 +500,9 @@ class TestRescore(RescoreCase):
 
     def test_known_bad_a_stale_emulator_is_refused(self):
         """Rescore recomputes its region through region.region after region.emulator_training, so an
-        emulator whose training sets now give another training identity than its recorded one (a
-        changed run, reduction, column transform or training code, simulated) is refused (exit 1),
-        naming both, and nothing is written. The known-good is every other rescore here."""
+        emulator whose training identity differs from the recorded one (a changed run, reduction,
+        column transform or training code, simulated) is refused (exit 1), naming both, and
+        nothing is written. The known-good is ``test_known_good_the_hand_worked_best_under_f2``."""
         before = self.f2["path"].read_bytes()
         real = region_module.training_data
 

@@ -185,7 +185,7 @@ A binned table has five quantities. `considered` is the number of objects its se
 | `reservoirs_galaxies_above_range` | of those, in a group at or above 10^16 `Msun/h` |
 | `reservoirs_galaxies_zero_mass` | of those, with `CentralMvir` zero |
 
-The `reservoirs_galaxies_*` rows count galaxies, while `groups` in `reservoirs.csv` counts groups, so the two are not equal.
+The `reservoirs_galaxies_*` rows count galaxies, while `groups` in `reservoirs.csv` counts groups, so the two need not be equal.
 
 ## `join_match.csv`
 

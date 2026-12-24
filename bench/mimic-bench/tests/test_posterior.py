@@ -164,7 +164,7 @@ from mimic_bench.region import (  # noqa: E402
 from mimic_bench.store_files import StoreLock  # noqa: E402
 
 FLOOR = 1e-10
-"""Every synthetic training run's noise variance: S = 1 + 1e-10 when var_emu is 1."""
+"""The noise variance of the synthetic training runs built on it: S = 1 + 1e-10 at var_emu 1."""
 
 
 def weighted_fit(spec, statistics, cut=3.0) -> FitDefinition:
@@ -238,8 +238,8 @@ class TestLogLikelihood(AnalyticCase):
         assert_approx(value[0], self.EXPECTED, rel_tol=1e-12)
 
     def test_known_bad_the_weight_multiplies_the_chi2_term_only(self):
-        """Doubling s's weight (2 to 4) moves log L by -1/2 x 2 x (6.666667 + 12.121212) =
-        -18.787879 exactly; weighting ln S as well would move it by a further -1/2 x 2 x (ln 0.15
+        """Doubling s's weight (2 to 4) moves log L by exactly -1/2 x 2 x (1/0.15 + 4/0.33) =
+        -18.787879; weighting ln S as well would move it by a further -1/2 x 2 x (ln 0.15
         + ln 0.33) = +3.005783."""
         base = log_likelihood(self.emulator, self.training, self.fit_of(), [POINT])[0]
         doubled = log_likelihood(self.emulator, self.training, self.fit_of(4.0), [POINT])[0]
@@ -307,6 +307,21 @@ class TestOneSidedLikelihood(AnalyticCase):
         terms = _terms(self.emulator, lookup, columns, column_weights(fit_, columns), x)
         expected = implausibility(self.emulator, self.training, fit_, x).second
         np.testing.assert_array_equal(terms.second, expected)
+
+    def test_known_good_the_ranking_i_of_a_limit_is_its_one_sided_residual(self):
+        """The limit's I is max(0, u_Alpha - 0.2) / sqrt(S0), 0 on the satisfied side; c2's is 1 /
+        sqrt(S2). Each column's V is its nearest run's in (u_Alpha, u_Gamma = 0.2): c0's is r0's
+        up to u_Alpha 0.8 (S0 0.15), r1's beyond (S0 0.20); c2's is r0's below 0.4 (S2 0.20), r2's
+        above (S2 0.44). The second-largest, the smaller of the two, is 0 at 0, 0.19 and 0.2;
+        0.01 / sqrt(0.15) = 0.0258199 at 0.21; 0.4 / sqrt(0.15) = 1.0327956 at 0.6; and at 1
+        c2's 1 / sqrt(0.44) = 1.5075567, below c0's 0.8 / sqrt(0.20) = 1.7888544."""
+        fit_ = self.fit_of("upper")
+        by_alpha = {0.0: 0.0, 0.19: 0.0, 0.2: 0.0, 0.21: 0.0258199, 0.6: 1.0327956, 1.0: 1.5075567}
+        x = np.array([[alpha, 0.2, 1.0, 0.0] for alpha in by_alpha])
+        columns = usable_columns(fit_, self.emulator, self.training)
+        lookup = NoiseLookup(self.training, columns.columns)
+        terms = _terms(self.emulator, lookup, columns, column_weights(fit_, columns), x)
+        assert_approx(terms.second, list(by_alpha.values()), abs_tol=1e-7)
 
     def test_known_good_the_censored_term_without_the_limits_ln_s(self):
         for alpha in (0.0, 0.19, 0.2, 0.21, 0.3):
@@ -618,7 +633,7 @@ class TestAutocorrelationBias(unittest.TestCase):
 
 class TestSplitRhat(unittest.TestCase):
     """The split R-hat on 1,000 steps of 56 walkers, so m = 112 sequences of n = 500: for
-    independent N(0, 1) draws R^2 - 1 = (B / (n W) - 1) / n, whose sd is about sqrt(2 / (m - 1))
+    independent N(0, 1) draws R^2 - 1 = (B / W - 1) / n, whose sd is about sqrt(2 / (m - 1))
     / n = 2.7e-4, so R lies within about 1e-3 of 1 and 0.01 is a wide tolerance; walkers in two
     groups 5 sd apart (B / n about 6.3, so R about 2.7) and a mean drifting by 3 sd within every
     walker (W about 1.19, B / n about 0.57, so R about 1.2) each exceed 1.1."""
@@ -714,8 +729,8 @@ class GaussianCase(AnalyticCase):
     columns g0, g1 with mean L u, targets L MU, S = 1 + 1e-10 and weight 1, where L^T L is the
     precision, so -1/2 sum_k (E_k - z_k)^2 / S = -1/2 (u - MU)^T P (u - MU) / (1 + 1e-10) (a
     covariance inflated by 1e-10, negligible); ln S is constant. The cut is 1e9, so the region is
-    the whole box: no restriction. MU is 6 sd inside the box in each parameter (0.45 - 6 x 0.05 =
-    0.15, 0.55 + 5.6 x 0.08 = 1), so the box truncates a negligible mass."""
+    the whole box: no restriction. The nearest box faces are 9 sd from the Alpha mean and 5.625 sd
+    from the Gamma mean, so the box truncates a negligible mass."""
 
     def setUp(self):
         super().setUp()
@@ -811,7 +826,7 @@ class TestGaussianSampler(GaussianCase):
 
 
 class TestPriorRestriction(DiscPosteriorCase):
-    """Three columns: d0 and d1 the disc's (weight 1e-9, so they add at most 1e-9 x 2 x 7.7^2 to
+    """Three columns: d0 and d1 the disc's (weight 1e-9, so they add at most 1e-9 x 2 x 12.12^2 to
     -2 log L: nothing), and g with E = (u_Alpha - 0.8) / 0.1, z = 0, S = 1 (weight 1), a Gaussian
     in u_Alpha centred on the disc's edge at (0.8, 0.5), flat in u_Gamma. The second-largest of
     {I_d, I_d, I_g} is I_d whatever I_g is, so the region is still the disc. The likelihood's
@@ -854,7 +869,7 @@ class TestPriorRestriction(DiscPosteriorCase):
 class TestFlatLikelihood(AnalyticCase):
     """A box region: columns b0, b1 with I = 3 max(|u_Alpha - 0.4| / 0.2, |u_Gamma - 0.6| / 0.3),
     below 3 exactly inside [0.2, 0.6] x [0.3, 0.9]; weight 1e-12, so the chi^2 term moves log L
-    by at most 1e-12 x 2 x 7.5^2 / 2 (flat). The posterior is uniform on the box: in u_Alpha the
+    by at most 1e-12 x 2 x 9^2 / 2 (flat). The posterior is uniform on the box: in u_Alpha the
     central interval at level L is [0.2 + 0.4 (1 - L) / 2, 0.6 - 0.4 (1 - L) / 2], so 68% is
     [0.264, 0.536], 90% [0.22, 0.58], 99.74% [0.20052, 0.59948]; in u_Gamma width 0.6 about 0.6.
     A uniform quantile's Monte Carlo sd is sqrt(p (1 - p) / n_eff) x the width; the tolerance is
@@ -1186,9 +1201,9 @@ def inert_band_case(band, linear: bool):
     0``; 10, implausible, for ``d > 0`` where the band is 0). Both columns are equal, so the
     second-largest I is theirs whatever a third column gives: at the region's inert value 0.5 the
     region is the box [0.2, 0.6] x [0.3, 0.9], and with a sampled inert value a point is inside
-    the prior exactly when it is in that box and ``d < band(u_Alpha)``. With ``linear`` a column
-    g (statistic t, weight 1) has the mean ``(u_Inert - 0.5) / 0.1``, target 0 and S = 1 + 1e-10:
-    log L is then a Gaussian of sd 0.1 in the inert coordinate."""
+    the prior exactly when it is in that box and ``d == 0 or d < band(u_Alpha)``. With ``linear`` a
+    column g (statistic t, weight 1) has the mean ``(u_Inert - 0.5) / 0.1``, target 0 and S = 1 +
+    1e-10: log L is then a Gaussian of sd 0.1 in the inert coordinate."""
 
     def mean(x):
         box = np.maximum(np.abs(x[:, 0] - 0.4) / 0.2, np.abs(x[:, 1] - 0.6) / 0.3)
@@ -1487,10 +1502,11 @@ class TestPosteriorDocumentInvariant(unittest.TestCase):
 
 
 def gate(rhat, steps=1000, walkers=56, tau=10.0) -> tuple[tuple, Chain]:
-    """Two coordinates whose window is found with tau ``tau`` (10): at ``steps`` retained steps of
-    ``walkers`` walkers the ESS is ``steps x walkers / 10`` (5,600 at the defaults, above the
-    target 1,000) and the chain ``steps / 10`` tau long (100, above 50). Returns the shortfalls
-    with the split R-hat ``rhat`` and a chain of those steps that records them."""
+    """Two coordinates whose window is found, the first with tau ``tau`` and the second with tau
+    10: at ``steps`` retained steps of ``walkers`` walkers the first's ESS is ``steps x walkers /
+    tau`` (5,600 at the defaults, above the target 1,000) and its chain ``steps / tau`` tau long
+    (100, above 50). Returns the shortfalls with the split R-hat ``rhat`` and a chain of those
+    steps that records them."""
     correlation = Autocorrelation(
         tau=np.array([tau, 10.0]),
         window=np.array([50, 50]),
@@ -2237,8 +2253,8 @@ class TestPosteriorCommand(RegionCommandCase):
         self.assertEqual(self.region_files(), [])
 
     def test_known_bad_too_few_distinct_starts_writes_nothing(self):
-        """A sample of 2 points has fewer than 8 distinct starts: exit 1 naming a larger --n,
-        after the sample is computed but before anything is written."""
+        """A sample of 2 points has fewer than the 12 distinct starts required by default: exit 1
+        naming a larger --n, after the sample is computed but before anything is written."""
         status, _, err = self.region("--n", "2", "--posterior", fit=self.wide_path)
         self.assertEqual(status, 1, err)
         self.assertIn("--n", err)
@@ -2246,10 +2262,11 @@ class TestPosteriorCommand(RegionCommandCase):
 
     def test_usage_mistakes_exit_2_and_usage_text(self):
         for arguments in (("--posterior", "--walkers", "0"), ("--posterior", "--ess", "-1")):
-            with contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(["region", "--spec", "s", "--fit", "f", "--emulator", "e", *arguments])
             self.assertEqual(caught.exception.code, 2)
+            self.assertIn("usage:", err.getvalue())
 
 
 class TestOneSidedPosteriorCommand(RegionCommandCase):

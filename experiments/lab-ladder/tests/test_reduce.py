@@ -91,7 +91,7 @@ def full_grid():
 
 
 def run_record(box, name, **changes):
-    """A sound ``run.json`` with the keys a driver may add beside the pinned ones."""
+    """A run record with the keys the reducer requires and extra fields it ignores."""
     record = {
         "name": name,
         "box": box,
@@ -859,7 +859,8 @@ class TestLadderFile(ReduceCase):
                     self.assertFalse(self.product.exists())
                 finally:
                     shutil.rmtree(directory)
-                    if self.product.exists():  # a failing row's product, set aside for the next row
+                    # A failing row's product is moved away, so the next row starts clean.
+                    if self.product.exists():
                         shutil.move(self.product, self.tmp / f"product left by the {case}")
 
     def test_a_ladder_that_is_no_ladder_is_refused(self):

@@ -779,7 +779,8 @@ class TestCaptionsWarningsAndInputHandling(PlotTestCase):
         self.assertIn(block + "\n\nDrawn from these tables", smf)
 
     def test_a_figure_without_outside_values_has_no_such_paragraph(self):
-        # The synthetic stellar-to-halo medians lie below their limit, so that figure is left out.
+        # The synthetic halo masses lie below the halo-mass axis's lower limit, so only
+        # `shmr_ladder` has values outside its axes and the paragraph for them.
         text, _, results = self.captions()
         for result in results:
             if result.name != "shmr_ladder":

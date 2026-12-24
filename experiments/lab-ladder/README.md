@@ -1,12 +1,12 @@
 # The Ladder
 
-The ladder builds galaxy formation up one step at a time: each rung is a Mimic run that adds one group of physics modules, or restores one group of switches, to the rung before it, until the last rung is the shipped model. It is climbed with two model packages (`sage16`, then `sage26`) on three boxes: mini-Millennium, Millennium and mini-Uchuu. The `sage26` rungs run the shipped pipeline whole: the join and classic rungs hold the five switches under `classic_switches` in `ladder.yaml` at their classic values, ram-pressure stripping among them, and each later rung restores one group, ram-pressure stripping last. Beside the rungs, each box has one more run, the join control, which is not a rung ([The join control](#the-join-control)). This directory holds everything needed to make its run files, runs, tables and figures again.
+The ladder builds galaxy formation up one step at a time: each rung is a Mimic run that builds on the rung before it, until the last rung is the shipped model. It is climbed with two model packages (`sage16`, then `sage26`) on three boxes: mini-Millennium, Millennium and mini-Uchuu. A `sage16` rung adds one group of physics modules, and the first adds none. The `sage26` rungs run the shipped pipeline whole: the join rung sets the five switches under `classic_switches` in `ladder.yaml` to their classic values, ram-pressure stripping among them, and uses a fixed time step; the classic rung restores the shipped time-step keys; and each later rung restores one group of switches, ram-pressure stripping last. Beside the rungs, each box has one more run, the join control, which is not a rung ([The join control](#the-join-control)). This directory holds everything needed to make its run files, runs, tables and figures again.
 
 Every command below is run from the repository root.
 
 ## The rungs
 
-There are 18 rungs, 11 of `sage16` and 7 of `sage26`. Each is named `<package>-<place>-<what it adds>`, and the part before the first hyphen is its model package. A `sage16` rung adds the modules of one group, in the shipped order, with the parameters the group lists; a `sage26` rung runs the shipped `sage26` pipeline whole: the join rung holds the switches under `classic_switches` at their classic values with a fixed time step, the classic rung restores the shipped time-step keys, and each later rung restores one group of switches to their shipped values. The last rung of each package is the package's shipped run file for the box, apart from the keys that are a rung's own: its tree-file range, output directory and output snapshots.
+There are 18 rungs, 11 of `sage16` and 7 of `sage26`. Each is named `<package>-<place>-<what it adds>`, and the part before the first hyphen is its model package. A `sage16` rung adds the modules of one group (the empty rung adds none), in the shipped order, with the parameters the group lists; a `sage26` rung runs the shipped `sage26` pipeline whole: the join rung holds the switches under `classic_switches` at their classic values with a fixed time step, the classic rung restores the shipped time-step keys, and each later rung restores one group of switches to their shipped values. The last rung of each package is the package's shipped run file for the box, apart from the keys that are a rung's own: its tree-file range, output directory and output snapshots.
 
 | Rung | What it adds to the rung before it |
 |---|---|
@@ -96,7 +96,7 @@ python experiments/lab-ladder/drive.py status
 
 ## The one command
 
-See first what it would do. This reports everything that would stop it, prints the command of every step, and changes nothing:
+See first what it would do. This reports every refusal the command would make before the first step, prints the command of every step, and changes nothing:
 
 ```bash
 python experiments/lab-ladder/ladder.py all --work "$WORK" --product "$PRODUCT" \
@@ -144,7 +144,7 @@ A build's source is every tracked file outside `experiments/lab-ladder/`. A buil
 
 ## Rerunning one step
 
-`--dry-run` prints the exact command of every step, to be run from the repository root. These are the steps on mini-Millennium:
+`--dry-run` prints the exact command of every step, to be run from the repository root. These are the steps on mini-Millennium, with one of the `check-runs` step's checks, the `verify-run` of one run, shown for all of them:
 
 ```bash
 python experiments/lab-ladder/generate.py

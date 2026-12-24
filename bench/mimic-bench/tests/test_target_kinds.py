@@ -18,9 +18,8 @@ three points, each equal to a target matching it to that row alone (worked by ha
 kind without it (``rowless``, the table kind's ``observed`` only) giving that column no value,
 which a check definition keeps and reports.
 
-This module also holds the fixture the error-model and fit-definition tests share:
-:class:`TargetCase`, the fixture repository of ``test_reduction`` with both ``selection_fraction``
-files, ``constant_fraction``'s and the further tables :data:`EXTRA_TABLES`.
+The error-model and fit-definition tests share :class:`fixtures.TargetCase`, which supplies the
+``selection_fraction`` files, ``constant_fraction``'s file and the further observation tables.
 """
 
 import math

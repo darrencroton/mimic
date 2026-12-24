@@ -836,7 +836,7 @@ def last_rung_is_shipped(package: str, box: str, root: Path = DEFAULT_ROOT) -> V
     """Decide whether a package's last rung is the run file the package ships, its own keys aside.
 
     The tree-file range, the output directory and the output snapshots are a rung's own. All else
-    is compared, in order but for the top-level keys.
+    is compared, in order but for the top-level keys and the phases under ``modules``.
 
     Args:
         package: A package of the ladder.
@@ -1312,6 +1312,9 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     without an exponent, as the generator reads it. Its ``model.name`` and ``simulation.name``
     must be the join rung's package and the box. The differences list each named parameter whose
     value is not the join rung's as a decimal in any finite form, with both values as written.
+    The product reads ``hubble_h`` from the box's simulation_info.yaml alone, so any of the three
+    run files read that sets ``simulation.cosmology.hubble_h``, which Mimic would run with
+    instead, is an error.
 
     Args:
         box: A box of the ladder.
@@ -1334,6 +1337,13 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
     for key, path in paths.items():
         with result.step(str(path)):
             document = _parse_texts(_read_input(path), path)
+            simulation = document.get("simulation")
+            cosmology = simulation.get("cosmology") if isinstance(simulation, dict) else None
+            if isinstance(cosmology, dict) and "hubble_h" in cosmology:
+                raise CheckError(
+                    f"{path}: simulation.cosmology.hubble_h is set, and the join control's product "
+                    f"reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+                )
             modules = _mapping(document.get("modules"), f"{path}: modules")
             parameters[key] = _mapping(modules.get("parameters"), f"{path}: modules.parameters")
             if key != "shipped":
@@ -1616,7 +1626,10 @@ def _data_tallies(a: h5py.Dataset, b: h5py.Dataset, block_rows: int) -> list[_Fi
 def _refuse_indirect(dtype: np.dtype, where: str) -> None:
     """Refuse a type whose stored bytes are pointers: variable-length data and references."""
     if dtype.hasobject:
-        raise CheckError(f"{where} holds variable-length data or references, which have no bytes")
+        raise CheckError(
+            f"{where} holds variable-length data or references, which cannot be compared as "
+            "fixed-size byte payloads"
+        )
 
 
 class _Hdf5Comparison:
@@ -1669,7 +1682,8 @@ class _Hdf5Comparison:
 
     def members(self, a: h5py.Group, b: h5py.Group, where: str, above: tuple[Any, ...]) -> None:
         """Compare two groups' links, then what their hard links lead to."""
-        # Links are compared as links: none is followed, so an external target may be absent.
+        # Links are compared as links, and only a name that is a hard link in both groups is
+        # followed, so an external target may be absent.
         names = set(a), set(b)
         for name in sorted(names[0] | names[1]):
             path = f"{where.rstrip('/')}/{name}"
@@ -2036,8 +2050,8 @@ def same_content(
 
     There is nothing to compare, and the verdict is an error, when no ``Galaxies`` dataset (the
     table of one snapshot's galaxies, which Mimic writes in every per-file output even for none,
-    and which has one dimension) was compared: neither output holds an HDF5 output with one, or only one of them does. A
-    table of no row is a table, and is compared.
+    and which has one dimension) was compared: the outputs hold no such dataset at a common file
+    and object path. A table of no row is a table, and is compared.
 
     Args:
         output_a: One run's ``output/`` directory.
@@ -2267,11 +2281,11 @@ def same_record(run_dir_a: Path, run_dir_b: Path) -> Verdict:
     count. Each field is one of four kinds, and what may differ must have its form in both
     records, whether or not it differs:
 
-    - Provenance, compared by form: ``executable_sha256`` (64 hexadecimal digits),
-      ``source_commit`` (40), ``started`` and ``finished`` (a UTC time as 2026-12-15T06:30:51Z).
-      The two records may hold any values of that form.
-    - The executable: ``executable`` must be ``builds/<package>-<box>/mimic`` of the record's own
-      package and box, and ``command`` a list of texts that starts with the record's own
+    - Provenance, compared by form: ``executable_sha256`` (64 lowercase hexadecimal digits),
+      ``source_commit`` (40 lowercase hexadecimal digits), ``started`` and ``finished`` (a UTC
+      time as 2026-12-15T06:30:51Z). The two records may hold any values of that form.
+    - The executable: ``executable`` must end in ``builds/<package>-<box>/mimic`` of the record's
+      own package and box, and ``command`` a list of texts that starts with the record's own
       ``executable``. Those two may differ between the records; the rest of the command, from its
       second item on, must be equal.
     - Measurements, not compared: ``wall_seconds``, ``hash_seconds``, ``peak_memory_gb``,

@@ -689,6 +689,26 @@ class RefusalTests(RefusalRig):
         self.assertEqual(self.printed(done), flat(expected))
 
 
+class ExtraFileTests(unittest.TestCase):
+    def test_only_a_file_the_generator_would_not_write_is_refused(self) -> None:
+        files = {f"{MINI}/a.yaml": "a\n", f"{MINI}/b.yaml": "b\n"}
+        for present, extras in (
+            ([f"{MINI}/a.yaml", f"{MINI}/b.yaml"], []),
+            ([f"{MINI}/a.yaml"], []),  # a missing run file is written, not refused
+            ([f"{MINI}/a.yaml", f"{MINI}/b.yaml", f"{MINI}/c.yaml"], [f"{MINI}/c.yaml"]),
+        ):
+            with self.subTest(present=present), tempfile.TemporaryDirectory() as tmp:
+                runfiles = Path(tmp)
+                for rel in present:
+                    (runfiles / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (runfiles / rel).write_text("out of date\n")  # a differing file is no extra
+                refusals = ladder.extra_file_refusals(files, runfiles)
+                self.assertEqual(
+                    [refusal.split(" is not a run file")[0] for refusal in refusals],
+                    [f"{LAB_REL}/runfiles/{rel}" for rel in extras],
+                )
+
+
 # ---------------------------------------------------------------------------------------------
 # A ladder that is not the committed one
 # ---------------------------------------------------------------------------------------------
@@ -1003,6 +1023,18 @@ class ExistingRunTests(RefusalRig):
         self.assertEqual(complete, [])
         self.assertEqual(len(refusals), 1)
         self.assertIn("complete, of no run of the ladder (a rung or the join control)", refusals[0])
+
+    def test_a_complete_shipped_control_of_a_box_named_is_not_warned_of(self) -> None:
+        # Millennium declares no shipped controls, so its run files plan none, and the reducer
+        # passes over a shipped-* directory; an unplanned complete rung is still listed.
+        control = self.work / "runs" / "millennium" / CONTROLS[0]
+        control.mkdir(parents=True)
+        drive.write_json_atomic(control / "run.json", {"state": "complete"})
+        self.add_run(f"millennium/{SAGE16[5]}")
+        context = ladder.WorkContext(self.root, self.work)
+        grid = reduce.grid_of(generate.load_ladder(LAB / "ladder.yaml"))
+        found = ladder.inspect_other_runs(context, [], ["millennium"], grid)
+        self.assertEqual(found, ([], [f"millennium/{SAGE16[5]}"]))
 
     def test_a_directory_of_no_box_is_refused(self) -> None:
         nowhere = self.work / "runs" / "nowhere"

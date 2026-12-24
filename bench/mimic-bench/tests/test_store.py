@@ -193,8 +193,8 @@ class TestRunKey(StoreCase):
             self.assertEqual(run_key(fields), planned.key)
             self.assertNotIn("InertControl", canonical)
 
-    def test_the_inert_coordinate_does_not_change_the_key(self):
-        """A row whose inert value differs maps to the same key."""
+    def test_run_keys_depend_on_both_digests_and_the_run_file_omits_inert_control(self):
+        """Both digests affect the key, and the run file omits InertControl."""
         spec = self.spec()
         template = parse_template(spec.template.read_bytes(), spec.template)
         row = sobol_design(spec, "test").rows[0]
@@ -3274,8 +3274,9 @@ class TestSobolDesign(unittest.TestCase):
                 else:
                     value = low + unit * (high - low)
                 self.assertAlmostEqual(row.value(parameter.name), value, delta=abs(value) * 1e-12)
-            # SubSteps in [10, 20], log: the drawn value rounded; u_SubSteps is the integer's.
-            drawn = 10 ** (1 + row.value("u_SubSteps_drawn") * math.log10(2))
+            # Mapping 2: the drawn coordinate maps log over [9.5, 20.5] and is rounded half up;
+            # u_SubSteps is the integer's.
+            drawn = 9.5 * (20.5 / 9.5) ** row.value("u_SubSteps_drawn")
             substeps = row.value("SubSteps")
             self.assertIsInstance(substeps, int)
             self.assertEqual(substeps, math.floor(drawn + 0.5))

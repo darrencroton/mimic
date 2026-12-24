@@ -72,9 +72,6 @@ CLEAR_RUN = "Clearing a run"
 EXTRA_FILE = "Clearing an extra run file"
 CONTINUE = "Continuing after a failed reduce or draw step"
 
-# How generate.compare begins its report of a file that is no run file of the ladder.
-EXTRA = "extra: "
-
 # The exit status checks.py gives with each verdict.
 VERDICT_STATUS = {"pass": 0, "fail": 1, "error": 2}
 
@@ -185,22 +182,22 @@ def directory_refusals(places: Places) -> list[str]:
     return refusals
 
 
-def extra_file_refusals(differences: Iterable[str]) -> list[str]:
+def extra_file_refusals(files: Iterable[str], runfiles: Path) -> list[str]:
     """Refuse each file among the run files that generate.py would not write, as it would itself.
 
     Args:
-        differences: What ``generate.compare`` reports.
+        files: The run files generate.py writes, relative to `runfiles`.
+        runfiles: The run-file directory.
     """
     return [
-        f"{LAB}/runfiles/{difference.removeprefix(EXTRA)} is not a run file of the ladder, and "
-        f"generate.py fails on it: move it to archive/ by hand ({see(EXTRA_FILE)})"
-        for difference in differences
-        if difference.startswith(EXTRA)
+        f"{LAB}/runfiles/{extra} is not a run file of the ladder, and generate.py fails on it: "
+        f"move it to archive/ by hand ({see(EXTRA_FILE)})"
+        for extra in sorted(generate.existing_files(runfiles) - set(files))
     ]
 
 
 def snapshot_refusals(root: Path, boxes: Iterable[str]) -> list[str]:
-    """Refuse a box whose tree files are not linked."""
+    """Refuse a box whose ``simulations/<box>/snapshots`` does not lead to a directory."""
     return [
         f"simulations/{box}/snapshots is missing or leads to no directory: make it a link to the "
         f"directory of the box's tree files ({see(NEEDS)})"
@@ -337,7 +334,7 @@ def inspect_other_runs(
     runs are still to be made, a directory that is no run of the ladder's grid (a rung or the join
     control; a shipped control, ``shipped-*``, aside) is refused whatever its state, and any other
     run that is not complete; of a complete run, which run file and which build made it is not
-    judged.
+    judged, and a complete shipped control is passed over, as the reducer passes it over.
 
     Args:
         ctx: The driver's context for the work directory.
@@ -347,7 +344,8 @@ def inspect_other_runs(
             and then only the states are judged.
 
     Returns:
-        The refusals, and the labels of the complete runs that this invocation does not make.
+        The refusals, and the labels of the complete runs that this invocation does not make and
+        the reducer reads.
     """
     refusals: list[str] = []
     complete: list[str] = []
@@ -393,10 +391,10 @@ def inspect_other_runs(
                         )
                     )
                     continue
-            if state == "complete":
-                complete.append(label)
-            else:
+            if state != "complete":
                 refusals.append(refuse_run(directory, state))
+            elif not directory.name.startswith(prefix):
+                complete.append(label)
     return refusals, complete
 
 
@@ -481,9 +479,7 @@ def make_plan(places: Places, boxes: Sequence[str], jobs: int) -> Plan:
         return plan
     plan.boxes = [box for box in ladder["boxes"] if not boxes or box in boxes]
     plan.refusals += snapshot_refusals(root, plan.boxes)
-    differences = generate.compare(files, root / LAB / "runfiles")
-    extras = extra_file_refusals(differences)
-    plan.refusals += extras
+    plan.refusals += extra_file_refusals(files, root / LAB / "runfiles")
 
     texts = {
         name.removesuffix(".yaml"): text

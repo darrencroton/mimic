@@ -1179,12 +1179,13 @@ BOUNDARIES = [
         put("benchmark", "agreement", "parameters", 0, "spread", 0.21),
     ),
 ]
-"""Per clause, the masked columns being two and the implausibility cut 3.0: a known-good change at
-the boundary and a known-bad one just beyond it (the implausibility clause is given the value just
-below the cut and the cut itself; the scores clause, the benchmark's own judgement, its recorded
-flag). The containment level is 0.90, so a truth is inside from q 0.05 to q 0.95; ``b``'s bad row
-places one half of the chain outside, and ``c``, which is neither identifiable nor constrained, is
-judged all the same."""
+"""Per clause, the masked columns being two and the implausibility cut 3.0: a known-good change and
+a known-bad one either side of the clause's threshold where it has one (the implausibility clause
+is given the value just below the cut and the cut itself; the inert width, which must exceed 0.80,
+is given 0.81 and 0.80; the scores clause, the benchmark's own judgement, its recorded flag). The
+containment level is 0.90, so a truth is inside from q 0.05 to q 0.95; ``b``'s bad row places one
+half of the chain outside, and ``c``, which is neither identifiable nor constrained, is judged all
+the same."""
 
 
 def clause_flags(result):
@@ -1198,10 +1199,10 @@ def clause_flags(result):
 
 
 class TestGates(unittest.TestCase):
-    """Each clause's known-good and known-bad control at its boundary, on hand-built records: the
-    known-bad one fails that clause and its gate only, and the verdict with it."""
+    """Each clause's known-good and known-bad control on hand-built records: the known-bad one
+    fails that clause and its gate only, and the verdict with it."""
 
-    def test_each_clause_passes_at_its_boundary_and_fails_just_beyond_it(self):
+    def test_each_clause_passes_its_known_good_control_and_fails_its_known_bad_one(self):
         cut = 3.0
         for gate, path, good, bad in BOUNDARIES:
             for change, second, passes in (
@@ -1300,7 +1301,7 @@ class TestGates(unittest.TestCase):
         self.assertTrue(plant.convergence_clause({"converged": True, "estimator": "tau"})["pass"])
         with self.assertRaises(PlantError) as caught:
             plant.convergence_clause({"converged": True})
-        self.assertIn("--region", str(caught.exception))
+        self.assertIn("records no convergence estimator", str(caught.exception))
 
 
 class TestExecutables(unittest.TestCase):

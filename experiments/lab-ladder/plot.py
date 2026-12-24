@@ -10,7 +10,7 @@ For each box it draws four figures, each as PNG at 200 dpi and as PDF, named
     smf_ladder     the stellar mass function, four panels (the two packages by two redshifts)
     shmr_ladder    the median stellar mass of centrals against halo mass, the same four panels
     sfrd_ladder    the cosmic star formation rate density against redshift, a panel per package
-    budget_ladder  the cosmic density of each reservoir at z = 0, a panel per package
+    budget_ladder  the cosmic density of each reservoir at the lowest redshift, a panel per package
 
 ``PRODUCT_DIR`` is the reducer's output, with ``tables/<box>/<rung>/`` beneath it. The boxes are
 those named with ``--box`` or, by default, every box that has the directory of at least one rung.
@@ -40,9 +40,10 @@ an axis (a table that is missing is reported on standard error; a value outside 
 error and, as a list under "Values outside the axes, so not seen:", in the figure's caption); 1 when
 there is nothing to draw, a table is unreadable, two tables disagree on a redshift or a figure
 cannot be written; 2 when the command refused to start: it was called wrongly or a file it would
-write already exists, so that a second call goes to another figures directory. Every table of every
-box is read and checked before anything is drawn, so an error leaves no figure and no
-``captions.md``, and the figures directory is made only once every check has passed.
+write already exists, so that a second call goes to another figures directory. Every table the
+figures use, of every box drawn, is read and checked before anything is drawn, so an error leaves
+no figure and no ``captions.md``, and the figures directory is made only once every check has
+passed.
 """
 
 import argparse
@@ -979,7 +980,7 @@ def _draw_baryon(ax, data, snapshot, result, package):
 
 
 def _draw_observed(ax, observed, data, result, panel):
-    """Draw the observed series on a z = 0 panel; return its legend entry."""
+    """Draw the observed series on a panel of the lowest redshift; return its legend entry."""
     handle = Line2D([], [], color=OBSERVED_COLOR, marker="o", linestyle="-", markersize=4)
     label = "\n".join(textwrap.wrap(OBSERVED_LABEL, OBSERVED_WRAP))
     if observed is None:
@@ -1329,7 +1330,7 @@ def figure_sfrd(data):
 
 
 def figure_budget(data):
-    """Draw ``budget_ladder``: each reservoir's cosmic density at z = 0, along each package's rungs."""
+    """Draw ``budget_ladder``: each reservoir's density at the lowest redshift, per package."""
     figure, axes = _new_figure(
         1,
         2,
@@ -1491,11 +1492,11 @@ def _baryon_sentence(data):
         )
     width = _width(data, "baryon_hmf.csv")
     return (
-        f"The dotted black line in every panel is the halo mass function of `{empty}`, "
-        "every `Type` 0 halo, with each halo placed at the baryon fraction "
-        f"({table.baryon_fraction}, as `baryon_hmf.csv` gives it) times its `Mvir`: the fraction "
-        f"scales the mass coordinate and not the density. Its bins are {width:g} dex wide in that "
-        f"baryon mass. The baryon line in both rows is `{empty}`'s."
+        "In each panel whose snapshot `baryon_hmf.csv` has, the dotted black line is the halo "
+        f"mass function of `{empty}`, every `Type` 0 halo, with each halo placed at the baryon "
+        f"fraction ({table.baryon_fraction}, as `baryon_hmf.csv` gives it) times its `Mvir`: the "
+        f"fraction scales the mass coordinate and not the density. Its bins are {width:g} dex "
+        f"wide in that baryon mass. The baryon line in both rows is `{empty}`'s."
     )
 
 
@@ -1591,9 +1592,9 @@ def _caption_body(name, data):
         listed = "; ".join(snapshots) if snapshots else "none, since no `density.csv` was read"
         return (
             f"The cosmic star formation rate density of the {data.box} box in Msun/yr h^3 Mpc^-3 "
-            "against redshift, one line per rung with a marker at each output snapshot, in "
+            "against redshift, one line per rung with a marker at each positive rate, in "
             "`density.csv`: the sum of `StarFormationRate` over every galaxy of the box, over its "
-            f"volume. One panel per package: {package_list}. The snapshots drawn are {listed}. "
+            f"volume. One panel per package: {package_list}. The density tables cover {listed}. "
             f"{_join_control_sentence(data, 'density.csv', 'the panel')}"
             "The rate is an average over the interval before each snapshot (the mass of stars "
             "formed over the snapshot interval divided by the interval's length), not an "

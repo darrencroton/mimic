@@ -883,8 +883,8 @@ def build_parser() -> argparse.ArgumentParser:
         stages,
         "check",
         _run_check,
-        "one stored run against a check definition's held-back statistics, every matched table "
-        "row its own point",
+        "one stored run against a check definition's held-back statistics, one point per matched "
+        "table row, or per bin for a table of objects",
     )
     check.add_argument(
         "--check", type=Path, required=True, help="check definition (YAML, held-back statistics)"
@@ -1183,8 +1183,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--region-seed",
         type=_count(0),
         default=0,
-        help="the regions' --seed (default 0); another seed names new regions, so a rerun "
-        "samples new posteriors",
+        help="the regions' --seed (default 0); another seed selects different region "
+        "directories for points without a completed score",
     )
     control.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
     _add_timeout(control, "one run")

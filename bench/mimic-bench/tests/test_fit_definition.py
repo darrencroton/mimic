@@ -117,8 +117,8 @@ class TestKnownGood(FitCase):
         self.assertEqual(fit.statistic("dens").mask, ("snap004", "snap003", "snap002"))
 
     def test_mass_function_values_and_sigma(self):
-        """log10(phi h^3): log10(0.02 x 0.389017) = -2.10902 and log10(0.01 x 0.389017) =
-        -2.41005; sigma_phi / (phi ln 10) = 0.1 / ln 10 = 0.0434294 in both (h^3 cancels)."""
+        """log10(phi h^3): log10(0.02 x 0.389017) = -2.10900 and log10(0.01 x 0.389017) =
+        -2.41003; sigma_phi / (phi ln 10) = 0.1 / ln 10 = 0.0434294 in both (h^3 cancels)."""
         observed = self.definition.observed("mf")
         assert_approx([e.value for e in observed], [math.log10(0.02 * H3), math.log10(0.01 * H3)])
         assert_approx([e.sigma for e in observed], [0.1 / LN10, 0.1 / LN10])
