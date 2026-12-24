@@ -153,7 +153,7 @@ int test_masses_without_scatter(void) {
   for (int i = 0; i < 20; i++) {
     sham_test_row(&halos[i], &galaxies[i], i % 2, i + 1, 400.0f - 10.0f * (float)i);
   }
-  sham_test_row(&halos[20], &galaxies[20], 2, 21, 390.0f); /* Type 2 orphan */
+  sham_test_row(&halos[20], &galaxies[20], 2, 21, 390.0f); /* a lost subhalo */
   sham_test_row(&halos[21], &galaxies[21], 0, 22, 79.0f);  /* below the floor */
   struct Matched matched;
   TEST_ASSERT_EQUAL(build_matched(10.0, 0.0, &matched), 0, "the target is built");

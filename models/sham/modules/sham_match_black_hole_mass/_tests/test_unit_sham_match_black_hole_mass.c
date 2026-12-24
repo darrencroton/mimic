@@ -967,6 +967,7 @@ int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
   if (!create_table()) {
     fprintf(stderr, "cannot write the target table %s\n", table_path);
+    unlink(table_path);
     return 1;
   }
 
