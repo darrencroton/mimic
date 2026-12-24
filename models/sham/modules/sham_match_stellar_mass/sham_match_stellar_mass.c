@@ -40,7 +40,7 @@ static const struct ShamMatchDefinition stellar_mass = {
 /** Checked settings and targets, from init() to cleanup() */
 static struct ShamMatching matching;
 
-/** @brief Read every parameter the run file gives */
+/** @brief Read the parameters shared by the matching modules and this module's own */
 static int load_parameters(struct ShamMatchParameters *p) {
   memset(p, 0, sizeof(*p));
 

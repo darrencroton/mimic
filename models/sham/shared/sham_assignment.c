@@ -24,7 +24,7 @@ struct RowResult {
   int status;
 };
 
-/** What the record wants of it as well */
+/** A row's masses and deviate, kept only if the caller wants a struct ShamRowRecord */
 struct RowMasses {
   double log_mass;
   double deviate;

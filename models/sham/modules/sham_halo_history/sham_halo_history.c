@@ -126,9 +126,10 @@ static int validate_row(const struct Halo *halos, int ngal, int i) {
 /**
  * @brief Record the merger of a newly lost branch on its main branch
  *
- * The ratio is taken when the lost branch peaked, not when it disappeared: by then
- * it has been stripped and its host has grown. That snapshot is earlier than this
- * one, so it does not matter whether the main branch's row has been updated yet.
+ * The ratio is taken when the lost branch peaked, not when it disappeared, so mass
+ * that it lost or its host gained in between does not enter. That snapshot is
+ * earlier than this one, so it does not matter whether the main branch's row has
+ * been updated yet.
  *
  * A major merger's mass goes into step_mass, the main branch's total for this step.
  */

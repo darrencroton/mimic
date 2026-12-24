@@ -28,11 +28,12 @@ struct InheritanceProgenitorGalaxy {
   int is_main_branch;
 };
 
-/*
- * Whether a descendant halo gets a new galaxy: the one statement of the galaxy
- * creation rule. A halo with no progenitor row gets one when it is its FoF
- * group's central or, with model.seed_all_subhalos on, whatever its place in the
- * group; a halo with a progenitor row never does.
+/**
+ * @brief   Whether a descendant halo with this many progenitor rows gets a new galaxy
+ *
+ * The one statement of the galaxy creation rule. A halo with no progenitor row
+ * gets one when it is its FoF group's central or, with model.seed_all_subhalos
+ * on, whatever its place in the group; a halo with a progenitor row never does.
  *
  * progenitor_rows is the number of rows the halo's progenitors give it. The
  * drivers, which reserve workspace before inheritance runs, pass the number they
@@ -41,7 +42,7 @@ struct InheritanceProgenitorGalaxy {
  * gathered, and the reservation is still large enough then, because the discarded
  * row leaves its place free.
  *
- * Returns 1 when a new galaxy is created, 0 otherwise.
+ * @return  1 when the rule gives a new galaxy for the number passed, 0 otherwise
  */
 int descendant_gets_new_galaxy(int64_t progenitor_rows, int is_fof_central, int seed_all_subhalos);
 

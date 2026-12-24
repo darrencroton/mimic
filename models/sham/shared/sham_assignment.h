@@ -60,7 +60,8 @@ struct ShamAssignment {
  * finite positive float, or the ranking has another number of rows than the population, and then
  * writes neither.
  *
- * Scratch: 8 bytes per row of the population, and 24 more if @p record is given.
+ * Scratch: 8 bytes per row of the population, and 24 more if @p record is given; with scatter, also
+ * 16 bytes per cell of the target (sham_scatter.h).
  *
  * @param   ctx         Snapshot context
  * @param   population  The population that was ranked

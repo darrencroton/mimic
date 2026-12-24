@@ -215,7 +215,7 @@ static void write_unique_galaxy_id_multiplier(hid_t parent_group_id) {
 }
 
 /**
- * @brief   Record that every halo with no progenitor galaxy was given one, if it was
+ * @brief   Record that the run has model.seed_all_subhalos on, if it has
  *
  * @param   parent_group_id   HDF5 group ID of a RunProperties group
  *

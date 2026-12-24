@@ -8,8 +8,9 @@
 #
 # The run shows the two kinds of target: a double Schechter function for the stellar masses, and a
 # table, read at the redshift of each output snapshot, for the black hole masses. Both quantities
-# rank on ShamVpeak, so ShamBlackHoleMassRhoS is also the correlation between the black hole order
-# and the order the stellar masses are given in. modules/sham_match_stellar_mass/README.md and
+# rank on ShamVpeak, so ShamBlackHoleMassRhoS is also the correlation sought between the black hole
+# order and the order the stellar masses are given in, before scatter in mass. In so few halos the
+# actual correlation can be far from it. modules/sham_match_stellar_mass/README.md and
 # modules/sham_match_black_hole_mass/README.md define every parameter.
 #
 # Run it from the repository root (simulation.config and the table's path are repository-relative)
@@ -69,7 +70,7 @@ modules:
 
     # Black hole mass
     ShamBlackHoleMassProperty: vpeak
-    ShamBlackHoleMassRhoS: 0.7       # rank correlation with the order in ShamVpeak
+    ShamBlackHoleMassRhoS: 0.7       # rank correlation sought with ShamVpeak's order, before scatter
     ShamBlackHoleMassScatter: 0.3    # [dex]
 
     # Black hole mass target, MADE UP: a table

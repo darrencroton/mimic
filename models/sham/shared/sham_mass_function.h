@@ -67,7 +67,8 @@ struct ShamSchechter {
  * @param   log_mass   log10 M [Msun] of the nodes, ascending
  * @param   log_phi    log10 phi [Mpc^-3 dex^-1] at the nodes
  * @param   function   Receives the mass function
- * @return  0 on success; -1 for masses that do not ascend or a density that is not finite
+ * @return  0 on success; -1 for fewer than two nodes, masses that are not finite or do not ascend,
+ *          or a total density that is not finite and positive
  */
 int sham_mass_function_log_linear(int num_nodes, const double *log_mass, const double *log_phi,
                                   struct ShamMassFunction *function);
@@ -79,7 +80,8 @@ int sham_mass_function_log_linear(int num_nodes, const double *log_mass, const d
  * @param   edge       num_cells + 1 edges, log10 M [Msun], ascending
  * @param   height     phi per dex in each cell
  * @param   function   Receives the mass function
- * @return  0 on success; -1 as for sham_mass_function_log_linear()
+ * @return  0 on success; -1 for fewer than one cell, or for edges or a total density that
+ *          sham_mass_function_log_linear() refuses
  */
 int sham_mass_function_steps(int num_cells, const double *edge, const double *height,
                              struct ShamMassFunction *function);

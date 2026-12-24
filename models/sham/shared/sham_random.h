@@ -2,10 +2,11 @@
  * @file    sham_random.h
  * @brief   Hashes and random numbers of the matching engine
  *
- * Every value is a pure function of the run seed, a name and an ID, so a draw never depends on the
- * order of the rows, on how they are divided between tasks or on what was drawn before. All
- * arithmetic is on unsigned 64-bit integers modulo 2^64, and a signed number enters by its
- * two's-complement bits.
+ * Every value is a pure function of the run seed, a name, an ID and, where there is one, a snapshot
+ * number or a parameter, so a draw never depends on the order of the rows, on how they are divided
+ * between tasks or on what was drawn before. Hashes are formed on unsigned 64-bit integers modulo
+ * 2^64, which a signed number enters by its two's-complement bits; uniforms and Gaussians are
+ * doubles formed from them.
  *
  * - A tie key belongs to one ordering: the seed, the property ranked on and its parameter. The tie
  *   hash of a row's ID under it settles the order of rows with equal values.

@@ -12,9 +12,9 @@
 # Every module setting is sham_micro-uchuu-horizontal.yaml's (the real-box run file of the
 # L-Halo-derived package): one output epoch, snapshot 49 (z = 0.0005), inside ShamTargetRedshiftMax
 # 0.1; the halo history is still accumulated over every processed snapshot. Rows of equal ShamVpeak
-# are ordered by a hash of UniqueGalaxyID, so any two conversions of the catalogue that preserve
-# the ids should give the same masses. The target is reproduced by construction; this is not a claim
-# of parity with observations.
+# are ordered by a hash of UniqueGalaxyID, so any two conversions of the catalogue that give the
+# same candidates, with the same ShamVpeak and UniqueGalaxyID, give the same masses. The target is
+# reproduced by construction; this is not a claim of parity with observations.
 
 model:
   name: sham
@@ -49,7 +49,7 @@ modules:
 
     # The haloes that take part, and the random numbers
     ShamMinVpeak: 80                 # completeness floor on ShamVpeak [km/s]
-    ShamSeed: 42                     # orders rows of equal ShamVpeak; no scatter draws from it here
+    ShamSeed: 42                     # orders rows of equal ShamVpeak, its one effect at zero scatter
     ShamPersistentScatter: 0         # 1 would keep a branch's scatter from snapshot to snapshot
 
     # Stellar mass: the order in ShamVpeak, without scatter

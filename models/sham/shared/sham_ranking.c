@@ -3,7 +3,8 @@
  * @brief   The order of a population by a halo property, and a second order correlated with it
  *
  * sham_ranking.h defines both orders. Each is one module_snapshot_rank() over keys of a value and
- * the hash that settles ties, which is a bijection of the row's ID.
+ * the hash that settles ties, which is a bijection of the row's ID. A coupling of 1 or -1 needs
+ * none: it keeps or reverses the ranks.
  */
 
 #include <float.h>

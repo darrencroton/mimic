@@ -2,8 +2,9 @@
  * @file    sham_quadrature.h
  * @brief   Ten-point Gauss-Legendre rule of the matching engine
  *
- * The engine integrates smooth functions over intervals short enough that the integrand changes by
- * no more than a factor of about e^4. There the rule's own error is far below double rounding.
+ * For integrands that are smooth over a short interval. The engine applies it to a Schechter
+ * function in segments across which ln phi changes by at most 4 (sham_mass_function.c), and to the
+ * scatter kernel on either side of the corner in its triangular weight (sham_scatter.c).
  */
 
 #ifndef SHAM_QUADRATURE_H
