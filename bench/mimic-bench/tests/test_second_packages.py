@@ -111,7 +111,15 @@ SHAM_HELD = (
     "ShamTargetLogMassFloor",
     "ShamTargetRedshiftMax",
     "ShamMinVpeak",
+    "ShamHistoryMinParticles",
+    "ShamMajorMergerRatio",
+    "ShamSeed",
+    "ShamPersistentScatter",
+    "ShamStellarMassScatter",
 )
+
+SHAM_SWITCH = ("ShamStellarMassProperty", "vpeak")
+"""The template parameter whose value is text, which the spec holds as a switch."""
 
 
 def template_parameters(path: Path) -> dict:
@@ -325,19 +333,20 @@ class TestShamRanges(unittest.TestCase):
                 self.assertAlmostEqual((low + high) / 2.0, centre, delta=1e-5)
                 self.assertAlmostEqual((high - low) / 2.0, half_width, delta=1e-5)
 
-    def test_the_other_four_are_held_with_a_reason(self):
+    def test_the_others_are_held_with_a_reason(self):
         self.assertEqual(sorted(self.records), sorted([*SHAM_SEARCHED, *SHAM_HELD]))
         for name in SHAM_HELD:
             with self.subTest(name=name):
                 record = self.records[name]
                 self.assertFalse(record.searched)
                 self.assertTrue(record.reason.strip())
-        self.assertLess(self.records["ShamTargetHubble"].range[1], 2.0)  # README domain (0, 2)
+        self.assertGreater(self.records["ShamTargetHubble"].range[0], 0.0)  # README domain: > 0
 
     def test_the_fixture_template_reads_too(self):
         """The ranges also hold the fixture template's values (ShamTargetRedshiftMax 0.2)."""
         fixture = REPO_ROOT / "models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml"
-        self.assertEqual(len(read_parameter_ranges(REPO_ROOT / "models/sham", fixture)), 9)
+        records = read_parameter_ranges(REPO_ROOT / "models/sham", fixture)
+        self.assertEqual(len(records), len(SHAM_SEARCHED) + len(SHAM_HELD))
 
 
 class TestShamSpec(unittest.TestCase):
@@ -354,7 +363,10 @@ class TestShamSpec(unittest.TestCase):
         self.assertEqual(spec.box.n_files, spec.box.total_files)  # the whole box
         self.assertIsNone(spec.substeps)
         self.assertEqual(spec.held_fixed[0], HeldValue("SubSteps", 1, HELD_NO_SUBSTEPS))
-        self.assertEqual(spec.switches, ())
+        self.assertEqual([(s.name, s.value) for s in spec.switches], [SHAM_SWITCH])
+        self.assertEqual(
+            {*SHAM_SEARCHED, *SHAM_HELD, SHAM_SWITCH[0]}, set(template_parameters(SHAM_TEMPLATE))
+        )
         self.assertEqual(
             spec.extensions, ("bench/mimic-bench/specs/extensions/double_schechter.py",)
         )

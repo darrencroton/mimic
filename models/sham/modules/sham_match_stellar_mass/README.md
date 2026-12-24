@@ -13,7 +13,7 @@ Gives the haloes and subhaloes of each output snapshot a stellar mass by abundan
 
 **Enforced at init (the run is refused with an ERROR)** by `sham_check_matching_order()` of `../../shared/sham_pipeline.h`:
 
-1. `modules.pre_timestep` must hold [`sham_halo_history`](../sham_halo_history/README.md) and one survival module, as that module's order rule says. `sham_rank_match` may not be listed.
+1. `modules.pre_timestep` must hold [`sham_halo_history`](../sham_halo_history/README.md) and one survival module, as that module's order rule says.
 2. The module may be listed once in `modules.post_snapshot` and in no other phase.
 3. If [`sham_match_black_hole_mass`](../sham_match_black_hole_mass/README.md) is listed too, it must come after this module.
 

@@ -3,14 +3,16 @@
 
 Covers: the HOD occupation law() (and its mean_lambda and mean_ncen parts), host_lookup(),
 the unmatched-satellite count of realised_occupation(),
-nfw_enclosed_fraction() and the SHAM stellar-mass-function target_mass_function() with its
-conversion to the simulation's h. Needs no Mimic output.
+nfw_enclosed_fraction(), the SHAM stellar-mass-function target_mass_function() with its
+conversion to the simulation's h, and what that figure says of a Schechter target and of a table.
+Needs no Mimic output.
 """
 
 import importlib
 import math
 import sys
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -210,7 +212,7 @@ def schechter(log_mass, log_ms, phi1, phi2):
 
 
 def test_target_mass_function_converts_to_the_simulation_h():
-    """The h conversion reproduces the two worked examples in the sham_rank_match README."""
+    """The h conversion reproduces the two worked examples of the package README."""
     log_mass = np.linspace(8.0, 12.0, 9)
     worked = (
         (0.6774, 10.68851, 3.58870e-3, 7.15927e-4),
@@ -231,6 +233,36 @@ def test_target_mass_function_is_unconverted_at_the_published_h():
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0)
 
 
+def stellar_mass_function_legend(parameters):
+    """The legend labels of the SHAM stellar mass function of a small sample, and its skip message."""
+    sample = np.rec.fromarrays(
+        [np.logspace(-1.0, 1.0, 50, dtype=np.float32), np.zeros(50, dtype=np.int32)],
+        names=["StellarMass", "ShamGhost"],
+    )
+    labels = []
+
+    def keep_labels(fig, *_args, **_kwargs):
+        labels.extend(text.get_text() for text in fig.axes[0].get_legend().get_texts())
+        return "not saved"
+
+    params = {"EnabledModules": {"parameters": parameters}}
+    with mock.patch.object(SHAM_SMF, "save_and_close_figure", keep_labels):
+        _, skipped = SHAM_SMF.plot(sample, 1.0e6, {"hubble_h": 0.7}, params)
+    return labels, skipped
+
+
+def test_stellar_mass_function_draws_a_schechter_target_and_names_a_table():
+    """The target line and its floor are drawn from the parameters; a table is said to be left out."""
+    drawn, skipped = stellar_mass_function_legend(TARGET)
+    assert skipped is None and {"Target (double Schechter)", "mass floor"} <= set(drawn), drawn
+    table = {"ShamStellarMassTargetTable": "a/table.txt", "ShamStellarMassTargetRedshift": "0"}
+    named, skipped = stellar_mass_function_legend(table)
+    assert skipped is None and "Target: a table (not drawn)" in named, (named, skipped)
+    assert not {"Target (double Schechter)", "mass floor"} & set(named), named
+    labels, skipped = stellar_mass_function_legend({})
+    assert not labels and "ShamTargetLogMstar" in skipped, (labels, skipped)
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     return run_test_suite(
@@ -246,6 +278,7 @@ def main():
             test_nfw_enclosed_fraction_limits_and_monotonicity,
             test_target_mass_function_converts_to_the_simulation_h,
             test_target_mass_function_is_unconverted_at_the_published_h,
+            test_stellar_mass_function_draws_a_schechter_target_and_names_a_table,
         ],
         "Figure package helpers (test_figure_helpers.py)",
     )

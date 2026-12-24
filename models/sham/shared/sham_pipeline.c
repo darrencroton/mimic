@@ -19,9 +19,6 @@
 /** Prefix of every refusal; scripts/fuzz_pipeline.py recognises it as deliberate */
 #define ORDER_RULE "SHAM pipeline order"
 
-/** The matching module that retires Type 2 rows itself */
-#define RANK_MATCH_MODULE_NAME "sham_rank_match"
-
 const char *const sham_survival_modules[] = {
     "sham_retire_orphans",
     NULL,
@@ -68,13 +65,6 @@ static int count_in_phase(const char *module, const char *home) {
 
 int sham_check_pipeline_order(const char *const *survival_modules) {
   const char *const history = SHAM_HISTORY_MODULE_NAME;
-
-  if (module_configured_anywhere(RANK_MATCH_MODULE_NAME)) {
-    ERROR_LOG("%s: %s cannot be listed with %s or a survival module: it turns Type 2 rows to "
-              "Type 3 itself, which would hide every merger",
-              ORDER_RULE, RANK_MATCH_MODULE_NAME, history);
-    return -1;
-  }
 
   const int history_entries = count_in_phase(history, "pre_timestep");
   if (history_entries < 0) {

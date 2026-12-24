@@ -1,0 +1,20 @@
+# source: made up to demonstrate a target table, not a measurement
+# h: 0.7
+# mass_h_power: -2
+# phi_h_power: 3
+#
+# Read by sham_micro-uchuu-ascii-horizontal-black-holes.yaml. The numbers are round ones chosen for
+# their shape: a function that falls with mass, and grows in height from z = 0.3 to z = 0.
+#
+# z  log10 M [Msun]  log10 phi [Mpc^-3 dex^-1]
+0.0   6.0  -2.0
+0.0   7.0  -2.3
+0.0   8.0  -2.8
+0.0   9.0  -4.0
+0.0  10.0  -7.0
+
+0.3   6.0  -2.2
+0.3   7.0  -2.6
+0.3   8.0  -3.2
+0.3   9.0  -4.6
+0.3  10.0  -7.8

@@ -341,10 +341,10 @@ def test_log_lines():
     Expected: a setup line for each module; at each output snapshot, for each module in turn, a
               floor and an audit line; then, only in a run of both, the pairs line, whose number is
               that of the rows with BlackHoleMassStatus 1 and StellarMassStatus not 1.
-    Validates: rho_s and quantity of the black hole lines, and a pairs count that is right where the
-               two targets reach different densities, whichever of them runs out first.
+    Validates: the lines of both modules describe the output that was written, and the pairs count
+               is right where the two targets reach different densities, whichever runs out first.
     """
-    pairs = {}
+    pairs, beyond = {}, {}
     for name in RUNS:
         parameters = _parameters(name)
         rows, lines = _shared_run(name)
@@ -355,55 +355,26 @@ def test_log_lines():
         assert kinds == ["SHAM setup"] * quantities + per_snapshot * len(rows), f"{name}: {kinds}"
 
         names = as_stellar(parameters)
-        table = names.get("ShamStellarMassTargetTable")
-        epoch = reference.epoch_snapshot(names) if "ShamStellarMassEpoch" in names else None
-        reference._assert_fields(
-            f"{name}, setup",
-            reference._fields(lines[quantities - 1]),
-            {
-                "quantity": "black_hole_mass",
-                "property": names["ShamStellarMassProperty"],
-                "alpha": None,
-                "epoch_snapshot": epoch,
-                "epoch_redshift": None if epoch is None else float(reference.REDSHIFTS[epoch]),
-                "scatter": float(names["ShamStellarMassScatter"]),
-                "rho_s": float(names["ShamStellarMassRhoS"]),
-                "target": "schechter" if table is None else "table",
-                "source": f"{table}, made up for this test" if table else None,
-            },
-        )
+        if with_stars:
+            reference.assert_setup_line(f"{name}, stars", lines[0], parameters)
+        reference.assert_setup_line(name, lines[quantities - 1], names, "black_hole_mass")
 
         for i, (snapshot, galaxies) in enumerate(sorted(rows.items())):
             where = f"{name}, snapshot {snapshot}"
             block = lines[quantities + i * len(per_snapshot) :][: len(per_snapshot)]
-            floor, audit = block[2 * quantities - 2 : 2 * quantities]
-            # the coupling changes which rows are assigned, never how many
-            expected = reference.expected_matching(galaxies, snapshot, names)[2]
-            reference._assert_fields(
-                f"{where}, floor",
-                reference._fields(floor),
-                {
-                    "quantity": "black_hole_mass",
-                    "snapshot": snapshot,
-                    "vpeak": float(names["ShamMinVpeak"]),
-                    "kind": "fixed",
-                    "bin_total": None,
-                    "bin_good": None,
-                    "rows": len(galaxies),
-                    "candidates": expected["candidates"],
-                    "density": expected["candidates"] / reference.VOLUME,
-                },
+            if with_stars:
+                reference.assert_snapshot_lines(
+                    f"{where}, stars", *block[:2], galaxies, snapshot, parameters
+                )
+            expected = reference.assert_snapshot_lines(
+                where,
+                *block[2 * quantities - 2 : 2 * quantities],
+                galaxies,
+                snapshot,
+                names,
+                "black_hole_mass",
             )
-            reference._assert_fields(
-                f"{where}, audit",
-                reference._fields(audit),
-                {
-                    "quantity": "black_hole_mass",
-                    "snapshot": snapshot,
-                    "z": float(reference.REDSHIFTS[snapshot]),
-                    **expected,
-                },
-            )
+            beyond.setdefault(name, []).append(expected["beyond"])
             if with_stars:
                 holes = [w["status"] for w in expected_black_holes(galaxies, snapshot, parameters)]
                 stellar = reference.expected_matching(galaxies, snapshot, parameters)[0]
@@ -413,6 +384,7 @@ def test_log_lines():
                 ), f"{where}: {block[-1]!r}, expected {count}"
                 pairs.setdefault(name, []).append(count)
     assert max(pairs["few_stars"]) >= 2, f"few_stars: {pairs}"
+    assert max(beyond["few_black_holes"]) >= 1, f"few_black_holes: {beyond}"
     assert set(pairs["both"]) == {0}, f"both targets reach every row of this run: {pairs}"
 
 

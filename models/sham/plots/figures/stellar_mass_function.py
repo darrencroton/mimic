@@ -5,11 +5,12 @@ Mimic SHAM Stellar Mass Function Plot
 
 The stellar mass function of the SHAM sample (ShamGhost == 0) against the configured double
 Schechter target, with the Baldry et al. (2008) z < 0.05 band for context. The target line is
-built from the sham_rank_match parameters in params["EnabledModules"]["parameters"] and
+built from the sham_match_stellar_mass parameters in params["EnabledModules"]["parameters"] and
 converted to the simulation's h exactly as the module converts them (ShamTargetLogMstar by
-2 log10(h_obs / h), ShamTargetPhi1 and ShamTargetPhi2 by (h / h_obs)^3), so the ranked
+2 log10(h_obs / h), ShamTargetPhi1 and ShamTargetPhi2 by (h / h_obs)^3), so the matched
 population should track the line wherever it is assigned. The dotted vertical line marks
-ShamTargetLogMassFloor, below which the module masks ranks.
+ShamTargetLogMassFloor, where the target ends. A run whose target is a table
+(ShamStellarMassTargetTable) is drawn without either line, and the legend says so.
 Requires: StellarMass and ShamGhost.
 """
 
@@ -50,7 +51,7 @@ PLOT_XLIM = (8.0, 12.5)  # Plot x-axis limits
 PLOT_YLIM = (1.0e-6, 1.0e-1)  # Plot y-axis limits
 BALDRY_TABLE_H = 0.7  # The h of the Baldry et al. (2008) table (H0 = 70)
 
-# The sham_rank_match parameters that define the target.
+# The sham_match_stellar_mass parameters that define a Schechter target.
 TARGET_PARAMETER_NAMES = (
     "ShamTargetLogMstar",
     "ShamTargetPhi1",
@@ -61,12 +62,15 @@ TARGET_PARAMETER_NAMES = (
     "ShamTargetLogMassFloor",
 )
 
+# The parameter that names a table to use as the target instead.
+TARGET_TABLE_NAME = "ShamStellarMassTargetTable"
+
 
 def target_mass_function(log_mass, target, hubble_sim):
     """
     Evaluate the double Schechter target per dex at the simulation's h.
 
-    The conversion is the one sham_rank_match_build_target() applies: the Schechter mass moves
+    The conversion is the one sham_mass_function_schechter() applies: the Schechter mass moves
     to log10 Ms + 2 log10(h_obs / h_sim) (physical Msun at h_sim) and both normalisations
     scale by (h_sim / h_obs)^3 (Mpc^-3 at h_sim), the units of calculate_mass_function().
 
@@ -127,8 +131,10 @@ def plot(
         params, "stellar_mass_function", PLOT_XLIM, PLOT_YLIM, log_y=True
     )
 
+    module_parameters = (params.get("EnabledModules") or {}).get("parameters") or {}
+    has_table = TARGET_TABLE_NAME in module_parameters
     target, missing = read_module_parameters(params, TARGET_PARAMETER_NAMES)
-    if missing:
+    if missing and not has_table:
         return None, f"Target parameters missing from modules.parameters: {', '.join(missing)}"
 
     success, _, msg = check_required_fields(
@@ -170,24 +176,28 @@ def plot(
         print(f"  members={len(w)}, min mass={min(mass)}, max mass={max(mass)}")
         print(f"  volume={volume}, hubble_h={hubble_h}")
 
-    # Target double Schechter on the same h conversion as the module.
-    log_grid = np.linspace(mass_min, STELLAR_MASS_MAX, 400)
-    ax.plot(
-        log_grid,
-        target_mass_function(log_grid, target, hubble_h),
-        "-",
-        color="#c44e52",
-        lw=2,
-        label="Target (double Schechter)",
-    )
-    ax.axvline(
-        target["ShamTargetLogMassFloor"],
-        color="0.5",
-        ls=":",
-        lw=1.5,
-        clip_on=False,
-        label="mass floor",
-    )
+    # Target double Schechter on the same h conversion as the module, or a note that the run's
+    # target is a table, which is not drawn.
+    if has_table:
+        ax.plot([], [], " ", label="Target: a table (not drawn)")
+    else:
+        log_grid = np.linspace(mass_min, STELLAR_MASS_MAX, 400)
+        ax.plot(
+            log_grid,
+            target_mass_function(log_grid, target, hubble_h),
+            "-",
+            color="#c44e52",
+            lw=2,
+            label="Target (double Schechter)",
+        )
+        ax.axvline(
+            target["ShamTargetLogMassFloor"],
+            color="0.5",
+            ls=":",
+            lw=1.5,
+            clip_on=False,
+            label="mass floor",
+        )
 
     # Empty bins have nothing to show on the log axis: leave gaps rather than bridging them.
     populated = smf > 0.0

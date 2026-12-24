@@ -29,11 +29,15 @@ box:
 
 # --- What is varied ----------------------------------------------------------------------
 # The searched parameters (the target function's five coefficients), their ranges and scales are
-# models/sham/parameter_ranges.yaml's; the four it holds stay at the template's values. The
-# package has no switches.
+# models/sham/parameter_ranges.yaml's; the others it lists stay at the template's values.
 parameters:
   from_metadata: true
   overrides: []
+
+# Template parameters held fixed that parameter_ranges.yaml does not list, because their values are
+# text; each value must equal the template's.
+switches:
+  ShamStellarMassProperty: vpeak
 
 # A design coordinate that is never written to a run file, so any response the emulator finds
 # to it measures the emulator, not the model.

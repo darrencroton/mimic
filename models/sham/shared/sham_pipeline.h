@@ -9,8 +9,7 @@
  *   - sham_halo_history exactly once: a second call in one step would count every merger twice;
  *   - after it, exactly one survival module exactly once: earlier it would hide the mergers.
  *
- * Neither may appear in any other phase, and sham_rank_match may not be listed at all, because it
- * retires Type 2 rows itself. Any other module may be listed or left out.
+ * Neither may appear in any other phase. Any other module may be listed or left out.
  *
  * A matching module gives the haloes of a whole snapshot a mass from the histories the others
  * leave. A run that lists one also needs the modules above, and lists the matching module at most

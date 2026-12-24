@@ -15,7 +15,7 @@ This page describes what is the black hole mass's own. The population, the floor
 
 **Enforced at init (the run is refused with an ERROR)** by `sham_check_matching_order()` of `../../shared/sham_pipeline.h`:
 
-1. `modules.pre_timestep` must hold [`sham_halo_history`](../sham_halo_history/README.md) and one survival module, as that module's order rule says. `sham_rank_match` may not be listed.
+1. `modules.pre_timestep` must hold [`sham_halo_history`](../sham_halo_history/README.md) and one survival module, as that module's order rule says.
 2. The module may be listed once in `modules.post_snapshot` and in no other phase.
 3. If `sham_match_stellar_mass` is listed too, it must come first, because the pairs line of the log reads the statuses it leaves.
 
@@ -49,7 +49,7 @@ In place of a table, the target may be a double Schechter function, given by all
 
 ### The coupling
 
-`ShamBlackHoleMassRhoS` is the Spearman correlation, over the whole catalogue, between the final order of the rows and their order in `ShamBlackHoleMassProperty`. It acts before the scatter in mass and before any row is found to be beyond the target.
+`ShamBlackHoleMassRhoS` is the Spearman correlation between the final order of the rows and their order in `ShamBlackHoleMassProperty`, in the population the new order is drawn from. The correlation measured in one catalogue of finite size scatters around it; only 1 and -1 are exact. It acts before the scatter in mass and before any row is found to be beyond the target.
 
 - 1 keeps the order of the property, exactly. Any other value is refused with a property that can be unresolved (`valpha`, `mass_at_epoch`, `major_merger_mass`, `formation_redshift`), because only 1 keeps the unresolved rows last.
 - -1 reverses it, exactly.
@@ -61,9 +61,9 @@ The correlation is with the rank property and not with the stellar mass. Give bo
 
 ## Log
 
-The `SHAM setup`, `SHAM floor` and `SHAM audit` lines are the stellar module's, with `quantity=black_hole_mass`. `rho_s` in the setup line is the correlation. When the run lists both modules, one more line follows at each output snapshot:
+The `SHAM setup`, `SHAM floor` and `SHAM audit` lines are the stellar module's, with `quantity=black_hole_mass`. `rho_s` in the setup line is `ShamBlackHoleMassRhoS`, not a correlation measured in the catalogue. When the run lists both modules, one more line follows at each output snapshot:
 
-- `SHAM audit pairs`: `black_holes_without_stellar_mass`, the number of rows that were assigned a black hole mass (`BlackHoleMassStatus` 1) but no stellar mass (`StellarMassStatus` not 1). It is above zero where the black hole target holds more objects than the stellar one, and where the two properties or the coupling place different rows beyond the targets.
+- `SHAM audit pairs`: `black_holes_without_stellar_mass`, the number of rows that were assigned a black hole mass (`BlackHoleMassStatus` 1) but no stellar mass (`StellarMassStatus` not 1). It is above zero exactly when some assigned black hole is in a row without an assigned stellar mass. The two properties, their unresolved rows, the coupling and the lengths of the two targets all decide which rows those are; a black hole target with more objects than the stellar one is not enough by itself.
 
 ## Notes
 

@@ -7,9 +7,8 @@
 # Every other output field (positions, velocities, masses, identities) is core
 # or simulation catalogue data.
 #
-# ShamVpeak and ShamMpeak are written by whichever of sham_rank_match and
-# sham_halo_history a run lists. The properties under BRANCH HISTORY are written
-# by sham_halo_history alone and keep their initial values in a run without it.
+# sham_halo_history writes ShamVpeak, ShamMpeak and the properties under BRANCH
+# HISTORY; they keep their initial values in a run without it.
 
 galaxy_properties:
 
@@ -102,17 +101,17 @@ galaxy_properties:
   - name: ShamGhost
     type: int
     units: dimensionless
-    description: SHAM sample flag (1 = not a sample member, StellarMass 0; 0 = rank-matched member)
+    description: SHAM sample flag (1 = not a sample member, StellarMass 0; 0 = a mass assigned)
     output: true
     init_source: default
     init_value: 1  # Not a member until a mass is assigned
     output_source: galaxy_property
     range: [0, 1]
     notes: >-
-      Written by whichever of sham_match_stellar_mass and sham_rank_match a run lists: 0 on each row
-      it assigns a stellar mass at an output snapshot (StellarMassStatus 1 for the former), and 1 on
-      every other row and at every other snapshot. Consumers select the sample with ShamGhost == 0;
-      the other rows stay in output so halo catalogues remain complete.
+      Written by sham_match_stellar_mass: 0 on each row it assigns a stellar mass at an output
+      snapshot (StellarMassStatus 1), and 1 on every other row and at every other snapshot.
+      Consumers select the sample with ShamGhost == 0; the other rows stay in output so halo
+      catalogues remain complete.
 
   # =============================================================================
   # BRANCH HISTORY (sham_halo_history)

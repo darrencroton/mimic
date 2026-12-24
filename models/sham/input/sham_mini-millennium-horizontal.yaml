@@ -1,7 +1,7 @@
 # Mimic SHAM halo-history mini-Millennium (horizontal HDF5) Run Configuration
 #
 # History only: the run measures each branch's halo history and matches no galaxy to a halo.
-# StellarMass and ShamGhost keep their initial values and mean nothing here. Needs a build of
+# Every mass is 0 and both statuses are -3, not matched. Needs a build of
 # MODEL=sham SIMULATION=mini-millennium-horizontal (the horizontal driver); run it from the
 # repository root. sham_mini-millennium.yaml is the same run under the vertical driver.
 

@@ -6,8 +6,7 @@
  *   the shared check, and the init() of every module it lists that must call that check
  * - two survival modules in one run, with a list that has a second entry, since the package has one
  * - the place and the order of the matching modules, with a list that has a second entry too
- * - the same rule through the core's startup, with the pipeline of sham_rank_match, which lists
- *   neither module and must start as if the rule did not exist
+ * - the same rule through the core's startup, for a run that matches stellar masses
  */
 
 #include "framework/test_framework.h"
@@ -37,7 +36,6 @@ extern int sham_match_stellar_mass_cleanup(void);
 
 #define HISTORY "sham_halo_history"
 #define RETIRE "sham_retire_orphans"
-#define RANK "sham_rank_match"
 #define OTHER "another_module"
 #define SECOND_SURVIVAL "sham_second_survival"
 #define MATCH "sham_match_stellar_mass"
@@ -89,8 +87,14 @@ static bool lists(const struct PipelineCase *row, const char *module) {
   return false;
 }
 
-/** @brief What sham_match_stellar_mass needs beside its phase, with the shipped Schechter target */
-static void add_matching_parameters(void) {
+/** @brief A configuration valid for each module, with every phase empty */
+static void configure_parameters(void) {
+  reset_config();
+  MimicConfig.SeedAllSubhalos = 1;
+  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
+  sham_add_parameter("ShamHistoryMinParticles", "20");
+  sham_add_parameter("ShamMajorMergerRatio", "0.25");
+
   MimicConfig.BoxSize = SHAM_TEST_BOX_SIZE;
   MimicConfig.Hubble_h = SHAM_TEST_HUBBLE;
   sham_add_parameter("ShamSeed", "42");
@@ -104,12 +108,7 @@ static void add_matching_parameters(void) {
 
 /** @brief A configuration valid for each module, with the row's pipeline */
 static void configure(const struct PipelineCase *row) {
-  reset_config();
-  MimicConfig.SeedAllSubhalos = 1;
-  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
-  sham_add_parameter("ShamHistoryMinParticles", "20");
-  sham_add_parameter("ShamMajorMergerRatio", "0.25");
-  add_matching_parameters();
+  configure_parameters();
 
   MimicConfig.pre_timestep = phases[0];
   MimicConfig.num_pre_timestep =
@@ -203,26 +202,6 @@ int test_every_violation_is_refused(void) {
        .pre_timestep = {HISTORY, RETIRE},
        .post_snapshot = {RETIRE},
        .refusal = RETIRE " is listed in phase 'post_snapshot'"},
-
-      {.name = "rank match in pre_timestep",
-       .pre_timestep = {HISTORY, RETIRE, RANK},
-       .refusal = RANK " cannot be listed with " HISTORY},
-      {.name = "rank match in a substep phase",
-       .pre_timestep = {HISTORY, RETIRE},
-       .substep_phase = {RANK},
-       .refusal = RANK " cannot be listed with " HISTORY},
-      {.name = "rank match in post_timestep",
-       .pre_timestep = {HISTORY, RETIRE},
-       .post_timestep = {RANK},
-       .refusal = RANK " cannot be listed with " HISTORY},
-      {.name = "rank match in post_snapshot",
-       .pre_timestep = {HISTORY, RETIRE},
-       .post_snapshot = {RANK},
-       .refusal = RANK " cannot be listed with " HISTORY},
-      {.name = "rank match in place of the survival module",
-       .pre_timestep = {HISTORY, RANK},
-       .post_snapshot = {RANK},
-       .refusal = RANK " cannot be listed with " HISTORY},
   };
   static const struct {
     const char *module;
@@ -311,10 +290,6 @@ int test_matching_modules(void) {
        .pre_timestep = {RETIRE},
        .post_snapshot = {MATCH},
        .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 0"},
-      {.name = "beside rank match",
-       .pre_timestep = {HISTORY, RETIRE, RANK},
-       .post_snapshot = {RANK, MATCH},
-       .refusal = RANK " cannot be listed with " HISTORY},
       {.name = "twice",
        .pre_timestep = {HISTORY, RETIRE},
        .post_snapshot = {MATCH, MATCH},
@@ -359,32 +334,32 @@ int test_matching_modules(void) {
 
 /**
  * @test   test_startup_applies_the_rule
- * @brief  module_system_init() starts sham_rank_match's own pipeline and refuses it beside history
+ * @brief  module_system_init() starts a matching run, and refuses it without either other module
  */
 int test_startup_applies_the_rule(void) {
+  static const struct PipelineCase cases[] = {
+      {.name = "the whole pipeline", .pre_timestep = {HISTORY, RETIRE}, .post_snapshot = {MATCH}},
+      {.name = "a matching module alone",
+       .post_snapshot = {MATCH},
+       .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 0"},
+      {.name = "without a survival module",
+       .pre_timestep = {HISTORY},
+       .post_snapshot = {MATCH},
+       .refusal = HISTORY " needs exactly one survival module after it"},
+  };
   ensure_modules_registered();
-
-  set_sham_test_parameters(NULL, NULL); /* model.seed_all_subhalos is off, as in its run files */
-  test_pre_timestep_add(RANK, PROCESSING_MODE_FULL_HALO);
-  test_post_snapshot_add(RANK, PROCESSING_MODE_SNAPSHOT);
-  TEST_ASSERT_EQUAL(module_system_init(), 0, "sham_rank_match starts without the other modules");
-  TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "and cleans up");
-
-  set_sham_test_parameters(NULL, NULL);
-  MimicConfig.SeedAllSubhalos = 1;
-  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
-  sham_add_parameter("ShamHistoryMinParticles", "20");
-  sham_add_parameter("ShamMajorMergerRatio", "0.25");
-  test_pre_timestep_add(RANK, PROCESSING_MODE_FULL_HALO);
-  test_pre_timestep_add(HISTORY, PROCESSING_MODE_FULL_HALO);
-  test_pre_timestep_add(RETIRE, PROCESSING_MODE_FULL_HALO);
-  test_post_snapshot_add(RANK, PROCESSING_MODE_SNAPSHOT);
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  const int rc = module_system_init();
-  const char *log = sham_captured_log();
-  TEST_ASSERT(rc != 0 && strstr(log, RANK " cannot be listed with " HISTORY) != NULL,
-              "the three together are refused at startup");
-  module_system_cleanup();
+  for (size_t k = 0; k < COUNT(cases); k++) {
+    configure_parameters(); /* module_system_cleanup() frees the phases, so they are allocated */
+    for (int n = 0; n < MAX_ENTRIES && cases[k].pre_timestep[n] != NULL; n++) {
+      test_pre_timestep_add(cases[k].pre_timestep[n], PROCESSING_MODE_FULL_HALO);
+    }
+    test_post_snapshot_add(MATCH, PROCESSING_MODE_SNAPSHOT);
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = module_system_init();
+    TEST_ASSERT(as_expected(&cases[k], "module_system_init()", rc, sham_captured_log()),
+                cases[k].name);
+    module_system_cleanup();
+  }
   check_memory_leaks();
   return TEST_PASS;
 }

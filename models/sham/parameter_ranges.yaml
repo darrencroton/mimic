@@ -2,7 +2,8 @@
 #
 # The range and sampling scale of each sham run-file parameter that the calibration bench
 # (bench/mimic-bench) reads, and whether the bench searches it. Defaults are the run file's
-# values under modules.parameters and are not repeated here.
+# values under modules.parameters and are not repeated here. A parameter whose value is text has no
+# range: ShamStellarMassProperty is a switch of the calibration spec.
 #
 # Each entry carries, in this order: name (a modules.parameters key), description (what the
 # parameter does), range ([low, high], containing the run file's value), scale (log or linear),
@@ -15,11 +16,11 @@
 # * The five coefficients of the Baldry et al. (2012) double Schechter function are searched,
 #   each range centred on the run file's value: +-0.3 in log10 Ms, a factor 10^0.3 (0.3 dex, on a
 #   log scale) either way in each normalisation, and +-0.3 in each slope. Each range lies inside
-#   the domain README.md's parameter table states (finite for Ms and the slopes, > 0 for the
-#   normalisations).
-# * The other four parameters say where and on what the target is applied, not what it is, and
-#   are held. Where README.md's domain is open, the range is cut to finite bounds around the run
-#   file's value, as each entry's comment states.
+#   the domain modules/sham_match_stellar_mass/README.md states.
+# * The other parameters say where and on what the target is applied, or how the haloes are
+#   ordered, not what the target is, and are held. "README domain" is the domain in the README of
+#   the module that reads the parameter; where it is open or wide, the range is cut to finite bounds
+#   around the run file's value, as each entry's comment states.
 
 parameters:
 
@@ -68,8 +69,7 @@ parameters:
       second-package and modularity check: a target coefficient, +-0.3 about the
       published value
 
-  # README domain: (0, 2), open at both ends. Cut to [0.5, 1.0], which holds the h of every
-  # published fit's cosmology.
+  # README domain: > 0. Cut to [0.5, 1.0], which holds the h of every published fit's cosmology.
   - name: ShamTargetHubble
     description: >-
       h_obs, the Hubble parameter the published fit's masses and densities are stated at
@@ -80,18 +80,18 @@ parameters:
       a property of the published fit (the h its numbers are stated at), not a
       coefficient; varying it only rescales Ms and the normalisations, which are searched
 
-  # README domain: 10^x < 120 Ms_sim (x < 12.77 at micro-Uchuu's h), open below. Cut to one
-  # decade either side of 8.0.
+  # README domain: below log10(120 M*) (12.77 at micro-Uchuu's h). Cut to one decade either side of
+  # 8.0.
   - name: ShamTargetLogMassFloor
     description: >-
-      Lowest assignable stellar mass, log10(Msun) at the simulation's h; denser ranks are
-      masked
+      Lowest mass of the target, log10(Msun) at the simulation's h; rows of a denser rank are
+      beyond the target and have no mass
     range: [7.0, 9.0]
     scale: linear
     searched: false
     reason: >-
-      a completeness choice (ranks denser than the target's lowest fitted mass are
-      masked), not a coefficient of the target
+      a completeness choice (how far down the published fit is used), not a coefficient of
+      the target
 
   # README domain: finite. Cut to [0.0, 0.2], 0.1 either side of the real-data run file's 0.1,
   # which also holds the fixture run file's 0.2.
@@ -104,12 +104,58 @@ parameters:
       a guard on where the cross-sectional target may be applied (startup fails for an
       output snapshot above it), not a coefficient of the target
 
-  # README domain: > 0, open at both ends. Cut to one decade either side of 80 km/s.
+  # README domain: 1 to below 10000 km/s. Cut to one decade either side of 80 km/s.
   - name: ShamMinVpeak
-    description: Candidate completeness floor on ShamVpeak, in km/s
+    description: Completeness floor on ShamVpeak, in km/s
     range: [8.0, 800.0]
     scale: log
     searched: false
     reason: >-
       a resolution choice (halos below about 100 particles are unreliable), not a
       coefficient of the target
+
+  # README domain: 1 or more. Cut to one decade either side of 100 particles.
+  - name: ShamHistoryMinParticles
+    description: Particles at which a branch counts as resolved
+    range: [10, 1000]
+    scale: log
+    searched: false
+    reason: >-
+      a resolution choice that the match on ShamVpeak never reads
+
+  # README domain: above 0 and at most 1. Cut to a factor of about 2 either side of 0.25.
+  - name: ShamMajorMergerRatio
+    description: Smallest smaller-over-larger mass ratio of a major merger
+    range: [0.125, 0.5]
+    scale: log
+    searched: false
+    reason: >-
+      a definition of the merger history that the match on ShamVpeak never reads
+
+  # README domain: any integer from 0, here to the largest a run file can hold.
+  - name: ShamSeed
+    description: Seed of every random number and of the order of equal rank values
+    range: [0, 2147483647]
+    scale: linear
+    searched: false
+    reason: >-
+      a seed; it names one realisation and has no best value
+
+  # README domain: 0 or 1.
+  - name: ShamPersistentScatter
+    description: Whether a branch keeps its scatter from snapshot to snapshot (1) or not (0)
+    range: [0, 1]
+    scale: linear
+    searched: false
+    reason: >-
+      a choice between two rules, with no effect at zero scatter and one output snapshot
+
+  # README domain: 0, or 0.001 to 1 dex. Cut to 0.3 above the 0 of the run file.
+  - name: ShamStellarMassScatter
+    description: Scatter in log10 stellar mass at fixed rank, in dex
+    range: [0.0, 0.3]
+    scale: linear
+    searched: false
+    reason: >-
+      the check is of the target's coefficients, which the matched masses follow exactly
+      only without scatter

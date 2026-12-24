@@ -14,7 +14,7 @@ matrices. The tables are made up.
 Test cases:
   - test_every_row_follows_the_definitions: rank, status and mass of every row of every run of RUNS
   - test_log_lines: the setup, floor and audit lines of the same runs
-  - test_masses_of_sham_rank_match: the masses the package's earlier module gave the same ranks
+  - test_shipped_run_file: the run file as shipped gives the masses the package has always given
   - test_repeat_and_seed: a repeated run is identical, and a new seed changes the scatter alone
   - test_refused_and_failed_runs: a startup refusal, and a run that fails at its first matched halo
 
@@ -60,9 +60,10 @@ REDSHIFTS = 1.0 / np.loadtxt(FIXTURE / "data" / "worked_ascii" / "worked_ascii.a
 #: Largest difference in log10 mass [dex]: what the engine promises, plus a float's rounding.
 MASS_TOLERANCE = 1.0e-5 + 1.0e-7
 
-#: What sham_rank_match gave ranks 0 to 5 [1e10 Msun/h, zero scatter] and how many rows it gave a
-#: mass at each snapshot, in a run of the shipped run file with model.seed_all_subhalos on.
-RANK_MATCH_MASSES = (
+#: What the package's earlier matching module gave ranks 0 to 5 [1e10 Msun/h] and how many rows it
+#: gave a mass at each snapshot, on the target and floor of the shipped run file with
+#: model.seed_all_subhalos on.
+EARLIER_MASSES = (
     30.581985473632812,
     27.083635330200195,
     25.462560653686523,
@@ -70,8 +71,8 @@ RANK_MATCH_MASSES = (
     23.60238265991211,
     22.968687057495117,
 )
-RANK_MATCH_ASSIGNED = (0, 1, 1, 1, 6, 4)
-RANK_MATCH_TOLERANCE = 1.0e-4  # [dex], the accuracy of that module's tabulated target
+EARLIER_ASSIGNED = (0, 1, 1, 1, 6, 4)
+EARLIER_TOLERANCE = 1.0e-4  # [dex], the accuracy of that module's tabulated target
 
 TEMP_DIR = None
 
@@ -176,7 +177,10 @@ def _write_table(name):
 
 
 def _execute(name, parameters, snapshots=None, pre_timestep=None):
-    """Run the shipped run file with this pipeline; return (returncode, log, output directory)."""
+    """Run this pipeline on the fixture; return (returncode, log, output directory).
+
+    ``parameters`` None runs the shipped file with only its output directory changed.
+    """
     if compiled_model() != "sham":
         raise TestSkipped(f"selected model is {compiled_model()!r}, not sham")
     if compiled_simulation() != PACKAGE_SIMULATION:
@@ -186,24 +190,25 @@ def _execute(name, parameters, snapshots=None, pre_timestep=None):
     if not MIMIC_EXE.exists():
         raise TestSkipped("Mimic not built")
 
-    parameters = dict(parameters)
-    if parameters.get("ShamStellarMassTargetTable") in TABLES:
-        parameters["ShamStellarMassTargetTable"] = _write_table(
-            parameters["ShamStellarMassTargetTable"]
-        )
-    if pre_timestep is None:
-        pre_timestep = ["sham_halo_history", "sham_retire_orphans"]
     config = yaml.safe_load(RUN_FILE.read_text())
     output_dir = TEMP_DIR / name
     output_dir.mkdir()
-    config["model"]["seed_all_subhalos"] = True
     config["output"]["output_directory"] = str(output_dir)
-    config["output"]["snapshot_list"] = snapshots or list(range(len(REDSHIFTS)))
-    config["modules"] = {
-        "pre_timestep": [{module: "process_full_halo"} for module in pre_timestep],
-        "post_snapshot": [{"sham_match_stellar_mass": "process_snapshot"}],
-        "parameters": parameters,
-    }
+    if parameters is not None:
+        parameters = dict(parameters)
+        if parameters.get("ShamStellarMassTargetTable") in TABLES:
+            parameters["ShamStellarMassTargetTable"] = _write_table(
+                parameters["ShamStellarMassTargetTable"]
+            )
+        if pre_timestep is None:
+            pre_timestep = ["sham_halo_history", "sham_retire_orphans"]
+        config["model"]["seed_all_subhalos"] = True
+        config["output"]["snapshot_list"] = snapshots or list(range(len(REDSHIFTS)))
+        config["modules"] = {
+            "pre_timestep": [{module: "process_full_halo"} for module in pre_timestep],
+            "post_snapshot": [{"sham_match_stellar_mass": "process_snapshot"}],
+            "parameters": parameters,
+        }
     run_file = TEMP_DIR / f"{name}.yaml"
     run_file.write_text(yaml.safe_dump(config, sort_keys=False))
     returncode, stdout, stderr = run_mimic(run_file)
@@ -540,10 +545,11 @@ def test_every_row_follows_the_definitions():
 
     Expected: the status and ShamGhost equal, and log10 M within MASS_TOLERANCE, of what this file
               calculates for the row's rank; without scatter the mass shows the rank.
-    Validates: the eight rank properties, ties, both kinds of target, a table at the snapshot's and
-               at a fixed redshift, scatter drawn at each snapshot and persistent, and all statuses.
+    Validates: the eight rank properties, ties between FoF groups, both kinds of target, a table at
+               the snapshot's and at a fixed redshift, scatter drawn at each snapshot and
+               persistent, and all statuses.
     """
-    seen, ties = set(), 0
+    seen, tied_groups = set(), 0
     for name, parameters in RUNS.items():
         for snapshot, rows in _shared_run(name)[0].items():
             status, log_mass, _ = expected_matching(rows, snapshot, parameters)
@@ -562,11 +568,12 @@ def test_every_row_follows_the_definitions():
                 ), f"{where}: log10 M {found:.8f}, expected {want_mass:.8f}"
             seen.update((parameters["ShamStellarMassProperty"], s) for s in status)
             if name == "merger":
-                ties += len(rows) - len(set(rows["ShamMajorMergerMass"]))
+                tied = rows[(rows["StellarMassStatus"] == 1) & (rows["ShamMajorMergerMass"] == 0)]
+                tied_groups = max(tied_groups, len(set(tied["UniqueCentralGalaxyID"])))
     assert {s for _, s in seen} == {1, 0, -1, -2}, f"not every status was tested: {seen}"
     for rank_property in ("mass_at_epoch", "major_merger_mass"):
         assert {(rank_property, 1), (rank_property, -1)} <= seen, f"{rank_property}: {seen}"
-    assert ties > 0, "no two rows had an equal rank property"
+    assert tied_groups >= 3, f"rows of {tied_groups} FoF groups were assigned at one equal value"
 
 
 def _fields(line):
@@ -592,6 +599,68 @@ def _assert_fields(where, fields, expected):
             assert fields[key] == str(want), f"{where}: {key}={fields[key]}, expected {want}"
 
 
+def assert_setup_line(where, line, parameters, quantity="stellar_mass"):
+    """The setup line of a module, from its parameters under the stellar module's names."""
+    table = parameters.get("ShamStellarMassTargetTable")
+    has_epoch = "ShamStellarMassEpoch" in parameters
+    epoch = epoch_snapshot(parameters) if has_epoch else None
+    rho_s = parameters.get("ShamStellarMassRhoS")
+    assert line.startswith("SHAM setup "), f"{where}: {line}"
+    _assert_fields(
+        f"{where}, setup",
+        _fields(line),
+        {
+            "quantity": quantity,
+            "property": parameters["ShamStellarMassProperty"],
+            "alpha": parameters.get("ShamStellarMassAlpha"),
+            "epoch_snapshot": epoch,
+            "epoch_redshift": float(REDSHIFTS[epoch]) if has_epoch else None,
+            "scatter": float(parameters["ShamStellarMassScatter"]),
+            "rho_s": None if rho_s is None else float(rho_s),
+            "target": "schechter" if table is None else "table",
+            "source": f"{table}, made up for this test" if table else None,
+        },
+    )
+
+
+def assert_snapshot_lines(
+    where, floor, audit, galaxies, snapshot, parameters, quantity="stellar_mass"
+):
+    """The floor and audit lines of a snapshot, against its rows; returns the audit's fields.
+
+    A coupling changes which rows are assigned and never how many, so the expected counts are those
+    of the order before it.
+    """
+    assert floor.startswith("SHAM floor ") and audit.startswith("SHAM audit "), where
+    expected = expected_matching(galaxies, snapshot, parameters)[2]
+    _assert_fields(
+        f"{where}, floor",
+        _fields(floor),
+        {
+            "quantity": quantity,
+            "snapshot": snapshot,
+            "vpeak": float(parameters["ShamMinVpeak"]),
+            "kind": "fixed",
+            "bin_total": None,
+            "bin_good": None,
+            "rows": len(galaxies),
+            "candidates": expected["candidates"],
+            "density": expected["candidates"] / VOLUME,
+        },
+    )
+    _assert_fields(
+        f"{where}, audit",
+        _fields(audit),
+        {
+            "quantity": quantity,
+            "snapshot": snapshot,
+            "z": float(REDSHIFTS[snapshot]),
+            **expected,
+        },
+    )
+    return expected
+
+
 def test_log_lines():
     """
     Test every log line of every run of RUNS, field by field.
@@ -603,75 +672,31 @@ def test_log_lines():
     for name, parameters in RUNS.items():
         rows, lines = _shared_run(name)
         assert len(lines) == 1 + 2 * len(rows), f"{name}: {len(lines)} lines"
-        table = parameters.get("ShamStellarMassTargetTable")
-        has_epoch = "ShamStellarMassEpoch" in parameters
-        epoch = epoch_snapshot(parameters) if has_epoch else None
-        alpha = parameters.get("ShamStellarMassAlpha")
-        assert lines[0].startswith("SHAM setup "), f"{name}: {lines[0]}"
-        _assert_fields(
-            f"{name}, setup",
-            _fields(lines[0]),
-            {
-                "quantity": "stellar_mass",
-                "property": parameters["ShamStellarMassProperty"],
-                "alpha": alpha,
-                "epoch_snapshot": epoch,
-                "epoch_redshift": float(REDSHIFTS[epoch]) if has_epoch else None,
-                "scatter": float(parameters["ShamStellarMassScatter"]),
-                "rho_s": None,
-                "target": "schechter" if table is None else "table",
-                "source": f"{table}, made up for this test" if table else None,
-            },
-        )
+        assert_setup_line(name, lines[0], parameters)
         for i, (snapshot, galaxies) in enumerate(sorted(rows.items())):
             floor, audit = lines[1 + 2 * i : 3 + 2 * i]
-            assert floor.startswith("SHAM floor ") and audit.startswith("SHAM audit "), name
             where = f"{name}, snapshot {snapshot}"
-            expected = expected_matching(galaxies, snapshot, parameters)[2]
-            _assert_fields(
-                f"{where}, floor",
-                _fields(floor),
-                {
-                    "quantity": "stellar_mass",
-                    "snapshot": snapshot,
-                    "vpeak": float(parameters["ShamMinVpeak"]),
-                    "kind": "fixed",
-                    "bin_total": None,
-                    "bin_good": None,
-                    "rows": len(galaxies),
-                    "candidates": expected["candidates"],
-                    "density": expected["candidates"] / VOLUME,
-                },
-            )
-            _assert_fields(
-                f"{where}, audit",
-                _fields(audit),
-                {
-                    "quantity": "stellar_mass",
-                    "snapshot": snapshot,
-                    "z": float(REDSHIFTS[snapshot]),
-                    **expected,
-                },
-            )
+            assert_snapshot_lines(where, floor, audit, galaxies, snapshot, parameters)
 
 
-def test_masses_of_sham_rank_match():
+def test_shipped_run_file():
     """
-    Test the masses against the package's earlier module, for the target of the shipped run file.
+    Test the shipped run file with nothing changed but its output directory.
 
-    Expected: each snapshot assigns as many rows as sham_rank_match did, and the row of each rank in
-              ShamVpeak has its mass within RANK_MATCH_TOLERANCE.
-    Validates: zero scatter, a fixed floor and the Schechter target keep the package's results.
+    Expected: each snapshot assigns as many rows as the package's earlier matching module did, and
+              the row of each rank in ShamVpeak has its mass within EARLIER_TOLERANCE.
+    Validates: the shipped pipeline and parameters, and that zero scatter, a fixed floor and the
+               Schechter target keep the package's results.
     """
-    rows = _shared_run("schechter")[0]
-    for snapshot, assigned in enumerate(RANK_MATCH_ASSIGNED):
+    rows = _run("shipped", None)[0]
+    for snapshot, assigned in enumerate(EARLIER_ASSIGNED):
         galaxies = rows[snapshot][rows[snapshot]["StellarMassStatus"] == 1]
         assert len(galaxies) == assigned, f"snapshot {snapshot}: {len(galaxies)} assigned"
         masses = galaxies["StellarMass"][np.argsort(-galaxies["ShamVpeak"])]
-        for rank, (mass, earlier) in enumerate(zip(masses, RANK_MATCH_MASSES, strict=False)):
+        for rank, (mass, earlier) in enumerate(zip(masses, EARLIER_MASSES, strict=False)):
             difference = abs(math.log10(float(mass) / earlier))
             assert (
-                difference <= RANK_MATCH_TOLERANCE
+                difference <= EARLIER_TOLERANCE
             ), f"snapshot {snapshot}, rank {rank}: {mass} is {difference:.2e} dex from {earlier}"
 
 
@@ -700,7 +725,7 @@ def test_repeat_and_seed():
         differs = rows["StellarMass"] != other[snapshot]["StellarMass"]
         assert np.array_equal(differs, assigned), f"snapshot {snapshot}: {differs} for {assigned}"
         changed += int(differs.sum())
-    assert changed == sum(RANK_MATCH_ASSIGNED), f"{changed} masses changed"
+    assert changed == sum(EARLIER_ASSIGNED), f"{changed} masses changed"
 
 
 def test_refused_and_failed_runs():
@@ -748,7 +773,7 @@ def main():
             [
                 test_every_row_follows_the_definitions,
                 test_log_lines,
-                test_masses_of_sham_rank_match,
+                test_shipped_run_file,
                 test_repeat_and_seed,
                 test_refused_and_failed_runs,
             ],
