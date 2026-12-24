@@ -2,13 +2,16 @@
  * @file    test_unit_sham_mass_function.c
  * @brief   Unit tests for the engine's mass functions (shared/sham_mass_function.h)
  *
- * Expected densities come from a separate program in 60-digit decimal arithmetic:
+ * Expected densities come from a separate program in decimal arithmetic, with 60 digits unless
+ * noted:
  *
  * - between nodes (x0, y0) and (x1, y1) of log10 phi, with k = (y1 - y0) / (x1 - x0), the integral
  *   from x to x1 is (10^y1 - 10^y(x)) / (k ln 10), or 10^y1 (x1 - x) when k = 0
  * - each term of a Schechter function gives phi_i [F_i(120) - F_i(t)] with t = 10^(x - log10 Ms),
  *   b = alpha_i + 1 and F(t) = sum over k >= 0 of (-1)^k t^(k + b) / (k! (k + b)), the term with
- *   k + b = 0 being ln t (times its coefficient). Simpson's rule agrees with it to 1e-12.
+ *   k + b = 0 being ln t (times its coefficient). The terms grow to about e^t and cancel, so each
+ *   integral uses 60 digits more than the integer part of its upper limit in t: 180 up to 120 Ms.
+ *   The values are the same with 250. Simpson's rule agrees to 1e-9 or better where compared.
  *
  * A test inverts the density above a chosen mass, so the exact answer is that mass.
  */
@@ -342,6 +345,38 @@ int test_schechter_domain(void) {
 }
 
 /**
+ * @test   test_schechter_extreme_factors
+ * @brief  A power of M / Ms that overflows on its own, with a tiny normalisation and with none
+ *
+ * From 100 to 120 Ms the first term reaches (M/Ms)^173.5 = 10^361 and its normalisation is 3e-308:
+ * their product is ordinary. The second term is 0.001 [E1(100) - E1(120)] with E1 the exponential
+ * integral, and is all there is when the first has no normalisation.
+ */
+int test_schechter_extreme_factors(void) {
+  static const struct {
+    const char *name;
+    double phi1;
+    double total;
+  } cases[] = {
+      {"a tiny normalisation", 3.0e-308, 2.26470722984332101e-01},
+      {"no normalisation", 0.0, 3.68359775534470680e-49},
+  };
+  for (size_t i = 0; i < COUNT(cases); i++) {
+    const struct ShamSchechter fit = {.log_mstar = 10.0,
+                                      .phi = {cases[i].phi1, 0.001},
+                                      .alpha = {172.5, -1.0},
+                                      .hubble_ref = 0.7};
+    struct ShamMassFunction f;
+    TEST_ASSERT(sham_mass_function_schechter(&fit, 12.0, 0.7, &f) == 0, cases[i].name);
+    TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&f) / cases[i].total, 1.0, 1.0e-10,
+                             cases[i].name);
+    sham_mass_function_free(&f);
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test   test_density_at_the_total
  * @brief  The same answer at the total however the same function is cut into rows
  *
@@ -484,6 +519,7 @@ int main(void) {
   TEST_RUN(test_schechter_cell_means);
   TEST_RUN(test_schechter_hubble);
   TEST_RUN(test_schechter_domain);
+  TEST_RUN(test_schechter_extreme_factors);
   TEST_RUN(test_density_at_the_total);
   TEST_RUN(test_steps);
   TEST_RUN(test_bad_nodes);

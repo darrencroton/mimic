@@ -17,9 +17,9 @@
 
 #define INV_SQRT_2PI 0.39894228040143267794
 
-/** Widest cell, dex and in units of sigma */
+/** Widest cell, dex, and fewest cells to one sigma */
 #define MAX_CELL_WIDTH 0.0125
-#define MAX_CELL_WIDTH_SIGMA 0.1
+#define MIN_CELLS_PER_SIGMA 10.0
 
 /** A range this fraction of a cell beyond a whole number of cells does not add a cell */
 #define CELL_COUNT_ROUNDING 1.0e-9
@@ -204,7 +204,7 @@ int sham_scatter_build(const struct ShamMassFunction *target, double sigma, doub
                        struct ShamScatter *scatter) {
   memset(scatter, 0, sizeof(*scatter));
   if (sigma != 0.0 && !(sigma >= SHAM_SCATTER_MIN_SIGMA && sigma <= SHAM_SCATTER_MAX_SIGMA)) {
-    ERROR_LOG("SHAM scatter: sigma = %g dex is not supported; it must be 0, or from %g to %g",
+    ERROR_LOG("SHAM scatter: sigma = %.17g dex is not supported; it must be 0, or from %g to %g",
               sigma, SHAM_SCATTER_MIN_SIGMA, SHAM_SCATTER_MAX_SIGMA);
     return -1;
   }
@@ -219,7 +219,7 @@ int sham_scatter_build(const struct ShamMassFunction *target, double sigma, doub
   }
 
   const double range = target->edge[target->num_segments] - target->edge[0];
-  const double widest = fmin(MAX_CELL_WIDTH, MAX_CELL_WIDTH_SIGMA * sigma);
+  const double widest = fmin(MAX_CELL_WIDTH, sigma / MIN_CELLS_PER_SIGMA);
   const double cells = fmax(ceil(range / widest - CELL_COUNT_ROUNDING), 1.0);
   if (!(cells <= MAX_CELLS)) {
     ERROR_LOG("SHAM scatter: a target %g dex wide needs %g cells at sigma = %g dex, more than %d",

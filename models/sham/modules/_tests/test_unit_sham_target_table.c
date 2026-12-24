@@ -134,7 +134,17 @@ int test_refusals(void) {
       {"a density too low", HEADER "0 9 -2\n0 10 -12.01\n",
        "line 6: log10 phi = -12.01 is outside -12 to 2"},
       {"a density too high", HEADER "0 9 2.01\n0 10 -3\n",
-       "line 5: log10 phi = 2.01 is outside -12 to 2"},
+       "line 5: log10 phi = 2.0099999999999998 is outside -12 to 2"},
+      {"a density just too high", HEADER "0 9 2.0000001\n0 10 -3\n",
+       "line 5: log10 phi = 2.0000000999999998 is outside -12 to 2"},
+      /* a carriage return inside a line does not end it, so nothing after it is lost */
+      {"two rows split by a carriage return", HEADER "0 9 -2\n0 10 -3\r0 11 -4\n",
+       "line 6: a row holds three"},
+      {"a number after a carriage return", HEADER "0 9 -2\r 5\n0 10 -3\n",
+       "line 5: a row holds three"},
+      {"a header number after a carriage return",
+       "# source: x\n# h: 0.7\r0.5\n# mass_h_power: -2\n# phi_h_power: 3\n0 9 -2\n0 10 -3\n",
+       "line 2: '# h:' needs one finite number"},
   };
   const size_t before = memory_category_bytes(MEM_UTILITY);
   for (size_t i = 0; i < COUNT(cases); i++) {

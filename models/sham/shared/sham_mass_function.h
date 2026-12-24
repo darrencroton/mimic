@@ -34,7 +34,7 @@ enum ShamMassFunctionShape {
 
 /** One power law of a double Schechter function, per dex, with its exponential cut-off */
 struct ShamSchechterTerm {
-  double phi;      /**< Normalisation, Mpc^-3 */
+  double ln_phi;   /**< Natural logarithm of the normalisation [Mpc^-3]; -infinity for none */
   double exponent; /**< Power of M / Ms per dex: the slope alpha plus one */
 };
 

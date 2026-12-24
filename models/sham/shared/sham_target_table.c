@@ -144,8 +144,8 @@ static int read_row(struct TableText *table, const char *text, int line) {
     return -1;
   }
   if (row.log_phi < SHAM_TABLE_MIN_LOG_PHI || row.log_phi > SHAM_TABLE_MAX_LOG_PHI) {
-    ERROR_LOG("SHAM target table %s line %d: log10 phi = %g is outside %g to %g", table->path, line,
-              row.log_phi, SHAM_TABLE_MIN_LOG_PHI, SHAM_TABLE_MAX_LOG_PHI);
+    ERROR_LOG("SHAM target table %s line %d: log10 phi = %.17g is outside %g to %g", table->path,
+              line, row.log_phi, SHAM_TABLE_MIN_LOG_PHI, SHAM_TABLE_MAX_LOG_PHI);
     return -1;
   }
   if (table->num_rows == table->max_rows) {
@@ -167,7 +167,10 @@ static int read_lines(struct TableText *table, char *text) {
       *next++ = '\0';
     }
     line++;
-    current[strcspn(current, "\r")] = '\0';
+    const size_t length = strlen(current);
+    if (length > 0 && current[length - 1] == '\r') {
+      current[length - 1] = '\0'; /* only a line's end: a row after another would be lost */
+    }
     int status = 0;
     if (current[0] == '#') {
       status = read_header_line(table, current, line);

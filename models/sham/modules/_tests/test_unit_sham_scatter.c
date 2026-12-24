@@ -17,6 +17,7 @@
 #include "util/memory.h"
 
 #include <stdbool.h>
+#include <string.h>
 
 /* Shared SHAM test fixture boilerplate (counters, log capture) */
 #include "modules/_tests/sham_test_fixtures.h"
@@ -64,12 +65,43 @@ int test_kernel(void) {
   TEST_ASSERT(sham_mass_function_log_linear(2, mass, phi, &target) == 0, "the target is built");
   TEST_ASSERT(sham_scatter_build(&target, 0.1, VOLUME, &scatter) == 0, "the scatter is built");
   TEST_ASSERT_EQUAL(scatter.num_cells, 2000, "the number of cells");
+  /* 134 cells away it is 4.7e-41, below the 1e-40 at which an element may be left out */
+  TEST_ASSERT_EQUAL(scatter.kernel_length, 134, "the length of the kernel");
   for (size_t i = 0; i < COUNT(elements); i++) {
     TEST_ASSERT_DOUBLE_EQUAL(scatter.kernel[elements[i].distance] / elements[i].probability, 1.0,
                              1.0e-12, "a probability");
   }
-  /* 134 cells away it is 4.7e-41, below the 1e-40 at which an element may be left out */
-  TEST_ASSERT_EQUAL(scatter.kernel_length, 134, "the length of the kernel");
+  sham_scatter_free(&scatter);
+  sham_mass_function_free(&target);
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_cell_count
+ * @brief  A range just over 29 cells of sigma / 10 has 30, and the total that goes with them
+ *
+ * With 0.1 x 0.1 in place of 0.1 / 10, a different double, the count would be 29. In the
+ * full-matrix program psi then holds 4.799717186693e-03 per Mpc^3 and rank 38399 of a box of 140
+ * Mpc/h at h = 0.7, at (38399 + 1/2) / 200^3 = 4.7999375e-03, has no mass. With 30 cells it has the
+ * one below.
+ */
+int test_cell_count(void) {
+  static const double mass[] = {9.0, 9.29000000001};
+  static const double phi[] = {-2.0, -2.0};
+  const double volume = sham_box_volume(140.0, 0.7);
+  struct ShamMassFunction target;
+  struct ShamScatter scatter;
+  TEST_ASSERT(sham_mass_function_log_linear(2, mass, phi, &target) == 0, "the target is built");
+  TEST_ASSERT(sham_scatter_build(&target, 0.1, volume, &scatter) == 0, "the scatter is built");
+  TEST_ASSERT_EQUAL(scatter.num_cells, 30, "the number of cells");
+  const struct ShamMassFunction *intrinsic = sham_scatter_intrinsic(&scatter);
+  TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(intrinsic), 4.800033381772212e-03, 1.0e-13,
+                           "the total of psi");
+  double log_mass = 0.0;
+  TEST_ASSERT(sham_mass_function_inverse(intrinsic, sham_rank_density(38399, volume), &log_mass),
+              "rank 38399 is assigned");
+  TEST_ASSERT_DOUBLE_EQUAL(log_mass, 9.000001298348, 1.0e-9, "its mass");
   sham_scatter_free(&scatter);
   sham_mass_function_free(&target);
   check_memory_leaks();
@@ -324,6 +356,16 @@ int test_refusals(void) {
     sham_mass_function_free(&target);
     TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == before, cases[i].name);
   }
+
+  /* the refused width is printed in full, so it never reads as the limit itself */
+  struct ShamMassFunction target;
+  struct ShamScatter scatter;
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+  const int rc = build_curved(1.0000001, VOLUME, &target, &scatter);
+  const char *log = sham_captured_log();
+  TEST_ASSERT(rc == -1 && strstr(log, "sigma = 1.0000001000000001 dex") != NULL,
+              "the message holds the refused width");
+  sham_mass_function_free(&target);
   return TEST_PASS;
 }
 
@@ -371,6 +413,7 @@ int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
   TEST_RUN(test_kernel);
+  TEST_RUN(test_cell_count);
   TEST_RUN(test_two_cells);
   TEST_RUN(test_power_laws);
   TEST_RUN(test_curved_target);

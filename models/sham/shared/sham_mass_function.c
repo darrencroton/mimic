@@ -70,8 +70,10 @@ static double schechter_phi(double log_mass, const void *params) {
   const double ratio = exp(ln_ratio);
   double phi = 0.0;
   for (int i = 0; i < 2; i++) {
-    /* one exponential for the power law and the cut-off: apart, a steep power could overflow */
-    phi += f->term[i].phi * exp(f->term[i].exponent * ln_ratio - ratio);
+    /* one exponential for all three factors: a steep power alone can overflow */
+    if (isfinite(f->term[i].ln_phi)) {
+      phi += exp(f->term[i].ln_phi + f->term[i].exponent * ln_ratio - ratio);
+    }
   }
   return LN10 * phi;
 }
@@ -282,8 +284,10 @@ int sham_mass_function_schechter(const struct ShamSchechter *published, double l
                 published->phi[i]);
       return -1;
     }
-    term[i].phi = published->phi[i] * pow(10.0, SCHECHTER_PHI_H_POWER * log_h_ratio);
-    steepest = fmax(steepest, fabs(term[i].exponent));
+    term[i].ln_phi = log(published->phi[i]) + SCHECHTER_PHI_H_POWER * LN10 * log_h_ratio;
+    if (published->phi[i] > 0.0) {
+      steepest = fmax(steepest, fabs(term[i].exponent));
+    }
   }
 
   /* |d ln phi / d ln M| is at most the steepest power plus M / Ms */

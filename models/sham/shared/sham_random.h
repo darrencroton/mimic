@@ -28,7 +28,7 @@
 /** Name of the stream that scatters black hole masses */
 #define SHAM_STREAM_BLACK_HOLE_MASS_SCATTER "black_hole_mass.scatter"
 
-/** Name of the stream that couples the black hole order to the stellar one */
+/** Name of the stream that couples the black hole order to the order of the property ranked on */
 #define SHAM_STREAM_BLACK_HOLE_MASS_COUPLING "black_hole_mass.coupling"
 
 /** In place of a snapshot number: the stream gives an ID the same draws at every snapshot */
