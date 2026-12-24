@@ -63,9 +63,9 @@ The mergers of one snapshot are totalled before they are added to a branch's sum
 - **The epoch of the peak** is the first observed snapshot whose entry equals the last observed entry.
 - **Formation redshift** is the redshift at which the history first reached half its last observed entry. An entry of exactly half gives its own snapshot's redshift. Otherwise redshift is linear in log mass between the last observed entry below half and the first at or above it. It is unresolved if the branch was never observed, if its last entry is zero, if its first observed entry is already above half, or if the entry below half is zero.
 
-### Counting a surviving satellite's merger at infall
+### Counting a surviving satellite at an output snapshot
 
-A satellite that is still a halo has not merged, so `ShamMajorMergerMass` does not include it. An analysis that wants to count it from infall can do so from the output alone. Join the satellite (`Type` 1) to its FoF central, the row of the same snapshot whose `UniqueGalaxyID` is the satellite's `UniqueCentralGalaxyID`. Then apply the merger rule above to the two rows' `ShamMpeakHistory`: the satellite's `ShamMpeak` against the central's running peak at the snapshot of the satellite's peak, with the same ratio, allowance and unmeasured case. The core's `infall*` properties are not needed, and are -1 for a galaxy created on a satellite.
+A satellite that is still a halo has not merged, so `ShamMajorMergerMass` does not include it. The output alone lets an analysis estimate its contribution to the current FoF central at this snapshot. It does not establish when or into which host the satellite first fell. Join the satellite (`Type` 1) to its FoF central, the row of the same snapshot whose `UniqueGalaxyID` is the satellite's `UniqueCentralGalaxyID`. Then apply the merger rule above to the two rows' `ShamMpeakHistory`: the satellite's `ShamMpeak` against the central's running peak at the snapshot of the satellite's peak, with the same ratio, allowance and unmeasured case. This calculation needs no `infall*` properties. They start at -1 for a satellite-born galaxy and are set if it subsequently passes from central to satellite.
 
 This credits the FoF central. If the satellite is lost later, the module credits the halo it actually merges into, which can be another satellite.
 
@@ -92,6 +92,6 @@ The shipped run files use 100 and 0.25.
 
 ## Notes
 
-`module_info.yaml` lists the two shared sources, `sham_history.c` and `sham_pipeline.c`. No other module may list them, because the unit-test runner links every listed file.
+`module_info.yaml` lists the package's shared C sources. List each only here because the unit-test runner links every listed file.
 
 `_tests/test_unit_sham_halo_history.c` checks each rule on hand-made workspaces and `_tests/test_unit_sham_history.c` the shared functions. The package's `modules/_tests/test_integration_sham_history_pipeline.py` runs the module through Mimic under both drivers against a table worked out by hand.

@@ -545,6 +545,23 @@ def test_a_malformed_table_is_named_and_the_model_still_drawn():
             assert f"Target table not read:{path}" in named, (fault, named)
 
 
+def test_table_log_phi_limits_are_those_of_the_module():
+    """log10 phi as the file writes it, before the h conversion: -12 to 2 is read, else not."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "table.txt"
+        parameters = {
+            "ShamStellarMassTargetTable": str(path),
+            "ShamStellarMassTargetRedshift": "snapshot",
+        }
+        # -7.0 is the file's row at z = 1, log10 M = 10
+        for value, read in (("-12", True), ("2", True), ("-12.001", False), ("2.001", False)):
+            path.write_text(TABLE_TEXT.replace("-7.0", value))
+            seen = matched_figure(SHAM_SMF, parameters, 0.0)
+            assert ("line" in seen) == read, (value, seen["legend"])
+            named = [label.replace("\n", "") for label in seen["legend"]]
+            assert (f"Target table not read:{path}" in named) != read, (value, named)
+
+
 def test_schechter_term_without_a_density_does_not_overflow():
     """phi2 = 0 with a steep alpha2, which the module accepts, leaves the first term alone."""
     values = unprefixed(dict(TARGET, ShamTargetPhi2=0.0, ShamTargetAlpha2=-200.5))
@@ -608,6 +625,7 @@ def main():
             test_model_bins_fill_the_displayed_range_and_use_their_true_width,
             test_table_named_by_an_unquoted_number_is_not_opened,
             test_a_malformed_table_is_named_and_the_model_still_drawn,
+            test_table_log_phi_limits_are_those_of_the_module,
             test_schechter_term_without_a_density_does_not_overflow,
             test_black_hole_mass_function_skips_without_assigned_black_holes,
         ],

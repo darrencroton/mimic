@@ -59,7 +59,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_049.h5` and `forests.h5`
 
 ## Running this package
 
-Shipped run files pair this package with `halos-only` and `sage16`; `make generate` and `make validate-modules` pass for the `halos-only` pairing, and this route is validated for `halos-only` only.
+Shipped run files pair this package with `halos-only`, `sage16`, `sage26`, `hod` and `sham`; `make generate` and `make validate-modules` pass for the `halos-only` pairing, and this route is validated for `halos-only` only.
 
 ```bash
 make MODEL=halos-only SIMULATION=micro-uchuu-horizontal
