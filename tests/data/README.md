@@ -67,7 +67,7 @@ The whole `dataset/` directory is about 116 KB on disk: the converter sizes each
 | `satellite_becomes_central` | A satellite with no progenitor whose branch is later a central, then a satellite again |
 | `branch_skips_a_snapshot` | A satellite with no progenitor whose branch is missing from one snapshot |
 | `empty_first_progenitor` | A descendant whose `FirstProgenitor` holds a galaxy only with the setting on |
-| `large_group` | A FoF group of 1,200 satellites with no progenitor, which outgrows the initial FoF workspace |
+| `large_group` | A FoF group of 1,200 satellites with no progenitor, which outgrows the initial FoF workspace; 200 of them merge into the central and the rest have no descendant |
 
 It is read by `tests/integration/test_galaxy_seeding.py`: the L-Halo source under `SIMULATION=mini-millennium`, the dataset under `SIMULATION=mini-millennium-horizontal`. The test also imports the generator for the trees' description, so its derived expectations come from there and never from a Mimic run; its literal rows were worked out by hand, so an edit to the trees needs them worked out again.
 

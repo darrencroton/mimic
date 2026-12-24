@@ -6,8 +6,9 @@ Validates: model.seed_all_subhalos through real runs with no physics modules, un
 
 With the setting on, every input halo that no progenitor galaxy reaches gets a new galaxy, so at
 every snapshot the output holds exactly one Type 0 row per FoF central of the trees and one
-Type 1 row per other halo. With it off, a halo that first appears as a satellite gets none, and
-its branch stays empty until a descendant is a central.
+Type 1 row per other halo. With it off, a satellite that no progenitor galaxy reaches gets none,
+and its branch stays empty until a descendant is a central or inherits a galaxy from another
+progenitor.
 
 The trees are committed ones, chosen by the compiled simulation package, and any model runs:
 
@@ -45,6 +46,7 @@ Each configuration (setting on, false and absent) is run once per set of trees a
 """
 
 import functools
+import math
 import re
 import shutil
 import sys
@@ -263,7 +265,7 @@ BRANCH_ROWS = {
     ],
 }
 
-#: Relative tolerance on the infall values: the literals above carry six decimals.
+#: Relative tolerance on a recorded infallVvir, whose literals above carry six decimals.
 INFALL_RTOL = 1e-6
 
 TEMP_DIR = None
@@ -290,9 +292,10 @@ def _expected_counts():
 
 
 @functools.lru_cache(maxsize=None)
-def _run(name, worked=False):
+def _run(name, *, worked):
     """Run configuration `name` once, on the worked trees or the package's others, writing every
-    snapshot; return its output directory and its log."""
+    snapshot; return its output directory and its log. `worked` is a required keyword, so that a
+    configuration has one cache key however it is reached."""
     trees = _trees()
     nsnapshots, input_overrides = trees.nsnapshots, trees.input_overrides
     if worked:
@@ -317,19 +320,19 @@ def _run(name, worked=False):
     return output_dir, stdout + stderr
 
 
-def _output_files(name, worked=False):
+def _output_files(name, *, worked=False):
     """The run's master file and its per-file outputs."""
-    output_dir, _ = _run(name, worked)
+    output_dir, _ = _run(name, worked=worked)
     master = output_dir / "model.hdf5"
     per_file = sorted(output_dir.glob("model_*.hdf5"))
     assert master.is_file() and per_file, f"run '{name}' wrote {sorted(output_dir.iterdir())}"
     return master, per_file
 
 
-def _galaxies(name, worked=False):
+def _galaxies(name, *, worked=False):
     """{snapshot: galaxy table} of a run, joined over its per-file outputs."""
     tables = {}
-    for path in _output_files(name, worked)[1]:
+    for path in _output_files(name, worked=worked)[1]:
         with h5py.File(path, "r") as handle:
             for group in (key for key in handle if key.startswith("Snap")):
                 tables.setdefault(int(group[4:]), []).append(handle[group]["Galaxies"][()])
@@ -353,7 +356,8 @@ def _large_group_rows(seeded):
     """The expected rows of the large_group tree, derived from its description.
 
     Its central's galaxy is created at snapshot 3 and carries on at 4. With the setting on, each
-    satellite of snapshot 3 also gets a galaxy, which is an orphan of the central at 4.
+    satellite of snapshot 3 also gets a galaxy, which is an orphan of the central at 4 if the
+    satellite descends to it and ends with a satellite that has no descendant.
     """
     tree = list(WORKED.TREES).index("large_group")
     halos = WORKED.TREES["large_group"]
@@ -366,7 +370,8 @@ def _large_group_rows(seeded):
             if halo.central != halo.name:
                 unique_id = _worked_id(tree, index[halo.name])
                 rows.append(Row(3, 1, unique_id, halo.len, *UNSET))
-                rows.append(Row(4, 2, unique_id, 0, *UNSET))
+                if halo.descendant == "C4":
+                    rows.append(Row(4, 2, unique_id, 0, *UNSET))
     return rows
 
 
@@ -380,6 +385,18 @@ def _found_rows(name):
             Row(snap, *values) for values in zip(*(table[c].tolist() for c in columns), strict=True)
         ]
     return rows
+
+
+def _infall_matches(found, expected):
+    """Whether a row's infall values are the expected ones: exactly, as they are sentinels or
+    copies of a halo's values, except a recorded infallVvir, which is calculated."""
+    if found[4:] == expected[4:]:
+        return True
+    return (
+        expected.infall_vvir > 0.0
+        and (found.infall_mvir, found.infall_vmax) == (expected.infall_mvir, expected.infall_vmax)
+        and math.isclose(found.infall_vvir, expected.infall_vvir, rel_tol=INFALL_RTOL)
+    )
 
 
 def _chain_start(halos, halo):
@@ -475,7 +492,8 @@ def test_worked_trees_give_the_expected_rows():
     Test every output row of the worked trees against the hand-worked tables.
 
     Expected: with the setting on and absent, exactly the tables' rows: snapshot, Type,
-              UniqueGalaxyID and Len equal, the infall values within INFALL_RTOL.
+              UniqueGalaxyID, Len and the infall values equal, except that a recorded
+              infallVvir, which is calculated, is held to INFALL_RTOL.
     Validates: where a galaxy is created and where none is, its later Type changes, the infall
                values it starts with and those it records, and the same rows from both drivers.
     """
@@ -494,9 +512,7 @@ def test_worked_trees_give_the_expected_rows():
         for row in found:
             want = by_key[(row.snap, row.unique_id)]
             assert row[:4] == want[:4], f"run '{name}': {row}, expected {want}"
-            assert np.allclose(
-                row[4:], want[4:], rtol=INFALL_RTOL, atol=0.0
-            ), f"run '{name}': {row}, expected {want}"
+            assert _infall_matches(row, want), f"run '{name}': {row}, expected {want}"
 
 
 def test_every_halo_holds_its_branch_galaxy():
@@ -555,15 +571,19 @@ def test_seeding_grows_the_workspace():
     Test that the galaxies created on satellites are counted when the workspace is sized.
 
     Expected: the seeded run logs that the FoF workspace grew, from fewer rows than the large
-              group has galaxies to at least as many; the run without the setting logs no growth.
-    Validates: the row each driver reserves for a new galaxy on a satellite. No satellite of the
-               group inherits a row, so nothing else makes the workspace grow.
+              group has galaxies to at least as many, and the rows that its descendant C4
+              inherits fit in the first size; the run without the setting logs no growth.
+    Validates: the row each driver reserves for a new galaxy on a satellite. The group's
+               satellites inherit no row and C4's inherited rows fit, so nothing else makes the
+               workspace grow.
     """
     group_rows = 1 + WORKED.LARGE_GROUP_SATELLITES
     pattern = re.compile(r"Growing FoF workspace from (\d+) to (\d+) elements")
     sizes = [int(size) for pair in pattern.findall(_run("on", worked=True)[1]) for size in pair]
     assert sizes, "the seeded run's workspace did not grow"
     assert sizes[0] < group_rows <= sizes[-1], f"sizes {sizes} for a group of {group_rows}"
+    inherited = sum(halo.descendant == "C4" for halo in WORKED.TREES["large_group"])
+    assert inherited <= sizes[0], f"C4 inherits {inherited} rows, enough to grow {sizes[0]}"
     assert not pattern.search(_run("absent", worked=True)[1]), "it grew without the setting"
 
 

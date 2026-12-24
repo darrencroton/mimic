@@ -30,10 +30,12 @@ hand-worked tables follow from it:
   progenitor, and NextProgenitor Y, a central with more particles. Without seeding X is empty
   and Y's galaxy carries on in D; with it X's does, and Y's becomes an orphan.
 - ``large_group`` -- a FoF group of one central and ``LARGE_GROUP_SATELLITES`` satellites with
-  no progenitor, at snapshot 3, all merging into the central at snapshot 4. Without seeding
+  no progenitor, at snapshot 3. The first ``LARGE_GROUP_MERGERS`` of them merge into the central
+  at snapshot 4 and become orphans; the others have no descendant. Without seeding
   the group holds one galaxy. With it the group outgrows the FoF workspace, which starts at
-  ``INITIAL_FOF_HALOS`` rows for a tree this small, and since no satellite inherits a row, only
-  the row reserved for each new galaxy can make it grow.
+  ``INITIAL_FOF_HALOS`` rows for a tree this small. No satellite inherits a row at snapshot 3
+  and the rows that reach snapshot 4 fit in the initial workspace, so only the rows reserved
+  for the new galaxies can make it grow.
 
 ``check_cases`` asserts these properties, so an edit that loses one fails here.
 """
@@ -55,12 +57,17 @@ A_LIST_PATH = SOURCE_DIR / "seeding.a_list"
 #: The last five mini-Millennium scale factors, renumbered as snapshots 0-4.
 SCALE_FACTORS = ("0.918031", "0.939414", "0.960243", "0.980457", "1.000000")
 
-#: More satellites than INITIAL_FOF_HALOS (1000, src/include/constants.h) has rows.
+#: The rows the FoF workspace starts with (src/include/constants.h).
+INITIAL_FOF_HALOS = 1000
+
+#: The large group's satellites, more than INITIAL_FOF_HALOS, and those that merge into its
+#: central, far fewer.
 LARGE_GROUP_SATELLITES = 1200
+LARGE_GROUP_MERGERS = 200
 
 #: The largest tree whose vertical FoF workspace, half the tree's halos, still starts at
 #: INITIAL_FOF_HALOS rows (load_unit(), src/io/vertical/interface.c).
-LARGEST_TREE_AT_INITIAL_WORKSPACE = 2001
+LARGEST_TREE_AT_INITIAL_WORKSPACE = 2 * INITIAL_FOF_HALOS + 1
 
 
 class Halo(NamedTuple):
@@ -124,7 +131,7 @@ TREES = {
         Halo("C4", 4, None, "C4", 24000, 2000.0, 520.0),
         Halo("C3", 3, "C4", "C3", 23000, 1950.0, 510.0),
         *(
-            Halo(f"S3_{i}", 3, "C4", "C3", 20 + i, 0.0, 60.0)
+            Halo(f"S3_{i}", 3, "C4" if i <= LARGE_GROUP_MERGERS else None, "C3", 20 + i, 0.0, 60.0)
             for i in range(1, LARGE_GROUP_SATELLITES + 1)
         ),
     ],
@@ -213,6 +220,9 @@ def check_cases():
     satellites = [h for h in TREES[tree] if h.central == "C3" and h.name != "C3"]
     assert len(satellites) == LARGE_GROUP_SATELLITES >= 1200
     assert not {h.name for h in satellites} & {h.descendant for h in TREES[tree]}
+    assert len(satellites) > INITIAL_FOF_HALOS
+    # With the setting on, each progenitor of C4 brings the one galaxy created on it or on C3.
+    assert 1 < len(progenitors(tree, "C4")) == 1 + LARGE_GROUP_MERGERS < INITIAL_FOF_HALOS
     assert max(map(len, TREES.values())) <= LARGEST_TREE_AT_INITIAL_WORKSPACE
 
 

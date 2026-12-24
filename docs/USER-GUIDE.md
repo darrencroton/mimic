@@ -287,7 +287,7 @@ The section is refused at startup, naming the key, when it has an unknown or non
 
 `model.name` and `simulation.name` are package names, not display labels. Mimic derives `models/<model.name>/model_properties.yaml`, `simulations/<simulation.name>/simulation_info.yaml`, and `simulations/<simulation.name>/halo_properties.yaml` from them. These package paths are not user-overridable because the executable is generated and compiled for exactly one model/simulation pair.
 
-**A galaxy on every subhalo: `model.seed_all_subhalos`.** By default Mimic creates a galaxy only on a FoF central that inherits none from its progenitors. A subhalo that first appears in the trees as a satellite therefore starts empty, and its branch holds no galaxy until one of its descendants is a central. Setting this optional key to `true` creates a galaxy on every input halo that inherits none, central or satellite, so that every resolved subhalo carries a galaxy from the first snapshot of its branch:
+**A galaxy on every subhalo: `model.seed_all_subhalos`.** By default Mimic creates a galaxy only on a FoF central that inherits none from its progenitors. A subhalo that first appears in the trees as a satellite therefore starts empty, and its branch holds no galaxy until one of its descendants is a central or inherits a galaxy from another progenitor. Setting this optional key to `true` creates a galaxy on every input halo that inherits none, central or satellite, so that every resolved subhalo carries a galaxy from the first snapshot of its branch:
 
 ```yaml
 model:
@@ -299,7 +299,7 @@ The key accepts exactly `true` or `false`; anything else is refused at startup. 
 
 - **Unset infall values.** A galaxy created on a satellite was never a central, so its `infallMvir`, `infallVvir` and `infallVmax` hold the unset value `-1`. They stay unset if it becomes an orphan straight away, and are set only when it has become a central and is then a satellite or an orphan. Exclude `-1` before using them.
 - **A different main branch.** A halo's galaxy comes from its `FirstProgenitor` when that halo holds one. A galaxy newly created on the `FirstProgenitor` therefore takes the main branch, and the galaxy that carried on without the setting, from another progenitor, can become an orphan (Type 2) instead. The descendant's `UniqueGalaxyID` then differs between the two runs.
-- **More orphans.** Each galaxy created on a satellite whose subhalo later merges away becomes an orphan like any other, so the number of Type 2 galaxies rises as well as the number of Type 1.
+- **More orphans.** Each galaxy created on a satellite whose subhalo later merges away becomes an orphan like any other, so the number of Type 2 galaxies can rise as well as the number of Type 1.
 - **Replaced galaxies.** A halo that receives no galaxy from any progenitor gets a new one, whatever the reason. If a module has consumed the only galaxy of a subhalo, in a merger for example, a descendant of that subhalo may start again with a new galaxy at the next snapshot, where without the setting only a FoF central would.
 - **Untested physics.** The shipped physics packages have not been tested with the setting on.
 
