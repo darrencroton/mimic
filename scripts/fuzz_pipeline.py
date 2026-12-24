@@ -147,15 +147,16 @@ _UNREAD_PARAMETER_PATTERN = re.compile(
 # two messages of the matching modules left out are failures while a snapshot is matched.
 # A refused target is logged first by the shared code that builds it, in the four "SHAM ..." forms
 # below: only init() calls that code. A target table that cannot be opened or read is a failure
-# instead. The other lines of the shared code ("SHAM match", "SHAM select", "SHAM rank",
-# "SHAM couple", "SHAM assign", "SHAM mass:") are failures while a snapshot is matched.
+# instead; a message that names a line of the table refuses what the line holds, and may quote it.
+# The other lines of the shared code ("SHAM match", "SHAM select", "SHAM rank", "SHAM couple",
+# "SHAM assign", "SHAM mass:") are failures while a snapshot is matched.
 _VALIDATION_PATTERN = re.compile(
     r"ERROR: sage_\w.*(?:requires|must run after)\s+sage_"
     r"|ERROR: SHAM pipeline order: "
     r"|ERROR: sham_match_(?:stellar|black_hole)_mass: "
     r"(?!invalid snapshot |\d+ of \d+ rows have no galaxy)"
     r"|ERROR: SHAM (?:Schechter function|mass function|scatter): "
-    r"|ERROR: SHAM target table (?!.*: (?:cannot open: |read error$))"
+    r"|ERROR: SHAM target table (?:.* line \d+: |(?!.*: (?:cannot open: |read error$)))"
     r"|ERROR: Required model parameter 'ShamBlackHole"
     r"|ERROR: sham_(?:halo_history|retire_orphans) needs model\.seed_all_subhalos: true"
     r"|ERROR: hod_populate (?:is configured in |must be configured exactly once )"

@@ -29,9 +29,9 @@ hand, for a major merger at a mass ratio of 0.25 or more. A branch is a letter, 
   missing at snapshot 3.
 
 ``check_cases`` asserts which halo each of A, B, C, L and P merges into, the snapshots at which A,
-C, L, P and R peak, on which side of 0.25 the ratios of A, B, C and P lie, the first snapshot of K,
-the snapshots at which R and T are satellites, that B starts as one, and B's largest particle count.
-It does not assert the masses quoted above.
+C, L, P and R peak, on which side of 0.25 the ratios of A, B, C and P to their host's peak so far
+lie, the first snapshot of K, the snapshots at which R and T are satellites, that B starts as one,
+and B's largest particle count. It does not assert the masses quoted above.
 """
 
 import os
@@ -127,8 +127,10 @@ TREES = {
 
 
 def _mass(halo):
-    """A halo's virial mass as Mimic takes it: catalogue mass of a central, else from Len."""
-    return halo.m_crit200 if halo.central == halo.name else halo.len * PARTICLE_MASS
+    """A halo's virial mass as sham_halo_history compares it, in float32: the catalogue mass of a
+    central, else from Len."""
+    mass = halo.m_crit200 if halo.central == halo.name else halo.len * PARTICLE_MASS
+    return float(np.float32(mass))
 
 
 def _successors(chains):
@@ -185,33 +187,42 @@ def check_cases():
     def progenitors(name):
         return [halo.name for halo in every_halo if halo.descendant == name]
 
+    def members(branch):
+        return sorted((h for h in every_halo if h.name[0] == branch), key=lambda h: h.snap)
+
     def types(branch):
         """The branch's snapshots, each with whether it is a central there."""
-        members = sorted((h for h in every_halo if h.name[0] == branch), key=lambda h: h.snap)
-        return [(halo.snap, halo.central == halo.name) for halo in members]
+        return [(halo.snap, halo.central == halo.name) for halo in members(branch)]
 
-    def ratio(name, other):
-        return _mass(halos[name]) / _mass(halos[other])
+    def peak(branch, last=None):
+        """The first halo with the branch's highest mass, up to snapshot ``last`` if it is given."""
+        seen = [halo for halo in members(branch) if last is None or halo.snap <= last]
+        return max(seen, key=_mass)
+
+    def ratio(name, host):
+        """Smaller over larger of a halo's mass and its host branch's peak up to that snapshot."""
+        masses = (_mass(halos[name]), _mass(peak(host, halos[name].snap)))
+        return min(masses) / max(masses)
 
     assert progenitors("H3") == ["H2", "A2"] and progenitors("H4") == ["H3", "B3"]
     assert progenitors("H5") == ["H4", "C3"], "C skips snapshot 4"
-    assert _mass(halos["A1"]) == max(_mass(halos[f"A{snap}"]) for snap in range(3))
-    assert ratio("A1", "H1") >= 0.25 > ratio("A2", "H2"), "A is major at its peak and not later"
-    assert max(ratio(f"B{snap}", f"H{snap}") for snap in range(4)) < 0.25, "B is minor"
+    assert peak("A").snap == 1, "A peaks at 1"
+    assert ratio("A1", "H") >= 0.25 > ratio("A2", "H"), "A is major at its peak and not later"
+    assert max(ratio(halo.name, "H") for halo in members("B")) < 0.25, "B is minor"
     assert types("B")[0] == (0, False), "B starts as a satellite"
-    assert max(halos[f"B{snap}"].len for snap in range(4)) == 95, "B's most particles are 95"
-    assert ratio("C3", "H3") >= 0.25, "C is major"
-    assert _mass(halos["C3"]) > max(_mass(halos[f"C{snap}"]) for snap in (1, 2)), "C peaks at 3"
+    assert max(halo.len for halo in members("B")) == 95, "B's most particles are 95"
+    assert peak("C").snap == 3, "C peaks at 3"
+    assert ratio("C3", "H") >= 0.25, "C is major"
 
     assert progenitors("K3") == ["K2", "L2"] and types("K")[0][0] == 2
-    assert _mass(halos["L1"]) == max(_mass(halos[f"L{snap}"]) for snap in range(3))
+    assert peak("L").snap == 1, "L peaks at 1"
 
     assert types("R") == [(0, True), (1, False), (2, False), (3, True), (4, True), (5, True)]
-    assert _mass(halos["R0"]) > max(_mass(halos[f"R{snap}"]) for snap in (1, 2, 3)), "R peaks at 0"
-    assert _mass(halos["R4"]) > _mass(halos["R0"]), "R outgrows its old peak"
+    assert peak("R", last=3).snap == 0, "R peaks at 0 before it outgrows that"
+    assert peak("R").snap == 4, "R outgrows its old peak at 4"
     assert _mass(halos["R4"]) == _mass(halos["R5"]), "R equals its new peak at 5"
-    assert progenitors("R2") == ["R1", "P1"] and ratio("P0", "R0") >= 0.25
-    assert _mass(halos["P0"]) > _mass(halos["P1"]), "P peaks at 0"
+    assert progenitors("R2") == ["R1", "P1"] and ratio("P0", "R") >= 0.25
+    assert peak("P").snap == 0, "P peaks at 0"
     assert types("T") == [(1, False), (2, False), (4, False), (5, False)], "T skips snapshot 3"
 
 
