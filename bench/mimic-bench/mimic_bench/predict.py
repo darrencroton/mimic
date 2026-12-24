@@ -16,8 +16,9 @@ could land in, which includes it. A rate from fewer than :data:`MIN_RATE_RUNS` r
 its interval marked unreliable.
 
 ``predict-<h>.json`` (``format_version`` 1) is written once into the region directory, under the
-store lock, and never replaced: a file equal to the output without :data:`UNCOMPARED_FIELDS` is
-left unchanged, with its tables, and any other is refused. ``predict-<h>.md`` beside it holds the
+store lock, and never replaced: the same bytes, tables included, are left unchanged; a file an
+earlier writer wrote without :data:`UNCOMPARED_FIELDS` and equal to the output without them is left
+unchanged, with its tables; any other is refused. ``predict-<h>.md`` beside it holds the
 same numbers as tables. ``h`` hashes the statistics as requested, the draws, seed, K, the region's
 and posterior's SHA-256 and the emulator identity.
 """
@@ -57,8 +58,9 @@ from scipy.special import ndtr
 
 FORMAT_VERSION = 1
 UNCOMPARED_FIELDS = (("convergence", "draws_short"), ("convergence", "settled"))
-"""The fields of ``predict-<h>.json`` (paths of keys) a rerun is compared without: two copied from
-the posterior's ``convergence`` block, which a file written before they were recorded lacks."""
+"""The fields of ``predict-<h>.json`` (paths of keys) a rerun over a file that lacks one of them is
+compared without: two copied from the posterior's ``convergence`` block, which a file written
+before they were recorded lacks. A file that holds them is compared byte for byte."""
 PREDICT_JSON_PREFIX = "predict-"
 """``<store>/regions/<region directory>/predict-<h>.json``."""
 
@@ -496,7 +498,7 @@ def predict_command(
         path.with_suffix(".md"): _markdown(document).encode("utf-8"),
     }
     with StoreLock(store):
-        earlier = path.exists() and path.read_bytes() != outputs[path]
+        earlier = path.exists() and _earlier_writer(path.read_bytes(), document)
         if earlier and differences(path.read_bytes(), document, UNCOMPARED_FIELDS):
             raise _other_content(path)
         for target, data in outputs.items():
@@ -534,6 +536,19 @@ def _rate_text(label: str, rate: Mapping[str, Any]) -> str:
     else:
         interval = f"{rate['interval'][0]:.3f}-{rate['interval'][1]:.3f}"
     return f"{label} {observed} of {rate['pairs']} (nominal {rate['nominal']:g}, {interval})"
+
+
+def _earlier_writer(written: bytes, document: Mapping[str, Any]) -> bool:
+    """Whether ``written`` is a prediction an earlier writer wrote: its ``convergence`` block lacks
+    a field of :data:`UNCOMPARED_FIELDS` that ``document``'s holds."""
+    try:
+        found = json.loads(written.decode("utf-8"))["convergence"]
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        return False
+    held = document["convergence"]
+    return isinstance(found, dict) and any(
+        key in held and key not in found for _, key in UNCOMPARED_FIELDS
+    )
 
 
 def _other_content(target: Path) -> PredictError:

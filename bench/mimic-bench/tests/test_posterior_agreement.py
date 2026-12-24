@@ -12,9 +12,10 @@
   the known-bad pair, one coordinate shifted by 0.03 (about two of its tolerance), fails, naming
   it; a near-uniform coordinate whose draws cannot resolve 0.02 is not tested, never a pass; two
   draws of one balanced bimodal posterior with a thin bridge, whose medians fall in either mode,
-  are not tested, never disagree; one walker held in a narrow tail mode, which a coordinate's
-  R-hat passes, leaves that quantile not tested, never disagree; and the known limit: two
-  unconverged chains that disagree only below their 5% quantile pass.
+  are not tested, never disagree; one walker held in a narrow tail mode of 36 or 128, which a
+  coordinate's R-hat passes, leaves the quantiles it is held beyond not tested, never disagree,
+  however little it moves the indicator's R-hat; and the known limit: two unconverged chains that
+  disagree only below their 5% quantile pass.
 * Two converged chains of the sampler at two seeds on a correlated Gaussian, each with its own
   convergence record: the pair passes.
 * The rules: a chain-length shortfall alone passes in mode ``agreement``; each other unmet
@@ -241,8 +242,14 @@ class TestVerdicts(unittest.TestCase):
             with self.subTest(row=(delta, tolerance, resolution, is_mixed)):
                 self.assertEqual(quantile_verdict(delta, tolerance, resolution, is_mixed), verdict)
         self.assertEqual(
-            [mixed(1.1), mixed(1.0, 1.1001), mixed(math.nan), mixed(math.inf)],
-            [True, False, False, False],
+            [
+                mixed([1.1], [0]),
+                mixed([1.0, 1.1001], [0, 0]),
+                mixed([math.nan], [0]),
+                mixed([math.inf], [0]),
+                mixed([1.0, 1.0], [0, 1]),
+            ],
+            [True, False, False, False, False],
         )
 
     def test_the_combined_verdict(self):
@@ -263,7 +270,8 @@ class TestVerdicts(unittest.TestCase):
         indicator no window within the chain: its ESS is 0 and its resolution infinite. The
         indicators' split R-hat is within 0.01 of 1 for the independent draws, infinite for the
         split walkers' median (every sequence constant, the walkers apart), and NaN for a chain of
-        fewer than 4 steps."""
+        fewer than 4 steps; no independent walker is held on a quantile's minority side, and every
+        split walker is held on either side of the median."""
         p = np.array(AGREEMENT_QUANTILES)
         n = 100_000
         resolved = quantile_resolution(np.random.default_rng(0).random((200, 500)))
@@ -277,6 +285,7 @@ class TestVerdicts(unittest.TestCase):
             (stuck.ess[1], stuck.resolution[1], stuck.rhat[1]), (0.0, math.inf, math.inf)
         )
         np.testing.assert_allclose(resolved.rhat, 1.0, atol=0.01)
+        self.assertEqual((resolved.held.tolist(), int(stuck.held[1])), ([0, 0, 0], 500))
         self.assertTrue(math.isnan(indicator_rhat(np.array([[0.0, 1.0]] * 3))))
 
 
@@ -405,33 +414,42 @@ class TestJudgement(unittest.TestCase):
         self.assertEqual((record["verdict"], record["mode"]), (PASS, CONVERGED))
 
     def test_a_walker_held_in_a_narrow_tail_mode_is_not_tested_never_disagree(self):
-        """36 walkers of an autocorrelated chain (AR(1), coefficient 0.9, mapped onto [0.02, 1]),
-        one of them held in a narrow mode on [0, 0.01] in the primary: the coordinate's split
-        R-hat, about 1.05, passes; the 5% quantile's indicator is constant in that walker, so its
-        ESS (about 23,000) and resolution (about 0.004) look precise and the quantiles differ by
-        about 0.028, a disagreement; its split R-hat over every walker, about 1.49, is above 1.1,
-        so the quantile is not tested, never disagree. The median and 95% quantiles, whose
-        indicators the held walker barely moves, agree."""
+        """An autocorrelated chain (AR(1), coefficient 0.9, mapped onto [0.02, 1]) of 36 or 128
+        walkers, one of them held in a narrow mode on [0, 0.01] in the primary. The coordinate's
+        split R-hat passes (about 1.05 and 1.02). The 5% quantile's indicator is constant in that
+        walker, so its ESS and resolution look precise; at 36 walkers the quantiles differ by about
+        0.028, a disagreement. The walker is held below the 5% quantile and the median throughout,
+        so both are not tested, never disagree, whatever the indicator's split R-hat (about 1.49
+        at 36 walkers, 1.086 at 128, below 1.1); the 95% quantile agrees. A walker of a slowly
+        mixing chain (coefficient 0.995) that never enters the 5% tail is on its majority side and
+        is not counted."""
 
-        def autocorrelated(seed, steps=6000, walkers=36):
+        def autocorrelated(seed, walkers, steps=6000, coefficient=0.9):
             rng = np.random.default_rng(seed)
             z = np.empty((steps, walkers))
             z[0] = rng.standard_normal(walkers)
-            noise = math.sqrt(1 - 0.9**2) * rng.standard_normal((steps, walkers))
+            noise = math.sqrt(1 - coefficient**2) * rng.standard_normal((steps, walkers))
             for t in range(1, steps):
-                z[t] = 0.9 * z[t - 1] + noise[t]
+                z[t] = coefficient * z[t - 1] + noise[t]
             return 0.02 + 0.98 * scipy.stats.norm.cdf(z)
 
-        held, free = autocorrelated(0), autocorrelated(1)
-        held[:, 0] = np.random.default_rng(2).uniform(0.0, 0.01, held.shape[0])
-        self.assertLess(float(split_rhat(held)[0]), 1.1)
-        resolved = quantile_resolution(held)
-        self.assertGreater(resolved.rhat[0], 1.4)
-        self.assertLess(max(resolved.rhat[1:]), 1.1)
-        rows = coordinate_agreement("a", held, free)["quantiles"]
-        self.assertGreater(abs(rows[0]["delta"]), rows[0]["resolution"] + 0.02)
-        self.assertEqual([row["verdict"] for row in rows], [NOT_TESTED, AGREE, AGREE])
-        self.assertGreater(rows[0]["rhat"][0], 1.4)
+        for walkers in (36, 128):
+            with self.subTest(walkers=walkers):
+                held, free = autocorrelated(0, walkers), autocorrelated(1, walkers)
+                held[:, 0] = np.random.default_rng(2).uniform(0.0, 0.01, held.shape[0])
+                self.assertLess(float(split_rhat(held)[0]), 1.1)
+                rows = coordinate_agreement("a", held, free)["quantiles"]
+                self.assertEqual([row["held"] for row in rows], [[1, 0], [1, 0], [0, 0]])
+                self.assertEqual([row["verdict"] for row in rows], [NOT_TESTED, NOT_TESTED, AGREE])
+                if walkers == 36:
+                    self.assertGreater(abs(rows[0]["delta"]), rows[0]["resolution"] + 0.02)
+                    self.assertGreater(rows[0]["rhat"][0], 1.4)
+                else:
+                    self.assertLess(rows[0]["rhat"][0], 1.1)
+        slow = autocorrelated(5, 36, steps=4000, coefficient=0.995)
+        resolved = quantile_resolution(slow)
+        self.assertTrue(np.any(np.all(slow > resolved.quantiles[0], axis=0)))
+        self.assertEqual(resolved.held.tolist(), [0, 0, 0])
 
     def test_known_limit_a_disagreement_below_the_5_percent_quantile_passes(self):
         """Two posteriors short of chain length (25 tau, above the 20 tau floor) whose ``b``

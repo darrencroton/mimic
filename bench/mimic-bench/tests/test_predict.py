@@ -439,6 +439,18 @@ class TestBand(PredictCase):
         self.assertIn(f"unchanged (already written) {path}", out)
         self.assertEqual((path.read_bytes(), tables.read_bytes()), (data, tabled))
 
+    def test_a_current_prediction_reformatted_with_other_tables_is_refused(self):
+        """A file that holds the later convergence fields is compared byte for byte, its tables
+        included: the same content reformatted, beside altered tables, is refused."""
+        self.assertEqual(self.predict("--draws", str(DRAWS))[0], 0)
+        [path] = self.written()
+        path.write_text(json.dumps(json.loads(path.read_text()), indent=4) + "\n")
+        tables = path.with_suffix(".md")
+        tables.write_bytes(tables.read_bytes() + b"altered\n")
+        status, _, err = self.predict("--draws", str(DRAWS))
+        self.assertEqual(status, 1, err)
+        self.assertIn("already holds other content", err)
+
     def test_a_thinned_posterior_is_read_as_stored(self):
         """The copy keeps every second step and records ``stored_thinning`` 2: its stored rows are
         the draws available (more is refused), and the output records the thinning."""
