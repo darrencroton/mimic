@@ -66,9 +66,10 @@ class TestProposedDesign(unittest.TestCase):
         0.015811388300841896, low 0.001. ThresholdMajorMerger [0.1, 0.5] linear: 0.3, low 0.1.
         RecycleFraction is held, so it has no column. SubSteps [10, 20] log, drawn over [9.5, 20.5]
         (mapping 2, the default): A's drawn value is sqrt(9.5 x 20.5) = 13.955..., rounded half up
-        to 14, so u_SubSteps = log10(14 / 10) / log10(2) = 0.4854268271702417; B's is 20.5, which
-        rounds to 21 and is clipped to 20, u_SubSteps 1. The inert unit coordinates are numpy's
-        PCG64 draws seeded 7, and InertControl [0.1, 10] log is 10**(-1 + 2 u)."""
+        to 14, so u_SubSteps = log10(14 / 10) / log10(2) = 0.4854268271702417; B's is the end
+        20.5 less the 40-digit decimal arithmetic's rounding error, 20.4999..., which rounds half
+        up to 20, u_SubSteps 1. The inert unit coordinates are numpy's PCG64 draws seeded 7, and
+        InertControl [0.1, 10] log is 10**(-1 + 2 u)."""
         spec = self.load()
         dimension = len(spec.parameters.searched) + 1
         design = proposed_design(

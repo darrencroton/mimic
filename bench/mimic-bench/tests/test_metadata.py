@@ -439,14 +439,27 @@ class TestReadParameterModules(unittest.TestCase):
 
 class TestShippedModuleMaps(unittest.TestCase):
     def test_every_shipped_package_reads(self):
+        """Each shipped package's map gives, for one parameter stated here, the modules that
+        declare it in the package's ``module_info.yaml`` files; ``halos-only`` has no module, so
+        its map is empty. A package without a row here fails the test."""
+        declared = {
+            "halos-only": None,
+            "hod": ("HODLogMmin", ("hod_populate",)),
+            "sage16": ("SfrEfficiency", ("sage_calculate_star_formation",)),
+            "sage26": ("SfrEfficiency", ("sage26_calculate_star_formation",)),
+            "sham": ("ShamMinVpeak", ("sham_rank_match",)),
+        }
         packages = [path for path in sorted((REPO_ROOT / "models").iterdir()) if path.is_dir()]
-        self.assertTrue(packages)
+        self.assertEqual([package.name for package in packages], sorted(declared))
         for package in packages:
             with self.subTest(package=package.name):
                 modules = read_parameter_modules(package)
                 self.assertIsInstance(modules, dict)
-                if package.name == "sage16":
-                    self.assertIn("SfrEfficiency", modules)
+                if declared[package.name] is None:
+                    self.assertEqual(modules, {})
+                else:
+                    parameter, names = declared[package.name]
+                    self.assertEqual(modules.get(parameter), names)
 
 
 if __name__ == "__main__":

@@ -1099,7 +1099,7 @@ def fragments():
 
 def judged(records, second=1.0, identifiable=("a",)):
     """plant.score_gates on the records against GATES, implausibility cut 3, with ``second`` the
-    second-largest sensitivity total."""
+    planted point's second-largest implausibility."""
     return plant.score_gates(
         records["posterior"],
         records["benchmark"],
