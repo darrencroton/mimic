@@ -699,19 +699,19 @@ These settings are not those of a shipped run file. Against `sham_micro-uchuu-ho
 
 Millennium took 3 min 10 s and 88.5 GB for 17,913,580 rows; its floor was `ShamVpeak` 87.1 km/s, and all 6,059,495 rows above it got a mass. mini-Uchuu took 5 min 52 s and 96.6 GB for 33,835,576 rows; its floor was 66.1 km/s, and all 8,578,555 rows above it got a mass.
 
-For the rarest galaxies, with masses now in `h^-2 Msun`: from `10^9.4` to `10^11.4` every bin count is within 1.8 times the square root of its expectation. Above `10^11.4`, Millennium holds 16 where the target gives 8.2, 2.7 times the counting noise. mini-Uchuu holds 6 where it gives 4.2, which the noise can explain. A steep target with this scatter cannot be deconvolved exactly; that is a possible cause of the excess, not an established one.
+For the rarest galaxies, with masses now in `h^-2 Msun`: from `10^9.4` to `10^11.4`, in bins 0.4 dex wide up to `10^11` and 0.2 dex above, every count is within 1.8 times the square root of its expectation. Above `10^11.4`, Millennium holds 16 where the target gives 8.2, 2.7 times the counting noise. mini-Uchuu holds 6 where it gives 4.2, which the noise can explain. A steep target with this scatter cannot be deconvolved exactly; that is a possible cause of the excess, not an established one.
 
 ### Beside Observations
 
-Near `z = 0.04`, masses in `log10 h^-2 Msun`; untuned, no pass mark.
+Masses: `log10 M*` [h^-2 Msun], `z ≈ 0.04`. Never tuned; no pass mark.
 
-Type 1 satellite fraction against Zu & Mandelbaum (2015): Millennium 0.05–0.10 lower at 9.4–10.6, 0–0.06 higher at 10.6–11.4; mini-Uchuu 0.14–0.17 lower at 8.5–10.6, 0.05–0.08 lower to 11.2, then level. Millennium's 8.5–9.4 bin reaches below its catalogue's target limit: no size. Against Yang et al. (2012) (non-most-massive halo members; Chabrier-shifted edges; fraction derived from mass functions, which print none): Millennium 0.07–0.13 lower at 9–10, 0–0.05 higher at 10–11, 0.02 lower at 11–11.5; mini-Uchuu 0.04–0.15 lower.
+Against Zu & Mandelbaum (2015), Millennium's Type 1 satellite fraction is 0.05–0.10 low at 9.4–10.6, 0–0.06 high above; mini-Uchuu's is 0.05–0.17 low at 8.5–11.2, 0.01 high at 11.2–11.4, 0.05 low above (six galaxies). Millennium's catalogue misses part of the target at 8.5–9.4, so that bin is omitted. Against a fraction derived from Yang et al.'s (2012) mass functions, counting all but each halo's most massive galaxy, Millennium is 0.07–0.13 low at 9–10, 0–0.05 high at 10–11, 0.02 low at 11–11.5; mini-Uchuu 0.04–0.15 low.
 
-Projected `wp(rp)` against Hearin et al. (2014): above 10.6 both are high at all scales (Millennium 20–60%, mini-Uchuu 5–60%). Above 9.8 and 10.2, Millennium is within 10% below 0.4 Mpc/h, up to about 40% high beyond; mini-Uchuu 10–20% low below 1.2, within 10% to 7, then 5–35% high. Against Farrow et al. (2015), to 24 Mpc/h, at 9.5–10.5 both are 20–70% low inside 0.3, 15–40% low beyond 4; between, Millennium is within 25%, mini-Uchuu 5–35% low. At 10.5–11, Millennium is up to 55% high at 0.15–2.5, mini-Uchuu within 20% inside 4, both 10–40% low beyond.
+For `wp(rp)` (Mpc/h), Hearin et al. (2014): above 10.6 both 5–60% high everywhere. Above 9.8 and 10.2, Millennium is within 10% below 0.4, then up to ~40% high; mini-Uchuu 10–20% low below 1.2, within 10% to 7, then 5–35% high. Farrow et al. (2015): at 9.5–10.5 both are low inside 0.3 (20–70%) and beyond 4 (15–40%). Between, mini-Uchuu is 5–35% low; Millennium up to 25% low at 9.5–10 but at 10–10.5 up to 21% high at 0.5–2.9. At 10.5–11, Millennium is up to 55% high at 0.15–2.5, mini-Uchuu within 20% below 4; both 10–40% low beyond 4.
 
-mini-Uchuu has 0.05–0.10 fewer satellites than Millennium (9.4–11.4), and up to 30% weaker clustering above the Hearin thresholds, near 0.5 Mpc/h.
+mini-Uchuu's Type 1 satellite fraction is 0.05–0.10 below Millennium's (9.4–11.4), threshold clustering up to 30% weaker.
 
-Missing orphans (subhaloes lost by the simulation whose galaxies would survive) are a possible, untested cause only of what is low: lower-mass satellites, small-scale clustering. Estimators, redshift and satellite definitions also differ.
+Missing orphans (lost subhaloes whose galaxies would survive) are a possible, untested cause of what is low: lower-mass satellites, small scales. Estimators, redshift and satellite definitions differ.
 
 ## Follow-ups
 
