@@ -57,6 +57,11 @@ def calibration_failures(document, repo_root):
     fit = load_fit_definition(repo_root / document["fit_definition"]["path"], spec)
     if fit.identity != document["fit_definition"]["identity"]:
         failures.append(f"fit_definition.identity: is {document['fit_definition']['identity']}")
+    if fit.name != document["fit_definition"].get("name"):
+        failures.append(
+            f"fit_definition.name: is {document['fit_definition'].get('name')}, "
+            f"the fit's is {fit.name}"
+        )
     searched = spec.parameters.searched
     if list(document["parameters"]) != [p.name for p in searched]:
         failures.append("parameters: names differ from the spec's searched parameters")
@@ -92,7 +97,7 @@ def repository_document():
         "substeps": (substeps.range or (substeps.fixed, substeps.fixed))[0],
         "simulation": spec.simulation,
         "tree_files": {"first": spec.box.first_file, "last": spec.box.last_file},
-        "fit_definition": {"identity": fit.identity, **file_entry(fit_path)},
+        "fit_definition": {"name": fit.name, "identity": fit.identity, **file_entry(fit_path)},
         "spec": file_entry(spec_path),
         "template": file_entry(spec.template),
         "parameter_ranges": file_entry(REPO_ROOT / "models" / spec.model / RANGES_FILENAME),
@@ -179,6 +184,10 @@ class TestKnownBad(unittest.TestCase):
     def test_a_changed_identity_is_named(self):
         [failure] = self.failures("fit_definition", "identity", value="0" * 64)
         self.assertTrue(failure.startswith("fit_definition.identity"), failure)
+
+    def test_a_name_other_than_the_fits_is_named(self):
+        [failure] = self.failures("fit_definition", "name", value="sage16-fit-driver")
+        self.assertTrue(failure.startswith("fit_definition.name"), failure)
 
     def test_a_value_outside_its_range_and_a_substeps_outside_the_spec_are_named(self):
         [failure] = self.failures("parameters", "Yield", value=10.0)
