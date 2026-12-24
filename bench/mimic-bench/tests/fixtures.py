@@ -1017,8 +1017,6 @@ class CommandCase(HandStoreCase):
 FIXTURE_DESCRIPTION = "fixture description of {name}"
 FIXTURE_REASON = "fixture reason for {name}, from the test's own ranges file"
 
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
-
 
 NUMBER = re.compile(r"(?<![\w.\-+])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?")
 """A number as the report writes one (``_format``: an integer, or ``%.6g``)."""
@@ -1102,11 +1100,11 @@ class ReportCase(unittest.TestCase):
         )
         assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
         lines = []
-        assert (
-            emulate_command(cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append)
-            == 0
-        ), lines
-        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        result = emulate_command(
+            cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append
+        )
+        assert result.status == 0, lines
+        cls.emulator = result.identity
         cls.fit_path = cls.base / "fit.yaml"
         cls.fit_path.write_text(yaml.safe_dump(fit_of(), sort_keys=False))
         cls.other_fit_path = cls.base / "other-fit.yaml"

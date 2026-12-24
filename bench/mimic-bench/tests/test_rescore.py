@@ -34,7 +34,6 @@ import io
 import json
 import math
 import os
-import re
 import sys
 import unittest
 from unittest import mock
@@ -103,8 +102,6 @@ CANDIDATES = {"A": (1.0, 1.0), "B": (0.5, 2.0), "C": (1.5, 0.5)}
 
 SUBSTEPS = 10
 """The template's SubSteps, which the rescore resolves by default."""
-
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
 
 
 def fit_of(centres, weight) -> dict:
@@ -202,11 +199,11 @@ class RescoreCase(unittest.TestCase):
         ]
         assert len(cls.train_at_10) == 6
         lines = []
-        status = emulate_command(
+        result = emulate_command(
             cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append
         )
-        assert status == 0, lines
-        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        assert result.status == 0, lines
+        cls.emulator = result.identity
         # The candidates, their values rewritten.
         outcome = run(spec, "cand", at_substeps_10(rng, 3))
         assert outcome.status == 0
@@ -569,7 +566,7 @@ class TestRescore(RescoreCase):
         region = result["document"]["region"]
         self.assertTrue(region["empty"])
         self.assertEqual(region["volume"]["non_implausible"], 0)
-        self.assertIsNotNone(region["best_attainable"])
+        self.assertIn("rule_of_three_value", region["best_attainable"])
         self.assertEqual(result["document"]["best"]["key"], self.candidates["C"])
         self.assertEqual(
             result["document"]["candidates"]["count"], self.f2["document"]["candidates"]["count"]

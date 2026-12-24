@@ -971,11 +971,51 @@ class TestStoreOverride(LoaderCase):
                 with mock.patch.dict(os.environ):
                     os.environ.pop(STORE_ENV, None)
                     own = load_calibration_spec(path, REPO_ROOT)
+                declared = yaml.safe_load(data)["store"]
                 self.assertEqual(overridden.store, target)
-                self.assertNotEqual(own.store, target)
-                self.assertEqual(own.store, Path(yaml.safe_load(data)["store"]))
+                self.assertNotEqual(own.declared_store, target)
+                self.assertEqual(own.declared_store, None if declared is None else Path(declared))
                 self.assertEqual(overridden.source, path)
                 self.assertEqual(path.read_bytes(), data)
+
+
+class TestNullStore(LoaderCase):
+    """A null ``store`` loads as no default store; reading it then needs ``MIMIC_BENCH_STORE``."""
+
+    def loaded(self, store=None, *, env: str | None = None):
+        raw = good_spec()
+        raw["store"] = store
+        with mock.patch.dict(os.environ):
+            os.environ.pop(STORE_ENV, None)
+            if env is not None:
+                os.environ[STORE_ENV] = env
+            return self.load(raw)
+
+    def test_a_null_store_loads_and_refuses_to_be_read_naming_both_ways_to_give_one(self):
+        spec = self.loaded()
+        self.assertIsNone(spec.declared_store)
+        with self.assertRaises(CalibrationSpecError) as caught:
+            _ = spec.store
+        message = str(caught.exception)
+        self.assertTrue(message.startswith(f"{spec.source}: "), message)
+        self.assertIn("--store", message)
+        self.assertIn(STORE_ENV, message)
+
+    def test_the_variable_gives_a_null_store_its_path(self):
+        target = self.root / "from-env"
+        self.assertEqual(self.loaded(env=str(target)).store, target)
+
+    def test_a_store_that_is_neither_null_nor_text_is_refused(self):
+        for value in (5, ["a"], {"path": "a"}, True):
+            with self.subTest(value=value):
+                raw = good_spec()
+                raw["store"] = value
+                self.assert_refused(raw, "store")
+
+    def test_the_store_key_is_still_required(self):
+        raw = good_spec()
+        del raw["store"]
+        self.assert_refused(raw, "store")
 
 
 class TestSage16Spec(LoaderCase):

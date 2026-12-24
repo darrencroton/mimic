@@ -676,6 +676,37 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(document["agreement"]["agree"], False)
         self.assertEqual(document["agreement"]["score_null_fraction"], 1e-12)
 
+    def test_a_posterior_that_is_only_unsettled_is_recorded_and_named(self):
+        """Every coordinate on target and the draws enough, the retained chain not settled: the
+        benchmark records the settling block and prints it as the reason; a rerun of a file
+        written without the block is unchanged."""
+        settled = {"last_change_step": 4000, "taus": 3.2, "required_taus": 5, "met": False}
+
+        def only_unsettled(document):
+            document["convergence"].update(
+                {"converged": False, "draws_short": False, "shortfall": [], "settled": settled}
+            )
+
+        directory = self.rewrite_posterior("unsettled", only_unsettled)
+        status, out, err = self.main(*self.SMALL, region=directory)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        self.assertEqual(
+            document["posterior"]["convergence"],
+            {"converged": False, "draws_short": False, "shortfall": [], "settled": settled},
+        )
+        self.assertIn(
+            "posterior: not converged (the retained chain is not settled: its retained steps "
+            "begin 3.2 tau after the last reset or step-size update, below 5)",
+            out,
+        )
+        del document["posterior"]["convergence"]["settled"]
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        status, out, err = self.main(*self.SMALL, region=directory)
+        self.assertEqual(status, 0, err + out)
+        self.assertIn("unchanged (already written)", out)
+
     def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
         """The fake Mimic fails only the second round's runs (the three searches'
         second generation, its fault set for that one round); the searches go on, polishing their
@@ -1015,7 +1046,7 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
         """A posterior of format 1 (the inert coordinate conditioned, the chain of the searched
-        parameters only), and a format-2 record stamped 1, 4, "2" or nothing: each refused
+        parameters only), and a format-2 record stamped 1, 5, "2" or nothing: each refused
         (exit 1) by the version check, naming the file, the version found and the remedy, never
         by a later shape check, before any set is stored."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
@@ -1026,7 +1057,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             del document["inert"]
 
         cases = [("format-1", format_1, stored[:, :, : len(names)], "1")]
-        for value in (1, 4, "2", None):
+        for value in (1, 5, "2", None):
 
             def stamp(document, value=value):
                 if value is None:
@@ -1606,7 +1637,7 @@ class TestSearchControls(BenchmarkCase):
         """``benchmark_command`` called directly with :data:`CONTROL`'s settings (and
         ``settings``), its printed lines returned."""
         lines: list[str] = []
-        status = benchmark_module.benchmark_command(
+        result = benchmark_module.benchmark_command(
             self.spec_path,
             self.root,
             self.fit_path,
@@ -1621,7 +1652,7 @@ class TestSearchControls(BenchmarkCase):
             report=lines.append,
             **settings,
         )
-        return status, lines
+        return result.status, lines
 
     def rounds_of(self, call) -> tuple[object, list[list[str]]]:
         """``call()`` with every round's set names recorded, in order."""

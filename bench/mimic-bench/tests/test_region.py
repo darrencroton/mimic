@@ -123,6 +123,7 @@ from mimic_bench.region import (  # noqa: E402
     region_change,
     region_document,
     region_npz_bytes,
+    rule_of_three_value,
     usable_columns,
     write_region,
 )
@@ -1198,7 +1199,7 @@ class TestRegionRefusals(RegionCommandCase):
         [first] = self.region_files()
         previous = first.parent.parent / "previous.json"
         for fragment, change in (
-            ("format version 2", lambda d: d.update(format_version=2)),
+            ("format version 3", lambda d: d.update(format_version=3)),
             ("KeyError('volume')", lambda d: d.pop("volume")),
         ):
             document = json.loads(first.read_text())
@@ -1260,7 +1261,9 @@ class TestRegionRefusals(RegionCommandCase):
         self.assertIn(str(path), err)
         document = json.loads(path.read_text())
         self.assertEqual(document["best_attainable"]["label"], BEST_ATTAINABLE)
-        self.assertEqual(document["best_attainable"]["rule_of_three_upper_bound"], 3 / 256)
+        self.assertEqual(document["format_version"], 2)
+        self.assertEqual(document["best_attainable"]["rule_of_three_value"], 3 / 256)
+        self.assertEqual(rule_of_three_value(document), 3 / 256)
         self.assertFalse((self.store / "designs" / "w.csv").exists())
         status, _, err = self.region(
             "--n", "2", "--propose-wave", "w", "--runs", "2", "--holdout", "1", fit=self.wide_path
@@ -1410,7 +1413,7 @@ class TestReadRegionDirectory(BenchmarkCase):
         self.assertEqual(region.bounds[: self.FREE], (BOX,) * self.FREE)
         names = list(region.names)
         rows = (
-            ("format version 2", lambda d: d.update(format_version=2)),
+            ("format version 3", lambda d: d.update(format_version=3)),
             ("KeyError('volume')", lambda d: d.pop("volume")),
             ("spec.sha256", lambda d: d["spec"].update(sha256="0" * 64)),
             ("reducer_set_identity", lambda d: d.update(reducer_set_identity="f" * 64)),
@@ -1436,6 +1439,29 @@ class TestReadRegionDirectory(BenchmarkCase):
                     self.read(directory)
                 self.assertIn(f"{directory / REGION_JSON}: ", str(caught.exception))
                 self.assertIn(field, str(caught.exception))
+
+    def test_a_format_1_record_is_read_with_its_old_rule_of_three_key(self):
+        """Known-good: a version 1 record (``rule_of_three_upper_bound``) is read and its value
+        found; known-bad: a version outside {1, 2}, or one that is not an integer, is refused."""
+        path = self.region / REGION_JSON
+        for version, key in ((1, "rule_of_three_upper_bound"), (2, "rule_of_three_value")):
+            with self.subTest(version=version):
+                directory = self.base / f"format-{version}"
+                directory.mkdir()
+                document = json.loads(path.read_text())
+                document.update(format_version=version, best_attainable={key: 0.0117})
+                write_row(directory / REGION_JSON, document, document)
+                record = self.read(directory)
+                self.assertEqual(rule_of_three_value(record.document), 0.0117)
+        for version in (0, 3, "2", 1.0, True, None):
+            with self.subTest(refused=version):
+                directory = self.base / f"refused-{version!r}"
+                directory.mkdir()
+                document = json.loads(path.read_text())
+                document["format_version"] = version
+                write_row(directory / REGION_JSON, document, document)
+                with self.assertRaisesRegex(Refused, "this instrument reads 1 and 2"):
+                    self.read(directory)
 
 
 if __name__ == "__main__":

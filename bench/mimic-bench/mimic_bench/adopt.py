@@ -409,7 +409,7 @@ def _trial_round(
         shutil.copyfile(store / INPUTS_HASH_CACHE, trial / INPUTS_HASH_CACHE)
     provenance = {**evidence.provenance(store), "candidate": candidate}
     result = run_round(
-        replace(spec, store=trial),
+        replace(spec, declared_store=trial),
         [RoundSet(evidence.name, evidence.proposed, provenance)],
         workers=workers,
         timeout_s=timeout_s,

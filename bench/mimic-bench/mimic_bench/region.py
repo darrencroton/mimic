@@ -116,8 +116,14 @@ from mimic_bench.validation import (
 from scipy.spatial import cKDTree
 from scipy.stats import binomtest, qmc
 
-FORMAT_VERSION = 1
-"""The version of ``region.json``'s layout."""
+FORMAT_VERSION = 2
+"""The version of ``region.json``'s layout, the one written."""
+
+RULE_OF_THREE_KEYS = {1: "rule_of_three_upper_bound", 2: "rule_of_three_value"}
+"""The key of ``best_attainable``'s rule-of-three value by format version."""
+
+READABLE_VERSIONS = tuple(RULE_OF_THREE_KEYS)
+"""The format versions a reader accepts: the current one and the earlier one it still reads."""
 
 REGIONS = "regions"
 """The store's directory of region outputs (outside the store's manifest)."""
@@ -863,7 +869,7 @@ def _region_fields(
     document: Any, where: str, error: type[ValueError] = RegionError
 ) -> tuple[str, int, float, tuple[float, float]]:
     """A region document's fit identity, SubSteps, fraction and interval, checked: its format
-    version :data:`FORMAT_VERSION`, the fraction and both interval ends numbers, the
+    version one of :data:`READABLE_VERSIONS`, the fraction and both interval ends numbers, the
     non-implausible count, the sample size and SubSteps integers. Their values are not checked
     again: :func:`region_document` writes them from its own counts and settings.
 
@@ -871,10 +877,11 @@ def _region_fields(
         error: Naming ``where`` and the field.
     """
     try:
-        if document["format_version"] != FORMAT_VERSION:
+        version = document["format_version"]
+        if type(version) is not int or version not in READABLE_VERSIONS:
+            readable = " and ".join(map(str, READABLE_VERSIONS))
             raise RegionError(
-                f"region format version {document['format_version']!r}, this instrument reads "
-                f"{FORMAT_VERSION}"
+                f"region format version {version!r}, this instrument reads {readable}"
             )
         volume = document["volume"]
         interval = volume["interval"]
@@ -891,6 +898,12 @@ def _region_fields(
         raise error(f"{where}: not a usable region record: {exc}") from exc
     except (KeyError, TypeError, ValueError) as exc:
         raise error(f"{where}: not a region record ({exc!r})") from exc
+
+
+def rule_of_three_value(document: Mapping[str, Any]) -> Any:
+    """The rule-of-three value of an empty region's best attainable point, under the key its
+    ``format_version`` names (a record :func:`read_region` has accepted)."""
+    return document["best_attainable"][RULE_OF_THREE_KEYS[document["format_version"]]]
 
 
 def check_comparable(fit_a: str, substeps_a: int, fit_b: str, substeps_b: int) -> None:
@@ -1179,7 +1192,7 @@ def region_document(
             if result.best is None
             else {
                 **result.best.as_json(names, columns),
-                "rule_of_three_upper_bound": result.rule_of_three,
+                RULE_OF_THREE_KEYS[FORMAT_VERSION]: result.rule_of_three,
             }
         ),
         "columns_of_npz": labels,
@@ -1597,12 +1610,17 @@ def _sample_posterior(posterior_module, emulator, training, fit, result, setting
     prior = posterior_module.prior_region(emulator, training, fit, result)
     walkers = settings.walkers_for(prior.dimension)
     starts = posterior_module.choose_starts(prior, result, walkers, settings.seed)
+    sampled = posterior_module.sampled_parameters(fit.spec)
     chain = posterior_module.ensemble_sampler(
-        posterior_module.LogPosterior(prior), starts.unit, walkers, settings.seed, settings, report
+        posterior_module.LogPosterior(prior),
+        starts.unit,
+        walkers,
+        settings.seed,
+        settings,
+        report,
+        [parameter.name for parameter in sampled],
     )
-    draws = posterior_module.Draws(
-        chain.chain, posterior_module.sampled_parameters(fit.spec), result.ranges, inert=True
-    )
+    draws = posterior_module.Draws(chain.chain, sampled, result.ranges, inert=True)
     summary = posterior_module.summarise(draws, posterior_module.DEFAULT_LEVELS, truth)
     npz = posterior_module.posterior_npz_bytes(chain, summary)
     return prior, starts, chain, summary, npz, time.monotonic() - started

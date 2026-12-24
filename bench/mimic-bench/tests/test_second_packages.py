@@ -319,12 +319,12 @@ class TestSage26Spec(unittest.TestCase):
                 self.assertEqual(mine.target, theirs.target)
                 self.assertEqual(mine.held_back, theirs.held_back)
 
-    def test_small_design_and_the_stores_directory_name(self):
+    def test_small_design_and_no_default_store(self):
         design = self.spec.design
         self.assertEqual(
             [(s.name, s.size) for s in design.sets], [("design", 64), ("validation", 32)]
         )
-        self.assertEqual(self.spec.store.name, "sage26-mini-millennium-0-7")
+        self.assertIsNone(self.spec.declared_store)
 
     def test_marked_second_package_check(self):
         for path in (SAGE26_SPEC, SAGE26_FIT):

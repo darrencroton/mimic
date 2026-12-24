@@ -260,6 +260,9 @@ class CalibrationSpec:
             executed.
         registry: The components this load may use: the built-ins, then the extension files'.
             Every later step resolves a statistic's kind and target kind through it.
+        declared_store: The run store the spec names, or the one :data:`STORE_ENV` replaced it
+            with; None when the spec's ``store`` is null and no override is given. Read the
+            store through :attr:`store`, which refuses when there is none.
     """
 
     source: Path
@@ -276,11 +279,26 @@ class CalibrationSpec:
     held_fixed: tuple[HeldValue, ...]
     statistics: tuple[Statistic, ...]
     design: Design
-    store: Path
+    declared_store: Path | None
     snapshot_redshifts: tuple[tuple[int, float], ...]
     extensions: tuple[str, ...]
     extension_hashes: tuple[tuple[str, str], ...]
     registry: Registry = field(compare=False, repr=False)
+
+    @property
+    def store(self) -> Path:
+        """The run store every command reads and writes: the one place a missing store refuses.
+
+        Raises:
+            CalibrationSpecError: If the spec's ``store`` is null and neither ``--store`` nor
+                :data:`STORE_ENV` names one.
+        """
+        if self.declared_store is None:
+            raise CalibrationSpecError(
+                f"{self.source}: the spec's store is null, so there is no run store; give one "
+                f"with --store or the {STORE_ENV} environment variable"
+            )
+        return self.declared_store
 
 
 @dataclass(frozen=True)
@@ -311,7 +329,8 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
     Returns:
         The validated spec. When :data:`STORE_ENV` is set and not empty, its ``store`` is that
         path (relative to the working directory, not the spec file); the spec file's bytes are
-        untouched.
+        untouched. A spec whose ``store`` is null loads without one; reading ``spec.store`` then
+        refuses unless :data:`STORE_ENV` names a store.
 
     Raises:
         CalibrationSpecError: On any refusal; the message starts with ``path`` and names the
@@ -339,7 +358,7 @@ def load_calibration_spec(path: Path, repo_root: Path) -> CalibrationSpec:
         raise CalibrationSpecError(f"{path}: {exc}") from exc
     override = os.environ.get(STORE_ENV)
     if override:
-        spec = dataclasses.replace(spec, store=Path(override).resolve())
+        spec = dataclasses.replace(spec, declared_store=Path(override).resolve())
     return spec
 
 
@@ -889,8 +908,10 @@ def _parse_design(raw: Any) -> Design:
     return Design(seed, tuple(sets))
 
 
-def _parse_store(raw: Any, source: Path) -> Path:
-    """Resolve ``store`` (absolute, or relative to the spec file)."""
+def _parse_store(raw: Any, source: Path) -> Path | None:
+    """Resolve ``store`` (absolute, or relative to the spec file); None when it is null."""
+    if raw is None:
+        return None
     path = Path(_text(raw, "store"))
     return path if path.is_absolute() else (source.parent / path).resolve()
 
@@ -1392,7 +1413,7 @@ def _parse(
         held_fixed=tuple(held_fixed),
         statistics=tuple(statistics),
         design=_parse_design(raw["design"]),
-        store=_parse_store(raw["store"], source),
+        declared_store=_parse_store(raw["store"], source),
         snapshot_redshifts=tuple(sorted(redshift_of.items())),
         extensions=extensions,
         extension_hashes=extension_hashes,
