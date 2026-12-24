@@ -2,10 +2,11 @@
  * @file    sham_history.h
  * @brief   Quantities read from one branch's peak-mass history
  *
- * A branch is one galaxy followed along its tree. Its history holds one float
- * per snapshot of the run's snapshot list (the galaxy property
- * ShamMpeakHistory): at each snapshot where the branch was observed as a halo,
- * the highest mass it had reached by then; at every other snapshot
+ * A branch is one galaxy followed along its tree. Its history is the galaxy
+ * property ShamMpeakHistory, one float per snapshot of the compiled simulation's
+ * snapshot list; a run whose own list is shorter leaves the later ones unused.
+ * At each snapshot where the branch was observed as a halo it holds the highest
+ * Mvir the branch had reached by then, in 1e10 Msun/h, and in every other entry
  * SHAM_HISTORY_UNOBSERVED. An observed entry is therefore never negative and
  * never falls with time. A negative entry says only that the branch was not
  * observed there, so every function steps over it and none reads it as a mass.
@@ -67,7 +68,7 @@ bool sham_history_peak_snapshot(const float *history, int num_snapshots, int *sn
  * @param   formation_redshift  Receives the formation redshift
  * @return  false if the branch was never observed or its final value is zero; if its first
  *          observed entry is already above half the final value, so the crossing came before the
- *          branch began; or if the entry below half is zero, which has no logarithm
+ *          branch began; or if it has to interpolate from an entry of zero, which has no logarithm
  */
 bool sham_history_formation_redshift(const float *history, const double *redshifts,
                                      int num_snapshots, double *formation_redshift);

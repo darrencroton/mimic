@@ -6,8 +6,8 @@ Randomly enables/disables and reorders physics modules to stress-test the
 robustness of the core execution framework. Checks only for non-zero exit codes
 and ERROR/FATAL lines in output; scientific correctness of output is not evaluated.
 
-The empty pipeline (zero modules, halos-only) is always a valid configuration and
-duplicate modules are allowed by design, so neither is treated as an error.
+The empty pipeline (zero modules, halos-only) is always a valid configuration. A module
+listed twice is allowed except where the module or its phase refuses it.
 
 Mimic refuses a modules.parameters key that no configured module reads, so each fuzz config
 carries only the base run file's parameters that the selected modules declare in
@@ -36,14 +36,15 @@ horizontal driver cannot write binary output.
 
 Two failure modes (controlled by --strict):
 
-  Default (non-strict): module-ordering validation errors are counted separately as
-  VALIDATION results and do not surface as failures. These are deliberate rejections by
-  Mimic's inter-module dependency contracts (e.g. "sage_X requires sage_Y to precede
-  it"). Only unexpected errors — runtime data failures, IO errors, crashes — are
-  treated as failures.
+  Default (non-strict): startup refusals that _VALIDATION_PATTERN recognises are counted
+  separately as VALIDATION results and do not surface as failures. In these a module
+  rejects the configuration on purpose: the order or number of modules (e.g. "sage_X
+  requires sage_Y to precede it"), a model setting, a parameter or a target. Every other
+  error — runtime data failures, IO errors, crashes, a refusal the pattern does not
+  know — is a failure.
 
   Strict (--strict): every non-zero exit and every ERROR/FATAL line in output is a
-  failure, including ordering validation rejections. Use this to audit the validation
+  failure, including recognised startup refusals. Use this to audit the validation
   boundary itself.
 
 Usage:
@@ -136,24 +137,26 @@ _UNREAD_PARAMETER_PATTERN = re.compile(
     r"modules\.parameters: '([^']+)' is not read by any configured module"
 )
 
-# Pattern that identifies deliberate inter-module ordering validation messages.
-# These are intentional contract checks — "module A requires module B to precede it"
-# — not runtime or infrastructure failures. Filtered in non-strict mode.
+# Pattern that identifies deliberate refusals of a configuration at startup, such as "module A
+# requires module B to precede it", not runtime or infrastructure failures. Filtered in non-strict
+# mode.
 # The HOD phase-placement rules, the order of the SHAM pipeline, its need for
 # model.seed_all_subhalos and the startup refusals of the SHAM matching modules, which begin with the
-# module's name, are the same kind of deliberate contract check. So is a missing required parameter of
-# the black hole module: the base run file does not list that module, so random sampling can add it
-# without its parameters. The two messages left out are failures while a snapshot is matched.
+# module's name, are such refusals. So is a missing required parameter of the black hole module: the
+# base run file does not list that module, so random sampling can add it without its parameters. The
+# two messages of the matching modules left out are failures while a snapshot is matched.
 # A refused target is logged first by the shared code that builds it, in the four "SHAM ..." forms
-# below: only init() calls that code. The other lines of the shared code ("SHAM match", "SHAM select",
-# "SHAM rank", "SHAM couple", "SHAM assign", "SHAM mass:") are failures while a snapshot is matched.
+# below: only init() calls that code. A target table that cannot be opened or read is a failure
+# instead; a message that names a line of the table refuses what the line holds, and may quote it.
+# The other lines of the shared code ("SHAM match", "SHAM select", "SHAM rank", "SHAM couple",
+# "SHAM assign", "SHAM mass:") are failures while a snapshot is matched.
 _VALIDATION_PATTERN = re.compile(
     r"ERROR: sage_\w.*(?:requires|must run after)\s+sage_"
     r"|ERROR: SHAM pipeline order: "
     r"|ERROR: sham_match_(?:stellar|black_hole)_mass: "
     r"(?!invalid snapshot |\d+ of \d+ rows have no galaxy)"
     r"|ERROR: SHAM (?:Schechter function|mass function|scatter): "
-    r"|ERROR: SHAM target table "
+    r"|ERROR: SHAM target table (?:.* line \d+: |(?!.*: (?:cannot open: |read error$)))"
     r"|ERROR: Required model parameter 'ShamBlackHole"
     r"|ERROR: sham_(?:halo_history|retire_orphans) needs model\.seed_all_subhalos: true"
     r"|ERROR: hod_populate (?:is configured in |must be configured exactly once )"
@@ -317,7 +320,7 @@ def generate_config(
     rng = random.Random(seed)
 
     # Occasionally include duplicates (one extra copy of a randomly chosen module)
-    # to exercise the "duplicate modules are valid" path.
+    # to exercise pipelines that list a module twice, which some modules refuse.
     module_pool = [m for m in all_modules if m["modes"]]
     if module_pool and rng.random() < 0.15:
         extra = rng.choice(module_pool)
@@ -749,8 +752,8 @@ def classify(exit_code: int, stdout: str, stderr: str, strict: bool = False) -> 
 
     status is one of:
         'PASS'       — clean run, no errors
-        'VALIDATION' — Mimic rejected the config via an inter-module ordering contract;
-                       expected behaviour, not a framework bug (non-strict mode only)
+        'VALIDATION' — Mimic refused the config at startup with an error _VALIDATION_PATTERN
+                       recognises; expected behaviour, not a framework bug (non-strict mode only)
         'FAIL'       — unexpected error: crash, runtime data failure, IO error, etc.
 
     In strict mode VALIDATION is promoted to FAIL so every rejection is surfaced.
@@ -956,7 +959,7 @@ def main() -> None:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="Treat ordering validation rejections as failures (default: count them separately)",
+        help="Treat recognised startup refusals as failures (default: count them separately)",
     )
     parser.add_argument(
         "--sampling",
@@ -993,9 +996,9 @@ def main() -> None:
     print(f"  summary log  : {summary_log}")
 
     if args.strict:
-        print(f"  mode         : strict (ordering validation rejections count as failures)")
+        print(f"  mode         : strict (recognised startup refusals count as failures)")
     else:
-        print(f"  mode         : default (ordering validation rejections counted separately)")
+        print(f"  mode         : default (recognised startup refusals counted separately)")
 
     # Single-seed replay mode
     if args.seed is not None:
@@ -1068,7 +1071,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print()
 
-    val_tag = f", {validations} validation (ordering contracts)" if validations else ""
+    val_tag = f", {validations} validation (startup refusals)" if validations else ""
     print(f"\nDone. {runs_done} runs: {passes} passed{val_tag}, {fails} failed.")
     if fails:
         print(f"Failures saved to: {log_dir / 'failures'}")

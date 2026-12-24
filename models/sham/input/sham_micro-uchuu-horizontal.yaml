@@ -55,7 +55,7 @@ modules:
 
     # The haloes that take part, and the random numbers
     ShamMinVpeak: 80                 # completeness floor on ShamVpeak [km/s]
-    ShamSeed: 42                     # orders rows of equal ShamVpeak; no scatter draws from it here
+    ShamSeed: 42                     # orders rows of equal ShamVpeak, its one effect at zero scatter
     ShamPersistentScatter: 0         # 1 would keep a branch's scatter from snapshot to snapshot
 
     # Stellar mass: the order in ShamVpeak, without scatter

@@ -59,11 +59,13 @@ struct ShamLeakage {
  * @brief   Find the intrinsic mass function of a target
  *
  * The reconvolution error is the largest |log10((K psi)_j / d_j)| over the cells whose centres are
- * more than 2 sigma from both ends of the range, and above whose lower edge the target holds at
- * least one object in the volume. It is unavailable if there are none, or if sigma is zero.
+ * more than 2 sigma + 1e-9 dex from both ends of the range, and above whose lower edge the target
+ * holds at least 1 - 1e-9 objects in the volume; each 1e-9 allows for rounding. It is unavailable
+ * if there are none, or if sigma is zero.
  *
  * @param   target   Target mass function phi; borrowed until sham_scatter_free()
- * @param   sigma    Width of the scatter, dex: 0, or SHAM_SCATTER_MIN_SIGMA to MAX_SIGMA
+ * @param   sigma    Width of the scatter, dex: 0, or from SHAM_SCATTER_MIN_SIGMA to
+ *                   SHAM_SCATTER_MAX_SIGMA
  * @param   volume   Simulation volume, Mpc^3
  * @param   scatter  Receives the result; release it with sham_scatter_free()
  * @return  0 on success; -1, after logging the reason, with @p scatter left empty

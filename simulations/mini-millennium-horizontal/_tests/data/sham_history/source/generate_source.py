@@ -7,14 +7,14 @@ Run from the repository root:
         simulations/mini-millennium-horizontal/_tests/data/sham_history/source/generate_source.py
 
 Deterministic and idempotent: re-running reproduces byte-identical ``trees_sham_history.0``
-and ``sham_history.a_list``. The record layout is taken from
-``convert/mimic-convert/adapters/source_inventory.LHALO_FIELDS`` (the shipped 104-byte
-L-Halo record), not hand-counted. ``../regenerate.sh`` runs this script and converts the
-result into ``../dataset``.
+and ``sham_history.a_list``. The record layout is that of
+``convert/mimic-convert/adapters/source_inventory.lhalo_record_dtype`` (the shipped 104-byte
+L-Halo record). ``../regenerate.sh`` runs this script and converts the result into ``../dataset``.
 
 ``TREES`` is the one description of the fixture: three trees over snapshots 0-5. The table of
 ``models/sham/modules/_tests/test_integration_sham_history_pipeline.py`` is worked out from it by
-hand, for a major merger at a mass ratio of 0.25 or more. A branch is a letter:
+hand, for a major merger at a mass ratio of 0.25 or more. A branch is a letter, and masses are in
+1e10 Msun/h:
 
 - ``mergers`` -- three branches merge into the central H.
   A is a major merger: it peaks at snapshot 1 with 60 against H's 120, a ratio of 0.5. By the time
@@ -28,7 +28,10 @@ hand, for a major merger at a mass ratio of 0.25 or more. A branch is a letter:
   R is a satellite, a major merger, 15 against 40. T is a satellite at its first snapshot and is
   missing at snapshot 3.
 
-``check_cases`` asserts these properties, so an edit that loses one fails here.
+``check_cases`` asserts which halo each of A, B, C, L and P merges into, the snapshots at which A,
+C, L, P and R peak, on which side of 0.25 the ratios of A, B, C and P to their host's peak so far
+lie, the first snapshot of K, the snapshots at which R and T are satellites, that B starts as one,
+and B's largest particle count. It does not assert the masses quoted above.
 """
 
 import os
@@ -37,9 +40,11 @@ import sys
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+import numpy as np
+
 _REPO = Path(__file__).resolve().parents[6]
 sys.path.insert(0, str(_REPO / "convert" / "mimic-convert"))
-from adapters.source_inventory import LHALO_FIELDS, LHALO_RECORD_BYTES  # noqa: E402
+from adapters.source_inventory import lhalo_record_dtype  # noqa: E402
 
 SOURCE_DIR = Path(__file__).resolve().parent
 TREES_PATH = SOURCE_DIR / "trees_sham_history.0"
@@ -122,8 +127,10 @@ TREES = {
 
 
 def _mass(halo):
-    """A halo's virial mass as Mimic takes it: catalogue mass of a central, else from Len."""
-    return halo.m_crit200 if halo.central == halo.name else halo.len * PARTICLE_MASS
+    """A halo's virial mass as sham_halo_history compares it, in float32: the catalogue mass of a
+    central, else from Len."""
+    mass = halo.m_crit200 if halo.central == halo.name else halo.len * PARTICLE_MASS
+    return float(np.float32(mass))
 
 
 def _successors(chains):
@@ -156,7 +163,7 @@ def _links(halos):
 
 
 def check_cases():
-    """Assert that the trees are well formed and hold the cases the module docstring names."""
+    """Assert that the trees are well formed and hold what the module docstring lists."""
     for tree, halos in TREES.items():
         named = {halo.name: halo for halo in halos}
         assert len(named) == len(halos), f"{tree}: two halos share a name"
@@ -174,46 +181,59 @@ def check_cases():
 
     every_halo = [halo for halos in TREES.values() for halo in halos]
     halos = {halo.name: halo for halo in every_halo}
-    assert len(halos) == len(every_halo), "each branch letter belongs to one tree"
+    letters = [{halo.name[0] for halo in members} for members in TREES.values()]
+    assert sum(map(len, letters)) == len(set().union(*letters)), "a letter is used in two trees"
 
     def progenitors(name):
         return [halo.name for halo in every_halo if halo.descendant == name]
 
+    def members(branch):
+        return sorted((h for h in every_halo if h.name[0] == branch), key=lambda h: h.snap)
+
     def types(branch):
         """The branch's snapshots, each with whether it is a central there."""
-        members = sorted((h for h in every_halo if h.name[0] == branch), key=lambda h: h.snap)
-        return [(halo.snap, halo.central == halo.name) for halo in members]
+        return [(halo.snap, halo.central == halo.name) for halo in members(branch)]
 
-    def ratio(name, other):
-        return _mass(halos[name]) / _mass(halos[other])
+    def peak(branch, last=None):
+        """The first halo with the branch's highest mass, up to snapshot ``last`` if it is given."""
+        seen = [halo for halo in members(branch) if last is None or halo.snap <= last]
+        return max(seen, key=_mass)
+
+    def ratio(name, host):
+        """Smaller over larger of a halo's mass and its host branch's peak up to that snapshot."""
+        masses = (_mass(halos[name]), _mass(peak(host, halos[name].snap)))
+        return min(masses) / max(masses)
 
     assert progenitors("H3") == ["H2", "A2"] and progenitors("H4") == ["H3", "B3"]
     assert progenitors("H5") == ["H4", "C3"], "C skips snapshot 4"
-    assert _mass(halos["A1"]) == max(_mass(halos[f"A{snap}"]) for snap in range(3))
-    assert ratio("A1", "H1") >= 0.25 > ratio("A2", "H2"), "A is major at its peak and not later"
-    assert max(ratio(f"B{snap}", f"H{snap}") for snap in range(4)) < 0.25, "B is minor"
+    assert peak("A").snap == 1, "A peaks at 1"
+    assert ratio("A1", "H") >= 0.25 > ratio("A2", "H"), "A is major at its peak and not later"
+    assert max(ratio(halo.name, "H") for halo in members("B")) < 0.25, "B is minor"
     assert types("B")[0] == (0, False), "B starts as a satellite"
-    assert ratio("C3", "H3") >= 0.25, "C is major"
+    assert max(halo.len for halo in members("B")) == 95, "B's most particles are 95"
+    assert peak("C").snap == 3, "C peaks at 3"
+    assert ratio("C3", "H") >= 0.25, "C is major"
 
     assert progenitors("K3") == ["K2", "L2"] and types("K")[0][0] == 2
-    assert _mass(halos["L1"]) == max(_mass(halos[f"L{snap}"]) for snap in range(3))
+    assert peak("L").snap == 1, "L peaks at 1"
 
     assert types("R") == [(0, True), (1, False), (2, False), (3, True), (4, True), (5, True)]
-    assert _mass(halos["R0"]) > _mass(halos["R3"]) and _mass(halos["R4"]) == _mass(halos["R5"])
-    assert _mass(halos["R4"]) > _mass(halos["R0"]), "R outgrows its old peak"
-    assert progenitors("R2") == ["R1", "P1"] and ratio("P0", "R0") >= 0.25
+    assert peak("R", last=3).snap == 0, "R peaks at 0 before it outgrows that"
+    assert peak("R").snap == 4, "R outgrows its old peak at 4"
+    assert _mass(halos["R4"]) == _mass(halos["R5"]), "R equals its new peak at 5"
+    assert progenitors("R2") == ["R1", "P1"] and ratio("P0", "R") >= 0.25
+    assert peak("P").snap == 0, "P peaks at 0"
     assert types("T") == [(1, False), (2, False), (4, False), (5, False)], "T skips snapshot 3"
 
 
-_KIND_TO_STRUCT = {"i4": "i", "f4": "f", "i8": "q"}
-
-_RECORD_FORMAT = "<" + "".join(
-    _KIND_TO_STRUCT[kind] * (shape[0] if shape else 1) for _name, kind, shape in LHALO_FIELDS
-)
+_RECORD_DTYPE = lhalo_record_dtype("<")
 
 
 def _record(tree, index, halo, links):
-    """One little-endian L-Halo record; what the test does not read is a plain valid value."""
+    """One little-endian L-Halo record; what the test does not read is a plain valid value.
+
+    Pos is in Mpc/h, Vel, VelDisp and Vmax in km/s, Spin in (Mpc/h)(km/s) and masses in 1e10 Msun/h.
+    """
     values = {
         "Descendant": links[0],
         "FirstProgenitor": links[1],
@@ -235,12 +255,10 @@ def _record(tree, index, halo, links):
         "SubhaloIndex": index,
         "SubHalfMass": 0.0,
     }
-    packed = []
-    for name, _kind, shape in LHALO_FIELDS:
-        packed.extend(values[name] if shape else (values[name],))
-    data = struct.pack(_RECORD_FORMAT, *packed)
-    assert len(data) == LHALO_RECORD_BYTES, len(data)
-    return data
+    record = np.zeros((), dtype=_RECORD_DTYPE)
+    for name in _RECORD_DTYPE.names:
+        record[name] = values[name]
+    return record.tobytes()
 
 
 def main() -> int:

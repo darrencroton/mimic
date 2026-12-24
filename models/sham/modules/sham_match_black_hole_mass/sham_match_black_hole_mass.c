@@ -49,10 +49,10 @@ static const struct ShamMatchDefinition black_hole_mass = {
 /** Checked settings and targets, from init() to cleanup() */
 static struct ShamMatching matching;
 
-/** Whether the run also matches stellar masses, which it then does first at every snapshot */
+/** Whether the run also matches stellar masses, which it then does first at each output snapshot */
 static bool stellar_mass_matched;
 
-/** @brief Read every parameter the run file gives */
+/** @brief Read the parameters shared by the matching modules and this module's own */
 static int load_parameters(struct ShamMatchParameters *p) {
   memset(p, 0, sizeof(*p));
 

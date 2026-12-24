@@ -61,8 +61,9 @@ void sham_target_table_free(struct ShamTargetTable *table);
  * @param   redshift  Redshift, from the table's lowest to its highest
  * @param   hubble    The simulation's Hubble parameter
  * @param   function  Receives the mass function; it does not refer to the table afterwards
- * @return  0 on success; -1, after logging the file and the value, for a redshift outside the table
- *          or a Hubble parameter that is not positive
+ * @return  0 on success; -1, after logging the file and the value, for a redshift outside the
+ *          table, a Hubble parameter that is not finite and positive, or a table that gives no mass
+ *          function at the two
  */
 int sham_target_table_mass_function(const struct ShamTargetTable *table, double redshift,
                                     double hubble, struct ShamMassFunction *function);

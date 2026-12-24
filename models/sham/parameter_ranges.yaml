@@ -43,7 +43,7 @@ parameters:
       of the published value
 
   - name: ShamTargetAlpha1
-    description: First faint-end slope alpha1
+    description: First faint-end slope alpha1 (dimensionless)
     range: [-0.65, -0.05]
     scale: linear
     searched: true
@@ -61,7 +61,7 @@ parameters:
       of the published value
 
   - name: ShamTargetAlpha2
-    description: Second faint-end slope alpha2
+    description: Second faint-end slope alpha2 (dimensionless)
     range: [-1.77, -1.17]
     scale: linear
     searched: true
@@ -69,10 +69,11 @@ parameters:
       second-package and modularity check: a target coefficient, +-0.3 about the
       published value
 
-  # README domain: > 0. Cut to [0.5, 1.0], which holds the h of every published fit's cosmology.
+  # README domain: > 0. Cut to [0.5, 1.0], which holds the run file's 0.7.
   - name: ShamTargetHubble
     description: >-
       h_obs, the Hubble parameter the published fit's masses and densities are stated at
+      (dimensionless)
     range: [0.5, 1.0]
     scale: linear
     searched: false
@@ -96,7 +97,7 @@ parameters:
   # README domain: not below the redshift of any output snapshot. Cut to [0.0, 0.2], 0.1 either side
   # of the real-data run file's 0.1, which also holds the fixture run file's 0.2.
   - name: ShamTargetRedshiftMax
-    description: Largest output-snapshot redshift the target may be applied at
+    description: Largest output-snapshot redshift the target may be applied at (dimensionless)
     range: [0.0, 0.2]
     scale: linear
     searched: false
@@ -125,7 +126,7 @@ parameters:
 
   # README domain: above 0 and at most 1. Cut to a factor of about 2 either side of 0.25.
   - name: ShamMajorMergerRatio
-    description: Smallest smaller-over-larger mass ratio of a major merger
+    description: Smallest smaller-over-larger mass ratio of a major merger (dimensionless)
     range: [0.125, 0.5]
     scale: log
     searched: false
@@ -143,7 +144,8 @@ parameters:
 
   # README domain: 0 or 1.
   - name: ShamPersistentScatter
-    description: Whether a branch keeps its scatter from snapshot to snapshot (1) or not (0)
+    description: >-
+      Whether a branch keeps its scatter from snapshot to snapshot (1) or not (0), dimensionless
     range: [0, 1]
     scale: linear
     searched: false

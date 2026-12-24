@@ -34,8 +34,8 @@ from output_utils import (
     validate_filtered_data,
 )
 
-PLOT_XLIM = (5.5, 10.5)  # Plot x-axis limits
-PLOT_YLIM = (1.0e-8, 1.0e-1)  # Plot y-axis limits
+PLOT_XLIM = (5.5, 10.5)  # log10(M_BH/Msun) at the simulation's h
+PLOT_YLIM = (1.0e-8, 1.0e-1)  # comoving Mpc^-3 dex^-1 at the simulation's h
 
 # SHAM_STATUS_ASSIGNED, the status of a row that was given a mass
 ASSIGNED = 1
@@ -85,8 +85,8 @@ def plot(
     is_valid, skip_msg = validate_filtered_data(w, "SHAM Black Hole Mass Function", verbose)
     if not is_valid:
         return None, (
-            f"{skip_msg}: no row has BlackHoleMassStatus = 1 "
-            "(the run must list sham_match_black_hole_mass)"
+            f"{skip_msg}: no row has BlackHoleMassStatus = 1 and BlackHoleMass > 0; "
+            "check that the run lists sham_match_black_hole_mass and that it assigned a mass"
         )
 
     target, missing = read_target(params, BLACK_HOLE_MASS, hubble_h, metadata.get("redshift"))

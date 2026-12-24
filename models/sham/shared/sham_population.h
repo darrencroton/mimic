@@ -17,8 +17,8 @@
  * before writing to anything but its own result structure, which is then empty. The exception is
  * sham_couple_ranks(), whose result is the ranking it was given: a failed coupling leaves that as
  * it was, and the caller still frees it. No result depends on the order of the rows. UniqueGalaxyID
- * must be unique: a repeat on one task is refused, but that none occurs on two tasks is the
- * caller's to ensure, as such a repeat may go unnoticed.
+ * must be unique, which is the caller's to ensure: selection and ranking refuse a repeat on one
+ * task, but coupling and assignment may not notice one, and one across two tasks may go unnoticed.
  *
  * The catalogue is every row of Type 0 or 1 whose ShamVpeak is at or above a floor. The floor is a
  * fixed value, or is found from the completeness of the snapshot in bins of ShamVpeak whose edges
@@ -61,7 +61,7 @@ struct ShamFloorRule {
 
 /** What the selection found, over all tasks */
 struct ShamSelection {
-  bool has_floor;           /**< False only if the floor had to be found and there are no rows */
+  bool has_floor;           /**< False only if the floor had to be found and num_rows is 0 */
   double floor;             /**< km/s */
   int64_t num_rows;         /**< Rows of Type 0 or 1 */
   int64_t num_catalogue;    /**< Those in the catalogue: N */
@@ -91,8 +91,8 @@ double sham_vpeak_bin_edge(int bin);
  *
  * Fails for a missing galaxy, a UniqueGalaxyID repeated on this task, a Type 0 or 1 row whose
  * ShamVpeak is not finite, is negative or is at or above the last bin edge, and a floor that has to
- * be found in a snapshot with rows but no bin to give it. A snapshot without rows, or with none
- * above a fixed floor, gives an empty catalogue.
+ * be found in a snapshot with Type 0 or 1 rows but no bin to give it. A snapshot without such rows,
+ * or with none at or above a fixed floor, gives an empty catalogue.
  *
  * Scratch: 8 bytes per row of the snapshot. The catalogue keeps 8 bytes for each of its rows.
  *

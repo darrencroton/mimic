@@ -142,7 +142,7 @@ static double segment_inverse(const struct ShamMassFunction *f, int segment, dou
   return x;
 }
 
-/** @brief The segment that holds a log10 mass within the range; an edge belongs to the one above */
+/** @brief The segment that holds a log10 mass within the range; inner edges go to the one above */
 static int find_segment(const struct ShamMassFunction *f, double log_mass) {
   int low = 0;
   int high = f->num_segments;

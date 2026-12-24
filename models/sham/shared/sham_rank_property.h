@@ -3,22 +3,24 @@
  * @brief   The halo properties a population can be ranked on
  *
  * A rank property is one row of the table in sham_rank_property.c: its name, its value for a row,
- * whether the row's value is resolved, and what tells apart two uses of it. Nothing else in the
- * package knows one property from another, so a new property is a new row and its functions.
+ * whether the row's value is resolved, and what tells apart two uses of it. A new property is a new
+ * row and its functions. One with a parameter is also known by name to sham_matching.c, which
+ * checks and logs the parameter that the matching modules read.
  *
  *   vpeak               ShamVpeak
  *   mpeak               ShamMpeak
  *   vmax                Vmax
  *   mvir                Mvir
  *   valpha              Vvir (Vmax / Vvir)^alpha, both at the branch's mass peak
- *   mass_at_epoch       the highest mass the branch had reached by an epoch, an earlier snapshot
+ *   mass_at_epoch       the branch's highest mass up to an epoch, this snapshot or an earlier one
  *   major_merger_mass   ShamMajorMergerMass
  *   formation_redshift  the redshift at which the branch first reached half its peak mass
  *
  * The first four are resolved for every row. V_alpha is resolved where both velocities are
  * positive; the mass at an epoch where the branch was resolved (ShamSnapResolved) by the epoch; the
  * major-merger mass where it has ever been resolved; the formation redshift as sham_history.h
- * defines it. A resolved mass of zero is a value like any other.
+ * defines it. A resolved mass of zero is a value like any other. Velocities are in km/s and masses
+ * in 1e10 Msun/h.
  */
 
 #ifndef SHAM_RANK_PROPERTY_H
@@ -41,7 +43,7 @@ struct ShamRankProperty {
   /** Name in run files, in messages and in the hash that settles ties */
   const char *name;
 
-  /** The value of a resolved row, which must be finite and not negative */
+  /** The value of a resolved row, which must be finite, not negative and at most FLT_MAX */
   double (*value)(const struct SnapshotContext *ctx, const struct Halo *halo,
                   const struct ShamRankParameters *parameters);
 

@@ -233,7 +233,12 @@ static int find_floor_bin(const struct ShamSelection *selection, double fraction
   return lowest;
 }
 
-/** @brief Settle the floor from the summed counts, alike on every task; -1 if no bin gives one */
+/**
+ * @brief   Settle the floor from the summed counts, alike on every task
+ *
+ * @return  0 for a fixed floor or one that is found, and with the floor left unset if there are no
+ *          Type 0 or 1 rows to find it from; -1 if there are but no bin gives one
+ */
 static int set_floor(const struct SnapshotContext *ctx, const struct ShamFloorRule *rule,
                      struct ShamSelection *selection) {
   if (rule->fixed) {

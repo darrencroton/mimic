@@ -61,7 +61,7 @@ modules:
     ShamStellarMassTargetRedshift: snapshot      # the table at each output snapshot's redshift
 
     ShamBlackHoleMassProperty: mpeak             # resolved on every branch, as a coupling needs
-    ShamBlackHoleMassRhoS: 0.6                   # rank correlation with the order in ShamMpeak
+    ShamBlackHoleMassRhoS: 0.6                   # rank correlation sought with ShamMpeak's order, before scatter
     ShamBlackHoleMassScatter: 0.3                # [dex]
     ShamBlackHoleMassTargetTable: simulations/mini-millennium-horizontal/_tests/data/sham_target/black_hole_mass_function.txt
     ShamBlackHoleMassTargetRedshift: 0
