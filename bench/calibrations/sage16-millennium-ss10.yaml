@@ -10,11 +10,12 @@
 # file records where the values came from; it does not judge the statistics the spec holds back.
 #
 # `parameters` are the searched parameters in the spec's order, dimensionless, copied from the
-# `best` block of the benchmark's `benchmark.json`. Each equals the value in the best run's stored
-# run file (`run.yaml`, under `best_run` below) and reads back as the same float. The run file's
-# other parameters (GlobalBaryonFraction, AGNrecipe and RecycleFraction) hold the template's
-# values. The spec's inert control, InertControl, is a design coordinate that is never written to
-# a run file, so the best run has no value of it.
+# physical point (not the unit coordinates) of the `best` block of the benchmark's
+# `benchmark.json`. Each equals the value in the best run's stored run file (`run.yaml`, under
+# `best_run` below) and reads back as the same float. The run file's other parameters
+# (GlobalBaryonFraction, AGNrecipe and RecycleFraction) hold the template's values. The spec's
+# inert control, InertControl, is a design coordinate that is never written to a run file, so the
+# best run has no value of it.
 #
 # The store entries' paths are relative to the run store that the spec's `store:` entry names, and
 # each SHA-256 is that of the file as the store holds it. The run store is not in the repository.

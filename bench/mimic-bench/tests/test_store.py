@@ -2329,7 +2329,9 @@ class TestRunTimeInputs(InProcessStoreCase):
         working tree would be a data file too, so the files git tracks are the reference)."""
         spec = load_calibration_spec(MINI_SPEC, REPO_ROOT)
         inputs = store_inputs_module.run_time_inputs(spec)
-        if shutil.which("git") is None or not (REPO_ROOT / ".git").exists():
+        if shutil.which("git") is None:
+            self.skipTest("no git on PATH: the tracked files cannot be listed")
+        if not (REPO_ROOT / ".git").exists():
             self.skipTest("not a git checkout: git cannot list the tracked files")
         listed = subprocess.run(
             ["git", "ls-files", "--", "models/sage16/modules"],
@@ -2356,9 +2358,15 @@ class TestRunTimeInputs(InProcessStoreCase):
                 ["git", "ls-files", "--error-unmatch", "--", relative],
                 cwd=REPO_ROOT,
                 capture_output=True,
+                text=True,
                 check=False,
             )
-            self.assertNotEqual(ignored.returncode, 0, f"{role} is tracked but not a .cie table")
+            self.assertEqual(
+                ignored.returncode,
+                1,
+                f"{role}: status 0 is a tracked file that is not a .cie table, any other a git "
+                f"failure: {ignored.stderr.strip()}",
+            )
 
     def test_a_refused_key_starts_no_run_in_a_set_or_a_round(self):
         """A key refused for changed run-time inputs is a failed key and a command error, and
@@ -2980,13 +2988,14 @@ class TestProposedSets(StoreCase):
         )
 
     def test_a_csv_left_without_its_json_is_completed_only_in_the_stores_form(self):
-        """Mapping 1 writes the CSV first, so an interrupted store can leave ``<set>.csv`` without
-        ``<set>.json``. Storing the same set again writes the JSON (byte for byte the one a full
-        store writes) and the resolver accepts the set; a CSV left equal in value but not in the
-        store's form (one value rewritten in another notation) is refused, and nothing is written.
-        Under mapping 2 the JSON is written first: a store interrupted at the CSV leaves the JSON
-        alone and no CSV, and storing the same set again writes the CSV a full store writes, for a
-        proposed and a spec set; a JSON left alone is not completed with another set."""
+        """Under mapping 1, a ``<set>.csv`` left without its ``<set>.json`` (made here by removing
+        the JSON of a full store) is completed: storing the same set again writes the JSON (byte
+        for byte the one a full store writes) and the resolver accepts the set; a CSV left equal in
+        value but not in the store's form (one value rewritten in another notation) is refused, and
+        nothing is written. The store writes the JSON first: under mapping 2, a store interrupted at
+        the CSV leaves the JSON alone and no CSV, and storing the same set again writes the CSV a
+        full store writes, for a proposed and a spec set; a JSON left alone is not completed with
+        another set."""
         with mock.patch.object(design_module, "MAPPING_VERSION", 1):
             self.store_set()
             csv_path, json_path = self.paths()

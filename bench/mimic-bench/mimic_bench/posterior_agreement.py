@@ -184,7 +184,8 @@ def chain_rules(posterior: PosteriorDraws, error: type[ValueError]) -> dict[str,
     if not isinstance(convergence, Mapping) or "estimator" not in convergence:
         raise error(
             f"{where}: the posterior records no convergence estimator; compute a new region with "
-            "region --posterior and another --seed"
+            "region --posterior and another --seed to replace it (for plant score's --region, with "
+            "the same --truth and a benchmark of that region)"
         )
     settings = {}
     for key in ("ess_target", "rhat_max"):

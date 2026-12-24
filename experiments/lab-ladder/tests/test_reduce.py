@@ -850,11 +850,15 @@ class TestLadderFile(ReduceCase):
             with self.subTest(case):
                 self.use(text)
                 directory = self.add_run(name)
-                for status, errors in (self.call_all(), self.call_run(directory)):
-                    self.assertEqual(status, 2)
-                    self.assertIn("is not a run of the ladder (a rung or the join control)", errors)
-                self.assertFalse(self.product.exists())
-                shutil.rmtree(directory)
+                try:
+                    for status, errors in (self.call_all(), self.call_run(directory)):
+                        self.assertEqual(status, 2)
+                        self.assertIn(
+                            "is not a run of the ladder (a rung or the join control)", errors
+                        )
+                    self.assertFalse(self.product.exists())
+                finally:
+                    shutil.rmtree(directory)
 
     def test_a_ladder_that_is_no_ladder_is_refused(self):
         self.add_run(STARS)

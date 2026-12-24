@@ -1023,8 +1023,9 @@ def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
     """
     if "estimator" not in convergence:
         raise PlantError(
-            "--region: the posterior records no convergence estimator; compute a new region with "
-            "region --posterior and another --seed"
+            "--region: the posterior records no convergence estimator; score a new region, "
+            "computed with region --posterior, the same --truth and another --seed, with a "
+            "benchmark of that region (plant run: give another --region-seed)"
         )
     converged = convergence["converged"] is True
     return _clause(converged, True, converged)

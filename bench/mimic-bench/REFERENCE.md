@@ -167,7 +167,7 @@ The directory is `<store>/regions/<fit id>-<emulator id>-ss<SubSteps>-<settings 
 | `volume` | `fraction`, `non_implausible`, `sample`, `interval`, `interval_method`, `interval_scope` ("sampling only, this emulator"). |
 | `ranges`, `bounding_box` | Each parameter's non-implausible range in unit and physical coordinates; null when the region is empty. |
 | `grids` | The pair grid (`cells`, 20) and the parameter pairs, whose counts are in `region.npz`. |
-| `shipped`, `best_attainable` | The shipped point's implausibilities; the best attainable point when the region is empty, with its rule-of-three upper bound. |
+| `shipped`, `best_attainable` | The shipped point's implausibilities; the best attainable point when the region is empty, with the rule-of-three value `3 / n` on the volume fraction (a 95% upper bound for independent uniform draws, not a guaranteed bound for the region's scrambled Sobol sample). |
 | `columns_of_npz`, `npz` | The columns of `region.npz`, and its file name and SHA-256. |
 | `change` | With `--previous`: the relative volume change, both intervals and, with `wave_stop_change`, `stop_below` and `stop_met` (null when undetermined). |
 | `wall_seconds` | The time taken. |
