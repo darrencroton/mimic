@@ -318,6 +318,27 @@ static void write_json_string(FILE *file, const char *text) {
 }
 
 /**
+ * @brief   Writes the build identity as one JSON object on a single line
+ *
+ * Reads the build-time macros the HDF5 `Version` group records: model and simulation from the
+ * Makefile's MODEL and SIMULATION, the rest from git_version.h. version_info.json records the same
+ * version and commit, and its build_date is the compiler's __DATE__ instead. Reads no run file.
+ */
+void print_build_info(FILE *file) {
+  fputs("{\"model\": ", file);
+  write_json_string(file, MIMIC_COMPILED_MODEL);
+  fputs(", \"simulation\": ", file);
+  write_json_string(file, MIMIC_COMPILED_SIMULATION);
+  fputs(", \"version\": ", file);
+  write_json_string(file, GIT_VERSION);
+  fputs(", \"git_commit\": ", file);
+  write_json_string(file, GIT_COMMIT);
+  fputs(", \"build_date\": ", file);
+  write_json_string(file, BUILD_DATE);
+  fputs("}\n", file);
+}
+
+/**
  * @brief   Writes the `libraries` object: the run-time versions of the libraries Mimic links
  *
  * @param   file  Output file, positioned inside the top-level JSON object

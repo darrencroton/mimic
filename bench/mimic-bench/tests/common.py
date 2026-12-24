@@ -8,7 +8,8 @@ builders that several modules share), never from one another. This module holds:
   the Mimic repository the bench lives in; :data:`MINI_STORE_SPEC` is the test calibration spec,
   ``tests/specs/mini-store-test.yaml``.
 * :func:`require_mimic_executable` skips a test, naming the reason, when ``./mimic`` is not built
-  or the tree files of a calibration spec's box are absent; :func:`fake_mimic_root` builds a
+  (or was built for another model or simulation than the calibration spec's, which it learns from
+  ``./mimic --build-info``) or the tree files of a calibration spec's box are absent; :func:`fake_mimic_root` builds a
   stand-in Mimic root carrying a calibration spec's files (:func:`add_calibration_files`) for the
   tests that must run without them; :func:`fake_calibration_mimic_script` is a ``./mimic`` for it
   that writes a synthetic verified output (:func:`run_fake_mimic`); :func:`rebuild_fake_mimic`
@@ -48,6 +49,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -94,11 +96,36 @@ def mimic_root() -> Path:
     return REPO_ROOT
 
 
+def built_pair(executable: Path) -> tuple[str, str]:
+    """The ``(model, simulation)`` an executable was built for, from its ``--build-info``.
+
+    Raises:
+        unittest.SkipTest: When the executable does not answer ``--build-info`` with a JSON object
+            (an executable older than the option).
+    """
+    result = subprocess.run(
+        [str(executable), "--build-info"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    try:
+        info = json.loads(result.stdout)
+        return info["model"], info["simulation"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise unittest.SkipTest(
+            f"{executable} --build-info did not report the model and simulation (rebuild it with "
+            f"make): exit {result.returncode}, {result.stdout.strip()[-200:]!r}"
+        ) from exc
+
+
 def require_mimic_executable(calibration_spec: Path = MINI_STORE_SPEC) -> Path:
     """Return the Mimic root, or skip the calling test when it cannot run ``./mimic`` here.
 
-    Skips, with the reason, when ``<root>/mimic`` is not an executable file or when a tree file
-    of the calibration spec's box (:func:`mimic_bench.capture.tree_files` of its simulation's
+    Skips, with the reason, when ``<root>/mimic`` is not an executable file, when its
+    ``--build-info`` names another model or simulation than the calibration spec's, or when a tree
+    file of the calibration spec's box (:func:`mimic_bench.capture.tree_files` of its simulation's
     ``simulation_info.yaml`` input block with the box's first and last file) is absent.
 
     Raises:
@@ -108,6 +135,12 @@ def require_mimic_executable(calibration_spec: Path = MINI_STORE_SPEC) -> Path:
     if not (executable.is_file() and os.access(executable, os.X_OK)):
         raise unittest.SkipTest(f"{executable} is not built (run make): this test runs it")
     raw = yaml.safe_load(Path(calibration_spec).read_text())
+    built = built_pair(executable)
+    if built != (raw["model"], raw["simulation"]):
+        raise unittest.SkipTest(
+            f"./mimic was built for {built[0]} on {built[1]}, not {raw['model']} on "
+            f"{raw['simulation']}, which this test runs"
+        )
     info_path = REPO_ROOT / "simulations" / raw["simulation"] / "simulation_info.yaml"
     box = {"first_file": str(raw["box"]["first_file"]), "last_file": str(raw["box"]["last_file"])}
     try:

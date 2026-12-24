@@ -138,10 +138,6 @@ class TestVerificationWithMimic(unittest.TestCase):
             check=False,
         )
         log = result.stdout + result.stderr
-        if result.returncode != 0 and "this executable was built" in log:
-            raise unittest.SkipTest(
-                f"./mimic was built for another model or simulation: {log.strip()[-300:]}"
-            )
         if result.returncode != 0:
             raise AssertionError(f"the run failed (exit {result.returncode}): {log[-2000:]}")
 

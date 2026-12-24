@@ -54,7 +54,6 @@ from fixtures import (  # noqa: E402
     SUBSTEPS,
     BenchmarkCase,
     mini_fit,
-    probe_mimic,
     raw_mini_spec,
     write_gate_record,
     write_region_directory,
@@ -1907,7 +1906,7 @@ class TestSearchControls(BenchmarkCase):
 class TestBenchmarkWithMimic(unittest.TestCase):
     """A real ``benchmark`` with this repository's ``./mimic`` on the test spec's mini-Millennium
     box (skipped, with the reason, where ``./mimic`` is not built for sage16 on mini-Millennium or
-    its tree files are absent: the store test's probe): the fixture emulator and region directory
+    its tree files are absent): the fixture emulator and region directory
     of :class:`BenchmarkCase`, three searches of 2 particles and 1 batch,
     each polishing one start for one iteration. Every polish evaluation is a verified, reduced
     run; each polish's start re-reads its search's best swarm run (the same key, so no new run);
@@ -1918,7 +1917,6 @@ class TestBenchmarkWithMimic(unittest.TestCase):
     def setUpClass(cls):
         cls.root = require_mimic_executable()
         cls.base = class_tmp_path(cls)
-        probe_mimic(cls)
 
     def test_a_polished_benchmark_on_the_real_model(self):
         raw = raw_mini_spec()

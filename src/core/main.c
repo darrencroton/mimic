@@ -221,7 +221,7 @@ static void write_output_schema_metadata(const char *metadata_dir) {
 /**
  * @brief   Parse command-line flags, leaving only the parameter file in argv
  *
- * Handles -h/--help (prints usage and exits), verbosity flags, --skip, and
+ * Handles -h/--help and --build-info (each prints and exits), verbosity flags, --skip, and
  * --compress. Also installs the runtime defaults the flags may override.
  *
  * @param   argc  Pointer to argument count (updated as flags are consumed)
@@ -252,6 +252,7 @@ static LogLevel parse_cli(int *argc, char **argv) {
       printf("Usage: mimic [options] <parameterfile>\n\n");
       printf("Options:\n");
       printf("  -h, --help       Display this help message and exit\n");
+      printf("  --build-info     Print the model and simulation built for, as JSON, and exit\n");
       printf("  -v, --verbose    Add context (timestamp, file:line) to messages\n");
       printf("  -d, --debug      Enable debug output with context (most verbose)\n");
       printf("  -q, --quiet      Show only warnings and errors (least verbose)\n");
@@ -259,6 +260,10 @@ static LogLevel parse_cli(int *argc, char **argv) {
              "overwriting\n");
       printf("  --compress       Compress HDF5 galaxy output with gzip "
              "(off by default)\n\n");
+      exit(0);
+    } else if (strcmp(argv[i], "--build-info") == 0) {
+      /* Structured identity of the build; reads no run file, so no log setup is needed */
+      print_build_info(stdout);
       exit(0);
     } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--verbose") == 0) {
       set_verbose_format(1);
