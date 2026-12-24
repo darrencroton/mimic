@@ -46,8 +46,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "observations"))
 
 from mimic_observations import convert_density, convert_log_mass, read_table  # noqa: E402
 
-# Physical limits for stellar mass functions
-STELLAR_MASS_MAX = 13.0  # log10(Msun) - maximum stellar mass
 PLOT_XLIM = (7.5, 12.5)  # Plot x-axis limits; below the shipped mass floor so it shows
 PLOT_YLIM = (1.0e-6, 1.0e-1)  # Plot y-axis limits
 BALDRY_TABLE_H = 0.7  # The h of the Baldry et al. (2008) table (H0 = 70)
@@ -125,7 +123,7 @@ def plot(
         volume,
         hubble_h,
         mass_min,
-        STELLAR_MASS_MAX,
+        mass_max,
         "Model (" + SAMPLE_LABEL + ")",
         verbose,
     )

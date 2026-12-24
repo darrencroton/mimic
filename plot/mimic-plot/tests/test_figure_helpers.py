@@ -6,10 +6,12 @@ the unmatched-satellite count of realised_occupation(),
 nfw_enclosed_fraction(), the target line of the SHAM stellar and black hole mass functions (a
 double Schechter function converted to the simulation's h from its floor, a table read with its
 h conversion at the output's or a fixed redshift, and what is said when there is no line), the
-skip without black holes, and that the stellar figure's model shows in every populated bin.
+skip without black holes, that the model's bins fill the displayed range, what a
+malformed table gives, and that the stellar figure's model shows in every populated bin.
 Needs no Mimic output.
 """
 
+import contextlib
 import importlib
 import math
 import sys
@@ -356,15 +358,18 @@ TABLE_TEXT = """# source: made up for this test
 TABLE_H_SIM = 1.0  # so that masses move by -2 log10 2 and densities by 3 log10 2
 
 
-def matched_figure(figure, parameters, redshift):
-    """The target line (x, log10 y) and the legend of a mass function figure, without saving it."""
+def matched_figure(figure, parameters, redshift, log_mass=None, axes=None):
+    """The target line (x, log10 y), the model line (x, y) and the legend of a mass function
+    figure of galaxies of these log10 masses [Msun], without saving it."""
     if figure is SHAM_SMF:
         names, flag = ["StellarMass", "ShamGhost"], 0
     else:
         names, flag = ["BlackHoleMass", "BlackHoleMassStatus"], 1
+    if log_mass is None:
+        log_mass = np.linspace(9.0, 11.0, 20)
+    mass = 10.0 ** (np.asarray(log_mass) - 10.0) * TABLE_H_SIM
     sample = np.rec.fromarrays(
-        [np.logspace(-1.0, 1.0, 20, dtype=np.float32), np.full(20, flag, dtype=np.int32)],
-        names=names,
+        [mass.astype(np.float32), np.full(len(mass), flag, dtype=np.int32)], names=names
     )
     seen = {}
 
@@ -375,9 +380,14 @@ def matched_figure(figure, parameters, redshift):
             if line.get_label().startswith("Target") and len(line.get_xdata()) > 0:
                 x, y = line.get_data()
                 seen["line"] = (np.asarray(x), np.log10(y))
+            if line.get_label().startswith("Model ("):
+                seen["model"] = tuple(np.asarray(v) for v in line.get_data())
         return "not saved"
 
     params = {"EnabledModules": {"parameters": parameters}}
+    if axes:
+        key = figure.__name__.rsplit(".", 1)[-1]
+        params["PlotProfile"] = {"axes": {key: axes}}
     metadata = {"hubble_h": TABLE_H_SIM, "redshift": redshift}
     with mock.patch.object(figure, "save_and_close_figure", keep):
         _, skipped = figure.plot(sample, 1.0e6, metadata, params)
@@ -449,6 +459,70 @@ def test_schechter_target_runs_from_the_floor_in_both_figures():
         assert {"Target (double Schechter)", "mass floor"} <= set(seen["legend"])
 
 
+def test_model_bins_fill_the_displayed_range_and_use_their_true_width():
+    """With an extended xmax and a decimal xmin, every row in the range is counted once."""
+    # Rows below, inside and above the default ranges; the last is outside the displayed one
+    log_mass = [8.95, 10.02, 10.03, 13.5, 14.0, 14.5]
+    volume = 1.0e6
+    for figure, prefix in ((SHAM_SMF, "ShamTarget"), (SHAM_BHMF, "ShamBlackHoleTarget")):
+        parameters = {prefix + name: value for name, value in unprefixed(TARGET).items()}
+        axes = {"xmin": 8.9, "xmax": 14.05}
+        x, phi = matched_figure(figure, parameters, 0.0, log_mass, axes)["model"]
+        width = (14.05 - 8.9) / 52  # 52 whole bins of nearly 0.1 dex
+        assert len(x) == 52 and np.allclose(np.diff(x), width, rtol=0.0, atol=1e-9), np.diff(x)
+        assert math.isclose(x[0], 8.9 + width / 2), x[0]
+        populated = np.isfinite(phi)
+        # one row near 8.95, two near 10.02, one at 13.5 and one at 14.0
+        counts = phi[populated] * width * volume / TABLE_H_SIM**3
+        assert np.allclose(counts, [1, 2, 1, 1], rtol=1e-9), (prefix, x[populated], counts)
+
+
+def test_table_named_by_a_number_is_opened_by_its_name():
+    """A run file's unquoted number is a path, never a file descriptor."""
+    with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+        Path("2026").write_text(TABLE_TEXT)
+        parameters = {"ShamStellarMassTargetTable": 2026, "ShamStellarMassTargetRedshift": 0}
+        seen = matched_figure(SHAM_SMF, parameters, 0.0)
+        assert "line" in seen, seen["legend"]
+
+
+def test_a_malformed_table_is_named_and_the_model_still_drawn():
+    """What Mimic refuses in a table, changed after the run, leaves the line out."""
+    source = "# source: made up for this test\n"
+    broken = {
+        "no source": TABLE_TEXT.replace(source, ""),
+        "blank source": TABLE_TEXT.replace(source, "# source:\n"),
+        "no h": TABLE_TEXT.replace("# h: 0.5\n", ""),
+        "repeated h": TABLE_TEXT.replace("# h: 0.5\n", "# h: 0.5\n# h: 0.5\n"),
+        "h zero": TABLE_TEXT.replace("# h: 0.5", "# h: 0"),
+        "h infinite": TABLE_TEXT.replace("# h: 0.5", "# h: inf"),
+        "power not finite": TABLE_TEXT.replace("# phi_h_power: 3", "# phi_h_power: nan"),
+        "value not finite": TABLE_TEXT.replace("-7.0", "nan"),
+        "rows off the grid": TABLE_TEXT + "0.5 11.0 -5.0\n",
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "table.txt"
+        parameters = {
+            "ShamStellarMassTargetTable": str(path),
+            "ShamStellarMassTargetRedshift": "snapshot",
+        }
+        for fault, text in broken.items():
+            path.write_text(text)
+            seen = matched_figure(SHAM_SMF, parameters, 0.0)
+            assert "line" not in seen and "model" in seen, (fault, seen["legend"])
+            named = [label.replace("\n", "") for label in seen["legend"]]
+            assert f"Target table not read:{path}" in named, (fault, named)
+
+
+def test_schechter_term_without_a_density_does_not_overflow():
+    """phi2 = 0 with a steep alpha2, which the module accepts, leaves the first term alone."""
+    values = unprefixed(dict(TARGET, ShamTargetPhi2=0.0, ShamTargetAlpha2=-200.0))
+    log_mass = np.linspace(8.0, 12.0, 9)
+    got = SHAM_TARGET.schechter_mass_function(log_mass, values, 0.7)
+    want = SHAM_TARGET.schechter_mass_function(log_mass, dict(values, Alpha2=-1.47), 0.7)
+    assert np.all(np.isfinite(got)) and np.allclose(got, want, rtol=1e-12, atol=0.0), got
+
+
 def test_black_hole_mass_function_skips_without_assigned_black_holes():
     """A run that matched no black hole, listed or not, skips the figure with a reason."""
     sample = np.rec.fromarrays(
@@ -482,6 +556,10 @@ def main():
             test_table_target_is_read_at_the_output_or_a_fixed_redshift,
             test_table_target_without_a_mass_function_draws_no_line,
             test_schechter_target_runs_from_the_floor_in_both_figures,
+            test_model_bins_fill_the_displayed_range_and_use_their_true_width,
+            test_table_named_by_a_number_is_opened_by_its_name,
+            test_a_malformed_table_is_named_and_the_model_still_drawn,
+            test_schechter_term_without_a_density_does_not_overflow,
             test_black_hole_mass_function_skips_without_assigned_black_holes,
         ],
         "Figure package helpers (test_figure_helpers.py)",

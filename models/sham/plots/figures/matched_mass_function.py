@@ -15,17 +15,17 @@ shared/sham_matching.c):
   (h / h_ref)^p times that at h. It runs over the table's own masses.
 
 Densities are per comoving Mpc^3 and per dex at the simulation's h, with no factor of 1+z, the
-units of calculate_mass_function(). A table's path is taken from the directory the plotter runs
-in, as Mimic takes it from the directory it was started in.
+units of output_utils.calculate_mass_function(). A table's path is taken from the directory the
+plotter runs in, as Mimic takes it from the directory it was started in.
 """
 
 import textwrap
 from dataclasses import dataclass
 
 import numpy as np
-from output_utils import calculate_mass_function, read_module_parameters
+from output_utils import make_bin_edges, read_module_parameters
 
-# Width of a mass function bin [dex]
+# Width asked of a mass function bin [dex]; make_bin_edges() fits whole bins into the range
 BINWIDTH_DEX = 0.1
 
 # A Schechter function ends at this many times its characteristic mass
@@ -90,15 +90,18 @@ def schechter_mass_function(log_mass, values, hubble_sim):
     """
     h_obs = values["Hubble"]
     h_ratio = hubble_sim / h_obs
-    x = 10.0 ** (np.asarray(log_mass, dtype=np.float64) - schechter_log_mstar(values, hubble_sim))
-    return (
-        np.log(10.0)
-        * np.exp(-x)
-        * (
-            values["Phi1"] * h_ratio**3 * x ** (values["Alpha1"] + 1.0)
-            + values["Phi2"] * h_ratio**3 * x ** (values["Alpha2"] + 1.0)
-        )
+    ln_ratio = np.log(10.0) * (
+        np.asarray(log_mass, dtype=np.float64) - schechter_log_mstar(values, hubble_sim)
     )
+    ratio = np.exp(ln_ratio)
+    phi = np.zeros_like(ln_ratio)
+    # As schechter_phi() does: a term without a density is left out, and the others are one
+    # exponential each, since a steep power alone can overflow.
+    for normalisation, alpha in (("Phi1", "Alpha1"), ("Phi2", "Alpha2")):
+        if values[normalisation] > 0.0:
+            ln_phi = np.log(values[normalisation]) + 3.0 * np.log(h_ratio)
+            phi += np.exp(ln_phi + (values[alpha] + 1.0) * ln_ratio - ratio)
+    return np.log(10.0) * phi
 
 
 def schechter_log_mstar(values, hubble_sim):
@@ -114,33 +117,43 @@ def read_table(path):
         path: The path as the run file gives it
 
     Returns:
-        (header, redshifts, log_masses, log_phi): header maps "h", "mass_h_power" and
-        "phi_h_power" to numbers; log_phi has one row per redshift and one column per mass
+        (header, redshifts, log_masses, log_phi): header maps "source" to its words and "h",
+        "mass_h_power" and "phi_h_power" to numbers; log_phi has one row per redshift and one
+        column per mass
 
     Raises:
         OSError: the file cannot be opened
         ValueError: it is not a table
     """
+    keys = ("source", "h", "mass_h_power", "phi_h_power")
     header = {}
     rows = []
     with open(path, "r", encoding="utf-8") as stream:
         for line in stream:
             line = line.rstrip("\r\n")
             if line.startswith("#"):
-                for key in ("h", "mass_h_power", "phi_h_power"):
+                for key in keys:
                     if line.startswith(f"# {key}:"):
-                        header[key] = float(line.split(":", 1)[1])
+                        if key in header:
+                            raise ValueError(f"{path}: '# {key}:' is given twice")
+                        value = line.split(":", 1)[1].strip()
+                        header[key] = value if key == "source" else float(value)
             elif line.strip():
                 z, log_mass, log_phi = (float(word) for word in line.split())
                 rows.append((z, log_mass, log_phi))
 
-    if len(header) != 3 or not rows:
+    if len(header) != len(keys) or not header["source"] or not rows:
         raise ValueError(f"{path}: a header line or the rows are missing")
+    numbers = [header[key] for key in keys[1:]]
+    if not (np.all(np.isfinite(numbers)) and np.all(np.isfinite(rows)) and header["h"] > 0.0):
+        raise ValueError(f"{path}: a value is not finite, or h is not positive")
     rows.sort()
     redshifts = np.unique([row[0] for row in rows])
     log_masses = np.unique([row[1] for row in rows])
-    grid = [(z, m) for z in redshifts for m in log_masses]
-    if [row[:2] for row in rows] != grid or len(log_masses) < 2:
+    # Counted before the grid is built, which for a malformed file grows as the square of it
+    if len(rows) != len(redshifts) * len(log_masses) or len(log_masses) < 2:
+        raise ValueError(f"{path}: the rows are not a grid of redshifts and masses")
+    if [row[:2] for row in rows] != [(z, m) for z in redshifts for m in log_masses]:
         raise ValueError(f"{path}: the rows are not a grid of redshifts and masses")
     log_phi = np.array([row[2] for row in rows]).reshape(len(redshifts), len(log_masses))
     return header, redshifts, log_masses, log_phi
@@ -170,7 +183,7 @@ def _table_target(path, redshift_text, hubble_sim, redshift):
         return Target("Target table: no redshift to read it at")
 
     try:
-        header, redshifts, log_masses, log_phi = read_table(path)
+        header, redshifts, log_masses, log_phi = read_table(str(path))
     except (OSError, ValueError):
         return Target("Target table not read:\n" + textwrap.fill(str(path), PATH_WIDTH))
     if not redshifts[0] <= z <= redshifts[-1]:
@@ -227,17 +240,24 @@ def draw_target(ax, target):
         return
     ax.plot(target.log_mass, target.phi, "-", color=TARGET_COLOUR, lw=2, label=target.label)
     if target.floor is not None:
-        ax.axvline(target.floor, color="0.5", ls=":", lw=1.5, clip_on=False, label="mass floor")
+        ax.axvline(target.floor, color="0.5", ls=":", lw=1.5, label="mass floor")
 
 
 def draw_model(ax, log_mass, volume, hubble_h, x_min, x_max, label, verbose=False):
     """
-    Draw the mass function of a sample of log10(M/Msun), binned from x_min to x_max.
+    Draw the mass function of a sample of log10(M/Msun), binned over the displayed range.
 
-    Empty bins have nothing to show on the log axis: they are left as gaps, not bridged. A line
-    needs two points, so a populated bin between two empty ones gets a marker.
+    The bins fill x_min to x_max exactly, so their width is BINWIDTH_DEX only to the nearest
+    whole number of bins, and each density is divided by the true width. Empty bins have nothing
+    to show on the log axis: they are left as gaps, not bridged. A line needs two points, so a
+    populated bin between two empty ones gets a marker.
     """
-    xaxis, phi = calculate_mass_function(log_mass, volume, hubble_h, BINWIDTH_DEX, x_min, x_max)
+    edges = make_bin_edges(x_min, x_max, BINWIDTH_DEX)
+    counts, _ = np.histogram(log_mass, bins=edges)
+    width = (x_max - x_min) / len(counts)
+    xaxis = edges[:-1] + 0.5 * width
+    # volume is (Mpc/h)^3; phi is per Mpc^3 and per dex
+    phi = counts / volume * hubble_h**3 / width
     if verbose:
         print(f"  mi={x_min}, ma={x_max}")
         print(f"  members={len(log_mass)}, min mass={min(log_mass)}, max mass={max(log_mass)}")

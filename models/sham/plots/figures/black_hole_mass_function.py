@@ -34,7 +34,6 @@ from output_utils import (
     validate_filtered_data,
 )
 
-BLACK_HOLE_MASS_MAX = 12.0  # log10(Msun) - highest bin edge
 PLOT_XLIM = (5.5, 10.5)  # Plot x-axis limits
 PLOT_YLIM = (1.0e-8, 1.0e-1)  # Plot y-axis limits
 
@@ -104,7 +103,7 @@ def plot(
         volume,
         hubble_h,
         mass_min,
-        BLACK_HOLE_MASS_MAX,
+        mass_max,
         "Model (BlackHoleMassStatus = 1)",
         verbose,
     )

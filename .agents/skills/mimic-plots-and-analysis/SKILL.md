@@ -5,7 +5,7 @@ description: Mimic's plotting system and output analysis. Load when a task invol
 
 # Mimic Plots and Analysis
 
-The plotting engine lives in `plot/mimic-plot/` and is model-agnostic; the figures are model-local Python modules under `models/<model>/plots/figures/`, selected and styled by a stack of profile YAMLs. Figures never touch files — the engine hands every figure the same NumPy recarray regardless of output format. This skill covers running, extending, and debugging that system. `plot/mimic-plot/hdf5_reader.py` and `output_schema.py` are also imported by the bench (`bench/mimic-bench/`), which reads run output through them: a change to either, or to the output schema they read, needs `make tests-bench` as well as the plot suite.
+The plotting engine lives in `plot/mimic-plot/` and is model-agnostic; the figures are model-local Python modules under `models/<model>/plots/figures/`, selected and styled by a stack of profile YAMLs. Figures do not read run output files — the engine hands every figure the same NumPy recarray regardless of output format; a figure does read the inputs it draws against, such as an observational table or, for `sham`'s mass functions, the run's target table. This skill covers running, extending, and debugging that system. `plot/mimic-plot/hdf5_reader.py` and `output_schema.py` are also imported by the bench (`bench/mimic-bench/`), which reads run output through them: a change to either, or to the output schema they read, needs `make tests-bench` as well as the plot suite.
 
 ## When to use / when NOT to use
 
@@ -75,7 +75,7 @@ def plot(galaxies, volume, metadata, params, output_dir="plots", output_format="
 def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
 ```
 
-`galaxies` is a NumPy recarray (same shape from binary, HDF5, and sage-native readers — figures are format-agnostic); `volume` is (Mpc/h)³ already scaled by the file fraction processed; `metadata` carries `hubble_h`, `box_size`, `redshift` (evolution path only), `schema_units`. Masses arrive in code units (`1e10 Msun/h`); figures convert (`* 1.0e10 / hubble_h`) at plot time.
+`galaxies` is a NumPy recarray (same shape from binary, HDF5, and sage-native readers — figures are format-agnostic); `volume` is (Mpc/h)³ already scaled by the file fraction processed; `metadata` carries `hubble_h`, `box_size`, `redshift`, `schema_units`. Masses arrive in code units (`1e10 Msun/h`); figures convert (`* 1.0e10 / hubble_h`) at plot time.
 
 Validation-first pattern (the house style — see `stellar_mass_function.py`): `check_required_fields` → `check_field_has_values` → filter → `validate_filtered_data` (or `validate_evolution_snapshot` per snapshot) → only then `setup_figure()` → draw → `save_and_close_figure()`. Helpers live in `plot/mimic-plot/output_utils.py` (including `calculate_mass_function` for the standard φ = N/V/Δlog M) and the model `figures` package (fonts, legends, labels). Observational overlays that the bench also uses come from `observations/` (`read_table`, with the h and IMF conversion written at the call site from `observations/mimic_observations.py`, as each table's sidecar states it; see `observations/README.md`); other overlays are still inline arrays in the figure modules.
 
