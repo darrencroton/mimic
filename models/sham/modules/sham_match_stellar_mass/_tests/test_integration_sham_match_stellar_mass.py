@@ -15,11 +15,13 @@ Test cases:
   - test_every_row_follows_the_definitions: rank, status and mass of every row of every run of RUNS
   - test_log_lines: the setup, floor and audit lines of the same runs
   - test_shipped_run_file: the run file as shipped gives the masses the package has always given
+  - test_shipped_coefficients_are_published: the run file's target is the published function
   - test_repeat_and_seed: a repeated run is identical, and a new seed changes the scatter alone
   - test_refused_runs: a run refused at startup reads no snapshot and writes no file
   - test_run_without_a_floor: a run that fails at its first matched halo
 
-Every case is not applicable (NA) under another simulation than the fixture's.
+Every case but test_shipped_coefficients_are_published, which only reads the run file, is not
+applicable (NA) under another simulation than the fixture's.
 """
 
 import functools
@@ -704,6 +706,27 @@ def test_shipped_run_file():
             ), f"snapshot {snapshot}, rank {rank}: {mass} is {difference:.2e} dex from {earlier}"
 
 
+def test_shipped_coefficients_are_published():
+    """
+    Test the Schechter target of the shipped run file against Baldry et al. (2012).
+
+    Expected: the six values the paper gives for the GAMA z < 0.06 double Schechter function, at
+              h = 0.7, which the run file states in ShamTargetHubble.
+    Validates: the published numbers the run file's science rests on are not changed unnoticed.
+    """
+    published = {
+        "ShamTargetLogMstar": 10.66,
+        "ShamTargetPhi1": 3.96e-3,
+        "ShamTargetAlpha1": -0.35,
+        "ShamTargetPhi2": 0.79e-3,
+        "ShamTargetAlpha2": -1.47,
+        "ShamTargetHubble": 0.7,
+    }
+    shipped = yaml.safe_load(RUN_FILE.read_text())["modules"]["parameters"]
+    for name, value in published.items():
+        assert float(shipped[name]) == value, f"{name} is {shipped[name]}, published {value}"
+
+
 def test_repeat_and_seed():
     """
     Test that a run repeats, and what its seed decides.
@@ -801,6 +824,7 @@ def main():
                 test_every_row_follows_the_definitions,
                 test_log_lines,
                 test_shipped_run_file,
+                test_shipped_coefficients_are_published,
                 test_repeat_and_seed,
                 test_refused_runs,
                 test_run_without_a_floor,
