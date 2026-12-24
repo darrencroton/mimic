@@ -27,7 +27,7 @@ hand-worked tables follow from it:
 - ``branch_skips_a_snapshot`` -- S appears as a satellite at snapshot 1, is missing at 2 and
   is found again at 3, so its Descendant link spans two snapshots.
 - ``empty_first_progenitor`` -- D at snapshot 3 has FirstProgenitor X, a satellite with no
-  progenitor, and NextProgenitor Y, a central with more particles. Without seeding X is empty
+  progenitor, whose NextProgenitor is Y, a central with more particles. Without seeding X is empty
   and Y's galaxy carries on in D; with it X's does, and Y's becomes an orphan.
 - ``large_group`` -- a FoF group of one central and ``LARGE_GROUP_SATELLITES`` satellites with
   no progenitor, at snapshot 3. The first ``LARGE_GROUP_MERGERS`` of them merge into the central
@@ -37,7 +37,8 @@ hand-worked tables follow from it:
   and the rows that reach snapshot 4 fit in the initial workspace, so only the rows reserved
   for the new galaxies can make it grow.
 
-``check_cases`` asserts these properties, so an edit that loses one fails here.
+``check_cases`` asserts that the trees are well formed, and selected links and input conditions that
+these cases need; what becomes of their galaxies is for the test to check.
 """
 
 import os
@@ -48,11 +49,18 @@ from typing import NamedTuple, Optional
 
 _REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(_REPO / "convert" / "mimic-convert"))
-from adapters.source_inventory import LHALO_FIELDS, LHALO_RECORD_BYTES  # noqa: E402
+from adapters.source_inventory import (  # noqa: E402
+    LHALO_FIELDS,
+    LHALO_RECORD_BYTES,
+    lhalo_record_dtype,
+)
 
 SOURCE_DIR = Path(__file__).resolve().parent
 TREES_PATH = SOURCE_DIR / "trees_seeding.0"
 A_LIST_PATH = SOURCE_DIR / "seeding.a_list"
+
+#: The little-endian L-Halo record, for the test that imports this file and reads such trees.
+LHALO_RECORD = lhalo_record_dtype("<")
 
 #: The last five mini-Millennium scale factors, renumbered as snapshots 0-4.
 SCALE_FACTORS = ("0.918031", "0.939414", "0.960243", "0.980457", "1.000000")
@@ -173,7 +181,8 @@ def _links(halos):
 
 
 def check_cases():
-    """Assert that the trees are well formed and hold the cases the module docstring names."""
+    """Assert that the trees are well formed, and selected links and input conditions of the
+    cases."""
     for tree, halos in TREES.items():
         named = {halo.name: halo for halo in halos}
         assert len(named) == len(halos), f"{tree}: two halos share a name"

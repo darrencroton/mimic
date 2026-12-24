@@ -527,8 +527,8 @@ int test_seeding_creates_one_galaxy_without_a_survivor(void) {
 
 /**
  * @test    test_seeded_satellite_row
- * @brief   A galaxy created on a satellite is a Type 1 row with unset infall values and the
- *          halo's own payload, identity, SnapNum and dT
+ * @brief   A galaxy created on a satellite is a Type 1 row with unset infall values, the
+ *          descendant's payload, identity and new_halo_dt, and the preceding snapshot's SnapNum
  */
 int test_seeded_satellite_row(void) {
   init_memory_system(0);

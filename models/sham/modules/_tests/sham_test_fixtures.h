@@ -87,7 +87,10 @@ static inline bool sham_capture_log(void) {
   return true;
 }
 
-/** Stop a successful sham_capture_log() and return what was logged */
+/**
+ * End a successful sham_capture_log(), set logging back to WARNING and return the log, cut at
+ * sizeof(sham_log_text) - 1 bytes. The next call overwrites the returned text.
+ */
 static inline const char *sham_captured_log(void) {
   fflush(sham_log_file);
   rewind(sham_log_file);

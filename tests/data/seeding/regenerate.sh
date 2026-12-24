@@ -7,10 +7,10 @@
 # the source with convert/mimic-convert/convert_trees.py (ingest, transpose,
 # write, then report, which runs the producer validation battery) using the
 # mini-Millennium converter profile, and installs the written dataset under
-# dataset/, overwriting the files of the same names. The converter is the only
-# producer of the dataset: nothing here edits a written file. The conversion
-# report stays in the temporary workdir because it records that workdir's
-# absolute path.
+# dataset/, overwriting the files of the same names. The converter writes the
+# HDF5 files, which nothing here edits, and the snapshot list is a copy of the
+# source's. The conversion report goes with the temporary workdir, whose
+# absolute path it records.
 #
 # The physical header values come from
 # simulations/mini-millennium/simulation_info.yaml, whose cosmology, box size

@@ -2488,8 +2488,8 @@ int test_seed_all_subhalos_rejects_other_values(void) {
                                          "model:", cases[i].model_line) == 0,
                 cases[i].label);
     const int result = read_parameter_file_fatal_message_contains(fixture_path, cases[i].message);
-    TEST_ASSERT(result != -1, "The refused-value child should not crash");
-    TEST_ASSERT(result == 1, cases[i].message);
+    TEST_ASSERT(result != -1, cases[i].label);
+    TEST_ASSERT(result == 1, cases[i].label);
   }
 
   return TEST_PASS;

@@ -6,11 +6,11 @@ Each shipped spec and fit definition (``specs/sage26-calibration.yaml``, ``sage2
 switches and statistics checked as the specs state them; ``models/sage26/parameter_ranges.yaml``
 is checked against the rule that made it from ``models/sage16/parameter_ranges.yaml``, and
 ``models/sham/parameter_ranges.yaml``'s searched ranges against their stated centres and widths.
-The extension ``specs/extensions/double_schechter.py`` reproduces ``models/sham/README.md``'s
-micro-Uchuu conversion and hand-worked values, and a wrong ``h_sim`` changes its value. A partial
-box on a ``horizontal_hdf5`` simulation is refused, at load and through ``with_box`` (which
-``confirm`` uses), and a partial box on ``lhalo_binary`` is not. ``run`` takes the sage26 spec
-end to end against the fake Mimic of ``tests/common.py``.
+The extension ``specs/extensions/double_schechter.py`` reproduces the micro-Uchuu conversion of
+``models/sham/README.md`` and three densities worked by hand in this file, and a wrong ``h_sim``
+changes its value. A partial box on a ``horizontal_hdf5`` simulation is refused, at load and through
+``with_box`` (which ``confirm`` uses), and a partial box on ``lhalo_binary`` is not. ``run`` takes
+the sage26 spec end to end against the fake Mimic of ``tests/common.py``.
 """
 
 import contextlib
@@ -347,6 +347,8 @@ class TestShamRanges(unittest.TestCase):
         fixture = REPO_ROOT / "models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml"
         records = read_parameter_ranges(REPO_ROOT / "models/sham", fixture)
         self.assertEqual(len(records), len(SHAM_SEARCHED) + len(SHAM_HELD))
+        defaults = {record.name: record.default for record in records}
+        self.assertEqual(defaults["ShamTargetRedshiftMax"], 0.2)
 
 
 class TestShamSpec(unittest.TestCase):

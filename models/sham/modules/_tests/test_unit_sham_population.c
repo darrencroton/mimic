@@ -284,7 +284,12 @@ int test_refused_rules(void) {
   for (size_t i = 0; i < COUNT(rules); i++) {
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
     const int rc = select_rows(0, &rules[i], &catalogue, &selection);
-    TEST_ASSERT(rc != 0 && strstr(sham_captured_log(), "SHAM select") != NULL, "refused");
+    const char *log = sham_captured_log(); /* before any assertion, so that the capture ends */
+    char label[256];
+    snprintf(label, sizeof(label), "%s=%.17g",
+             rules[i].fixed ? "velocity" : "completeness_fraction",
+             rules[i].fixed ? rules[i].velocity : rules[i].completeness_fraction);
+    TEST_ASSERT(rc != 0 && strstr(log, "SHAM select") != NULL, label);
   }
   check_memory_leaks();
   return TEST_PASS;

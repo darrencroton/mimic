@@ -73,7 +73,7 @@ static void fill_equal(int count, int first, int step) {
 // PROPERTIES
 // ============================================================================
 
-/** Six haloes. Each property ties two of them, and four leave some of them unresolved */
+/** Six haloes. Six of the properties tie two resolved ones, and four leave some unresolved */
 static const struct {
   int id;
   float vpeak, mpeak, vmax;
@@ -141,7 +141,8 @@ static const struct {
 
 /**
  * @test   test_property_table
- * @brief  The table holds the eight properties, whose values and ranks are as worked out by hand
+ * @brief  The table holds the eight properties, which give the expected values and the ranks that
+ *         were calculated separately
  */
 int test_property_table(void) {
   size_t in_table = 0;
@@ -232,8 +233,10 @@ int test_epoch(void) {
       {3.49, 3}, {1.25, 4}, {1.0, 5}, {30.0, 0}, {0.0, 7}, {-0.5, 7},
   };
   for (size_t i = 0; i < COUNT(cases); i++) {
+    char label[256];
+    snprintf(label, sizeof(label), "epoch z=%.17g", cases[i].redshift);
     TEST_ASSERT_EQUAL(sham_epoch_snapshot(redshifts, 8, cases[i].redshift), cases[i].snapshot,
-                      "the epoch's snapshot");
+                      label);
   }
   return TEST_PASS;
 }
@@ -258,15 +261,22 @@ int test_refused_parameters(void) {
   fill_haloes();
   int64_t ranks[NUM_HALOES];
   for (size_t i = 0; i < COUNT(cases); i++) {
-    memset(ranks, 0x55, sizeof(ranks));
-    const int64_t untouched = ranks[0];
+    char label[256];
+    snprintf(label, sizeof(label), "%s parameter case %zu", cases[i].property, i);
+    for (int row = 0; row < NUM_HALOES; row++) {
+      ranks[row] = -9;
+    }
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
     const int rc =
         rank_rows(NUM_HALOES, cases[i].property, &cases[i].parameters, SEED, ranks, NULL);
     const bool named = strstr(sham_captured_log(), cases[i].property) != NULL;
-    TEST_ASSERT_EQUAL(rc == 0, cases[i].accepted, cases[i].property);
-    TEST_ASSERT(named != cases[i].accepted, "a refusal names the property");
-    TEST_ASSERT((ranks[0] == untouched) != cases[i].accepted, "a refusal writes nothing");
+    int written = 0;
+    for (int row = 0; row < NUM_HALOES; row++) {
+      written += ranks[row] != -9;
+    }
+    TEST_ASSERT_EQUAL(rc == 0, cases[i].accepted, label);
+    TEST_ASSERT(named != cases[i].accepted, label);
+    TEST_ASSERT_EQUAL(written, cases[i].accepted ? NUM_HALOES : 0, label);
   }
   check_memory_leaks();
   return TEST_PASS;
@@ -406,7 +416,9 @@ int test_refused_rows(void) {
     } else if (cases[c].defect == NOT_A_ROW) {
       rows[2] = 4;
     }
-    int64_t ranks[4] = {-9, -9, -9, -9};
+    static const int64_t untouched[4] = {-9, -9, -9, -9};
+    int64_t ranks[4];
+    memcpy(ranks, untouched, sizeof(ranks));
     const struct ShamRowRecord record = {.rank = ranks};
     struct ShamRanking ranking;
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
@@ -415,7 +427,8 @@ int test_refused_rows(void) {
     const char *log = sham_captured_log();
     TEST_ASSERT(rc != 0, cases[c].name);
     TEST_ASSERT(strstr(log, cases[c].message) != NULL, cases[c].name);
-    TEST_ASSERT(ranking.rank == NULL && ranks[0] == -9 && ranks[3] == -9, "nothing is written");
+    TEST_ASSERT(ranking.rank == NULL && memcmp(ranks, untouched, sizeof(ranks)) == 0,
+                cases[c].name);
   }
   check_memory_leaks();
   return TEST_PASS;
@@ -444,8 +457,9 @@ int test_normal_quantile(void) {
       {1.0e-13, -7.3487961028006775135},
   };
   for (size_t i = 0; i < COUNT(cases); i++) {
-    TEST_ASSERT_DOUBLE_EQUAL(sham_normal_quantile(cases[i].u), cases[i].deviate, 3.0e-15,
-                             "a deviate");
+    char label[256];
+    snprintf(label, sizeof(label), "normal quantile u=%.17g", cases[i].u);
+    TEST_ASSERT_DOUBLE_EQUAL(sham_normal_quantile(cases[i].u), cases[i].deviate, 3.0e-15, label);
   }
   return TEST_PASS;
 }
@@ -520,20 +534,22 @@ int test_refused_coupling(void) {
   const struct SnapshotContext ctx = sham_test_context(SNAPSHOT);
   const struct ShamPopulation population = whole_snapshot(NUM_HALOES);
   for (size_t c = 0; c < COUNT(cases); c++) {
+    char label[256];
+    snprintf(label, sizeof(label), "%s rho_s=%.17g", cases[c].property, cases[c].rho_s);
     struct ShamRanking ranking;
     TEST_ASSERT_EQUAL(sham_rank_rows(&ctx, &population, sham_find_rank_property(cases[c].property),
                                      &test_parameters, SEED, &ranking, NULL),
-                      0, "ranked");
+                      0, label);
     int64_t before[NUM_HALOES];
     memcpy(before, ranking.rank, sizeof(before));
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
     const int rc = sham_couple_ranks(&ctx, &population, cases[c].rho_s,
                                      SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED, &ranking, NULL);
     const bool logged = strstr(sham_captured_log(), "SHAM couple: rho_S") != NULL;
-    TEST_ASSERT_EQUAL(rc == 0, cases[c].accepted, cases[c].property);
-    TEST_ASSERT(logged != cases[c].accepted, "a refusal says so");
+    TEST_ASSERT_EQUAL(rc == 0, cases[c].accepted, label);
+    TEST_ASSERT(logged != cases[c].accepted, label);
     if (!cases[c].accepted) {
-      TEST_ASSERT(memcmp(ranking.rank, before, sizeof(before)) == 0, "the ranks stay");
+      TEST_ASSERT(memcmp(ranking.rank, before, sizeof(before)) == 0, label);
     }
     sham_ranking_free(&ranking);
   }

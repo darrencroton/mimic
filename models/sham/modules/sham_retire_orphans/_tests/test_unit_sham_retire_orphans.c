@@ -49,7 +49,7 @@ int test_init_needs_seeding(void) {
  * @test   test_only_type_2_rows_change
  * @brief  Types 0 1 2 3 2 1 become 0 1 3 3 3 1, and nothing else changes
  *
- * Every other byte of each row and galaxy holds a pattern, so any write to it shows.
+ * The bytes afterwards are compared with copies in which only Type 2 has been changed to Type 3.
  */
 int test_only_type_2_rows_change(void) {
   enum { NUM_ROWS = 6 };

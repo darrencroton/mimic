@@ -175,9 +175,9 @@ def _execute(name, parameters, snapshots=ALL_SNAPSHOTS, modules=None):
     return returncode, stdout + stderr, output_dir
 
 
-def _run(name, parameters, snapshots=ALL_SNAPSHOTS):
-    """Run to completion; return ({snapshot: Galaxies rows}, log lines of the modules)."""
-    returncode, log, output_dir = _execute(name, parameters, snapshots)
+def _read(name, execution, snapshots=ALL_SNAPSHOTS):
+    """Check that a run completed; return ({snapshot: Galaxies rows}, log lines of the modules)."""
+    returncode, log, output_dir = execution
     assert returncode == 0, f"{name}: the run failed (rc={returncode}):\n{log}"
     assert check_no_memory_leaks(log), f"{name}: the run leaked memory"
     rows = {}
@@ -190,6 +190,11 @@ def _run(name, parameters, snapshots=ALL_SNAPSHOTS):
     return rows, [line for line in log.splitlines() if line.startswith(prefixes)]
 
 
+def _run(name, parameters, snapshots=ALL_SNAPSHOTS):
+    """Run to completion; return what _read() does."""
+    return _read(name, _execute(name, parameters, snapshots), snapshots)
+
+
 def _parameters(name):
     """Every module parameter of a run of RUNS."""
     own, changes = RUNS[name]
@@ -197,9 +202,15 @@ def _parameters(name):
 
 
 @functools.lru_cache(maxsize=None)
+def _shared_execution(name):
+    """The _execute() of one run of RUNS, made once whether or not it completes."""
+    return _execute(name, _parameters(name), OUTPUT_SNAPSHOTS.get(name, ALL_SNAPSHOTS))
+
+
+@functools.lru_cache(maxsize=None)
 def _shared_run(name):
-    """One run of RUNS, made once and used by every test that reads it."""
-    return _run(name, _parameters(name), OUTPUT_SNAPSHOTS.get(name, ALL_SNAPSHOTS))
+    """What _read() gives for one run of RUNS, used by every test that reads it."""
+    return _read(name, _shared_execution(name), OUTPUT_SNAPSHOTS.get(name, ALL_SNAPSHOTS))
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +242,8 @@ def _signed(value):
 
 
 def coupled_order(order, ids, rho_s, seed, snapshot):
-    """Reorder rows, given from rank 0 up, so that the two orders have the correlation rho_s."""
+    """Reorder rows, given from rank 0 up: kept at rho_s = 1, reversed at -1, and otherwise by a
+    Gaussian copula whose population rank correlation is rho_s."""
     if rho_s == 1:
         return list(order)
     if rho_s == -1:
@@ -324,9 +336,11 @@ def test_every_row_follows_the_definitions():
                 for row, status, mass in zip(rows, statuses, masses, strict=True):
                     where = f"{name}, snapshot {snapshot}, ID {row['UniqueGalaxyID']}, stars"
                     assert row["StellarMassStatus"] == status, where
+                    if status != 1:
+                        assert row["StellarMass"] == 0.0, f"{where}: mass {row['StellarMass']}"
+                        continue
                     assert (
-                        status != 1
-                        or abs(log_mass(row["StellarMass"]) - mass) <= reference.MASS_TOLERANCE
+                        abs(log_mass(row["StellarMass"]) - mass) <= reference.MASS_TOLERANCE
                     ), where
     assert {(rho_s, 1) for rho_s in (1, -1, 0.6)} <= seen, f"not every coupling: {seen}"
     assert {(1, -1), (0.6, -2), (0.6, 0)} <= seen, f"not every status: {seen}"
@@ -500,10 +514,11 @@ def test_persistent_scatter():
     Test what a branch keeps from snapshot 4 to snapshot 5, with the switch on and off.
 
     Expected: on, the residual of each quantity, its log10 M less that of its rank, is the same at
-              both to 2e-5 dex, and the two quantities' residuals differ; off, each changes by more
-              than 1e-3 dex. The coupled order is that of the same run without the switch at every
-              snapshot, and the branches change order in it between the two: at a correlation of 0
-              the order is that of the noise alone, so noise that persisted would keep it.
+              both to 2e-5 dex, and at snapshot 4 the two quantities' residuals, scaled to one
+              width, differ by more than 1e-3 dex; off, each changes by more than 1e-3 dex. The
+              coupled order is that of the same run without the switch at every snapshot, and the
+              branches change order in it between the two: at a correlation of 0 the order is that
+              of the noise alone, so noise that persisted would keep it.
     Validates: the persistence of both scatter streams and never of the coupling's noise.
     """
     residuals = {}
@@ -523,8 +538,13 @@ def test_persistent_scatter():
             for branch in branches:
                 change = abs(late[quantity][branch] - early[quantity][branch])
                 where = f"switch {persistent}, {quantity}, ID {branch}: changed by {change:.3g} dex"
+                # Drawn anew, a residual of width sigma changes by more than 1e-3 dex with
+                # probability erfc(1e-3 / (2 sigma)): all eight, four at 0.2 and four at 0.3 dex,
+                # with probability 0.981.
                 assert change <= 2.0e-5 if persistent else change > 1.0e-3, where
         residuals[persistent] = early
+    # Independent residuals of width 0.2 dex differ by more than 1e-3 dex with probability
+    # erfc(1e-3 / 0.4): on all six branches with probability 0.983.
     for branch, deviate in residuals[1]["stars"].items():
         other = residuals[1]["black_holes"][branch] * 0.2 / 0.3
         assert abs(deviate - other) > 1.0e-3, f"ID {branch}: one deviate for both quantities"
@@ -545,6 +565,7 @@ def test_persistent_scatter():
     for snapshot in (4, 5):
         rows = np.sort(noise[1][snapshot], order="BlackHoleMass")
         orders.append([int(i) for i in rows["UniqueGalaxyID"] if i in branches])
+    # Two independent orders of four branches differ with probability 23/24.
     assert len(branches) == 4 and orders[0] != orders[1], f"the noise persisted: {orders}"
 
 
@@ -566,7 +587,7 @@ def test_wrong_order_is_refused():
 
 
 def main():
-    """Run every test in a temporary directory of its own."""
+    """Run every test in one temporary directory, with a subdirectory per run."""
     global TEMP_DIR
     TEMP_DIR = Path(tempfile.mkdtemp(prefix="mimic_sham_match_"))
     reference.TEMP_DIR = TEMP_DIR
