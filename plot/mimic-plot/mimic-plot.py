@@ -489,7 +489,7 @@ class MimicParameters:
 
         model_config = config.get("model") or {}
         simulation_config_run = config.get("simulation") or {}
-        unknown_model_keys = set(model_config) - {"name"}
+        unknown_model_keys = set(model_config) - {"name", "seed_all_subhalos"}
         unknown_simulation_keys = set(simulation_config_run) - {
             "name",
             "config",

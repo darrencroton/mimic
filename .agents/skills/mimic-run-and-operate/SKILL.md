@@ -43,7 +43,7 @@ Canonical build → run → check sequences (each uses one consistent selector p
 make
 ./mimic models/sage16/input/sage16_mini-millennium.yaml; echo "rc=$?"
 
-# SHAM rank match (horizontal only: the rank needs a whole snapshot, so use the fixture pair)
+# SHAM stellar mass matching (horizontal only: the rank needs a whole snapshot, so use the fixture pair)
 make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
 ./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml; echo "rc=$?"
 
@@ -67,7 +67,7 @@ make MODEL=halos-only SIMULATION=mini-millennium
 ./mimic models/halos-only/input/halos-only_mini-millennium.yaml; echo "rc=$?"
 ```
 
-`sham_rank_match` runs and `hod` runs configured with a `post_snapshot` callback (the horizontal run files; the vertical `hod_mini-millennium.yaml` has none, so it writes no audit) are self-auditing: at INFO each output snapshot logs `HOD audit z=<z> hosts=<n> n_gal expected=<x> realised=<y> f_sat expected=<a> realised=<b>` or `SHAM audit z=<z> candidates=<n> assigned=<a> masked=<m>` (`--verbose` adds the per-bin HOD lines), and a creating run's startup log carries the `Created-record identity space (...)` verdict. Both packages keep every halo row in the output as scaffold, so select the sample with `HODGhost == 0` or `ShamGhost == 0` before analysing (the plots do). Plot the one-epoch SHAM run with the plain `mimic-plot` command; the evolution stage is skipped for packages with no evolution figures (see `mimic-plots-and-analysis`).
+`sham` matching runs and `hod` runs configured with a `post_snapshot` callback (the horizontal run files; the vertical `hod_mini-millennium.yaml` has none, so it writes no audit) are self-auditing: at INFO each output snapshot logs `HOD audit z=<z> hosts=<n> n_gal expected=<x> realised=<y> f_sat expected=<a> realised=<b>` or, for each matched quantity, a `SHAM floor` line and `SHAM audit quantity=<q> snapshot=<n> z=<z> candidates=<n> resolved=<n> assigned=<n> unresolved=<n> beyond=<n> ...` (`--verbose` adds the per-bin HOD lines), and a creating run's startup log carries the `Created-record identity space (...)` verdict. Both packages keep every halo row in the output as scaffold, so select the sample with `HODGhost == 0` or `ShamGhost == 0` before analysing (the plots do). Plot the one-epoch SHAM run with the plain `mimic-plot` command; the evolution stage is skipped for packages with no evolution figures (see `mimic-plots-and-analysis`).
 
 ## Run-file walkthrough (sage16 on mini-millennium)
 
@@ -240,7 +240,7 @@ mpirun -np 4 ./mimic models/sage16/input/sage16_mini-millennium.yaml
 - **L-Halo binary guidance:** choose a rank count that divides the tree-file count (mini-millennium ships 8 files: 1, 2, 4, or 8 ranks) so no rank idles.
 - **Consistent-trees:** chunk identities are independent of the rank count (NTask), so output chunk numbering — and `--skip` resume — is stable if you rerun with a different `-np`.
 - Multi-rank logging: every rank logs, each line prefixed `task <n>:`; there are no per-rank log fallback files. Run metadata is written once, by rank 0, and a fatal error on any rank ends the whole job (`MPI_Abort`). After an aborted multi-rank vertical run, `--skip` redoes the partitions the abort left marked in flight, so no manual cleanup is needed; a horizontal run has no `--skip`, so delete its in-progress partitions before rerunning.
-- **Horizontal runs distribute by forest, not by file.** Launch from the repository root (`mpirun --oversubscribe` on a machine with fewer cores than ranks). Under `NTask > 1` each rank writes `<base>_<snap:03d>_task<task:03d>.hdf5` per requested snapshot (an empty partition when it holds no galaxies there) and rank 0 writes the master with `Snap<snap>/File<snap>_task<task>` links; at `-np 1` the names are the serial ones. Rank 0 logs the partition at INFO. `retention_memory_ceiling_mb` is per rank (per chunk, with `forest_chunks`), and chunks compose with ranks (each rank sweeps its own forests in `G` chunks, one at a time). A `post_snapshot` module must declare `snapshot_distribution: collective` (`sham_rank_match` and `hod_populate` do). To prove a change, compare a serial and an MPI output with `scripts/compare_cross_format_identity.py --compare-created`, or run `make tests-distributed`.
+- **Horizontal runs distribute by forest, not by file.** Launch from the repository root (`mpirun --oversubscribe` on a machine with fewer cores than ranks). Under `NTask > 1` each rank writes `<base>_<snap:03d>_task<task:03d>.hdf5` per requested snapshot (an empty partition when it holds no galaxies there) and rank 0 writes the master with `Snap<snap>/File<snap>_task<task>` links; at `-np 1` the names are the serial ones. Rank 0 logs the partition at INFO. `retention_memory_ceiling_mb` is per rank (per chunk, with `forest_chunks`), and chunks compose with ranks (each rank sweeps its own forests in `G` chunks, one at a time). A `post_snapshot` module must declare `snapshot_distribution: collective` (the `sham` matching modules and `hod_populate` do). To prove a change, compare a serial and an MPI output with `scripts/compare_cross_format_identity.py --compare-created`, or run `make tests-distributed`.
 
 ## Chunked output
 

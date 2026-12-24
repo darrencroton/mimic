@@ -19,6 +19,7 @@ other package.
 Test cases:
   - test_every_property_matches_the_table: every row of every snapshot, joined on UniqueGalaxyID
   - test_lost_branches_leave_the_output: no Type 2 row, and no row of a branch after it is lost
+  - test_unmatched_rows_say_so: the masses, statuses and flag of a run without a matching module
   - test_broken_pipelines_are_refused_at_startup: the executable refuses a missing survival
     module, the wrong order and the setting off, and writes no output
 """
@@ -321,6 +322,26 @@ def test_lost_branches_leave_the_output():
         assert max(snapshots) == last, f"branch {branch} has rows at snapshots {snapshots}"
 
 
+def test_unmatched_rows_say_so():
+    """
+    Test the matched properties of a run that lists no matching module.
+
+    Expected: StellarMass and BlackHoleMass 0, their statuses -3 (not matched) and ShamGhost 1 on
+              every row.
+    Validates: the defaults reach the output, for new rows and for inherited ones.
+    """
+    expected = {
+        "StellarMass": 0.0,
+        "StellarMassStatus": -3,
+        "ShamGhost": 1,
+        "BlackHoleMass": 0.0,
+        "BlackHoleMassStatus": -3,
+    }
+    for (snap, unique_id), record in _history_rows().items():
+        found = {name: record[name] for name in expected}
+        assert found == expected, f"snapshot {snap}, ID {unique_id}: {found}"
+
+
 def test_broken_pipelines_are_refused_at_startup():
     """
     Test the startup refusals through the executable.
@@ -365,6 +386,7 @@ def main():
             [
                 test_every_property_matches_the_table,
                 test_lost_branches_leave_the_output,
+                test_unmatched_rows_say_so,
                 test_broken_pipelines_are_refused_at_startup,
             ],
             "SHAM History Pipeline (test_integration_sham_history_pipeline.py)",

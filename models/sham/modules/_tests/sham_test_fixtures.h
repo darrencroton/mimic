@@ -37,10 +37,7 @@ static int failed = 0;
 /** Simulation Hubble parameter of every synthetic SHAM run (the micro-Uchuu fixture's) */
 #define SHAM_TEST_HUBBLE 0.6774
 
-/** Snapshots 0 to SHAM_TEST_NUM_SNAPSHOTS - 1 are the output snapshots of every synthetic run */
-#define SHAM_TEST_NUM_SNAPSHOTS 100
-
-/** Number of sham_rank_match parameters */
+/** Number of parameters of the shipped floor and Schechter stellar target */
 #define SHAM_NUM_PARAMETERS 9
 
 /* Test fixture: reset configuration state */
@@ -102,7 +99,7 @@ static inline const char *sham_captured_log(void) {
   return sham_log_text;
 }
 
-/** The nine sham_rank_match parameters in run-file order */
+/** The shipped floor and Schechter stellar target: names */
 static const char *const sham_parameter_names[SHAM_NUM_PARAMETERS] = {
     "ShamTargetLogMstar",     "ShamTargetPhi1",        "ShamTargetAlpha1",
     "ShamTargetPhi2",         "ShamTargetAlpha2",      "ShamTargetHubble",
@@ -110,41 +107,13 @@ static const char *const sham_parameter_names[SHAM_NUM_PARAMETERS] = {
 };
 
 /**
- * Shipped values: the Baldry et al. (2012) GAMA double Schechter fit at h = 0.7
- * with the fixture's window and completeness floor, as in
- * models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml.
+ * The shipped floor and Schechter stellar target: values, in the order of sham_parameter_names.
+ * They are the Baldry et al. (2012) GAMA double Schechter fit at h = 0.7 with the fixture's window
+ * and completeness floor, as in models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml.
  */
 static const char *const sham_default_values[SHAM_NUM_PARAMETERS] = {
     "10.66", "3.96e-3", "-0.35", "0.79e-3", "-1.47", "0.7", "8.0", "0.2", "80",
 };
-
-/**
- * Test fixture: reset the configuration and set every SHAM parameter to its
- * shipped value, except that parameter @p override_name (when non-NULL) takes
- * @p override_value, or is omitted when @p override_value is NULL. BoxSize is
- * SHAM_TEST_BOX_SIZE, Hubble_h SHAM_TEST_HUBBLE and SubSteps 1. Every snapshot
- * below SHAM_TEST_NUM_SNAPSHOTS is an output snapshot (a test narrows the list
- * itself) and all redshifts are 0, so the redshift window has nothing to reject.
- */
-static inline void set_sham_test_parameters(const char *override_name, const char *override_value) {
-  reset_config();
-  MimicConfig.BoxSize = SHAM_TEST_BOX_SIZE;
-  MimicConfig.Hubble_h = SHAM_TEST_HUBBLE;
-  MimicConfig.SubSteps = 1;
-  MimicConfig.NOUT = SHAM_TEST_NUM_SNAPSHOTS;
-  for (int n = 0; n < SHAM_TEST_NUM_SNAPSHOTS; n++) {
-    MimicConfig.ListOutputSnaps[n] = n;
-  }
-  for (int k = 0; k < SHAM_NUM_PARAMETERS; k++) {
-    if (override_name != NULL && strcmp(override_name, sham_parameter_names[k]) == 0) {
-      if (override_value != NULL) {
-        sham_add_parameter(sham_parameter_names[k], override_value);
-      }
-      continue;
-    }
-    sham_add_parameter(sham_parameter_names[k], sham_default_values[k]);
-  }
-}
 
 /** Snapshots of sham_test_context() */
 #define SHAM_TEST_CONTEXT_SNAPSHOTS 8

@@ -15,9 +15,8 @@ A *branch* is one galaxy followed along its tree. It is *observed* at a snapshot
 
 **Enforced at init (the run is refused with an ERROR).** The rule is stated in `../../shared/sham_pipeline.h` and checked by `sham_check_pipeline_order()`, which every survival module calls too. Each refusal starts with `SHAM pipeline order:` and names the module:
 
-1. `sham_rank_match` may not be listed in any phase: it turns `Type` 2 rows to `Type` 3 itself, which would hide every merger.
-2. `sham_halo_history` must be listed exactly once in `modules.pre_timestep` and in no other phase: a second call in one step would count every merger twice.
-3. Exactly one survival module (such as [`sham_retire_orphans`](../sham_retire_orphans/README.md)) must be listed, exactly once, in `modules.pre_timestep`, after `sham_halo_history`, and in no other phase.
+1. `sham_halo_history` must be listed exactly once in `modules.pre_timestep` and in no other phase: a second call in one step would count every merger twice.
+2. Exactly one survival module (such as [`sham_retire_orphans`](../sham_retire_orphans/README.md)) must be listed, exactly once, in `modules.pre_timestep`, after `sham_halo_history`, and in no other phase.
 
 Listed under `modules.post_snapshot`, the module is refused by the core first, because it does not support `process_snapshot`.
 

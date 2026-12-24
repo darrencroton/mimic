@@ -98,7 +98,7 @@ A `sage16` run on this dataset with the vertical driver (the committed `sage16` 
 
 Snapshot 69 is z = 0: 313,753,033 galaxies, the horizontal run's count. The 22 `mimic-plot` figures of the vertical run, drawn with the `sage16` `shin-uchuu-ascii-horizontal` plot profile (`plotting.profile: models/sage16/plots/profiles/shin-uchuu-ascii-horizontal_plot_profile.yaml`), are byte-identical to the horizontal run's.
 
-The identity is claimed for `sage16`. `halos-only` is gated at subset scale (see [Evidence](#evidence)) and ran at production scale on file 0 alone, without an identity comparison; `hod` cannot run here (see [Created-record limit](#created-record-limit)), and neither can `sham_rank_match`, because the vertical driver has no `post_snapshot` phase; no run of `sham`'s history modules has been made on this package.
+The identity is claimed for `sage16`. `halos-only` is gated at subset scale (see [Evidence](#evidence)) and ran at production scale on file 0 alone, without an identity comparison; `hod` cannot run here (see [Created-record limit](#created-record-limit)), and neither can the matching modules of `sham`, because the vertical driver has no `post_snapshot` phase; no run of `sham`'s history modules has been made on this package.
 
 ## Running this package
 

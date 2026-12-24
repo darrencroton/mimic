@@ -12,10 +12,7 @@ A *survival module* decides what happens to a galaxy once its subhalo is lost. T
 
 ## Ordering
 
-**Enforced at init (the run is refused with an ERROR):**
-
-1. Exactly one survival module must run. A run that lists `sham_halo_history` or any survival module needs [`sham_halo_history`](../sham_halo_history/README.md) exactly once in `modules.pre_timestep` and, after it, exactly one survival module exactly once; neither may be in another phase. Placed earlier, a survival module would change the rows that show each merger.
-2. `sham_rank_match` may not be listed with them, because it retires `Type` 2 rows itself.
+**Enforced at init (the run is refused with an ERROR):** exactly one survival module must run. A run that lists `sham_halo_history` or any survival module needs [`sham_halo_history`](../sham_halo_history/README.md) exactly once in `modules.pre_timestep` and, after it, exactly one survival module exactly once; neither may be in another phase. Placed earlier, a survival module would change the rows that show each merger.
 
 The rule is stated in `../../shared/sham_pipeline.h`. Each refusal starts with `SHAM pipeline order:` and names the module.
 

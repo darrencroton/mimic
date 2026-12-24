@@ -250,6 +250,19 @@ int test_refused_rows(void) {
     TEST_ASSERT(strstr(log, "row 3") != NULL, cases[c].name);
     TEST_ASSERT(catalogue.rows == NULL && selection.num_rows == 0, "nothing is returned");
   }
+
+  /* an ID repeated by two rows that are both below the floor */
+  for (int i = 0; i < 5; i++) {
+    sham_test_row(&halos[i], &galaxies[i], 0, (i == 3) ? 2 : i + 1, (i % 2 == 1) ? 50.0f : 100.0f);
+  }
+  struct ShamPopulation catalogue;
+  struct ShamSelection selection;
+  TEST_ASSERT(sham_capture_log(), "a log file is needed");
+  const int rc = select_rows(5, &rule, &catalogue, &selection);
+  TEST_ASSERT(strstr(sham_captured_log(), "UniqueGalaxyID 2 is on row 1 and again on row 3") !=
+                      NULL &&
+                  rc != 0,
+              "IDs are checked on rows outside the catalogue too");
   check_memory_leaks();
   return TEST_PASS;
 }

@@ -1,0 +1,17 @@
+# source: made up for the distributed identity gate, not a measurement
+# h: 0.7
+# mass_h_power: -2
+# phi_h_power: 3
+#
+# Read by ../../input/forest_blocks_sham.yaml. The densities are far below those of any galaxy
+# survey, so that the 62.5 Mpc/h box holds five or six objects: fewer than the haloes of the
+# forest_blocks trees at each output snapshot, so some haloes are assigned a mass and some are not.
+#
+# z  log10 M [Msun]  log10 phi [Mpc^-3 dex^-1]
+0.0  10.0  -5.2
+0.0  11.0  -5.4
+0.0  12.0  -6.1
+
+0.2  10.0  -5.3
+0.2  11.0  -5.6
+0.2  12.0  -6.5

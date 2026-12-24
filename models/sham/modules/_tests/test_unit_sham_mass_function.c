@@ -13,7 +13,9 @@
  *   integral uses 60 digits more than the integer part of its upper limit in t: 180 up to 120 Ms.
  *   The values are the same with 250. Simpson's rule agrees to 1e-9 or better where compared.
  *
- * A test inverts the density above a chosen mass, so the exact answer is that mass.
+ * A test inverts the density above a chosen mass, so the exact answer is that mass. The exception
+ * is test_shipped_target, which inverts chosen densities; its values come from Gauss-Legendre
+ * quadrature and bisection in double precision.
  */
 
 #include "framework/test_framework.h"
@@ -277,6 +279,63 @@ int test_schechter_hubble(void) {
 }
 
 /**
+ * @test   test_shipped_target
+ * @brief  The target of the package's run files at two simulations' h, from rank 0 of micro-Uchuu
+ * to 10^-30 per Mpc^3, and on both sides of the total
+ */
+int test_shipped_target(void) {
+  static const struct {
+    const char *name;
+    double hubble;
+    double density;
+    bool assigned;
+    double log_mass;
+  } cases[] = {
+      {"rank 0 of micro-Uchuu", 0.6774, 1.554195e-7, true, 11.6546209268},
+      {"rank 5 of micro-Uchuu", 0.6774, 1.709615e-6, true, 11.5302915139},
+      {"1e-4", 0.6774, 1.0e-4, true, 11.1850160174},
+      {"1e-3", 0.6774, 1.0e-3, true, 10.7489435954},
+      {"1e-2", 0.6774, 1.0e-2, true, 9.1640972524},
+      {"just below the total", 0.6774, 3.0316e-2, true, 8.0001294646},
+      {"just above the total", 0.6774, 3.0323e-2, false, 0.0},
+      {"1e-12", 0.6774, 1.0e-12, true, 12.0092145987},
+      {"1e-30", 0.6774, 1.0e-30, true, 12.4808937088},
+      {"1e-4 at h = 0.73", 0.73, 1.0e-4, true, 11.1474393675},
+      {"above the total at h = 0.73", 0.73, 5.0e-2, false, 0.0},
+  };
+  /* at h = 0.6774 */
+  static const struct Point above[] = {
+      {8.0, 3.0319926719e-2},  {9.0, 1.1623026717e-2},  {10.0, 4.3700591028e-3},
+      {11.0, 3.3986403777e-4}, {11.5, 2.7936619557e-6},
+  };
+  const struct ShamSchechter fit = {
+      .log_mstar = BALDRY_LOG_MSTAR,
+      .phi = {BALDRY_PHI1, BALDRY_PHI2},
+      .alpha = {-0.35, -1.47},
+      .hubble_ref = 0.7,
+  };
+  struct ShamMassFunction f;
+  for (size_t i = 0; i < COUNT(cases); i++) {
+    TEST_ASSERT(sham_mass_function_schechter(&fit, LOWEST, cases[i].hubble, &f) == 0,
+                "the function is built");
+    double log_mass = -1.0;
+    const bool assigned = sham_mass_function_inverse(&f, cases[i].density, &log_mass);
+    TEST_ASSERT_EQUAL(assigned, cases[i].assigned, cases[i].name);
+    TEST_ASSERT_DOUBLE_EQUAL(log_mass, assigned ? cases[i].log_mass : -1.0, MASS_TOLERANCE,
+                             cases[i].name);
+    sham_mass_function_free(&f);
+  }
+  TEST_ASSERT(sham_mass_function_schechter(&fit, LOWEST, 0.6774, &f) == 0, "the function is built");
+  for (size_t i = 0; i < COUNT(above); i++) {
+    TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_above(&f, above[i].log_mass) / above[i].above, 1.0,
+                             1.0e-9, "the density above a mass");
+  }
+  sham_mass_function_free(&f);
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test   test_schechter_domain
  * @brief  Which slopes are supported, and the refusal of every other value that gives no function
  */
@@ -340,6 +399,18 @@ int test_schechter_domain(void) {
     TEST_ASSERT(rc == cases[i].status, cases[i].name);
     sham_mass_function_free(&f);
   }
+
+  /* a lowest mass just above the highest, 120 Ms: the message must tell them apart */
+  const double highest = good.log_mstar + log10(120.0);
+  const double lowest = highest + 1.0e-9;
+  struct ShamMassFunction f;
+  char expected_mass[128];
+  snprintf(expected_mass, sizeof(expected_mass),
+           "lowest log10 M = %.17g is not below the highest, %.17g,", lowest, highest);
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+  const int too_high = sham_mass_function_schechter(&good, lowest, good.hubble_ref, &f);
+  TEST_ASSERT(strstr(sham_captured_log(), expected_mass) != NULL && too_high == -1,
+              "the two masses are given in full");
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -407,6 +478,8 @@ int test_density_at_the_total(void) {
     log_mass = -1.0;
     TEST_ASSERT(!sham_mass_function_inverse(&tables[i], total * (1.0 + 1.0e-8), &log_mass),
                 "not assigned one part in 10^8 above the total");
+    TEST_ASSERT(!sham_mass_function_inverse(&tables[i], NAN, &log_mass),
+                "nor at a density that is not a number");
     TEST_ASSERT(log_mass == -1.0, "no mass is written when none is assigned");
     sham_mass_function_free(&tables[i]);
   }
@@ -518,6 +591,7 @@ int main(void) {
   TEST_RUN(test_schechter_inverse);
   TEST_RUN(test_schechter_cell_means);
   TEST_RUN(test_schechter_hubble);
+  TEST_RUN(test_shipped_target);
   TEST_RUN(test_schechter_domain);
   TEST_RUN(test_schechter_extreme_factors);
   TEST_RUN(test_density_at_the_total);

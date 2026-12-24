@@ -218,8 +218,8 @@ static int check_grid(const struct TableText *table) {
   const struct TableRow *rows = table->rows;
   for (int i = 1; i < table->num_rows; i++) {
     if (rows[i].redshift == rows[i - 1].redshift && rows[i].log_mass == rows[i - 1].log_mass) {
-      ERROR_LOG("SHAM target table %s line %d: z = %g, log10 M = %g is given again, first on line "
-                "%d",
+      ERROR_LOG("SHAM target table %s line %d: z = %.17g, log10 M = %.17g is given again, first on "
+                "line %d",
                 table->path, rows[i].line, rows[i].redshift, rows[i].log_mass, rows[i - 1].line);
       return -1;
     }
@@ -318,8 +318,8 @@ int sham_target_table_mass_function(const struct ShamTargetTable *table, double 
   const double lowest = table->redshift[0];
   const double highest = table->redshift[table->num_redshifts - 1];
   if (!(redshift >= lowest) || !(redshift <= highest)) {
-    ERROR_LOG("SHAM target table %s: z = %.17g is outside its redshifts, %g to %g", table->path,
-              redshift, lowest, highest);
+    ERROR_LOG("SHAM target table %s: z = %.17g is outside its redshifts, %.17g to %.17g",
+              table->path, redshift, lowest, highest);
     return -1;
   }
   if (!(hubble > 0.0) || !isfinite(hubble)) {

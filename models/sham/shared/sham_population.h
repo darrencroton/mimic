@@ -14,9 +14,11 @@
  * a part of the snapshot, and every task calls every operation with the same arguments apart from
  * its rows, of which it may have none. Every total returned is over all tasks and the same on each.
  * An operation returns 0, or -1 on every task when any task failed, after logging the reason and
- * before writing to anything but its own result structure, which is then empty. No result depends
- * on the order of the rows. UniqueGalaxyID must be unique: a repeat on one task is refused, but
- * that none occurs on two tasks is the caller's to ensure, as such a repeat may go unnoticed.
+ * before writing to anything but its own result structure, which is then empty. The exception is
+ * sham_couple_ranks(), whose result is the ranking it was given: a failed coupling leaves that as
+ * it was, and the caller still frees it. No result depends on the order of the rows. UniqueGalaxyID
+ * must be unique: a repeat on one task is refused, but that none occurs on two tasks is the
+ * caller's to ensure, as such a repeat may go unnoticed.
  *
  * The catalogue is every row of Type 0 or 1 whose ShamVpeak is at or above a floor. The floor is a
  * fixed value, or is found from the completeness of the snapshot in bins of ShamVpeak whose edges

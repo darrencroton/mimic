@@ -263,7 +263,7 @@ static int add_post_snapshot_phase(const char *path) {
     fputs(line, dst);
     if (!injected && strncmp(line, "modules:", 8) == 0 &&
         (line[8] == '\n' || line[8] == '\r' || line[8] == '\0')) {
-      fputs("  post_snapshot:\n    - sham_rank_match: process_snapshot\n", dst);
+      fputs("  post_snapshot:\n    - sham_match_stellar_mass: process_snapshot\n", dst);
       injected = 1;
     }
   }
@@ -2300,8 +2300,9 @@ int test_forest_chunks_rejected_for_vertical_runs(void) {
   needle = "input.forest_chunks is 2,";
   count = count_occurrences(output, needle);
   TEST_ASSERT(count == 1, "The chunk count should be reported exactly once");
-  needle = "modules.post_snapshot lists 1 module (first: 'sham_rank_match'), but it runs only "
-           "under the horizontal driver";
+  needle =
+      "modules.post_snapshot lists 1 module (first: 'sham_match_stellar_mass'), but it runs only "
+      "under the horizontal driver";
   count = count_occurrences(output, needle);
   TEST_ASSERT(count == 1, "The existing phase rejection should be reported exactly once");
   TEST_ASSERT(strstr(output, "never holds a whole snapshot") == NULL,
@@ -2348,8 +2349,9 @@ int test_forest_chunks_accepted_for_horizontal_runs(void) {
   TEST_ASSERT(add_post_snapshot_phase(phase_two_path) == 0, "Should add the post_snapshot phase");
   TEST_ASSERT(read_parameter_file_capture_fatal(phase_two_path, output, sizeof(output)) == 1,
               "The chunked snapshot-scope fixture should be rejected");
-  TEST_ASSERT(strstr(output, "modules.post_snapshot lists 1 module (first: 'sham_rank_match') "
-                             "with input.forest_chunks 2") != NULL,
+  TEST_ASSERT(strstr(output,
+                     "modules.post_snapshot lists 1 module (first: 'sham_match_stellar_mass') "
+                     "with input.forest_chunks 2") != NULL,
               "The rejection should name the phase, the module, the count and the chunk count");
   TEST_ASSERT(strstr(output, "needs forest_chunks: 1") != NULL,
               "The rejection should say the snapshot scope needs forest_chunks: 1");

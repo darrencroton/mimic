@@ -94,6 +94,10 @@ int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulatio
                    const struct ShamRankParameters *parameters, int64_t seed,
                    struct ShamRanking *ranking, const struct ShamRowRecord *record) {
   memset(ranking, 0, sizeof(*ranking));
+  if (property == NULL) {
+    ERROR_LOG("SHAM rank: called without a property to rank on");
+    return -1;
+  }
   uint64_t parameter = 0;
   if (!sham_context_valid("rank", ctx) ||
       (property->identify != NULL && property->identify(ctx, parameters, &parameter) != 0)) {
@@ -208,6 +212,10 @@ double sham_normal_quantile(double u) {
 
 /** @brief Whether a correlation can be asked for, given what was ranked on; logs why not */
 static bool correlation_valid(double rho_s, const struct ShamRankProperty *property) {
+  if (property == NULL) {
+    ERROR_LOG("SHAM couple: the ranking names no property; it is empty or was released");
+    return false;
+  }
   if (!(rho_s >= -1.0 && rho_s <= 1.0)) {
     ERROR_LOG("SHAM couple: rho_S = %.17g is not from -1 to 1", rho_s);
     return false;

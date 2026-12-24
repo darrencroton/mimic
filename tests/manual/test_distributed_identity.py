@@ -27,8 +27,9 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    ``mini-millennium-horizontal`` (the committed ``forest_blocks`` fixture, six forests over seven
    gapped snapshots, through
    ``simulations/mini-millennium-horizontal/_tests/input/forest_blocks_<model>.yaml``):
-   build the non-MPI binary and run the fixture serially (for ``sham`` the serial ``SHAM audit``
-   lines must each show ``assigned >= 1`` and ``masked >= 1``); build with ``USE-MPI=yes`` and run
+   build the non-MPI binary and run the fixture serially (for ``sham`` the serial run must log one
+   ``SHAM audit`` line for each of ``SHAM_QUANTITIES`` at each output snapshot, every one with
+   ``assigned >= 1`` and ``beyond >= 1``); build with ``USE-MPI=yes`` and run
    under ``$MPIRUN -np N`` for N in 1, 2, 3, 4, 8. At ``-np 1`` the output must use today's
    unsuffixed partition names (``<base>_<snap>.hdf5``, master groups ``File<snap>``) and the log
    must hold no partition line. At every other count the master must hold, for every requested
@@ -227,7 +228,11 @@ CONTROL_INCLUDES = [
 
 CHUNK_REFUSAL_MESSAGES = ("never holds a whole snapshot", "needs forest_chunks: 1")
 OPENED_LINE = "Opened horizontal run"
-SHAM_AUDIT_RE = re.compile(r"SHAM audit z=\S+ candidates=(\d+) assigned=(\d+) masked=(\d+)")
+# One line for each quantity and output snapshot: its assigned rows, and its rows beyond the target.
+SHAM_AUDIT_RE = re.compile(
+    r"SHAM audit quantity=(\S+) snapshot=(\d+) .*\bassigned=(\d+) .*\bbeyond=(\d+)"
+)
+SHAM_QUANTITIES = ("stellar_mass", "black_hole_mass")
 MARKER_RE = re.compile(r"^MIMIC_RESULT: (PASS|WARN|FAIL|ERROR|SKIP|NA)\b.*$", re.MULTILINE)
 RUN_TIMEOUT = 60  # fixture runs take seconds; a hang must cost little of the CI job's budget
 
@@ -328,7 +333,7 @@ class Gate(Battery):
         if not self.marker(status == 0, f"serial_run_{model}", f"exit {status}"):
             return
         if model == "sham":
-            self.check_sham_audit(output)
+            self.check_sham_audit(output, snapshots)
         serial_totals = read_master(serial_dir / f"{base}.hdf5", snapshots).totals
         serial_halos = sum(serial_totals.values())
         self.marker(
@@ -502,13 +507,20 @@ class Gate(Battery):
             + " -- every total must be above zero",
         )
 
-    def check_sham_audit(self, output: str) -> None:
-        audits = [tuple(map(int, m.groups())) for m in SHAM_AUDIT_RE.finditer(output)]
-        ok = bool(audits) and all(assigned >= 1 and masked >= 1 for _, assigned, masked in audits)
+    def check_sham_audit(self, output: str, snapshots: list[int]) -> None:
+        """Each quantity at each output snapshot assigns a row and leaves one beyond its target."""
+        audits = [
+            (quantity, int(snapshot), int(assigned), int(beyond))
+            for quantity, snapshot, assigned, beyond in SHAM_AUDIT_RE.findall(output)
+        ]
+        expected = [(quantity, snapshot) for snapshot in snapshots for quantity in SHAM_QUANTITIES]
+        ok = sorted(audit[:2] for audit in audits) == sorted(expected) and all(
+            assigned >= 1 and beyond >= 1 for _, _, assigned, beyond in audits
+        )
         self.marker(
             ok,
-            "serial_sham_audit_assigns_and_masks",
-            f"SHAM audit (candidates, assigned, masked) lines: {audits}",
+            "serial_sham_audit_assigns_and_runs_out",
+            f"SHAM audit (quantity, snapshot, assigned, beyond) lines: {audits}",
         )
 
     def check_serial_layout(self, name, run_dir, base, snapshots, output) -> None:

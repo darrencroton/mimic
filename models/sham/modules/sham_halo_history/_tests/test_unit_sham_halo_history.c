@@ -133,6 +133,20 @@ static bool history_is(int i, const struct Entry *entries, int count) {
   return true;
 }
 
+/** @brief Copy the ten properties the module owns, so that all else can be compared as bytes */
+static void copy_owned(struct GalaxyData *to, const struct GalaxyData *from) {
+  to->ShamVpeak = from->ShamVpeak;
+  to->ShamMpeak = from->ShamMpeak;
+  to->ShamNpeak = from->ShamNpeak;
+  to->ShamVmaxAtMpeak = from->ShamVmaxAtMpeak;
+  to->ShamVvirAtMpeak = from->ShamVvirAtMpeak;
+  memcpy(to->ShamMpeakHistory, from->ShamMpeakHistory, sizeof(to->ShamMpeakHistory));
+  to->ShamSnapResolved = from->ShamSnapResolved;
+  to->ShamWasSatellite = from->ShamWasSatellite;
+  to->ShamMajorMergerMass = from->ShamMajorMergerMass;
+  to->ShamUnmeasuredMergers = from->ShamUnmeasuredMergers;
+}
+
 /* ============================================================================
  * INIT
  * ============================================================================ */
@@ -205,6 +219,7 @@ int test_init_refusals(void) {
  * @brief  Every property of one branch through a skip, a dip, an equalled peak and a recovery
  *
  * The branch begins at snapshot 2 and is not observed at snapshot 4. Resolution needs 40 particles.
+ * No step writes anything else, or keeps memory.
  */
 int test_branch_history(void) {
   configure("40", "0.25");
@@ -213,6 +228,9 @@ int test_branch_history(void) {
   const struct GalaxyData *gal = &galaxies[0];
   TEST_ASSERT(history_is(0, NULL, 0), "a new galaxy's history is -1 throughout");
   TEST_ASSERT_EQUAL(gal->ShamSnapResolved, -1, "a new galaxy is unresolved");
+  galaxies[0].StellarMass = 5.0f; /* another module's, not to be touched */
+  galaxies[0].ShamGhost = 0;
+  const size_t utility_bytes = memory_category_bytes(MEM_UTILITY);
 
   static const struct {
     const char *name;
@@ -247,7 +265,17 @@ int test_branch_history(void) {
 
   for (size_t k = 0; k < sizeof(steps) / sizeof(steps[0]); k++) {
     set_halo(0, steps[k].type, steps[k].mvir, steps[k].vmax, steps[k].vvir, steps[k].len);
+    struct Halo expected_row;
+    static struct GalaxyData expected_galaxy;
+    memcpy(&expected_row, &rows[0], sizeof(expected_row));
+    memcpy(&expected_galaxy, &galaxies[0], sizeof(expected_galaxy));
     TEST_ASSERT_EQUAL(step(steps[k].snapshot, 1), 0, "the FoF step succeeds");
+    expected_row.SnapNum = steps[k].snapshot; /* set by step() */
+    copy_owned(&expected_galaxy, &galaxies[0]);
+    TEST_ASSERT(memcmp(&expected_row, &rows[0], sizeof(expected_row)) == 0 &&
+                    memcmp(&expected_galaxy, &galaxies[0], sizeof(expected_galaxy)) == 0,
+                "nothing but the module's own properties is written");
+    TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == utility_bytes, "no memory is kept");
     if (gal->ShamVpeak != steps[k].vpeak || gal->ShamMpeak != steps[k].mpeak ||
         gal->ShamNpeak != steps[k].npeak || gal->ShamSnapResolved != steps[k].resolved ||
         gal->ShamVmaxAtMpeak != steps[k].vmax_at_mpeak ||
@@ -482,6 +510,8 @@ int test_type_2_rows_are_counted_once(void) {
 
   lose_branch(1, 0);
   lose_branch(2, 0);
+  rows[1].Vmax = 900.0f; /* above its peaks, and not to be read */
+  rows[1].Mvir = 500.0;
   for (int snapshot = 1; snapshot <= 3; snapshot++) {
     TEST_ASSERT_EQUAL(step(snapshot, 5), 0, "the FoF step succeeds");
     TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 5.0, "the major merger is counted once");
@@ -489,6 +519,8 @@ int test_type_2_rows_are_counted_once(void) {
   }
   static const struct Entry lost_history[] = {{0, 5.0f}};
   TEST_ASSERT(history_is(1, lost_history, 1), "a lost branch's history ends where it was lost");
+  TEST_ASSERT(galaxies[1].ShamVpeak == 200.0f && galaxies[1].ShamMpeak == 5.0f,
+              "and its peaks stay as they were");
   sham_halo_history_cleanup();
   check_memory_leaks();
   return TEST_PASS;
@@ -596,6 +628,7 @@ int test_validation_before_any_write(void) {
     CASE_MVIR_INFINITE,
     CASE_MVIR_ABOVE_FLOAT,
     CASE_VPEAK_NAN,
+    CASE_VPEAK_INFINITE,
     CASE_MPEAK_NEGATIVE,
     CASE_TYPE_4,
     CASE_NO_GALAXY,
@@ -644,6 +677,9 @@ int test_validation_before_any_write(void) {
     case CASE_VPEAK_NAN:
       galaxies[2].ShamVpeak = NAN;
       break;
+    case CASE_VPEAK_INFINITE:
+      galaxies[2].ShamVpeak = INFINITY;
+      break;
     case CASE_MPEAK_NEGATIVE:
       galaxies[2].ShamMpeak = -1.0f;
       break;
@@ -672,8 +708,12 @@ int test_validation_before_any_write(void) {
     if (c == CASE_VALID || c == CASE_MVIR_AT_FLOAT_LIMIT) {
       TEST_ASSERT_EQUAL(rc, 0, "good rows, and a mass of exactly the largest float, are accepted");
       TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 8.0, "and the step does its work");
+      TEST_ASSERT(galaxies[2].ShamMpeak == (c == CASE_VALID ? 8.0f : FLT_MAX),
+                  "the peak mass is stored exactly");
       continue;
     }
+    TEST_ASSERT(c != CASE_MVIR_ABOVE_FLOAT || strstr(log, "Mvir=9.9999999999999994e+38") != NULL,
+                "a mass above the largest float is given in full");
     if (rc == 0 || strstr(log, "UniqueGalaxyID 503") == NULL ||
         memcmp(rows_before, rows, sizeof(rows_before)) != 0 ||
         memcmp(galaxies_before, galaxies, sizeof(galaxies_before)) != 0) {
@@ -689,6 +729,9 @@ int test_validation_before_any_write(void) {
   TEST_ASSERT(step(MIMIC_SNAPSHOT_ARRAY_LENGTH, 1) != 0, "and one past its end");
   TEST_ASSERT(sham_halo_history_process(NULL, rows, 1) != 0, "and a missing context");
   TEST_ASSERT(step(1, 0) != 0, "and an empty workspace");
+  struct ModuleContext context;
+  memset(&context, 0, sizeof(context));
+  TEST_ASSERT(sham_halo_history_process(&context, NULL, 1) != 0, "and one without an array");
   (void)sham_captured_log();
   TEST_ASSERT_EQUAL(step(MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 1), 0, "the last snapshot is accepted");
   const struct Entry history[] = {{MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 8.0f}};

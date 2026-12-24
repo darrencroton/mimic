@@ -1,0 +1,63 @@
+module:
+  name: sham_match_black_hole_mass
+  description: >-
+    Gives the halos and subhalos of each output snapshot a black hole mass by matching their order in
+    a halo property, or an order correlated with it, to a target black hole mass function, with
+    optional scatter, and records what became of every row.
+
+  supported_processing_modes: [process_snapshot]
+
+  # Every whole-population quantity comes through src/core/snapshot_collectives.h, so the module may
+  # run across MPI tasks.
+  snapshot_distribution: collective
+
+  # sham_match_black_hole_mass.c is implicit, and sham_halo_history lists the shared sources: the
+  # unit-test runner links every listed file, so a second entry would link one twice.
+  additional_files: []
+
+  dependencies:
+    properties:
+      - Type
+      - UniqueGalaxyID
+      - Mvir
+      - Vmax
+      - ShamVpeak
+      - ShamMpeak
+      - ShamMpeakHistory
+      - ShamSnapResolved
+      - ShamNpeak
+      - ShamMajorMergerMass
+      - ShamVmaxAtMpeak
+      - ShamVvirAtMpeak
+      - StellarMassStatus
+      - BlackHoleMass
+      - BlackHoleMassStatus
+    parameters:
+      - ShamSeed
+      - ShamPersistentScatter
+      - ShamMinVpeak
+      - ShamCompletenessFraction
+      - ShamMinParticles
+      - ShamBlackHoleMassProperty
+      - ShamBlackHoleMassAlpha
+      - ShamBlackHoleMassEpoch
+      - ShamBlackHoleMassRhoS
+      - ShamBlackHoleMassScatter
+      - ShamBlackHoleMassTargetTable
+      - ShamBlackHoleMassTargetRedshift
+      - ShamBlackHoleTargetLogMstar
+      - ShamBlackHoleTargetPhi1
+      - ShamBlackHoleTargetAlpha1
+      - ShamBlackHoleTargetPhi2
+      - ShamBlackHoleTargetAlpha2
+      - ShamBlackHoleTargetHubble
+      - ShamBlackHoleTargetLogMassFloor
+      - ShamBlackHoleTargetRedshiftMax
+
+  tests:
+    unit: _tests/test_unit_sham_match_black_hole_mass.c
+    integration: _tests/test_integration_sham_match_black_hole_mass.py
+    scientific: []
+
+  docs:
+    physics: README.md
