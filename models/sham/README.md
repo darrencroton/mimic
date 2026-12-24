@@ -18,7 +18,7 @@ The first two run together or not at all, under either driver, and need `model.s
 - **Targets.** The shipped runs that match stellar masses alone use one published function, measured at low redshift; the example with both quantities uses made-up targets. A Schechter target applies only to output snapshots inside a declared redshift window (`ShamTargetRedshiftMax`); startup fails if any output snapshot lies outside it. A target may instead be a table with a mass function at several redshifts.
 - **Scatter.** Each quantity can scatter in log mass at a fixed rank. The target is then deconvolved first, so the scattered masses still follow it, as closely as the deconvolution allows. The shipped runs that match stellar masses alone have zero scatter; the example with both quantities scatters each of them.
 - **Halos of the catalogue only.** The rows matched are Type 0 (FoF central) and Type 1 (resolved subhalo). With `model.seed_all_subhalos: true` core creates a galaxy on every halo that inherits none, so every halo of the catalogue has a row. A galaxy leaves the run when its subhalo is lost.
-- **No observational parity claim.** The matched rows reproduce their target by construction, within four limits. The halos of the box are a finite sample of it. It holds only inside the target's range of mass, so candidates too many for the target get no mass (status -2). Where the resolved candidates run out before the target does, the ranks below them have no row, so the target is not followed below the mass at which they run out; with scatter, the masses those ranks would have given are missing above that point too. `leakage_log_mass` in the `SHAM audit` line shows how far up that reaches: it is the mass above which they would have added less than 5%. Last, with scatter the deconvolution leaves an error, which `reconvolution_dex` in the same line gives, measured more than 2 sigma from both ends of the target and only where at least one object of the volume lies above; it is `unavailable` where no such mass exists (`shared/sham_scatter.h` and the matching modules' READMEs say how). It does not measure the rows that are missing. Nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run files use a small synthetic population that is not a complete cosmological volume, and no real-box result has been measured with these modules (see [First Real-Data Measurement](#first-real-data-measurement)).
+- **No observational parity claim.** The matched rows reproduce their target by construction, within four limits. The halos of the box are a finite sample of it. It holds only inside the target's range of mass, so candidates too many for the target get no mass (status -2). Where the resolved candidates run out before the target does, the ranks below them have no row, so the target is not followed below the mass at which they run out; with scatter, the masses those ranks would have given are missing above that point too. `leakage_log_mass` in the `SHAM audit` line shows how far up that reaches: it is the mass above which they would have added less than 5%. Last, with scatter the deconvolution leaves an error, which `reconvolution_dex` in the same line gives, measured more than 2 sigma from both ends of the target and only where at least one object of the volume lies above; it is `unavailable` where no such mass exists (`shared/sham_scatter.h` says how). It does not measure the rows that are missing. Nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run files use a small synthetic population that is not a complete cosmological volume, and no real-box result has been measured with these modules (see [First Real-Data Measurement](#first-real-data-measurement)).
 
 Each module's README is its exact contract: parameters, properties, statuses, log lines and failure rules.
 
@@ -260,7 +260,7 @@ static int identify_gamma(const struct SnapshotContext *ctx,
 
 The row is `{"vpeak_mpeak", vpeak_mpeak, vpeak_mpeak_resolved, identify_gamma},`. The four entries mean:
 
-- **Value**: called only for a resolved row; it must be finite and not negative.
+- **Value**: called only for a resolved row. It must be finite, not negative and no larger than `FLT_MAX`: `sham_rank_rows()` (`shared/sham_ranking.c`) refuses any other, and rounds it to `float` before ranking, so values that are equal as floats are ties, ordered by the seeded hash below. Keep an exponent to a range that keeps the values inside this one; a large one overflows it.
 - **Resolved**: says whether the row has a value. An unresolved row ranks after every resolved one and gets status -1, so it takes no mass from a resolved row. Use `NULL` if every row has a value.
 - **Identity** (`identify`): checks the parameters and returns the bits that go, with the property's name and the seed, into the hash that orders rows with **equal values**. Two uses with the same name and parameters are one property and order their ties alike (two quantities can then share an order); a different parameter or name is a different property and orders its ties independently. Use `NULL` if there is no parameter.
 - **Name**: the word a run file gives.
@@ -277,32 +277,45 @@ A property that can be unresolved (it has a `resolved` function) can only be use
     - `modules/sham_match_stellar_mass/_tests/test_unit_sham_match_stellar_mass.c` lists the names in the message `ShamStellarMassProperty = 'Vpeak' is not one of ...`; append the new name.
 5. Documents: the rank property table of `modules/sham_match_stellar_mass/README.md`, the parameter tables of that page and of `modules/sham_match_black_hole_mass/README.md`, and the count of rank properties under [Candidates and Rank Property](#candidates-and-rank-property).
 
-**Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`. Copy `input/sham_micro-uchuu-ascii-horizontal.yaml` to `input/sham_micro-uchuu-ascii-horizontal-vpeak-mpeak.yaml` **(made up)**, set `output_directory: output/sham-vpeak-mpeak`, `ShamStellarMassProperty: vpeak_mpeak`, add `ShamStellarMassGamma: 0.5`, and run `./mimic` on it.
+**Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`. Copy `input/sham_micro-uchuu-ascii-horizontal.yaml` to `input/sham_micro-uchuu-ascii-horizontal-vpeak-mpeak.yaml` **(made up)**, set `output_directory: output/sham-vpeak-mpeak`, `ShamStellarMassProperty: vpeak_mpeak`, add `ShamStellarMassGamma: 0.1`, and run `./mimic` on it. Make a second copy, `input/sham_micro-uchuu-ascii-horizontal-vpeak-mpeak-b.yaml` **(made up)**, with `output_directory: output/sham-vpeak-mpeak-b` and `ShamStellarMassGamma: 0.3`, and run that too.
 
-**See that it is right.** The output does not hold the value of a rank property, so compute it from the output's columns and check the order. With no scatter, the assigned mass falls as the value falls:
+**See that it is right.** The output does not hold the value of a rank property, so compute it from the output's columns and check the order. With no scatter, a row with a larger value, after rounding to `float`, has at least the mass of one with a smaller value; rows with equal values are tied and may take either order. The script takes the output and the exponent:
 
 ```bash
-python3 - output/sham-vpeak-mpeak/sham.hdf5 <<'EOF'
+cat > output/check_vpeak_mpeak.py <<'EOF'
 import sys
 import numpy as np
 sys.path.insert(0, "plot/mimic-plot")
 from hdf5_reader import read_hdf5_snapshot
-changed = False
+
+def follows(rows, key):
+    """Whether no row has a smaller mass than a row with a smaller float32 key"""
+    masses = rows["StellarMass"]
+    order = np.lexsort((-masses, -key.astype(np.float32)))
+    return bool(np.all(np.diff(masses[order]) <= 0))
+
+gamma = float(sys.argv[2])
+assigned = 0
+new = vpeak = mpeak = True
 for snapshot in range(6):
     rows = read_hdf5_snapshot(sys.argv[1], snapshot)
     rows = rows[rows["StellarMassStatus"] == 1]
-    value = rows["ShamVpeak"].astype(float) * rows["ShamMpeak"].astype(float) ** 0.5
-    order = np.argsort(-value, kind="stable")
-    masses = rows["StellarMass"][order]
-    assert np.all(np.diff(masses) <= 0), f"snapshot {snapshot}: masses are not in the new order"
-    changed = changed or list(order) != list(np.argsort(-rows["ShamVpeak"], kind="stable"))
-    print(snapshot, [(int(i), round(float(v), 1), round(float(m), 3)) for i, v, m in
-                     zip(rows["UniqueGalaxyID"][order], value[order], masses)])
-print("order differs from ShamVpeak's somewhere:", changed)
+    assigned += len(rows)
+    value = rows["ShamVpeak"].astype(float) * rows["ShamMpeak"].astype(float) ** gamma
+    new = new and follows(rows, value)
+    vpeak = vpeak and follows(rows, rows["ShamVpeak"])
+    mpeak = mpeak and follows(rows, rows["ShamMpeak"])
+print(f"assigned {assigned}; masses follow the new value: {new}, ShamVpeak: {vpeak},"
+      f" ShamMpeak: {mpeak}")
+assert assigned > 0, "no row was assigned a mass"
+assert new, "the masses are not in the order of the new value"
+assert not vpeak and not mpeak, "the order is one a component alone gives"
 EOF
+python3 output/check_vpeak_mpeak.py output/sham-vpeak-mpeak/sham.hdf5 0.1
+python3 output/check_vpeak_mpeak.py output/sham-vpeak-mpeak-b/sham.hdf5 0.3
 ```
 
-The last line must say `True`: a check in which the new order equals the old one would pass a property that is never read. A property that the table refuses fails at startup with the list of names.
+Both must pass. That shows that the property is ranked on, since neither component alone gives its order, and that the parameter reaches the ranking: the two exponents give different orders, and `python3 output/check_vpeak_mpeak.py output/sham-vpeak-mpeak-b/sham.hdf5 0.1` fails. A run file that still ranks on `mpeak` or `vpeak` fails the check too. A property that the table refuses fails at startup with the list of names.
 
 ### Recipe 2: Add a Matched Quantity
 
@@ -370,8 +383,25 @@ rename $old/_tests/test_integration_sham_match_black_hole_mass.py \
 4. `sham_match_gas_mass.c`: delete what is the black hole mass's alone, which is the pairs line: `STELLAR_MASS_MODULE_NAME`, `stellar_mass_matched`, `log_pairs()`, and everything in `_process_snapshot()` after the call of `sham_matching_process()`, which it returns. Keep the `_init()`, `_process_snapshot()` and `_cleanup()` names, which the core finds by the module name, and the calls of `sham_check_matching_order()` and `sham_matching_init()`. The `struct ShamMatchDefinition` now names your module, `quantity=gas_mass` for the log, the parameter prefixes `ShamGasMass` and `ShamGasTarget`, the two streams and your `store()`. The module writes `SHAM setup` at startup, and `SHAM floor` and `SHAM audit` at each output snapshot, as the others do.
 5. `module_info.yaml`: remove `StellarMassStatus` from `dependencies.properties`, and check the description. Do not list the shared sources in `additional_files`: `sham_halo_history` lists them, and the unit-test runner would link them twice. Add `README.md` with the contract, as the other two modules have.
 6. The order rule. `shared/sham_pipeline.c`: append `"sham_match_gas_mass",` to `sham_matching_modules[]`. Its place there is its place in `modules.post_snapshot`: a run that lists more than one must list them in this order, and each at most once.
-7. A run file. Copy `input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml` to `input/sham_micro-uchuu-ascii-horizontal-gas.yaml` **(made up)**. Add `- sham_match_gas_mass: process_snapshot` as the third entry under `post_snapshot`, set `output_directory: output/sham-gas`, and add the module's parameters: `ShamGasMassProperty: vpeak`, `ShamGasMassRhoS: 0.7`, `ShamGasMassScatter: 0.3`, and the eight `ShamGasTarget*` of a double Schechter function (your target, or made-up numbers in the fixture run file's pattern of `ShamTarget*`). The seed, the persistence switch and the floor are shared and are already there.
-8. Tests. The unit test needs three changes:
+7. A run file. Copy `input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml` to `input/sham_micro-uchuu-ascii-horizontal-gas.yaml` **(made up)**. Add `- sham_match_gas_mass: process_snapshot` as the third entry under `post_snapshot`, set `output_directory: output/sham-gas`, and add the module's parameters under `modules.parameters`. The target here is the fixture's stellar one, so that rows are assigned; put your own in its place:
+
+```yaml
+    ShamGasMassProperty: vpeak
+    ShamGasMassRhoS: 0.7
+    ShamGasMassScatter: 0.3
+    ShamGasTargetLogMstar: 10.66
+    ShamGasTargetPhi1: 3.96e-3
+    ShamGasTargetAlpha1: -0.35
+    ShamGasTargetPhi2: 0.79e-3
+    ShamGasTargetAlpha2: -1.47
+    ShamGasTargetHubble: 0.7
+    ShamGasTargetLogMassFloor: 8.0
+    ShamGasTargetRedshiftMax: 0.2
+```
+
+The seed, the persistence switch and the floor are shared and are already there. In the `SHAM audit` line, `beyond` counts the candidates ranked past the end of the target: it holds fewer objects above its mass floor, in the volume, than there are candidates, and those rows get status -2 and no mass. With another target `assigned` can therefore be less than `candidates`, and zero if the target holds less than one object in the box.
+
+8. Tests. The unit test needs two changes:
     - delete `test_pairs()` and its `TEST_RUN` line;
     - the ranks of `test_coupled_order` for a correlation of 0.6 come from the new stream. Compute them from the integration test's own `coupled_order()`, which is written from the definitions, and put them in place of the three rows of numbers for snapshots 5, 6 and 7:
 
@@ -384,7 +414,7 @@ for snapshot in (5, 6, 7):
 EOF
 ```
 
-    The integration test needs the pairs line taken out of `test_log_lines()`: the `"SHAM audit pairs"` term of `per_snapshot`, the `pairs` dictionary, and the block under `if with_stars:` that counts `holes` and compares `block[-1]`, together with the two asserts on `pairs` at the end. Some assertions depend on the new streams' random draws (that the coupling changes the order of some rows in every coupled run, and that the order of the noise alone differs between two snapshots). On six rows a new stream can fail one by chance; change the seed in that run and say so in a comment.
+The integration test needs the pairs line taken out of `test_log_lines()`: the `"SHAM audit pairs"` term of `per_snapshot`, the `pairs` dictionary, and the block under `if with_stars:` that counts `holes` and compares `block[-1]`, together with the two asserts on `pairs` at the end. Some assertions depend on the new streams' random draws (that the coupling changes the order of some rows in every coupled run, and that the order of the noise alone differs between two snapshots). On six rows a new stream can fail one by chance; change the seed in that run and say so in a comment.
 
 9. The gate. `tests/manual/run_snapshot_global_battery.py`: add the two tests to the `sham` group on `micro-uchuu-ascii-horizontal`, as the other modules have them:
 
@@ -400,9 +430,42 @@ EOF
 ```
 
 10. The fuzzer, `scripts/fuzz_pipeline.py`, names the modules in patterns that a search for the module names misses. In `_VALIDATION_PATTERN`, change `sham_match_(?:stellar|black_hole)_mass` to `sham_match_(?:stellar|black_hole|gas)_mass`, and `Required model parameter 'ShamBlackHole` to `Required model parameter 'Sham(?:BlackHole|Gas)`.
-11. Every other list that names the modules: the module table and [Output Contract](#output-contract) table of this page, and the lists under [Parameters](#parameters) and [Package Contents](#package-contents). `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that name the matching modules, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
+11. `modules/_tests/test_integration_sham_history_pipeline.py`: `test_unmatched_rows_say_so()` lists what a run without matching modules writes. Add `"GasMass": 0.0` and `"GasMassStatus": -3` to its `expected`, and name them in its docstring. That list names properties and not modules, so search for those too: `git grep -n "BlackHoleMass" -- models/sham tests scripts` shows every place that names the black hole mass's, and each needs a decision for yours.
+12. Every other list that names the modules: the module table and [Output Contract](#output-contract) table of this page, and the lists under [Parameters](#parameters) and [Package Contents](#package-contents). `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
 
-**Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`, `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-gas.yaml`, and `python3 scripts/fuzz_pipeline.py --model sham --simulation micro-uchuu-ascii-horizontal --runs 50 --seed 1`.
+**Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`, `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-gas.yaml`, and `python3 scripts/fuzz_pipeline.py --model sham --simulation micro-uchuu-ascii-horizontal --runs 300`, which must end with `0 failed`. (`--seed` replays that one seed and ignores `--runs`.)
+
+That random run does not show what happened to your module: its log gives a module count for each pipeline, and only the first error line of a refusal. This script repeats the sampler and the classifier over fixed seeds, counts the pipelines that held the module, and checks that a refusal from its own `init()` (a sampled pipeline has none of its parameters) is counted as `VALIDATION`, a deliberate refusal, and not `FAIL`:
+
+```bash
+python3 - <<'EOF'
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, "scripts")
+import fuzz_pipeline as fuzz
+
+modules = fuzz.discover_modules("sham", True)
+base = fuzz.load_base_config("sham", "micro-uchuu-ascii-horizontal")
+sampled = own = 0
+with tempfile.TemporaryDirectory() as output:
+    for seed in range(3000):
+        config = fuzz.generate_config(seed, base, modules, Path(output))
+        if "sham_match_gas_mass" not in str(config["modules"]):
+            continue
+        sampled += 1
+        status, reason = fuzz.classify(*fuzz.run_mimic_dropping_unread(config, 120), strict=False)
+        assert status != "FAIL", f"seed {seed}: {reason}"
+        if "sham_match_gas_mass:" in reason or "'ShamGas" in reason:
+            assert status == "VALIDATION", f"seed {seed}: {status} {reason}"
+            own += 1
+print(f"sampled in {sampled} pipelines, refused by its own init in {own}, none failed")
+assert own
+EOF
+```
+
+It fails if the module is never refused by its own `init()` in these seeds, or if the patterns of step 10 are not changed.
 
 **See that it is right.** The log holds `SHAM audit quantity=gas_mass` lines with `assigned` above zero from snapshot 1. The integration test compares every row's status and mass with a calculation from the definitions. To show that it changed no other module's results, compare the reference run of both quantities with the new run (the comparison script above, with `output/reference/both/sham.hdf5` and `output/sham-gas/sham.hdf5`): every old column must be unchanged.
 
@@ -419,9 +482,21 @@ The example is `sham_keep_orphans` **(made up)**, which keeps every lost row. It
 
 **Step 1: the survival module.**
 
-1. Make `modules/sham_keep_orphans/` with `sham_keep_orphans.c`, `module_info.yaml`, `README.md` and `_tests/test_unit_sham_keep_orphans.c`. Start from the files of `modules/sham_retire_orphans/`. The `.c` has `sham_keep_orphans_init()`, `_process()` and `_cleanup()`. `_init()` calls `sham_check_pipeline_order(sham_survival_modules)` first and refuses a run without `MimicConfig.SeedAllSubhalos`, as the present module does, naming itself in the message. `_process()` keeps the present module's refusal of an empty workspace and changes no row. In `module_info.yaml` change the name, description and test path; keep `supported_processing_modes: [process_full_halo]` and do not list the shared sources.
+1. Make `modules/sham_keep_orphans/` with `sham_keep_orphans.c`, `module_info.yaml`, `README.md` and `_tests/test_unit_sham_keep_orphans.c`. Start from the files of `modules/sham_retire_orphans/`. The `.c` has `sham_keep_orphans_init()`, `_process()` and `_cleanup()`. `_init()` calls `sham_check_pipeline_order(sham_survival_modules)` first and refuses a run without `MimicConfig.SeedAllSubhalos`, as the present module does, naming itself in the message. `_process()` keeps the present module's refusal of an empty workspace and changes no row. Correct what the copied file still says of the old rule: its header comment (the `@file` block), and the startup message `SHAM orphan retirement initialized: no lost subhalo is kept`, which becomes `SHAM orphan keeping initialized: every lost subhalo is kept`. In `module_info.yaml` change the name, description and test path; keep `supported_processing_modes: [process_full_halo]` and do not list the shared sources.
 2. `shared/sham_pipeline.c`: append `"sham_keep_orphans",` to `sham_survival_modules[]`. The order rule is then: `sham_halo_history` once in `modules.pre_timestep`, and after it **exactly one** survival module in the same phase. A run lists the new module in place of the old one; earlier than the history module it would change the rows that show each merger.
-3. The unit test: change the three `extern` names, the module name in the expected message, and `after[]` in `test_only_type_2_rows_change` (and its name and comment) so that no row changes.
+3. The unit test: change the three `extern` names, the module name in the expected message, and `after[]` in `test_only_type_2_rows_change` (and its name and comment) so that no row changes. `test_init_needs_seeding` calls `sham_list_history_pipeline()` (`modules/_tests/sham_test_fixtures.h`), which lists `sham_retire_orphans`, so it would test your `init()` in a pipeline that does not hold it. Leave that shared fixture alone: add this to your test file, and call it in place of `sham_list_history_pipeline()`.
+
+```c
+static void list_keep_pipeline(void) {
+  static struct PhaseModuleConfig pipeline[] = {
+      {.module_name = "sham_halo_history", .processing_mode = PROCESSING_MODE_FULL_HALO},
+      {.module_name = "sham_keep_orphans", .processing_mode = PROCESSING_MODE_FULL_HALO},
+  };
+  MimicConfig.pre_timestep = pipeline;
+  MimicConfig.num_pre_timestep = 2;
+}
+```
+
 4. `tests/manual/run_snapshot_global_battery.py`: add the unit test to the `sham` group, beside the `sham_retire_orphans` entry:
 
 ```python
@@ -458,7 +533,7 @@ The output now has more rows, among them `Type` 2 rows, and the `rows=` and `can
 2. `modules/_tests/test_unit_sham_population.c`: `test_catalogue_rows` pins that a `Type` 2 row is not counted. Make its last row (`Type` 2 with a negative velocity, which is now checked and refused) `Type` 3, expect three catalogue rows (indices 0, 2 and 3) and `num_rows` 5, and correct the comments and the message. `modules/_tests/test_unit_sham_assignment.c` has one more: in `test_masses_without_scatter`, the row commented `no longer a halo` is `Type` 2; make it `Type` 3.
 3. A galaxy kept after its subhalo is lost still carries the history it had: `sham_halo_history` does not update a `Type` 2 row, its `Vmax` and position are those last measured and its `Mvir` is zero. Choose the rank property with this in mind, and document it in the module's README.
 
-Run the standard commands, rebuild and run the same run file again, and repeat the check. The `rows=` and `candidates=` numbers of the `SHAM floor` lines have risen at the snapshots that have `Type` 2 rows, and `assigned` with them. Correct the statements elsewhere that no longer hold: this page's [Scientific Status](#scientific-status) and [Plots](#plots) (the satellite fraction figure counts `Type` 1 rows only) and the matching modules' READMEs.
+Run the standard commands, rebuild and run the same run file again, and repeat the check. The `rows=` and `candidates=` numbers of the `SHAM floor` lines have risen at the snapshots that have `Type` 2 rows, and `assigned` with them. Correct the statements elsewhere that no longer hold: on this page, *Halos of the catalogue only* under [Scientific Status](#scientific-status), the definition of a candidate under [Candidates and Rank Property](#candidates-and-rank-property), and two figures under [Plots](#plots) (`sham_stellar_halo_relation` draws a `Type` 2 row neither as a central nor as a satellite, and `sham_satellite_fraction` counts `Type` 1 alone as satellites); and every `Type` 0 or 1 in the comments of `shared/sham_population.c` and `shared/sham_population.h`.
 
 ### Recipe 4: Copy the Package
 
