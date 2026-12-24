@@ -71,7 +71,7 @@ TAG = re.compile(r"\[([a-z][a-z0-9.-]*)\]")
 
 def untraced(markdown: str, free_text=()) -> list[str]:
     """Every number in ``markdown`` outside code spans and ``free_text`` (the parameters'
-    descriptions and reasons) that no tag follows: what the ruling forbids."""
+    descriptions and reasons) that no source tag follows."""
     text = re.sub(r"`[^`]*`", " ", markdown)
     for phrase in free_text:
         text = text.replace(phrase, " ")
@@ -119,7 +119,7 @@ class TestKnownGood(ReportCase):
         for line in lines:
             self.assertIn("not judged", line)
 
-    def test_a_document_without_the_block_renders_its_sections_as_before(self):
+    def test_omitting_validation_removes_only_the_validation_lines_and_their_blank_lines(self):
         """The region and benchmark sections rendered from the loaded documents, and again with
         ``validation`` removed from each: they differ by that line (and the blank after it)."""
         inputs = report_module.load_inputs(
@@ -159,9 +159,8 @@ class TestKnownGood(ReportCase):
         return "\n".join(w.lines)
 
     def test_the_region_section_states_the_interval_scope_and_the_stored_stop_rule(self):
-        """The scope is printed for any region, one stored before it was recorded included (no
-        ``interval_scope``, no ``warnings`` renders without error); the stop-rule line only when
-        the change block records ``stop_below``."""
+        """The scope is printed for any region, including one without ``interval_scope`` or
+        ``warnings``; the stop-rule line only when the change block records ``stop_below``."""
         stored_format = self.region_section(without=("warnings", "volume.interval_scope"))
         self.assertIn("sampling only, this emulator", stored_format)
         self.assertNotIn("Stopping rule", stored_format)
@@ -499,9 +498,9 @@ class TestKnownGood(ReportCase):
             self.markdown,
         )
 
-    def test_a_confirmation_stored_before_the_scores_renders_as_it_did(self):
+    def test_a_confirmation_without_scores_reports_sigma_differences_only(self):
         """A file with no ``fit``, ``scores``, ``rule_version`` or ``difference`` fields prints the
-        statistics table with its original columns, the column table of the sigma-unit difference
+        statistics table with its five columns, the column table of the sigma-unit difference
         and no score."""
         document = self.json_of(self.confirm)
         for key in ("fit", "scores", "rule_version"):
@@ -898,11 +897,11 @@ class TestRefusals(ReportCase):
                     self.assertIn(f"`{names[0]}` (lower), `{names[1]}` (upper)", lines[0])
 
     def test_the_null_control_and_verdict_are_printed_only_when_the_benchmark_records_them(self):
-        """A benchmark of the earliest layout (no ``verdict``, ``agreement.null`` or
-        ``posterior.convergence``) prints no null-control paragraph; a current one prints the
-        null's best scores and spread, the scores' rule, the verdict and the vacuous flag; one
-        written under the absolute score rule (a margin and fraction, a null judged by them)
-        prints that rule and whether the null's scores agreed, as recorded."""
+        """A benchmark without ``verdict``, ``agreement.null`` or ``posterior.convergence`` prints
+        no null-control paragraph; one with the null-fraction rule prints the null's best scores and
+        spread, the scores' rule, the verdict and the vacuous flag; one written under the absolute
+        score rule (a margin and fraction, a null judged by them) prints that rule and whether the
+        null's scores agreed, as recorded."""
         document = self.json_of(self.benchmark)
         null, verdict = document["agreement"]["null"], document["verdict"]
         scores = ", ".join(cell(score, "benchmark") for score in null["best_scores"])

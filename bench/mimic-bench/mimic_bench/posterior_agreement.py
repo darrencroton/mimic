@@ -4,12 +4,12 @@
 Use is described in ``README.md``, *Commands* (``posterior-agree``, ``plant``), and the record's
 fields in ``REFERENCE.md``.
 
-A posterior converges when every sampled coordinate meets the four conditions of
-:func:`mimic_bench.posterior.shortfalls`: its window found, its ESS at the target, its retained
-chain at least ``min_chain_taus`` ``tau`` long and its split R-hat at most ``rhat_max``. A
-posterior that misses only the chain length is judged here against a second, independent
-posterior of the same calibration. :func:`posterior_agreement` judges such a pair, the primary
-and the independent posterior, and passes it when:
+A posterior converges when its retained draws reach the minimum (``settings.min_draws``) and every
+sampled coordinate meets the four conditions of :func:`mimic_bench.posterior.shortfalls`: its window
+found, its ESS at the target, its retained chain at least ``min_chain_taus`` ``tau`` long and its
+split R-hat at most ``rhat_max``. A posterior that misses only the chain length is judged here
+against a second, independent posterior of the same calibration. :func:`posterior_agreement` judges
+such a pair, the primary and the independent posterior, and passes it when:
 
 - each posterior converged, or its only shortfall is the chain length: every sampled
   coordinate's window found, its ESS at least the posterior's own recorded
@@ -73,7 +73,8 @@ AGREEMENT_QUANTILES = (0.05, 0.50, 0.95)
 TOLERATED = (LENGTH_SHORT,)
 """The one shortfall kind a judged posterior may record."""
 CONVERGED, AGREEMENT = "converged", "agreement"
-"""The judgement's modes: both posteriors converged, or at least one misses the chain length."""
+"""The judgement's modes: both posteriors converged (their recorded flags), or at least one did not,
+whatever it missed."""
 SHARED = (
     ("spec.sha256", "the spec file"),
     ("fit_definition.identity", "the fit definition"),
@@ -182,8 +183,8 @@ def chain_rules(posterior: PosteriorDraws, error: type[ValueError]) -> dict[str,
     convergence = field_at(document, "convergence", where, error)
     if not isinstance(convergence, Mapping) or "estimator" not in convergence:
         raise error(
-            f"{where}: the posterior records no convergence estimator (it predates the corrected "
-            "estimator); rerun region --posterior"
+            f"{where}: the posterior records no convergence estimator; compute a new region with "
+            "region --posterior and another --seed"
         )
     settings = {}
     for key in ("ess_target", "rhat_max"):

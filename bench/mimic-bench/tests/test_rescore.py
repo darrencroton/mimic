@@ -499,11 +499,10 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.f1["path"].read_bytes(), before)
 
     def test_known_bad_a_stale_emulator_is_refused(self):
-        """R9: rescore recomputes its region through region.region after
-        region.emulator_training, so an emulator whose training sets now give another training
-        identity than its recorded one (a changed run, reduction, column transform or training
-        code, simulated) is refused (exit 1), naming both, and nothing is written. The known-good
-        is every other rescore here."""
+        """Rescore recomputes its region through region.region after region.emulator_training, so an
+        emulator whose training sets now give another training identity than its recorded one (a
+        changed run, reduction, column transform or training code, simulated) is refused (exit 1),
+        naming both, and nothing is written. The known-good is every other rescore here."""
         before = self.f2["path"].read_bytes()
         real = region_module.training_data
 
@@ -529,10 +528,10 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.runs_logged(), self.logged)
 
     def test_known_bad_a_malformed_record_is_counted_and_the_scan_goes_on(self):
-        """R13: candidate B's record with its attempts in each shape no reader can read is
-        counted among the incompatible runs under the store's malformed-record reason (the key
-        written <key>), the scan goes on (C is still the best under F2, A, C and the training runs
-        still candidates), and the record's bytes are unchanged; then B is restored."""
+        """Candidate B's record with its attempts in each shape no reader can read is counted among
+        the incompatible runs under the store's malformed-record reason (the key written <key>), the
+        scan goes on (C is still the best under F2, A, C and the training runs still candidates),
+        and the record's bytes are unchanged; then B is restored."""
         key = self.candidates["B"]
         path = self.store / "runs" / key / "record.json"
         original = path.read_bytes()
@@ -558,10 +557,10 @@ class TestRescore(RescoreCase):
         self.assertEqual(self.runs_logged(), self.logged)
 
     def test_an_empty_region_is_rescored(self):
-        """R14: under F2 with an implausibility cut of 1e-9 the recomputed region is empty (no
-        sample point's I is below it): the rescore still exits 0, records the empty region with
-        its best attainable point, and scores every compatible run (the score does not depend on
-        the cut), C still the best."""
+        """Under F2 with an implausibility cut of 1e-9 the recomputed region is empty (no sample
+        point's I is below it): the rescore still exits 0, records the empty region with its best
+        attainable point, and scores every compatible run (the score does not depend on the cut), C
+        still the best."""
         raw = fit_of(CENTRES[1:], 2)
         raw["implausibility_cut"] = 1e-9
         path = self.base / "f2-empty.yaml"
@@ -653,9 +652,9 @@ class TestRescore(RescoreCase):
 
     def test_a_run_recorded_under_other_run_time_inputs_is_incompatible(self):
         """Candidate A's record carries the run-time inputs it ran under, the current ones: it is
-        compatible. Recorded under another simulation_info.yaml it is incompatible, naming the
-        role; with no run-time inputs recorded (a run stored before they were) it is compatible.
-        A scan against other current inputs counts every recorded run under that reason."""
+        compatible. Recorded under another simulation_info.yaml it is incompatible, naming the role;
+        with no run-time inputs recorded it is compatible. A scan against other current inputs
+        counts every recorded run under that reason."""
         key = self.candidates["A"]
         record = read_record(self.store, key)
         inputs = prepare_inputs(self.spec)

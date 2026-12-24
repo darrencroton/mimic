@@ -443,7 +443,10 @@ class TestShippedModuleMaps(unittest.TestCase):
         self.assertTrue(packages)
         for package in packages:
             with self.subTest(package=package.name):
-                read_parameter_modules(package)
+                modules = read_parameter_modules(package)
+                self.assertIsInstance(modules, dict)
+                if package.name == "sage16":
+                    self.assertIn("SfrEfficiency", modules)
 
 
 if __name__ == "__main__":

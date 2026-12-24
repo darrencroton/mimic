@@ -47,9 +47,9 @@ In: running and storing, emulation and its validation, sensitivity, the consiste
 - Not an orchestrator; the campaign engine runs campaigns and the bench is one of the tools it reaches for.
 - Not the holder of conclusions; findings and verdicts belong to a campaign's dossier.
 
-## What the bench does not yet deliver
+## Limits of the bench
 
-*This section is temporary: it records which principles the bench is still being brought to, and is removed as each is met.*
+*These limits qualify the principles above.*
 
 - **Principle 5.** The runs a question needs are printed before they start (each round's run count, the benchmark's and the planted control's bounds), but there is no dry run and nothing estimates time. Whether a statistic will contain enough objects is known only from a stored pilot set (before fitting, `emulate` lists each column finite in fewer than all training rows or with fewer than 10 objects in a row, with its counts), not before any run. The tool gives no rule for sizing a design.
-- **Principle 6.** A store is shared between machines only where the output is shown to be the same, and that is not yet shown across platforms.
+- **Principle 6.** A store is shared between machines only where the output is shown to be the same; it has not been shown across platforms.

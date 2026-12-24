@@ -775,9 +775,7 @@ class ChangedLadderTests(RefusalRig):
             )
         self.join_control = None
 
-    def test_a_ladder_without_a_join_control_is_generated_checked_planned_and_reduced(
-        self,
-    ) -> None:
+    def test_omitting_join_control_excludes_it_from_run_files_checks_and_grid(self) -> None:
         self.remove_the_join_control()
         done = self.mini("--dry-run")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -785,7 +783,7 @@ class ChangedLadderTests(RefusalRig):
         self.assertIn(f"0 of {len(MINI_RUNS) - 1} on {MINI}", done.stdout)
         self.assertNotIn(JOIN_CONTROL, done.stdout)
 
-        # The real generator writes no control and finds no extra file; the real run-file
+        # The real generator writes no join control and finds no extra file; the real run-file
         # verdicts pass; the run checks are those of every rung and shipped control alone.
         done = self.mini()
         self.assertEqual(done.returncode, 1, done.stderr)
@@ -948,7 +946,7 @@ class ExistingRunTests(RefusalRig):
         )
         self.assertEqual(stderr.count("refused: "), 1)
 
-    def test_a_complete_directory_of_no_rung_is_refused_on_any_box(self) -> None:
+    def test_a_complete_directory_of_an_unrecognised_run_is_refused_on_any_box(self) -> None:
         self.add_run(f"{MINI}/{SAGE16[5]}")
         strays = [self.add_stray("complete")]
         other = self.work / "runs" / "millennium" / "sage16-99-renamed"
@@ -1092,7 +1090,7 @@ class BuildTests(Rig):
             ("git cannot compare the source", {"source_commit": "--stat"}),
             ("git cannot compare the source", {"source_commit": None}),
         ):
-            with self.subTest(reason):
+            with self.subTest(reason=reason, changes=changes):
                 self.install(self.PAIR, **changes)
                 self.assert_needed(reason)
 
@@ -1299,7 +1297,7 @@ class InterruptionTests(Rig):
         self.assertEqual(
             self.started(),
             [*SAGE16[:4], *sorted({*MINI_RUNS} - {*SAGE16[:3]}, key=lambda name: f"{name}.yaml")],
-            "each run made once, in the order of the run files' names",
+            "each run completed once, the interrupted one started twice, in run-file name order",
         )
         self.assertEqual(
             (self.root / "made").read_text().split(), [f"sage16:{MINI}", f"sage26:{MINI}"]

@@ -287,7 +287,7 @@ class TestModelRunTarget(TargetCase):
 
     def test_a_kind_is_given_the_spec_only_when_it_asks_for_it(self):
         """``needs_spec`` is found by attribute: a kind with it true is called with ``spec=``, any
-        other is called as before, and a fit that does not use model_run reads no store."""
+        other is called without ``spec=``, and a fit that does not use model_run reads no store."""
         calls = []
 
         def observed(*arguments, **keywords):
@@ -491,7 +491,7 @@ class TestTableOutputSpace(TargetCase):
         ends, and the bin centres (10.0, 10.09825, 10.19700) are not all table centres: the middle
         bin's centre is 0.00025 from its row's 10.098. Each bin's row is the one whose coordinate
         falls in its [lo, hi): rows 2, 1, 0 (the table lists descending mass), log10_phi -2.6,
-        -2.8, -3.0. (Matching a row by coordinate == bin centre gave NaN for the middle bin.)"""
+        -2.8, -3.0. (Exact centre matching would miss the middle row.)"""
         fit = self.fit(
             fixture_spec_raw(),
             fit_raw(

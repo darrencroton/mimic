@@ -164,7 +164,7 @@ class TestRule(unittest.TestCase):
             [{"name": "a", "kinds": ["chain_length"], "reason": "as recorded"}],
         )
 
-    def test_the_quantile_difference_passes_at_the_tolerance_and_fails_beyond_it(self):
+    def test_the_quantile_difference_passes_just_inside_the_tolerance_and_fails_beyond_it(self):
         draws = chain()
         for side, shift, passed in (
             ("independent", 0.0195, True),
@@ -324,38 +324,94 @@ class TestRule(unittest.TestCase):
             ("no estimator", drop("convergence", "estimator"), None, "no convergence estimator"),
             ("other coordinates", put("z", *entry, "name"), None, "not the sampled coordinates"),
             ("no ESS target", drop("settings", "ess_target"), None, "settings.ess_target: no such"),
-            ("a boolean ESS target", put(True, "settings", "ess_target"), None,
-             "settings.ess_target: True is not a finite number"),
-            ("a boolean R-hat bound", put(False, "settings", "rhat_max"), None,
-             "settings.rhat_max: False is not a finite number"),
-            ("a non-finite bound", put(math.inf, "settings", "rhat_max"), None,
-             "settings.rhat_max: inf"),
-            ("an entry without its ESS", drop(*entry, "ess"), None,
-             "convergence.parameters[0].ess: no such field"),
-            ("a boolean ESS", put(True, *entry, "ess"), None,
-             "convergence.parameters[0].ess: True is not a finite number"),
-            ("a window flag that is not a flag", put(1, *entry, "window_found"), None,
-             "convergence.parameters[0].window_found: 1 is not true or false"),
-            ("a shortfall without its kinds", put([{"name": "a", "reason": "r"}], "convergence",
-             "shortfall"), None, "convergence.shortfall[0].kinds: no such field"),
-            ("draws_short null", put(None, "convergence", "draws_short"), None,
-             "convergence.draws_short: None is not true or false"),
-            ("draws_short missing", drop("convergence", "draws_short"), None,
-             "convergence.draws_short: no such field"),
-            ("a thinning of 0", put(0, "convergence", "stored_thinning"), None,
-             "convergence.stored_thinning: 0 is not a positive integer"),
-            ("retained steps as text", put("400", "convergence", "retained_steps"), None,
-             "convergence.retained_steps: '400' is not a positive integer"),
-            ("a format-2 record without a field", format_2, None,
-             "convergence.stored_thinning: no such field"),
-            ("another thinning", put(3, "convergence", "stored_thinning"), None,
-             "not (134, 8, 3) (134 steps: the 400 retained, every 3; settings.walkers 8; "
-             "3 sampled coordinates)"),
+            (
+                "a boolean ESS target",
+                put(True, "settings", "ess_target"),
+                None,
+                "settings.ess_target: True is not a finite number",
+            ),
+            (
+                "a boolean R-hat bound",
+                put(False, "settings", "rhat_max"),
+                None,
+                "settings.rhat_max: False is not a finite number",
+            ),
+            (
+                "a non-finite bound",
+                put(math.inf, "settings", "rhat_max"),
+                None,
+                "settings.rhat_max: inf",
+            ),
+            (
+                "an entry without its ESS",
+                drop(*entry, "ess"),
+                None,
+                "convergence.parameters[0].ess: no such field",
+            ),
+            (
+                "a boolean ESS",
+                put(True, *entry, "ess"),
+                None,
+                "convergence.parameters[0].ess: True is not a finite number",
+            ),
+            (
+                "a window flag that is not a flag",
+                put(1, *entry, "window_found"),
+                None,
+                "convergence.parameters[0].window_found: 1 is not true or false",
+            ),
+            (
+                "a shortfall without its kinds",
+                put([{"name": "a", "reason": "r"}], "convergence", "shortfall"),
+                None,
+                "convergence.shortfall[0].kinds: no such field",
+            ),
+            (
+                "draws_short null",
+                put(None, "convergence", "draws_short"),
+                None,
+                "convergence.draws_short: None is not true or false",
+            ),
+            (
+                "draws_short missing",
+                drop("convergence", "draws_short"),
+                None,
+                "convergence.draws_short: no such field",
+            ),
+            (
+                "a thinning of 0",
+                put(0, "convergence", "stored_thinning"),
+                None,
+                "convergence.stored_thinning: 0 is not a positive integer",
+            ),
+            (
+                "retained steps as text",
+                put("400", "convergence", "retained_steps"),
+                None,
+                "convergence.retained_steps: '400' is not a positive integer",
+            ),
+            (
+                "a format-2 record without a field",
+                format_2,
+                None,
+                "convergence.stored_thinning: no such field",
+            ),
+            (
+                "another thinning",
+                put(3, "convergence", "stored_thinning"),
+                None,
+                "not (134, 8, 3) (134 steps: the 400 retained, every 3; settings.walkers 8; "
+                "3 sampled coordinates)",
+            ),
             ("burned again", None, chain()[STEPS // 2 :], "shape (200, 8, 3), not (400, 8, 3)"),
             ("another walker count", None, chain()[:, :6], "shape (400, 6, 3), not (400, 8, 3)"),
-            ("another coordinate count", None, chain()[:, :, :2],
-             "shape (400, 8, 2), not (400, 8, 3)"),
-        )  # fmt: skip
+            (
+                "another coordinate count",
+                None,
+                chain()[:, :, :2],
+                "shape (400, 8, 2), not (400, 8, 3)",
+            ),
+        )
         for name, change, draws, refused in cases:
             with self.subTest(case=name):
                 record = document(2, 4)
@@ -363,8 +419,10 @@ class TestRule(unittest.TestCase):
                     change(record)
                 with self.assertRaises(PosteriorAgreementError) as caught:
                     posterior_agreement(*pair(independent=record, other_draws=draws))
-                self.assertIn(f"independent/posterior.json: {'' if draws is None else 'a '}",
-                              str(caught.exception))  # fmt: skip
+                self.assertIn(
+                    f"independent/posterior.json: {'' if draws is None else 'a '}",
+                    str(caught.exception),
+                )
                 self.assertIn(refused, str(caught.exception))
         draws = chain()
         draws[3, 2, 1] = np.nan
@@ -417,9 +475,14 @@ class TestCommand(test_plant.ScoreCase):
         arguments = [item for region in regions for item in ("--region", str(region))]
         before = test_plant.files_under(self.base / "store", *regions)
         status, out, err = test_plant.invoke(
-            self.root, "posterior-agree", "--spec", str(self.spec), "--fit", str(self.fit),
+            self.root,
+            "posterior-agree",
+            "--spec",
+            str(self.spec),
+            "--fit",
+            str(self.fit),
             *arguments,
-        )  # fmt: skip
+        )
         self.assertEqual(test_plant.files_under(self.base / "store", *regions), before)
         return status, out, err
 

@@ -198,6 +198,11 @@ def without(run: dict, *paths: str) -> dict:
     return copy
 
 
+def files_under(base: Path) -> set[str]:
+    """List the regular files under `base`, relative to it, as POSIX paths."""
+    return {p.relative_to(base).as_posix() for p in base.glob("**/*") if p.is_file()}
+
+
 class GeneratedOnce(unittest.TestCase):
     """Generate every run file once into a temporary directory and examine the result."""
 
@@ -217,7 +222,7 @@ class GeneratedOnce(unittest.TestCase):
     def tearDownClass(cls) -> None:
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    # --- criterion 1: the set of files, idempotence, --check -------------------------------
+    # --- the set of files, idempotence, --check -------------------------------
 
     def test_writes_exactly_the_59_run_files(self) -> None:
         self.assertEqual(self.status, 0)
@@ -243,11 +248,9 @@ class GeneratedOnce(unittest.TestCase):
             committed = LAB / "runfiles" / rel
             self.assertTrue(committed.is_file(), f"{rel} is not committed")
             self.assertEqual(committed.read_bytes(), (self.out / rel).read_bytes(), rel)
-        self.assertEqual(
-            generate.existing_files(LAB / "runfiles"), generate.existing_files(self.out)
-        )
+        self.assertEqual(files_under(LAB / "runfiles"), files_under(self.out))
 
-    # --- criterion 2: the last rungs are the shipped pipeline -------------------------------
+    # --- the last rungs are the shipped pipeline -------------------------------
 
     def test_last_rung_of_each_package_has_the_shipped_modules_and_timestep_keys(self) -> None:
         for box in BOXES:
@@ -268,7 +271,7 @@ class GeneratedOnce(unittest.TestCase):
         self.assertIn("    MShockMsun: 6.0e11\n", text)
         self.assertIn("    EnergySN: 1.0e51\n", text)
 
-    # --- criterion 3: consecutive rungs differ by the table's change only -----------------
+    # --- consecutive rungs differ by the table's change only -----------------
 
     def test_sage16_rungs_add_only_what_the_table_gives(self) -> None:
         for box in BOXES:
@@ -347,7 +350,7 @@ class GeneratedOnce(unittest.TestCase):
             classic = self.runs[(box, "sage26-01-classic")]
             self.assertEqual([classic[k] for k in TIMESTEP_KEYS], [10, "dynamic", 10, 30])
 
-    # --- criterion 4: against the shipped run file -----------------------------------------
+    # --- against the shipped run file -----------------------------------------
 
     def test_rungs_differ_from_shipped_only_where_allowed(self) -> None:
         allowed = (
@@ -390,7 +393,7 @@ class GeneratedOnce(unittest.TestCase):
                 f"experiments/lab-ladder/work/runs/{box}/{name}/output",
             )
 
-    # --- criterion 5: the controls ----------------------------------------------------------
+    # --- the controls ----------------------------------------------------------
 
     def test_shipped_controls_equal_their_source_but_for_the_output_directory(self) -> None:
         for package in PACKAGES:
@@ -438,7 +441,7 @@ class GeneratedOnce(unittest.TestCase):
             self.assertTrue(control_lines[2].startswith(f"# {JOIN_CONTROL} on {box}: {JOIN_RUNG} "))
             self.assertIn("RadioModeEfficiency times hubble_h", control_lines[2])
 
-    def test_join_control_values_follow_the_shipped_files_of_each_box(self) -> None:
+    def test_join_control_inputs_of_each_box_have_their_pinned_values(self) -> None:
         for box in BOXES:
             ship = shipped("sage16", box)["modules"]["parameters"]
             self.assertEqual(ship["FeedbackReheatingEpsilon"], 3.0)
@@ -448,7 +451,7 @@ class GeneratedOnce(unittest.TestCase):
             hubble_h = 0.6774 if box == "mini-uchuu" else 0.73
             self.assertEqual(info["simulation"]["cosmology"]["hubble_h"], hubble_h)
 
-    # --- criterion 8: nothing machine- or time-specific ------------------------------------
+    # --- nothing machine- or time-specific ------------------------------------
 
     def test_no_absolute_path_date_commit_or_host_name(self) -> None:
         host = socket.gethostname().split(".")[0].lower()
@@ -517,7 +520,7 @@ class EmptyRung(unittest.TestCase):
 class JoinControlSpec(unittest.TestCase):
     """``ladder.yaml``'s ``join_control`` states structure only, and its product is decimal."""
 
-    def test_ladder_states_no_parameter_value(self) -> None:
+    def test_join_control_specifies_derivation_rules_without_parameter_values(self) -> None:
         spec = load(LAB / "ladder.yaml")["join_control"]
         self.assertEqual(list(spec), ["name", "rung", "package", "parameters"])
         self.assertEqual(
@@ -534,7 +537,7 @@ class JoinControlSpec(unittest.TestCase):
         for rule in spec["parameters"].values():
             self.assertIn(rule, generate.JOIN_CONTROL_RULES)
 
-    def test_product_is_the_shortest_plain_decimal(self) -> None:
+    def test_product_uses_plain_decimal_with_at_least_one_fractional_digit(self) -> None:
         for left, right, product in (
             ("0.08", "0.73", "0.0584"),
             ("0.08", "0.6774", "0.054192"),
@@ -606,28 +609,29 @@ class CheckMode(unittest.TestCase):
         self.assertIn("extra: mini-millennium/sage16-11-extra.yaml", err)
         self.assertTrue(extra.exists())
 
-    def test_crlf_copy_is_named_by_check_and_restored_by_generate(self) -> None:
-        target = self.out / "millennium" / "sage16-02-cooling.yaml"
-        good = target.read_bytes()
-        target.write_bytes(good.replace(b"\n", b"\r\n"))
-        status, err = self.run_check()
-        self.assertNotEqual(status, 0)
-        self.assertIn("differs: millennium/sage16-02-cooling.yaml", err)
-        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(generate.main(["--out", str(self.out)]), 0)
-        self.assertEqual(target.read_bytes(), good)
-
-    def test_non_utf8_file_is_named_by_check_and_restored_by_generate(self) -> None:
-        target = self.out / "mini-uchuu" / "sage26-00-join.yaml"
-        good = target.read_bytes()
-        target.write_bytes(good + b"# \xff\xfe\n")
-        status, err = self.run_check()
-        self.assertNotEqual(status, 0)
-        self.assertIn("differs: mini-uchuu/sage26-00-join.yaml", err)
-        self.assertNotIn("Traceback", err)
-        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(generate.main(["--out", str(self.out)]), 0)
-        self.assertEqual(target.read_bytes(), good)
+    def test_check_names_and_generate_restores_byte_differences(self) -> None:
+        for rel, label, spoil in (
+            (
+                "millennium/sage16-02-cooling.yaml",
+                "CRLF",
+                lambda good: good.replace(b"\n", b"\r\n"),
+            ),
+            ("mini-uchuu/sage26-00-join.yaml", "non-UTF-8", lambda good: good + b"# \xff\xfe\n"),
+        ):
+            with self.subTest(case=label, file=rel):
+                target = self.out / rel
+                good = target.read_bytes()
+                target.write_bytes(spoil(good))
+                status, err = self.run_check()
+                self.assertNotEqual(status, 0)
+                self.assertIn(f"differs: {rel}", err)
+                self.assertNotIn("Traceback", err)
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(generate.main(["--out", str(self.out)]), 0)
+                self.assertEqual(target.read_bytes(), good)
 
     def test_generating_into_a_directory_with_an_extra_file_reports_it(self) -> None:
         (self.out / "stray.yaml").write_text("a: b\n")
@@ -688,9 +692,7 @@ class Refusals(unittest.TestCase):
                 ),
                 0,
             )
-        self.assertEqual(
-            generate.existing_files(self.out), generate.existing_files(LAB / "runfiles")
-        )
+        self.assertEqual(files_under(self.out), files_under(LAB / "runfiles"))
 
     def test_entry_absent_from_the_shipped_file(self) -> None:
         self.edit_ladder("module: sage_apply_infall}", "module: sage_apply_infall_typo}")
@@ -840,7 +842,7 @@ class Refusals(unittest.TestCase):
             self.assertIn("\n    FeedbackReheatingEpsilon: 3.00\n", text, box)
             self.assertIn(f"\n    RadioModeEfficiency: {radio}\n", text, box)
 
-    def test_ladder_without_a_join_control_generates_as_before(self) -> None:
+    def test_ladder_without_a_join_control_writes_only_rungs_and_shipped_controls(self) -> None:
         text = self.ladder.read_text()
         start = text.index("join_control:\n")
         self.ladder.write_text(text[:start] + text[text.index("\npackages:\n", start) + 1 :])
@@ -848,12 +850,10 @@ class Refusals(unittest.TestCase):
         out = self.generated()
         committed = LAB / "runfiles"
         expected = {
-            rel
-            for rel in generate.existing_files(committed)
-            if not rel.endswith(f"/{JOIN_CONTROL}.yaml")
+            rel for rel in files_under(committed) if not rel.endswith(f"/{JOIN_CONTROL}.yaml")
         }
         self.assertEqual(len(expected), 56)
-        self.assertEqual(generate.existing_files(out), expected)
+        self.assertEqual(files_under(out), expected)
         for rel in sorted(expected):
             self.assertEqual((out / rel).read_bytes(), (committed / rel).read_bytes(), rel)
 
@@ -862,36 +862,40 @@ class Refusals(unittest.TestCase):
         for text in messages:
             self.assertIn(text, message)
 
-    def test_join_control_with_an_unknown_rule(self) -> None:
-        self.edit_ladder(
-            "RadioModeEfficiency: shipped_times_hubble_h", "RadioModeEfficiency: halved"
-        )
-        self.assert_join_control_refused(
-            "join_control.parameters.RadioModeEfficiency", "unknown rule 'halved'"
-        )
-
     def test_join_control_parameter_absent_from_the_join_rung(self) -> None:
         self.edit_shipped("sage26", "ReIncorporationFactor: 0.19 ", "ReIncorporationFactorX: 0.19 ")
         self.assert_join_control_refused(
             "join_control.parameters.ReIncorporationFactor", "absent from the join rung"
         )
 
-    def test_join_control_parameter_absent_from_the_package_shipped_file(self) -> None:
-        self.edit_ladder(
-            "    RadioModeEfficiency: shipped_times_hubble_h\n",
-            "    RadioModeEfficiency: shipped_times_hubble_h\n    MShockMsun: shipped\n",
-        )
-        self.assert_join_control_refused(
-            "join_control.parameters.MShockMsun", "absent from models/sage16/input/sage16_"
-        )
-
-    def test_join_control_rung_that_is_not_the_join_rung(self) -> None:
-        self.edit_ladder("  rung: sage26-00-join\n", "  rung: sage26-01-classic\n")
-        self.assert_join_control_refused("join_control.rung", "not the join rung, sage26-00-join")
-
-    def test_join_control_package_that_is_not_the_first(self) -> None:
-        self.edit_ladder("  package: sage16\n", "  package: sage26\n")
-        self.assert_join_control_refused("join_control.package", "not the first package, sage16")
+    def test_join_control_ladder_edits_that_are_refused(self) -> None:
+        original = self.ladder.read_text()
+        for old, new, messages in (
+            (
+                "RadioModeEfficiency: shipped_times_hubble_h",
+                "RadioModeEfficiency: halved",
+                ("join_control.parameters.RadioModeEfficiency", "unknown rule 'halved'"),
+            ),
+            (
+                "    RadioModeEfficiency: shipped_times_hubble_h\n",
+                "    RadioModeEfficiency: shipped_times_hubble_h\n    MShockMsun: shipped\n",
+                ("join_control.parameters.MShockMsun", "absent from models/sage16/input/sage16_"),
+            ),
+            (
+                "  rung: sage26-00-join\n",
+                "  rung: sage26-01-classic\n",
+                ("join_control.rung", "not the join rung, sage26-00-join"),
+            ),
+            (
+                "  package: sage16\n",
+                "  package: sage26\n",
+                ("join_control.package", "not the first package, sage16"),
+            ),
+        ):
+            with self.subTest(field=messages[0]):
+                self.ladder.write_text(original)
+                self.edit_ladder(old, new)
+                self.assert_join_control_refused(*messages)
 
     def test_join_control_name_that_is_reserved_a_rung_or_of_another_package(self) -> None:
         original = self.ladder.read_text()
