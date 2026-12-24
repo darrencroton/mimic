@@ -77,7 +77,6 @@ def plot(
             - plot_path (str or None): Path to saved plot file if successful
             - skip_message (str or None): Reason for skipping if validation failed
     """
-    # Extract necessary metadata
     hubble_h = metadata["hubble_h"]
 
     mass_min, mass_max, y_min, y_max = get_profile_axes(
@@ -96,22 +95,17 @@ def plot(
     if not success:
         return None, f"Required fields missing: {msg}"
 
-    # Field-level validation: Check if StellarMass has any non-zero values
-    has_values, count, msg = check_field_has_values(
-        galaxies.StellarMass, "StellarMass", threshold=0.0
-    )
+    has_values, _, msg = check_field_has_values(galaxies.StellarMass, "StellarMass", threshold=0.0)
     if not has_values:
         return None, f"Field validation failed: {msg}"
 
     # The sample: ranked members only (ShamGhost == 0), which carry a positive stellar mass.
     w = np.where((galaxies.ShamGhost == 0) & (galaxies.StellarMass > 0.0))[0]
 
-    # Filter-level validation: Check if filtering produced results
     is_valid, skip_msg = validate_filtered_data(w, "SHAM Stellar Mass Function", verbose)
     if not is_valid:
         return None, skip_msg
 
-    # NOW create the figure (only if validation passed)
     fig, ax = setup_figure()
 
     mass = np.log10(galaxies.StellarMass[w] * 1.0e10 / hubble_h)
@@ -139,29 +133,22 @@ def plot(
         baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi_min", "phi_max")
     )
     baldry_xval = convert_log_mass(baldry_log_mass, -2, hubble_h, table_h=BALDRY_TABLE_H)
-    baldry_yvalU = convert_density(baldry_phi_max, 3, hubble_h, table_h=BALDRY_TABLE_H)
-    baldry_yvalL = convert_density(baldry_phi_min, 3, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_phi_upper = convert_density(baldry_phi_max, 3, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_phi_lower = convert_density(baldry_phi_min, 3, hubble_h, table_h=BALDRY_TABLE_H)
 
-    # Plot observational data with uncertainty band
-    ax.fill_between(baldry_xval, baldry_yvalU, baldry_yvalL, facecolor="purple", alpha=0.25)
-
-    # Add a legend entry for Baldry data
+    ax.fill_between(baldry_xval, baldry_phi_upper, baldry_phi_lower, facecolor="purple", alpha=0.25)
     ax.plot([], [], color="purple", alpha=0.3, lw=8, label="Baldry et al. 2008 (z<0.05)")
 
-    # Customize the plot
     ax.set_yscale("log")
     ax.set_xlim(mass_min, mass_max)
     ax.set_ylim(y_min, y_max)
     ax.xaxis.set_minor_locator(MultipleLocator(BINWIDTH_DEX))
 
-    # Set labels with larger font sizes
     ax.set_ylabel(get_mass_function_labels(), fontsize=AXIS_LABEL_SIZE)
     ax.set_xlabel(get_stellar_mass_label(), fontsize=AXIS_LABEL_SIZE)
 
-    # Add consistently styled legend
     setup_legend(ax, loc=(0.13, 0.02))  # right of the mass floor line at 8.0
 
-    # Save and close the figure
     plot_path = save_and_close_figure(
         fig, output_dir, "StellarMassFunction", output_format, verbose
     )

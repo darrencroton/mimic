@@ -1,8 +1,8 @@
 # SHAM figure profile: the stellar mass and black hole mass functions against their configured
 # targets, the stellar-to-halo relations, the satellite fraction and the stellar-mass-threshold
-# correlation function, plus four halo diagnostics. The shipped run writes one epoch, so there are
-# no evolution figures. Axis keys are set per simulation in <simulation>_plot_profile.yaml; every
-# figure carries its own defaults.
+# correlation function, plus four halo diagnostics. The package registers snapshot figures only.
+# Axis keys are set per simulation in <simulation>_plot_profile.yaml; every figure carries its own
+# defaults.
 
 plots:
   snapshot:

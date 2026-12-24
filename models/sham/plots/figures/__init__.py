@@ -2,11 +2,10 @@
 
 Registry of the figures for the sham model package: the stellar mass and black hole mass
 functions against their configured targets, the sample-filtered stellar-to-halo relations, the
-satellite fraction, the correlation function by stellar-mass threshold, and four halo diagnostics
-copied unchanged from the halo catalogue figures. The figures of stellar mass select the sample
-with ShamGhost == 0; the black hole mass function selects BlackHoleMassStatus == 1; the two mass
-functions share matched_mass_function.py. The shipped run writes one epoch, so the package
-registers no evolution figures.
+satellite fraction, the correlation function by stellar-mass threshold, and four halo diagnostics.
+The figures of stellar mass select the sample with ShamGhost == 0; the black hole mass function
+selects BlackHoleMassStatus == 1; the two mass functions share matched_mass_function.py. The
+package registers snapshot figures only.
 """
 
 # Standard figure settings for consistent appearance across all plots.

@@ -19,11 +19,18 @@ units of output_utils.calculate_mass_function(). A table's path is taken from th
 plotter runs in, as Mimic takes it from the directory it was started in.
 """
 
+import sys
 import textwrap
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from output_utils import make_bin_edges, read_module_parameters
+
+# The repository's observations/ directory, found from this file's path
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "observations"))
+
+from mimic_observations import convert_log_density, convert_log_mass  # noqa: E402
 
 # Width asked of a mass function bin [dex]; make_bin_edges() fits whole bins into the range
 BINWIDTH_DEX = 0.1
@@ -73,7 +80,7 @@ class Target:
     label: str
     log_mass: np.ndarray = None  # log10(M / Msun) at the simulation's h; None for no line
     phi: np.ndarray = None  # Mpc^-3 dex^-1
-    floor: float = None  # lowest mass of a Schechter target
+    floor: float = None  # lowest log10(M / Msun) of a Schechter target, at the simulation's h
 
 
 def schechter_mass_function(log_mass, values, hubble_sim):
@@ -86,7 +93,7 @@ def schechter_mass_function(log_mass, values, hubble_sim):
         hubble_sim: The simulation's h
 
     Returns:
-        Number density per dex in Mpc^-3 dex^-1, between the floor and 120 Ms
+        Number density in comoving Mpc^-3 dex^-1 at each given mass; the caller chooses the range
     """
     h_obs = values["Hubble"]
     h_ratio = hubble_sim / h_obs
@@ -198,10 +205,9 @@ def _table_target(path, redshift_text, hubble_sim, redshift):
     if not redshifts[0] <= z <= redshifts[-1]:
         return Target(f"Target table has no z = {z:.3g}")
 
-    log_h_ratio = np.log10(hubble_sim / header["h"])
-    nodes = log_masses + header["mass_h_power"] * log_h_ratio
+    nodes = convert_log_mass(log_masses, header["mass_h_power"], hubble_sim, table_h=header["h"])
     at_z = [np.interp(z, redshifts, log_phi[:, m]) for m in range(len(log_masses))]
-    at_z = np.array(at_z) + header["phi_h_power"] * log_h_ratio
+    at_z = convert_log_density(at_z, header["phi_h_power"], hubble_sim, table_h=header["h"])
     log_mass = np.union1d(np.linspace(nodes[0], nodes[-1], TARGET_POINTS), nodes)
     return Target(
         f"Target (table at z = {z:.3f})", log_mass, 10.0 ** np.interp(log_mass, nodes, at_z)
@@ -268,9 +274,9 @@ def draw_model(ax, log_mass, volume, hubble_h, x_min, x_max, label, verbose=Fals
     # volume is (Mpc/h)^3; phi is per Mpc^3 and per dex
     phi = counts / volume * hubble_h**3 / width
     if verbose:
-        print(f"  mi={x_min}, ma={x_max}")
-        print(f"  members={len(log_mass)}, min mass={min(log_mass)}, max mass={max(log_mass)}")
-        print(f"  volume={volume}, hubble_h={hubble_h}")
+        print(f"  plotted log10(M/Msun): {x_min} to {x_max}")
+        print(f"  members={len(log_mass)}, log10(M/Msun): {min(log_mass)} to {max(log_mass)}")
+        print(f"  volume={volume} (Mpc/h)^3, h={hubble_h}")
     populated = phi > 0.0
     beside = np.pad(populated, 1)
     isolated = populated & ~beside[:-2] & ~beside[2:]
