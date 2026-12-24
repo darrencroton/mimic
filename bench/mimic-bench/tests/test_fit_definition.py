@@ -104,7 +104,7 @@ class TestKnownGood(FitCase):
         super().setUp()
         self.definition = self.fit(fit_spec_raw(), good_fit())
 
-    def test_the_definition(self):
+    def test_fit_preserves_statistic_order_weights_and_masks(self):
         fit = self.definition
         self.assertEqual(fit.name, "a fit")
         self.assertEqual(fit.implausibility_cut, 3.0)
@@ -210,7 +210,7 @@ class TestRefusals(FitCase):
         fit["statistics"][index].update(changes)
         return fit
 
-    def test_top_level_keys(self):
+    def test_an_extra_missing_or_invalid_top_level_key_is_refused(self):
         fit = good_fit()
         fit["extra"] = 1
         self.refused(fit, "extra:")
@@ -240,7 +240,7 @@ class TestRefusals(FitCase):
                 self.assertTrue(str(caught.exception).startswith(f"{path}: "))
                 self.assertIn(key, str(caught.exception))
 
-    def test_statistic_names(self):
+    def test_invalid_statistic_names_are_refused(self):
         for index, name in ((0, "absent"), (0, "multi"), (0, "mdens"), (1, "mf")):
             with self.subTest(name=name):
                 message = self.refused(self.changed(index, name=name), f"statistics[{index}].name")
@@ -249,32 +249,26 @@ class TestRefusals(FitCase):
         fit["statistics"][0]["extra"] = 1
         self.refused(fit, "statistics[0].extra:")
 
-    def test_weight_and_sigma_disc(self):
+    def test_invalid_weights_and_discrepancies_are_refused(self):
         for weight in (0, -1):
             with self.subTest(weight=weight):
                 self.refused(self.changed(0, weight=weight), "statistics[0].weight")
         self.refused(self.changed(0, weight=True), "statistics[0].weight")
         self.refused(self.changed(0, sigma_disc=-0.1), "statistics[0].sigma_disc")
 
-    def test_error_models(self):
-        self.refused(
-            self.changed(0, error_model={"kind": "no_such_model"}),
-            "statistics[0].error_model.kind",
-        )
-        self.refused(
-            self.changed(0, error_model={"column": "sigma_phi"}),
-            "statistics[0].error_model.kind",
-        )
-        self.refused(
-            self.changed(0, error_model={"kind": "assumed", "sigma": 0.1}),
-            "statistics[0].error_model.label",
-        )
-        self.refused(
-            self.changed(0, error_model={"kind": "table_linear", "column": "sigma_phi", "x": 1}),
-            "statistics[0].error_model.x",
-        )
+    def test_invalid_error_models_are_refused(self):
+        for model, field in (
+            ({"kind": "no_such_model"}, "kind"),
+            ({"column": "sigma_phi"}, "kind"),
+            ({"kind": "assumed", "sigma": 0.1}, "label"),
+            ({"kind": "table_linear", "column": "sigma_phi", "x": 1}, "x"),
+        ):
+            with self.subTest(model=model):
+                self.refused(
+                    self.changed(0, error_model=model), f"statistics[0].error_model.{field}"
+                )
 
-    def test_masks(self):
+    def test_invalid_masks_are_refused(self):
         cases = [
             ({"columns": ["[9, 9.3)"]}, "mask.columns[0]"),
             ({"centres": [9.05 + 2 * CENTRE_TOLERANCE]}, "mask.centres[0]"),
@@ -1032,6 +1026,18 @@ class TestModelRunFit(HandStoreCase):
         self.assertEqual([e.value for e in reread], [0.4, 0.5])
 
 
+def bhbm_observed(spec):
+    """bhbm_z0's observed values under ``spec``, read through its target kind with an assumed
+    error model."""
+    statistic = next(s for s in spec.statistics if s.name == "bhbm_z0")
+    kind = spec.registry.target_kind(statistic.target_kind)
+    model = AssumedModel(0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "t"})
+    use = ErrorModelUse(
+        "assumed", "mimic_bench.error_models", spec.registry.error_model("assumed"), model
+    )
+    return kind.observed(statistic.target, target_columns(statistic), use)
+
+
 class TestShippedDefinitions(unittest.TestCase):
     """The shipped spec and the shipped Baldry and Driver fits."""
 
@@ -1083,9 +1089,10 @@ class TestShippedDefinitions(unittest.TestCase):
         self.assertEqual(fit.wave_stop_change, 0.1)
 
     def test_the_driver_fit_definition_loads(self):
-        """smf_z0_driver alone, its 9 bins with declared centres 9.125 to 11.125
-        (9.0 <= log10 M < 11.3), labelled [9, 9.25) to [11, 11.25). Bin [10, 10.25) is Driver's
-        row 7 (log10_mass 10.125): log10_phi -2.274 at H0 = 70, so
+        """smf_z0_driver alone, its 9 bins lying wholly inside the core fit's mass range
+        9.0 <= log10 M < 11.3, with declared centres 9.125 to 11.125, labelled [9, 9.25) to
+        [11, 11.25). Bin [10, 10.25) is Driver's row 7 (log10_mass 10.125): log10_phi -2.274 at
+        H0 = 70, so
         -2.274 + 3 log10(0.73 / 0.7) = -2.274 + 0.054674 = -2.219326, and its err_log10_phi 0.009,
         a log10 error the conversion leaves unchanged (the h factor cancels). Its sigma_disc is the
         declared 0.032657, its validation block the manual's starting thresholds but a
@@ -1148,13 +1155,7 @@ class TestShippedDefinitions(unittest.TestCase):
         Twenty objects (at least min_count 10); the tenth and eleventh of the sorted log10_mbh are
         6.95 and 6.97, so the median is 6.96. A median and its rows do not depend on the error
         model, so an assumed one is given and no sigma is asserted."""
-        statistic = next(s for s in self.spec.statistics if s.name == "bhbm_z0")
-        kind = self.spec.registry.target_kind(statistic.target_kind)
-        model = AssumedModel(0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "t"})
-        use = ErrorModelUse(
-            "assumed", "mimic_bench.error_models", self.spec.registry.error_model("assumed"), model
-        )
-        observed = kind.observed(statistic.target, target_columns(statistic), use)
+        observed = bhbm_observed(self.spec)
         entry = next(e for e in observed.columns if e.column.label == "[9.5, 10)")
         assert_approx(entry.value, 6.96, rel_tol=1e-12)
         rows = [1, 2, 3, 4, 5, 7, 13, 17, 19, 21, 29, 30, 36, 55, 56, 58, 60, 64, 66, 68]
@@ -1171,13 +1172,7 @@ class TestShippedDefinitions(unittest.TestCase):
         spec_path = tmp_path(self) / "spec.yaml"
         spec_path.write_text(yaml.safe_dump(raw, sort_keys=False))
         spec = load_calibration_spec(spec_path, REPO_ROOT)
-        statistic = next(s for s in spec.statistics if s.name == "bhbm_z0")
-        kind = spec.registry.target_kind(statistic.target_kind)
-        model = AssumedModel(0.1, "a test", None, {"assumed": True, "sigma": 0.1, "label": "t"})
-        use = ErrorModelUse(
-            "assumed", "mimic_bench.error_models", spec.registry.error_model("assumed"), model
-        )
-        observed = kind.observed(statistic.target, target_columns(statistic), use)
+        observed = bhbm_observed(spec)
         entry = observed.columns[0]
         self.assertEqual(entry.column.label, "[10, 10.5)")
         self.assertEqual(len(entry.provenance["rows"]), 27)

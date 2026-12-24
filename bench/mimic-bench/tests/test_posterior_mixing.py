@@ -64,8 +64,8 @@ def gaussian_target():
     sds = np.geomspace(0.01, 0.1, D)
     precision = np.linalg.inv(rotation @ np.diag(sds**2) @ rotation.T)
 
-    def log_p(X):
-        y = X - 0.5
+    def log_p(x):
+        y = x - 0.5
         return -0.5 * np.einsum("ij,jk,ik->i", y, precision, y)
 
     return log_p, rotation, sds
@@ -77,11 +77,11 @@ def walled_lobe(mass, sd):
     centre = np.zeros(D)
     centre[0] = 8.0
 
-    def log_p(X):
-        bulk = math.log(1.0 - mass) - 0.5 * np.sum(X**2, axis=1)
-        lobe = math.log(mass) - D * math.log(sd) - 0.5 * np.sum(((X - centre) / sd) ** 2, axis=1)
+    def log_p(x):
+        bulk = math.log(1.0 - mass) - 0.5 * np.sum(x**2, axis=1)
+        lobe = math.log(mass) - D * math.log(sd) - 0.5 * np.sum(((x - centre) / sd) ** 2, axis=1)
         value = np.logaddexp(bulk, lobe)
-        value[(X[:, 0] > 2.5) & (X[:, 0] < 5.5)] = -np.inf
+        value[(x[:, 0] > 2.5) & (x[:, 0] < 5.5)] = -np.inf
         return value
 
     return log_p, centre
@@ -164,9 +164,9 @@ class TestMixtureComponents(unittest.TestCase):
         starts = np.array([[0.0], [1.0], [2.0], [4.0]])
         proposed = []
 
-        def refuse_all(X):
-            proposed.append(X[:, 0].copy())
-            return np.zeros(len(X)) if len(proposed) == 1 else np.full(len(X), -np.inf)
+        def refuse_all(x):
+            proposed.append(x[:, 0].copy())
+            return np.zeros(len(x)) if len(proposed) == 1 else np.full(len(x), -np.inf)
 
         settings = SamplerSettings(walkers=4, ess=1, min_draws=10**9, max_steps=500)
         ensemble_sampler(refuse_all, starts, 4, 0, settings)
@@ -319,8 +319,8 @@ class TestNoResetInTheRetainedChain(unittest.TestCase):
         1,000 (burn-in 500) withholds the stop and says so, and the chain stops at the next check,
         2,000, whose burn-in covers the reset."""
 
-        def log_p(X):
-            return -0.5 * np.sum(X**2, axis=1)
+        def log_p(x):
+            return -0.5 * np.sum(x**2, axis=1)
 
         bulk = np.random.default_rng(8).standard_normal((8, 2))
         settings = SamplerSettings(walkers=8, ess=10, min_draws=100, chunk=1000, reset_steps=1000)
@@ -363,9 +363,11 @@ class TestRecords(unittest.TestCase):
         self.assertIn("median", settings["reset_rule"])
         self.assertIn("independently of the walkers' positions", settings["de_mixture_rule"])
         self.assertIs(settings["stop_requires_burn_covers_last_reset"], True)
-        # the stop rule keeps its defaults
-        for key in ("min_chain_taus", "rhat_max", "ess_target", "min_draws"):
-            self.assertEqual(settings[key], SamplerSettings().as_json(13)[key], key)
+        # the stop rule's defaults
+        expected = {"min_chain_taus": 50, "rhat_max": 1.1, "ess_target": 1000, "min_draws": 200_000}
+        for key, value in expected.items():
+            with self.subTest(key=key):
+                self.assertEqual(settings[key], value)
 
     def test_the_convergence_records_every_reset_and_the_caveat(self):
         log_p, centre = walled_lobe(0.005, 1.0)
@@ -413,14 +415,17 @@ class TestResetSettingRefusals(unittest.TestCase):
                     SamplerSettings(reset_steps=value).check(13)
 
     def test_known_good_zero_reset_steps_passes(self):
-        SamplerSettings(reset_steps=0).check(13)
+        settings = SamplerSettings(reset_steps=0)
+        settings.check(13)
+        self.assertEqual(settings.as_json(13)["reset_steps"], 0)
 
 
 class TestKnownLimitation(unittest.TestCase):
     """A real mode, mass 0.2 but sd 1.5 (so its log p is about 3 lower at its centre than the
-    bulk's), behind the wall: without resets the retained chain holds it near its mass; with them
-    its walkers are moved out in the burn-in and none returns, so the retained chain misses it,
-    and the split R-hat does not show it. This is the bias the posterior's record states."""
+    bulk's), behind the wall: without resets the retained chain assigns it more than 5% of draws;
+    with them its walkers are moved out in the burn-in and none returns, so the retained chain
+    misses it, and the split R-hat does not show it. This is the bias the posterior's record
+    states."""
 
     def test_known_limitation_a_real_lower_mode_behind_a_wall_is_emptied(self):
         log_p, centre = walled_lobe(0.2, 1.5)

@@ -152,19 +152,16 @@ class TestReadmeUsage(unittest.TestCase):
             for stage in stages:
                 self.assertTrue(checked[f"{command} {stage}"], f"{command} {stage}")
 
-    def test_control_an_option_removed_from_a_usage_block_is_reported(self):
-        option = "--workers"
-        start = self.README.index("### run\n")
-        end = self.README.index(option, start)
-        text = self.README[:end] + self.README[end + len(option) :]
-        self.assertEqual(self.disagreements(text), [f"run: {option}"])
-
-    def test_control_an_option_removed_from_a_nested_usage_line_is_reported(self):
-        option = "--seed"
-        start = self.README.index("plant points --spec")
-        end = self.README.index(option, start)
-        text = self.README[:end] + self.README[end + len(option) :]
-        self.assertEqual(self.disagreements(text), [f"plant points: {option}"])
+    def test_missing_usage_option_names_its_stage(self):
+        for anchor, option, stage in (
+            ("### run\n", "--workers", "run"),
+            ("plant points --spec", "--seed", "plant points"),
+        ):
+            with self.subTest(stage=stage):
+                start = self.README.index(anchor)
+                end = self.README.index(option, start)
+                text = self.README[:end] + self.README[end + len(option) :]
+                self.assertEqual(self.disagreements(text), [f"{stage}: {option}"])
 
 
 def write_spec(directory: Path, store: Path) -> Path:

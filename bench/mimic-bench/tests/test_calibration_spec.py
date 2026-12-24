@@ -282,27 +282,28 @@ class TestRefusals(LoaderCase):
         text = yaml.safe_dump(good_spec(), sort_keys=False) + "model: fixmodel\n"
         self.assert_refused(text, "model:")
 
-    def test_model_mismatch(self):
-        """A spec model that is not the template's ``model.name`` is refused."""
-        raw = self.changed(lambda raw: raw.update(model="other"))
-        self.assert_refused(raw, "template:", "model.name", "'other'")
-
-    def test_simulation_mismatch(self):
-        """A spec simulation that is not the template's ``simulation.name`` is refused."""
-        raw = self.changed(lambda raw: raw.update(simulation="millennium"))
-        self.assert_refused(raw, "template:", "simulation.name")
+    def test_template_identity_mismatches_are_refused(self):
+        """A spec model or simulation that is not the template's ``model.name`` or
+        ``simulation.name`` is refused, naming the field (and the model refused by value)."""
+        for key, value, keys in (
+            ("model", "other", ("model.name", "'other'")),
+            ("simulation", "millennium", ("simulation.name",)),
+        ):
+            with self.subTest(key=key):
+                raw = good_spec()
+                raw[key] = value
+                self.assert_refused(raw, "template:", *keys)
 
     # Box and substeps.
 
-    def test_box_outside_the_simulation_range(self):
-        """A last file beyond the simulation's ``input.last_file`` (7) is refused."""
-        raw = self.changed(lambda raw: raw["box"].update(last_file=8))
-        self.assert_refused(raw, "box:")
-
-    def test_box_reversed(self):
-        """A first file after the last file is refused."""
-        raw = self.changed(lambda raw: raw["box"].update(first_file=4))
-        self.assert_refused(raw, "box:")
+    def test_invalid_box_is_refused(self):
+        """A last file beyond the simulation's ``input.last_file`` (7), or a first file after the
+        last file, is refused."""
+        for change in ({"last_file": 8}, {"first_file": 4}):
+            with self.subTest(change=change):
+                raw = good_spec()
+                raw["box"].update(change)
+                self.assert_refused(raw, "box:")
 
     def test_bad_substeps(self):
         """Reversed or non-integer bounds, a linear scale, and a fixed value of 0 are refused."""
@@ -532,23 +533,15 @@ class TestRefusals(LoaderCase):
         )
         self.assert_refused(raw, "statistics[0].target.witnesses[0].expected")
 
-    def test_density_witness_for_phi_converted_with_h_power_0(self):
-        """On a table with no stated h power, phi converted with h_power 0 fails its witness."""
-
-        def edit(raw):
-            self.target(raw)["table"] = "fixmf_ns"
-            self.target(raw)["conversion"]["y"]["h_power"] = 0
-
-        self.assert_refused(self.changed(edit), "statistics[0].target.witnesses[1].expected")
-
-    def test_mass_witness_catches_h_power_0_alone(self):
-        """With no stated h power, the mass converted with h_power 0 fails its witness."""
-
-        def edit(raw):
-            self.target(raw)["table"] = "fixmf_ns"
-            self.target(raw)["conversion"]["x"]["h_power"] = 0
-
-        self.assert_refused(self.changed(edit), "statistics[0].target.witnesses[0].expected")
+    def test_zero_h_power_fails_the_corresponding_witness(self):
+        """On a table with no stated h power, phi (witness 1) or the mass alone (witness 0)
+        converted with h_power 0 fails its witness."""
+        for coord, index in (("y", 1), ("x", 0)):
+            with self.subTest(coord=coord):
+                raw = good_spec()
+                self.target(raw)["table"] = "fixmf_ns"
+                self.target(raw)["conversion"][coord]["h_power"] = 0
+                self.assert_refused(raw, f"statistics[0].target.witnesses[{index}].expected")
 
     # Bins.
 

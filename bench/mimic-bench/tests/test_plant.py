@@ -85,7 +85,7 @@ SAGE26_SPEC = BENCH_DIR / "specs" / "sage26-calibration.yaml"
 SHAM_SPEC = BENCH_DIR / "specs" / "sham-calibration.yaml"
 EXAMPLE_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
 SEED = 1327570842907815265938988023227171616451694205381
-"""The integer value of the 40-hex commit ``e88a55e162e472b108141ccd344e499b02e499c5``."""
+"""Fixed integer seed for the mapping-1 control."""
 
 CONTROL = {
     "P1": {
@@ -151,7 +151,7 @@ def points_arguments(out, seed=7, *extra, rule=None, spec=MINI_STORE_SPEC):
 
 
 class TestControl(unittest.TestCase):
-    """The shipped spec, the example rule and the commit-derived seed give the stored points."""
+    """The shipped spec, the example rule and the fixed seed give the stored points."""
 
     def test_known_good_the_stored_points_are_reproduced_under_mapping_1(self):
         spec = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
@@ -608,10 +608,23 @@ class BuildCase(unittest.TestCase):
     @classmethod
     def build(cls, points, store, out, *, spec=None, fit=None, point="P1", leading=()):
         return invoke(
-            cls.root, *leading, "plant", "build", "--spec", str(spec or cls.spec_path), "--fit",
-            str(fit or cls.fit_path), "--points", str(points), "--point", point,
-            "--planted-store", str(store), "--out", str(out),
-        )  # fmt: skip
+            cls.root,
+            *leading,
+            "plant",
+            "build",
+            "--spec",
+            str(spec or cls.spec_path),
+            "--fit",
+            str(fit or cls.fit_path),
+            "--points",
+            str(points),
+            "--point",
+            point,
+            "--planted-store",
+            str(store),
+            "--out",
+            str(out),
+        )
 
     def planted_store(self, mapping=2):
         """A copy of the planted store that has run its point, for a test to corrupt."""
@@ -1050,9 +1063,13 @@ def fragments():
             "inert": inert,
             "intervals": [{"level": 0.9, "width_fraction_of_searched_range": width}],
             "truth": {
-                "physical": 1.0, "unit": 0.5, "q": 0.5, "q_first_half": 0.5, "q_second_half": 0.5,
+                "physical": 1.0,
+                "unit": 0.5,
+                "q": 0.5,
+                "q_first_half": 0.5,
+                "q_second_half": 0.5,
             },
-        }  # fmt: skip
+        }
 
     def column(residual):
         return {"statistic": "s", "label": f"[{residual})", "residual": residual}
@@ -1081,6 +1098,8 @@ def fragments():
 
 
 def judged(records, second=1.0, identifiable=("a",)):
+    """plant.score_gates on the records against GATES, implausibility cut 3, with ``second`` the
+    second-largest sensitivity total."""
     return plant.score_gates(
         records["posterior"],
         records["benchmark"],
@@ -1211,9 +1230,14 @@ class TestGates(unittest.TestCase):
         rows.insert(0, {**copy.deepcopy(rows[0]), "name": "pass"})
         summary_row("pass", "width", 0.81)(records)
         result = plant.score_gates(
-            records["posterior"], records["benchmark"], records["sensitivity"], GATES,
-            ["pass"], 3.0, 1.0,
-        )  # fmt: skip
+            records["posterior"],
+            records["benchmark"],
+            records["sensitivity"],
+            GATES,
+            ["pass"],
+            3.0,
+            1.0,
+        )
         self.assertFalse(result["gates"]["recovery"]["clauses"]["width"]["pass"]["pass"])
         self.assertEqual((result["gates"]["recovery"]["pass"], result["verdict"]), (False, "FAIL"))
 
@@ -1472,9 +1496,23 @@ class ScoreCase(unittest.TestCase):
         cls.other_sensitivity = cls.analyse(cls.other_emulator)
         regions = set((store / "regions").iterdir())
         cls.command(
-            "region", "--spec", str(cls.spec), "--fit", str(cls.fit), "--emulator", cls.emulator,
-            "--n", "256", "--seed", "3", "--substeps", "10", "--posterior", "--max-steps", "60",
-        )  # fmt: skip
+            "region",
+            "--spec",
+            str(cls.spec),
+            "--fit",
+            str(cls.fit),
+            "--emulator",
+            cls.emulator,
+            "--n",
+            "256",
+            "--seed",
+            "3",
+            "--substeps",
+            "10",
+            "--posterior",
+            "--max-steps",
+            "60",
+        )
         [cls.other_region] = set((store / "regions").iterdir()) - regions
 
     @classmethod
@@ -1483,9 +1521,19 @@ class ScoreCase(unittest.TestCase):
         out_text, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out_text), contextlib.redirect_stderr(err):
             status = plant.run_command(
-                cls.real_spec, cls.root, fit or cls.real_fit, cls.rule, cls.points, 7,
-                cls.planted_store, out, ["train"], workers=4, settings=settings, **options,
-            )  # fmt: skip
+                cls.real_spec,
+                cls.root,
+                fit or cls.real_fit,
+                cls.rule,
+                cls.points,
+                7,
+                cls.planted_store,
+                out,
+                ["train"],
+                workers=4,
+                settings=settings,
+                **options,
+            )
         return status, out_text.getvalue(), err.getvalue()
 
     @classmethod
@@ -1505,9 +1553,17 @@ class ScoreCase(unittest.TestCase):
     def analyse(cls, emulator, *extra):
         before = set((cls.base / "store" / "emulators" / emulator).glob("sensitivity-*.json"))
         cls.command(
-            "sensitivity", "--spec", str(cls.spec), "--emulator", emulator, "--n", "64",
-            "--draws", "2", *extra,
-        )  # fmt: skip
+            "sensitivity",
+            "--spec",
+            str(cls.spec),
+            "--emulator",
+            emulator,
+            "--n",
+            "64",
+            "--draws",
+            "2",
+            *extra,
+        )
         [path] = (
             set((cls.base / "store" / "emulators" / emulator).glob("sensitivity-*.json")) - before
         )
@@ -1516,10 +1572,17 @@ class ScoreCase(unittest.TestCase):
     @classmethod
     def score(cls, out, **changes):
         options = {
-            "spec": cls.spec, "fit": cls.fit, "truth": cls.truth, "region": cls.region,
-            "benchmark": cls.benchmark, "sensitivity": cls.sensitivity, "rule": cls.rule,
-            "points": cls.points, "point": "P1", "out": out,
-        }  # fmt: skip
+            "spec": cls.spec,
+            "fit": cls.fit,
+            "truth": cls.truth,
+            "region": cls.region,
+            "benchmark": cls.benchmark,
+            "sensitivity": cls.sensitivity,
+            "rule": cls.rule,
+            "points": cls.points,
+            "point": "P1",
+            "out": out,
+        }
         options.update(changes)
         arguments = [item for key, value in options.items() for item in (f"--{key}", str(value))]
         return invoke(cls.root, "plant", "score", *arguments)
@@ -1554,11 +1617,16 @@ class TestRun(ScoreCase):
 
     CLAUSES = {
         "recovery": {
-            "implausibility", "width", "containment", "convergence", "chi2_per_bin", "residual",
+            "implausibility",
+            "width",
+            "containment",
+            "convergence",
+            "chi2_per_bin",
+            "residual",
         },
         "inert": {"total_index", "width"},
         "agreement": {"scores", "parameters"},
-    }  # fmt: skip
+    }
 
     def test_the_control_passes_every_point_with_every_clause_judged_and_passing(self):
         self.assertEqual(self.status, 0, self.stderr)
@@ -1609,9 +1677,17 @@ class TestRun(ScoreCase):
         runs, before = len(log.read_text().splitlines()), files_under(*watched)
         with self.assertRaises((PlantError, PosteriorError)) as caught:
             plant.run_command(
-                self.real_spec, self.root, self.real_fit, rule, points, None, self.planted_store,
-                out, ["train"], settings=settings,
-            )  # fmt: skip
+                self.real_spec,
+                self.root,
+                self.real_fit,
+                rule,
+                points,
+                None,
+                self.planted_store,
+                out,
+                ["train"],
+                settings=settings,
+            )
         changed = files_under(*watched) != before
         return caught.exception, len(log.read_text().splitlines()) - runs, changed
 
@@ -1657,10 +1733,24 @@ class TestRun(ScoreCase):
             write_proposed_design(spec, "held", [[0.5, 0.5, 0.5], [0.2, 0.7, 0.1], [0.8, 0.3, 0.9]])
             self.command("run", "--spec", str(self.real_spec), "--set", "held", "--workers", "3")
             status, _, err = invoke(
-                self.root, "plant", "run", "--spec", str(self.real_spec), "--fit", str(fit),
-                "--rule", str(self.rule), "--points", str(self.points), "--planted-store",
-                str(self.planted_store), "--out", str(out), "--train", "train",
-            )  # fmt: skip
+                self.root,
+                "plant",
+                "run",
+                "--spec",
+                str(self.real_spec),
+                "--fit",
+                str(fit),
+                "--rule",
+                str(self.rule),
+                "--points",
+                str(self.points),
+                "--planted-store",
+                str(self.planted_store),
+                "--out",
+                str(out),
+                "--train",
+                "train",
+            )
             self.assertEqual((status, "--validate" in err, out.exists()), (1, True, False))
             with self.assertRaises(ValidationError):  # 21 pairs: the group clauses fail
                 self.run_control(out, fit, validate="held")
@@ -1699,10 +1789,24 @@ class TestRun(ScoreCase):
         for truth, substeps, named in ((self.truth, "20", "--truth"), (malformed, "10", "ten")):
             with self.subTest(named=named):
                 status, _, err = invoke(
-                    self.root, "region", "--spec", str(self.spec), "--fit", str(self.fit),
-                    "--emulator", self.emulator, "--n", "256", "--seed", "2", "--substeps",
-                    substeps, "--posterior", "--truth", str(truth),
-                )  # fmt: skip
+                    self.root,
+                    "region",
+                    "--spec",
+                    str(self.spec),
+                    "--fit",
+                    str(self.fit),
+                    "--emulator",
+                    self.emulator,
+                    "--n",
+                    "256",
+                    "--seed",
+                    "2",
+                    "--substeps",
+                    substeps,
+                    "--posterior",
+                    "--truth",
+                    str(truth),
+                )
                 self.assertEqual(status, 1, err)
                 self.assertIn(named, err)
         self.assertEqual(sorted((self.base / "store" / "regions").iterdir()), regions)
@@ -1718,11 +1822,16 @@ class TestScore(ScoreCase):
     def test_the_document_records_its_inputs_executables_and_the_stored_flags(self):
         inputs = self.document["inputs"]
         files = {
-            "spec": self.spec, "fit": self.fit, "truth": self.truth, "rule": self.rule,
-            "points": self.points, "region": self.region / "region.json",
-            "posterior": self.region / "posterior.json", "benchmark": self.benchmark,
+            "spec": self.spec,
+            "fit": self.fit,
+            "truth": self.truth,
+            "rule": self.rule,
+            "points": self.points,
+            "region": self.region / "region.json",
+            "posterior": self.region / "posterior.json",
+            "benchmark": self.benchmark,
             "sensitivity": self.sensitivity,
-        }  # fmt: skip
+        }
         run = self.document["planted_run"]
         files["planted_run"] = Path(run["store"]) / "runs" / run["key"] / "record.json"
         for tag, path in files.items():
@@ -1959,11 +2068,11 @@ def short_of_chain_length(posterior):
 
 
 class TestScoreWithAnIndependentRegion(ScoreCase):
-    """``plant score --independent-region``: the recovery gate's convergence clause is the
-    posterior agreement rule on the two posteriors, and without the option the score is as
-    before. The independent regions are copies of P1's (its draws, so the quantiles agree
-    exactly) recorded at other region seeds, one of them short of chain length; P1's second
-    region (seed 3, 60 steps) is a real unconverged posterior."""
+    """``plant score --independent-region``: the recovery gate's convergence clause is the posterior
+    agreement rule on the two posteriors, and without the option the format-1 score uses the primary
+    posterior's recorded convergence flag. The independent regions are copies of P1's (its draws, so
+    the quantiles agree exactly) recorded at other region seeds, one of them short of chain length;
+    P1's second region (seed 3, 60 steps) is a real unconverged posterior."""
 
     @classmethod
     def setUpClass(cls):
@@ -1997,10 +2106,22 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         self.assertEqual(
             set(document["inputs"]),
             {
-                "spec", "template", "ranges", "fit", "region", "region.npz", "posterior", "draws",
-                "benchmark", "sensitivity", "truth", "rule", "points", "planted_run",
+                "spec",
+                "template",
+                "ranges",
+                "fit",
+                "region",
+                "region.npz",
+                "posterior",
+                "draws",
+                "benchmark",
+                "sensitivity",
+                "truth",
+                "rule",
+                "points",
+                "planted_run",
             },
-        )  # fmt: skip
+        )
         clause = document["gates"]["recovery"]["clauses"]["convergence"]
         self.assertEqual(clause, {"value": True, "threshold": True, "pass": True})
         self.assertNotIn("posterior agreement", printed)
@@ -2017,9 +2138,11 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         self.assertEqual(record["posteriors"]["independent"]["region_seed"], 5)
         self.assertEqual(record["posteriors"]["primary"]["region_seed"], 1)
         for tag, name in (
-            ("region", "region.json"), ("region.npz", "region.npz"),
-            ("posterior", "posterior.json"), ("draws", "posterior-draws.npz"),
-        ):  # fmt: skip
+            ("region", "region.json"),
+            ("region.npz", "region.npz"),
+            ("posterior", "posterior.json"),
+            ("draws", "posterior-draws.npz"),
+        ):
             entry = document["inputs"][f"independent_{tag}"]
             self.assertEqual(
                 (Path(entry["path"]), entry["sha256"]),

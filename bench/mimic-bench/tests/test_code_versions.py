@@ -4,17 +4,15 @@ the golden outputs that catch an unbumped behavioural change, and what a version
 Every expected identity and digest here is a literal, never computed by the code under test. The
 scoring-code value is the one the bench's stored benchmark carries. The ``sage16`` reducer-set,
 fit-definition and check-definition values pin the shipped spec, Baldry and Driver fit definitions
-and check definition; each is computed from its file's loaded content and the code, so it moves
-when that content changes with the code unchanged, and a record stored under an earlier file
-carries the earlier value the constant's docstring gives, where it gives one. The training value
-is synthetic (an all-zero data digest), so no stored record carries it.
-The golden outputs and the ``sham`` fit identity were computed from
-the code before the table existed, when each identity still hashed its files' bytes. Those
-historical values are asserted with every code version patched to 1 (:data:`VERSION_1`), so they
-hold whatever the live versions become; the bump controls advance from the live version, and the
-golden outputs are bound to it. Outside this file, ``test_store.py``'s ``TestRunSetUnchanged`` pins
-the fixture store's reduction file names and records, which carry the reducer-set identity, so a
-reducer-set bump also re-records its literals (:data:`REDUCER_SET_BUMP_NOTE`).
+and check definition; each is computed from its file's loaded content and the code, so it moves when
+that content changes with the code unchanged. The training value is synthetic (an all-zero data
+digest), so no stored record carries it.
+The stored identities, the ``sham`` fit identity among them, are asserted with every code version
+patched to 1 (:data:`VERSION_1`), so they hold whatever the live versions become; the golden outputs
+and the bump controls use the live code versions. Outside this file, ``test_store.py``'s
+``TestRunSetUnchanged`` pins the fixture store's reduction file names and records, which carry the
+reducer-set identity, so a reducer-set bump also re-records its literals
+(:data:`REDUCER_SET_BUMP_NOTE`).
 
 The guard recomputes each row's source fingerprint (:func:`source_fingerprint`) from the file in
 the repository and fails, naming the file, its identities and both remedies, when
@@ -90,26 +88,18 @@ VERSION_1 = {REDUCER_SET: 1, TRAINING: 1, FIT: 1}
 """The code versions the literals below are asserted under."""
 
 REDUCER_SET_IDENTITY = "a6893519eaa45fd9f17370d938bf9fce3b706cc9c8789b3a9a502e3a7ecbadc8"
-"""The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its
-runs. Earlier, newest first: 0a861704bcd762f4dd482bfe2aec4c3a46ca3c0770ecf5e6307c5116261a55f5,
-afbac499aee1e1805d415e13beefa9e626a741a427dcfe609a5c6b71eb7bc8c2 and
-3e915d45ec500d596516ea4b0247882f0140e655cda7f4c20ad429c68302171d."""
+"""The shipped sage16 spec's reducer-set identity: the key of every stored reduction of its runs."""
 
 FIT_IDENTITY = "2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423"
-"""The ``sage16-fit-core`` fit identity. Earlier, newest first:
-a93b5621de8f47f4ee6f71b60a7e98a39c09a778ff3f033c9833ee110e1a684a and
-1dde0e2349da08149351822b3f312639b975b86ed3628505bdd4f78e810c8a1f; before that (the withdrawn
-benchmark parameter set's): 75a317c04005518a60a55f61d1b9c15fb5d4f7ce765dfc2e0880bf211ebdc340."""
+"""The ``sage16-fit-core`` fit identity."""
 
 DRIVER_FIT_IDENTITY = "15c97b5743b055b2101a9d35f9222c66c5c61ed634c427c8433b75d2fc1ab57e"
 """The ``sage16-fit-driver`` fit identity, of ``specs/sage16-fit-driver.yaml`` against the shipped
-sage16 spec. Earlier: 6b338f7e903ecd9b947bc19e9753f90e4e715909eaf7a58baf64c14d894bc864."""
+sage16 spec."""
 
 SYNTHETIC_TRAINING_IDENTITY = "8982ac32a914253c8c2540c7f5885358f837bf25afaed66071e6dbfe3add3b51"
 """``training_identity`` of :data:`REDUCER_SET_IDENTITY`, the shipped sage16 spec's training code
-and a data digest of 64 zeros. Earlier, newest first:
-bc0a7117d27207bbf1bd73c2c4f47f732fe7d156cf480cc7af626df47a083d6a and
-4a44e968de41676d47e7d9953cc97cf512f10acfaf1f5fd34c7a3a02fd8e1602."""
+and a data digest of 64 zeros."""
 
 SCORING_CODE_SHA256 = "e7b4b8583504d17fe59f5ba2d6c21b77516217a5f4d2a98acecf9a11a1c0ff40"
 """``scoring_code_sha256`` of the shipped sage16 spec and fit, as its stored benchmark records
@@ -119,10 +109,7 @@ SHAM_FIT_IDENTITY = "1661f2159de73dc4bab6bed7535639da70d3f789ba5f752e9fcac0f7ed6
 """The extension-backed ``sham-fit`` identity against ``sham-calibration.yaml``."""
 
 CHECK_IDENTITY = "7b46c623cd96f50ee2da05fd73914bc88646249dffce0e4e90df549ed2969958"
-"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks. Earlier,
-newest first: 509dd114bb40368ba1ecea66987c738e7ef84882a3c485360dd6bae7ff79136e,
-60d84f0db431393a0bc1a03c7265be94184bcc735b76e1d816a2cf13b96b58c6 and
-6ca6bcb30f222309bdd5a0c3dc4c91d23ff4cd7eebe1527666fde52c41e749cf."""
+"""The ``sage16-check-heldback`` check-definition identity: the prefix of its checks."""
 
 REDUCER_SET_CODE = [
     ("reducers.py", "2546df5816ad400b84df5c3bdc065fb093d3e04c7ecb3365df8bb983152d616f"),
@@ -355,12 +342,12 @@ class TestStoredIdentities(unittest.TestCase):
             training_identity(REDUCER_SET_IDENTITY, code, "0" * 64), SYNTHETIC_TRAINING_IDENTITY
         )
 
-    def test_scoring_code_sha256(self):
+    def test_scoring_digest_matches_the_stored_benchmark(self):
         self.assertEqual(scoring_code_sha256(self.spec, self.fit), SCORING_CODE_SHA256)
 
-    def test_an_extension_backed_fit_still_hashes_its_extension_live(self):
-        """The sham fit's identity is the one the code gave before the table; its extension file
-        is hashed from its bytes, under its repository-relative path."""
+    def test_an_extension_backed_fit_hashes_its_extension_bytes(self):
+        """The sham fit's identity at code version 1 is :data:`SHAM_FIT_IDENTITY`; its extension
+        file is hashed from its bytes, under its repository-relative path."""
         spec = load_calibration_spec(SHAM_SPEC, REPO_ROOT)
         fit = load_fit_definition(SHAM_FIT, spec)
         digest = hashlib.sha256((REPO_ROOT / SHAM_EXTENSION).read_bytes()).hexdigest()
@@ -368,8 +355,9 @@ class TestStoredIdentities(unittest.TestCase):
         self.assertEqual(fit.identity, SHAM_FIT_IDENTITY)
 
     def test_no_identity_function_reads_a_listed_file(self):
-        """Known-good: the recorder sees the fit definition's own files read. The identity
-        functions open none of the fourteen files, and the replaced mappings are gone."""
+        """Known-good: the recorder sees the fit definition's own files read. The identity functions
+        open none of the fourteen files, and ``reduction``, ``training`` and ``fit_definition``
+        expose no ``CODE_FILES``."""
         listed = {(REPO_ROOT / row.path).resolve() for row in CODE_TABLE}
         opened = []
         real_open = io.open
