@@ -760,15 +760,15 @@ def test_repeat_and_seed():
     other, _ = _run("reseeded", {**parameters, "ShamSeed": 43})
     assert first_lines == again_lines, "the log lines of the repeated run differ"
     changed = 0
-    # Two independent draws of width 0.2 dex round to one float with probability at most
-    # log10(1 + 2^-23) / (0.2 sqrt(2 pi)) = 1.03e-7, so all 13 masses differ with probability
-    # above 0.999998.
     for snapshot, rows in first.items():
         for field in rows.dtype.names:
             where = f"snapshot {snapshot}, {field}"
             assert rows[field].tobytes() == again[snapshot][field].tobytes(), f"{where}: repeat"
             if field != "StellarMass":
                 assert rows[field].tobytes() == other[snapshot][field].tobytes(), f"{where}: seed"
+        # Two independent draws of width 0.2 dex round to one float with probability at most
+        # log10(1 + 2^-23) / (0.2 sqrt(2 pi)) = 1.03e-7, so all 13 masses, over the snapshots,
+        # differ with probability above 0.999998.
         assigned = rows["StellarMassStatus"] == 1
         differs = rows["StellarMass"] != other[snapshot]["StellarMass"]
         assert np.array_equal(differs, assigned), f"snapshot {snapshot}: {differs} for {assigned}"

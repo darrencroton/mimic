@@ -456,7 +456,8 @@ def test_false_is_the_same_as_absent():
     Expected: the run with false and the run without the key write the same galaxy tables, byte
               for byte and in the same order, and the same names of master RunProperties
               attributes.
-    Validates: the setting off changes no galaxy and adds no attribute to the master file.
+    Validates: the setting off changes no galaxy and adds no RunProperties attribute to the master
+               file.
     """
     false, absent = _galaxies("false"), _galaxies("absent")
     assert set(false) == set(absent), f"snapshots differ: {sorted(false)}, {sorted(absent)}"
