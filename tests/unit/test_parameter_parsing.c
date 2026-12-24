@@ -2417,6 +2417,83 @@ int test_forest_chunks_rejects_malformed_values(void) {
 }
 
 /**
+ * @test    test_seed_all_subhalos_is_parsed_and_reset
+ * @brief   model.seed_all_subhalos: true is 1; false and an absent key are 0, whatever the
+ *          previous parse in the same process set
+ */
+int test_seed_all_subhalos_is_parsed_and_reset(void) {
+  const struct {
+    const char *label;
+    const char *model_line; /* replacement for the model: line, or NULL for the shared file */
+    int expected;
+  } parses[] = {
+      {"seed_true", "model:\n  seed_all_subhalos: true\n", 1},
+      {"seed_absent", NULL, 0},
+      {"seed_true_again", "model:\n  seed_all_subhalos: true\n", 1},
+      {"seed_false", "model:\n  seed_all_subhalos: false\n", 0},
+  };
+  char fixture_path[MAX_STRING_LEN];
+
+  /* ===== SETUP ===== */
+  setup_test();
+
+  /* ===== EXECUTE / VALIDATE ===== */
+  for (size_t i = 0; i < sizeof(parses) / sizeof(parses[0]); i++) {
+    TEST_ASSERT(write_edited_run_fixture(
+                    fixture_path, sizeof(fixture_path), parses[i].label, NULL,
+                    parses[i].model_line == NULL ? NULL : "model:", parses[i].model_line) == 0,
+                parses[i].label);
+    read_parameter_file(fixture_path);
+    TEST_ASSERT(MimicConfig.SeedAllSubhalos == parses[i].expected, parses[i].label);
+  }
+
+  /* ===== CLEANUP ===== */
+  teardown_test();
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_seed_all_subhalos_rejects_other_values
+ * @brief   Any scalar but true or false is refused naming the key and the value, a non-scalar
+ *          naming the key, and a misspelt key as unknown
+ */
+int test_seed_all_subhalos_rejects_other_values(void) {
+  static const struct {
+    const char *label;
+    const char *model_line;
+    const char *message;
+  } cases[] = {
+      {"seed_one", "model:\n  seed_all_subhalos: 1\n",
+       "model.seed_all_subhalos must be true or false, got '1'"},
+      {"seed_yes", "model:\n  seed_all_subhalos: yes\n",
+       "model.seed_all_subhalos must be true or false, got 'yes'"},
+      {"seed_capital", "model:\n  seed_all_subhalos: True\n",
+       "model.seed_all_subhalos must be true or false, got 'True'"},
+      {"seed_empty", "model:\n  seed_all_subhalos:\n",
+       "model.seed_all_subhalos must be true or false, got ''"},
+      {"seed_sequence", "model:\n  seed_all_subhalos: [true]\n",
+       "model.seed_all_subhalos must be a scalar, true or false"},
+      {"seed_mapping", "model:\n  seed_all_subhalos: {on: true}\n",
+       "model.seed_all_subhalos must be a scalar, true or false"},
+      {"seed_misspelt", "model:\n  seed_all_subhalo: true\n",
+       "Unknown key 'model.seed_all_subhalo'"},
+  };
+  char fixture_path[MAX_STRING_LEN];
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    TEST_ASSERT(write_edited_run_fixture(fixture_path, sizeof(fixture_path), cases[i].label, NULL,
+                                         "model:", cases[i].model_line) == 0,
+                cases[i].label);
+    const int result = read_parameter_file_fatal_message_contains(fixture_path, cases[i].message);
+    TEST_ASSERT(result != -1, "The refused-value child should not crash");
+    TEST_ASSERT(result == 1, cases[i].message);
+  }
+
+  return TEST_PASS;
+}
+
+/**
  * @brief   Main test runner
  *
  * Executes all test cases and reports results.
@@ -2489,6 +2566,8 @@ int main(int argc, char **argv) {
   TEST_RUN(test_forest_chunks_rejected_for_vertical_runs);
   TEST_RUN(test_forest_chunks_accepted_for_horizontal_runs);
   TEST_RUN(test_forest_chunks_rejects_malformed_values);
+  TEST_RUN(test_seed_all_subhalos_is_parsed_and_reset);
+  TEST_RUN(test_seed_all_subhalos_rejects_other_values);
   TEST_RUN(test_yaml_line_declares_horizontal_forms);
 
   /* Print summary and return result */

@@ -5,7 +5,8 @@
  * Builds the FoF workspace rows for one descendant subhalo from the driver-supplied
  * progenitor list: deep-copies progenitor galaxies, applies descendant halo
  * properties, promotes/demotes Type 0/1/2 as required, discards Type 3 strays,
- * and creates a new central galaxy when no progenitor galaxy survives.
+ * and creates a new galaxy when no progenitor galaxy survives and
+ * descendant_gets_new_galaxy() allows one.
  *
  * This module is tree-format-agnostic. The caller (the driver gather step)
  * owns all tree-index coupling and workspace capacity management.
@@ -18,6 +19,7 @@
 #include "inheritance.h"
 #include "galaxy_pool.h"
 #include "error.h"
+#include "globals.h"
 #include "numeric.h"
 
 static void copy_progenitor_galaxy(struct GalaxyPool *pool, struct Halo *target,
@@ -145,6 +147,10 @@ static void set_local_centrals(struct Halo *workspace, int64_t start, int64_t en
   }
 }
 
+int descendant_gets_new_galaxy(int64_t progenitor_rows, int is_fof_central, int seed_all_subhalos) {
+  return progenitor_rows == 0 && (is_fof_central || seed_all_subhalos);
+}
+
 int64_t inherit_descendant_halos(struct GalaxyPool *pool, struct Halo *workspace, int64_t start,
                                  int64_t capacity, const struct InheritanceDescendant *descendant,
                                  const struct InheritanceProgenitorGalaxy *progenitors,
@@ -183,9 +189,11 @@ int64_t inherit_descendant_halos(struct GalaxyPool *pool, struct Halo *workspace
     end++;
   }
 
-  if (end == start && descendant->is_fof_central) {
+  if (descendant_gets_new_galaxy(end - start, descendant->is_fof_central,
+                                 MimicConfig.SeedAllSubhalos)) {
     assert(end < capacity);
     init_new_halo(pool, &workspace[end], descendant);
+    workspace[end].Type = descendant->is_fof_central ? 0 : 1;
     end++;
   }
 

@@ -276,6 +276,9 @@ void read_parameter_file(const char *fname) {
   /* Absent from both files means one chunk (the task sweeps its whole range). */
   MimicConfig.ForestChunks = 1;
 
+  /* Absent means new galaxies on FoF centrals only. */
+  MimicConfig.SeedAllSubhalos = 0;
+
   /*
    * Load order: simulation config file first (provides defaults), then all
    * sections from the run file (may override those defaults). This means any
@@ -1087,12 +1090,17 @@ static void parse_input_section(yaml_document_t *doc, yaml_node_t *section) {
 }
 
 /**
- * @brief   Parse model package metadata.
+ * @brief   Parse the model section
+ *
+ * - name: the model package, which must be the compiled one
+ * - seed_all_subhalos: true or false (default false); whether satellite halos with
+ *   no progenitor galaxy get one too (descendant_gets_new_galaxy(), inheritance.h).
+ *   Any other value is fatal.
  */
 static void parse_model_section(yaml_document_t *doc, yaml_node_t *section) {
   yaml_node_t *node;
   const char *str;
-  static const char *const valid_keys[] = {"name"};
+  static const char *const valid_keys[] = {"name", "seed_all_subhalos"};
 
   DEBUG_LOG("Parsing model section");
   reject_unknown_keys(doc, section, "model", valid_keys,
@@ -1102,6 +1110,22 @@ static void parse_model_section(yaml_document_t *doc, yaml_node_t *section) {
   if (node && (str = get_scalar_value(node))) {
     strncpy(MimicConfig.ModelName, str, MAX_STRING_LEN - 1);
     set_model_package_paths();
+  }
+
+  node = get_mapping_value(doc, section, "seed_all_subhalos");
+  if (node != NULL) {
+    str = get_scalar_value(node);
+    if (str == NULL) {
+      FATAL_ERROR("model.seed_all_subhalos must be a scalar, true or false");
+    }
+    if (strcmp(str, "true") == 0) {
+      MimicConfig.SeedAllSubhalos = 1;
+    } else if (strcmp(str, "false") == 0) {
+      MimicConfig.SeedAllSubhalos = 0;
+    } else {
+      FATAL_ERROR("model.seed_all_subhalos must be true or false, got '%s'", str);
+    }
+    DEBUG_LOG("SeedAllSubhalos = %d", MimicConfig.SeedAllSubhalos);
   }
 }
 
