@@ -19,6 +19,7 @@ from mimic_bench.metadata import RANGES_FILENAME  # noqa: E402
 
 CALIBRATIONS_DIR = REPO_ROOT / "bench" / "calibrations"
 CALIBRATIONS = sorted(CALIBRATIONS_DIR.glob("*.yaml"))
+WITHDRAWN = sorted((CALIBRATIONS_DIR / "withdrawn").glob("*.yaml"))
 FILE_SECTIONS = ("fit_definition", "spec", "template", "parameter_ranges")
 
 
@@ -108,6 +109,21 @@ class TestCalibrations(unittest.TestCase):
         for path in CALIBRATIONS:
             with self.subTest(file=path.name):
                 self.assertEqual(calibration_failures(load(path), REPO_ROOT), [])
+
+
+class TestWithdrawn(unittest.TestCase):
+    def test_a_withdrawn_file_is_not_current_and_no_set_is_current_twice(self):
+        """A withdrawn file is not read as a current one, and a re-recorded set (``-r2``, ...) has
+        one current file: no two current files record the same model, simulation and substeps."""
+        self.assertTrue(WITHDRAWN)
+        for path in WITHDRAWN:
+            with self.subTest(file=path.name):
+                self.assertNotIn(path, CALIBRATIONS)
+        sets = [
+            (document["model"], document["simulation"], document["substeps"])
+            for document in map(load, CALIBRATIONS)
+        ]
+        self.assertEqual(len(sets), len(set(sets)))
 
 
 class TestKnownBad(unittest.TestCase):
