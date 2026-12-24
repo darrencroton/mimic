@@ -689,26 +689,6 @@ class RefusalTests(RefusalRig):
         self.assertEqual(self.printed(done), flat(expected))
 
 
-class ExtraFileTests(unittest.TestCase):
-    def test_only_a_file_the_generator_would_not_write_is_refused(self) -> None:
-        files = {f"{MINI}/a.yaml": "a\n", f"{MINI}/b.yaml": "b\n"}
-        for present, extras in (
-            ([f"{MINI}/a.yaml", f"{MINI}/b.yaml"], []),
-            ([f"{MINI}/a.yaml"], []),  # a missing run file is written, not refused
-            ([f"{MINI}/a.yaml", f"{MINI}/b.yaml", f"{MINI}/c.yaml"], [f"{MINI}/c.yaml"]),
-        ):
-            with self.subTest(present=present), tempfile.TemporaryDirectory() as tmp:
-                runfiles = Path(tmp)
-                for rel in present:
-                    (runfiles / rel).parent.mkdir(parents=True, exist_ok=True)
-                    (runfiles / rel).write_text("out of date\n")  # a differing file is no extra
-                refusals = ladder.extra_file_refusals(files, runfiles)
-                self.assertEqual(
-                    [refusal.split(" is not a run file")[0] for refusal in refusals],
-                    [f"{LAB_REL}/runfiles/{rel}" for rel in extras],
-                )
-
-
 # ---------------------------------------------------------------------------------------------
 # A ladder that is not the committed one
 # ---------------------------------------------------------------------------------------------

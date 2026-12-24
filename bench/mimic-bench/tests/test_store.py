@@ -16,8 +16,8 @@ failures and interruption.
 
 With Mimic, :class:`TestStoreWithMimic` fills a two-run store on mini-Millennium with this
 repository's ``./mimic`` and runs the command again to show both runs reused. It skips, with the
-reason, when ``./mimic`` or the tree files are absent, or when a probe run shows the executable
-was built for another model or simulation.
+reason, when ``./mimic`` is absent or was built for another model or simulation (its
+``--build-info`` says which), or the tree files are absent.
 """
 
 import contextlib
@@ -82,7 +82,6 @@ from fixtures import (  # noqa: E402
     MINI_SPEC,
     InProcessStoreCase,
     StoreCase,
-    probe_mimic,
     raw_mini_spec,
     sha256,
 )
@@ -4525,7 +4524,6 @@ class TestStoreWithMimic(unittest.TestCase):
     def setUpClass(cls):
         cls.root = require_mimic_executable()
         cls.base = class_tmp_path(cls)
-        probe_mimic(cls)
 
     def test_a_two_run_store_verifies_reduces_and_is_reused(self):
         raw = raw_mini_spec()

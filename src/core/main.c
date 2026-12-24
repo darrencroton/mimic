@@ -221,8 +221,9 @@ static void write_output_schema_metadata(const char *metadata_dir) {
 /**
  * @brief   Parse command-line flags, leaving only the parameter file in argv
  *
- * Handles -h/--help (prints usage and exits), verbosity flags, --skip, and
- * --compress. Also installs the runtime defaults the flags may override.
+ * Handles -h/--help (prints and exits), verbosity flags, --skip, and --compress. Also installs the
+ * runtime defaults the flags may override. --build-info is answered earlier, in main(), before any
+ * MPI start-up; it is listed in the help text here.
  *
  * @param   argc  Pointer to argument count (updated as flags are consumed)
  * @param   argv  Argument vector (flags are removed in place)
@@ -252,6 +253,7 @@ static LogLevel parse_cli(int *argc, char **argv) {
       printf("Usage: mimic [options] <parameterfile>\n\n");
       printf("Options:\n");
       printf("  -h, --help       Display this help message and exit\n");
+      printf("  --build-info     Print the model and simulation built for, as JSON, and exit\n");
       printf("  -v, --verbose    Add context (timestamp, file:line) to messages\n");
       printf("  -d, --debug      Enable debug output with context (most verbose)\n");
       printf("  -q, --quiet      Show only warnings and errors (least verbose)\n");
@@ -324,6 +326,18 @@ static void write_run_metadata(const char *param_file) {
  */
 int main(int argc, char **argv) {
   struct sigaction current_XCPU;
+
+  /* --build-info answers from the build alone, before MPI start-up, so an MPI build needs no
+   * launcher and no rank has anything to finalize. */
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--build-info") == 0) {
+      if (print_build_info(stdout, MIMIC_COMPILED_MODEL, MIMIC_COMPILED_SIMULATION) != 0) {
+        fprintf(stderr, "mimic: failed to write the build information to standard output\n");
+        return 1;
+      }
+      return 0;
+    }
+  }
 
 #ifdef MPI
   /* Initialize MPI environment */

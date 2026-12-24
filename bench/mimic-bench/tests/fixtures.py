@@ -17,13 +17,11 @@ import json  # noqa: E402
 import math  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
-import subprocess  # noqa: E402
 import unittest  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest import mock  # noqa: E402
 
-import h5py  # noqa: E402
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 import mimic_bench.store_inputs as store_inputs_module  # noqa: E402
@@ -66,7 +64,7 @@ from mimic_bench.posterior import Draws, sampled_parameters, summarise  # noqa: 
 from mimic_bench.provenance import sha256_bytes  # noqa: E402
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.region import REGION_JSON, REGIONS  # noqa: E402
-from mimic_bench.runfile import dump_calibration_run_file, parse_template  # noqa: E402
+from mimic_bench.runfile import parse_template  # noqa: E402
 from mimic_bench.statistics import (  # noqa: E402
     HELPER_DIRECTORY,
     HELPER_MODULES,
@@ -1019,8 +1017,6 @@ class CommandCase(HandStoreCase):
 FIXTURE_DESCRIPTION = "fixture description of {name}"
 FIXTURE_REASON = "fixture reason for {name}, from the test's own ranges file"
 
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
-
 
 NUMBER = re.compile(r"(?<![\w.\-+])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?")
 """A number as the report writes one (``_format``: an integer, or ``%.6g``)."""
@@ -1104,11 +1100,11 @@ class ReportCase(unittest.TestCase):
         )
         assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
         lines = []
-        assert (
-            emulate_command(cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append)
-            == 0
-        ), lines
-        cls.emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+        result = emulate_command(
+            cls.spec_path, cls.root, ["train"], restarts=0, report=lines.append
+        )
+        assert result.status == 0, lines
+        cls.emulator = result.identity
         cls.fit_path = cls.base / "fit.yaml"
         cls.fit_path.write_text(yaml.safe_dump(fit_of(), sort_keys=False))
         cls.other_fit_path = cls.base / "other-fit.yaml"
@@ -1368,43 +1364,6 @@ class InProcessStoreCase(StoreCase):
     def setUp(self):
         super().setUp()
         self.enterContext(in_process_mimic())
-
-
-def probe_mimic(cls):
-    """Run the template once on one tree file, for the test class ``cls`` (its ``root`` and
-    ``base``); skip when the executable was built for another model or simulation."""
-    spec = load_calibration_spec(MINI_SPEC, cls.root)
-    template = yaml.load(spec.template.read_text(), Loader=yaml.BaseLoader)
-    output = cls.base / "probe"
-    template["output"]["output_directory"] = str(output)
-    template["output"]["snapshot_list"] = ["63"]
-    template["input"] = {"first_file": "0", "last_file": "0"}
-    run_file = cls.base / "probe.yaml"
-    run_file.write_text(dump_calibration_run_file(template))
-    result = subprocess.run(
-        ["./mimic", "-q", str(run_file)],
-        cwd=cls.root,
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
-    log = result.stdout + result.stderr
-    if result.returncode != 0:
-        if "this executable was built" in log:
-            raise unittest.SkipTest(
-                f"./mimic was built for another model or simulation: {log.strip()[-300:]}"
-            )
-        raise AssertionError(f"the probe run failed (exit {result.returncode}): {log[-2000:]}")
-    with h5py.File(output / "model.hdf5", "r") as handle:
-        attributes = handle["RunProperties"].attrs
-        # Mimic writes each string attribute as a one-element array of bytes.
-        found = tuple(
-            np.asarray(attributes[name]).reshape(-1)[0].decode()
-            for name in ("ModelName", "SimulationName")
-        )
-    if found != ("sage16", "mini-millennium"):
-        raise unittest.SkipTest(f"./mimic was built for {found}, not sage16/mini-millennium")
 
 
 SUBSTEPS = 14

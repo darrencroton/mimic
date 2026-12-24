@@ -55,7 +55,7 @@ from common import (  # noqa: E402
     tmp_path,
     write_proposed_design,
 )
-from fixtures import NUMBER, SAVED_EMULATOR, ReportCase, fit_of  # noqa: E402
+from fixtures import NUMBER, ReportCase, fit_of  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV, load_calibration_spec  # noqa: E402
 from mimic_bench.compare import (  # noqa: E402
     NOT_ALIGNED,
@@ -457,11 +457,11 @@ class TestSecondSpec(CompareCase):
         with in_process_mimic():  # 11 searched parameters and SubSteps
             write_proposed_design(spec, "train", np.random.default_rng(4).random((16, 12)).tolist())
             assert run_named_set(spec, "train", workers=4, report=lambda _: None).status == 0
-            status = emulate_command(
+            result = emulate_command(
                 cls.b_spec, cls.root, ["train"], restarts=0, report=lines.append
             )
-            assert status == 0, lines
-        emulator = next(m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m)
+            assert result.status == 0, lines
+        emulator = result.identity
         cls.b_region = cls.region_of(
             cls.other_fit_path, spec=cls.b_spec, store=spec.store, emulator=emulator
         )

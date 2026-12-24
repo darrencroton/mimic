@@ -290,5 +290,5 @@ design:
     - {name: design, size: 64}
     - {name: validation, size: 32}
 
-# Declared here; populated by the run command.
-store: /Volumes/Scratch/calibration-campaign/workspace/store/sage26-mini-millennium-0-7
+# No default store: give one with --store or MIMIC_BENCH_STORE.
+store: ~

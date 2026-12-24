@@ -6,11 +6,12 @@ Usage::
     python experiments/lab-ladder/generate.py            # write runfiles/<box>/<run name>.yaml
     python experiments/lab-ladder/generate.py --check    # write nothing; exit 1 on a difference
 
-``ladder.yaml`` states the structure and two kinds of value only: the classic switch values and a
-rung's time-step settings. Every module entry and every other parameter value and time-step key is
-read at run time from the shipped run file ``models/<package>/input/<package>_<box>.yaml``, and
-the whole-box tree-file range from ``simulations/<box>/simulation_info.yaml``. A ladder that does
-not match a shipped run file is refused, naming the offender, and nothing is written.
+``ladder.yaml`` states the structure and these values only: the classic switch values, a rung's
+time-step settings and, for a box, an explicit output snapshot list. Every module entry and every
+other parameter value and time-step key is read at run time from the shipped run file
+``models/<package>/input/<package>_<box>.yaml``, and the whole-box tree-file range from
+``simulations/<box>/simulation_info.yaml``. A ladder that does not match a shipped run file is
+refused, naming the offender, and nothing is written.
 
 Values are kept as the text the shipped file wrote (``6.0e11`` stays ``6.0e11``), never parsed and
 re-printed, so the generated files carry exactly the shipped values; the classic switch values and a
@@ -263,18 +264,27 @@ def load_shipped(root: Path, package: str, box: str) -> dict[str, Value]:
     """Read a shipped run file and check the shape the generator relies on.
 
     Every run file of the ladder is made from a shipped run file, and the join control's product
-    reads ``hubble_h`` from the box's simulation_info.yaml, so a shipped run file that sets
-    ``simulation.cosmology.hubble_h``, which Mimic would run with instead, is refused.
+    reads ``hubble_h`` from the box's simulation_info.yaml. Mimic loads the simulation defaults,
+    cosmology included, from the file ``simulation.config`` names, and a run file's own
+    ``simulation.cosmology.hubble_h`` replaces the default, so a shipped run file that sets either
+    is refused.
     """
     path = shipped_path(root, package, box)
     shipped = _require_mapping(load_yaml(path), str(path))
     simulation = shipped.get("simulation")
-    cosmology = simulation.get("cosmology") if isinstance(simulation, dict) else None
-    if isinstance(cosmology, dict) and "hubble_h" in cosmology:
-        raise LadderError(
-            f"{path}: simulation.cosmology.hubble_h is set; the ladder reads hubble_h from "
-            f"simulations/{box}/simulation_info.yaml alone, so a run file may not override it"
-        )
+    if isinstance(simulation, dict):
+        cosmology = simulation.get("cosmology")
+        if isinstance(cosmology, dict) and "hubble_h" in cosmology:
+            raise LadderError(
+                f"{path}: simulation.cosmology.hubble_h is set; the ladder reads hubble_h from "
+                f"simulations/{box}/simulation_info.yaml alone, so a run file may not override it"
+            )
+        if "config" in simulation:
+            raise LadderError(
+                f"{path}: simulation.config is set; Mimic would load the simulation defaults, "
+                f"cosmology included, from that file, while the ladder reads hubble_h from "
+                f"simulations/{box}/simulation_info.yaml alone, so a run file may not name another"
+            )
     modules = _require_mapping(shipped.get("modules"), f"{path}: modules")
     if tuple(modules) != MODULES_KEYS:
         raise LadderError(

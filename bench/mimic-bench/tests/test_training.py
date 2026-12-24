@@ -270,10 +270,13 @@ class TestRowsAndRuns(HandStoreCase):
         self.assertIn(str(path), str(caught.exception))
 
     def test_known_bad_no_usable_run_is_refused(self):
-        """A set whose every row is excluded is refused, the exclusions counted."""
+        """A set whose every row is excluded is refused, the exclusions counted and each row kept
+        with its reason."""
         write_store_design(self.store, self.spec, "b")
-        with self.assertRaises(TrainingError) as caught:
+        with self.assertRaises(training.NoUsableRunError) as caught:
             self.data(sets=("b",))
+        reasons = sorted(entry.reason for entry in caught.exception.excluded)
+        self.assertEqual(reasons, sorted([training.NO_RUN, training.NO_REDUCTION]))
         message = str(caught.exception)
         for fragment in (
             "2 row(s) excluded",

@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import (  # noqa: E402
     MINI_STORE_SPEC,
+    built_pair,
     class_tmp_path,
     require_mimic_executable,
     tmp_path,
@@ -138,10 +139,6 @@ class TestVerificationWithMimic(unittest.TestCase):
             check=False,
         )
         log = result.stdout + result.stderr
-        if result.returncode != 0 and "this executable was built" in log:
-            raise unittest.SkipTest(
-                f"./mimic was built for another model or simulation: {log.strip()[-300:]}"
-            )
         if result.returncode != 0:
             raise AssertionError(f"the run failed (exit {result.returncode}): {log[-2000:]}")
 
@@ -211,6 +208,33 @@ class TestSyntheticVerification(unittest.TestCase):
         assert_each_check_fails(self, output, expected)
         result = verify_run(output, 0, expected)
         self.assertEqual((result.version, result.box_size, result.hubble_h), ("v", 62.5, 0.73))
+
+
+class TestBuiltPair(unittest.TestCase):
+    """``built_pair`` reports a valid answer and fails, never skips, on any other."""
+
+    def test_only_a_valid_answer_is_accepted(self):
+        good = 'echo \'{"model": "m", "simulation": "s"}\''
+        cases = {
+            "a valid pair": (good, ("m", "s")),
+            "a non-zero exit": ("echo oops >&2; exit 3", "exit status 3"),
+            "a signal": ("kill -SEGV $$", "exit status -11"),
+            "malformed JSON": ("echo not-json", "not a JSON object"),
+            "a missing field": ('echo \'{"model": "m"}\'', "not a JSON object"),
+            "a non-string field": ('echo \'{"model": "m", "simulation": 3}\'', "non-empty strings"),
+            "an empty field": ('echo \'{"model": "", "simulation": "s"}\'', "non-empty strings"),
+        }
+        for name, (body, expected) in cases.items():
+            with self.subTest(name):
+                executable = tmp_path(self) / "mimic"
+                executable.write_text(f"#!/bin/sh\n{body}\n")
+                executable.chmod(0o755)
+                if isinstance(expected, tuple):
+                    self.assertEqual(built_pair(executable), expected)
+                else:
+                    with self.assertRaisesRegex(AssertionError, expected) as raised:
+                        built_pair(executable)
+                    self.assertIn("rebuild it with make", str(raised.exception))
 
 
 if __name__ == "__main__":

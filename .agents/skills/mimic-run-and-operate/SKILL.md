@@ -23,7 +23,7 @@ Do NOT use it for:
 
 ## First actions
 
-1. Confirm what the executable was built for: `make info` reports the compiled MODEL/SIMULATION pair. The binary embeds one pair; the run file must name the same pair.
+1. Confirm what the executable was built for: `./mimic --build-info` prints the compiled model and simulation (with the version, git commit and build date) as one line of JSON, and exits without reading a run file. (`make info` reports Make's current selectors, which may differ from what an older executable was built with.) The binary embeds one pair; the run file must name the same pair.
 2. Read the run file you are about to use, start to finish. It is short. Check `model.name`, `simulation.name`, `output.output_directory`, and the `modules:` section.
 3. Confirm input data exists: `ls simulations/<sim>/snapshots/` (a gitignored symlink/directory — see the `mimic-build-and-env` skill if missing).
 4. Run, capture output, check the exit code explicitly (commands below). Exit code 0 or it failed — never judge success from log text alone.
@@ -31,7 +31,7 @@ Do NOT use it for:
 ## Command anatomy and the golden rule
 
 ```bash
-./mimic [-h|--help] [-v|--verbose] [-d|--debug] [-q|--quiet] [--skip] [--compress] <run.yaml>
+./mimic [-h|--help] [--build-info] [-v|--verbose] [-d|--debug] [-q|--quiet] [--skip] [--compress] <run.yaml>
 ```
 
 **Golden rule:** the executable is compiled for exactly one MODEL/SIMULATION pair (chosen at `make` time; defaults sage16 + mini-millennium). The run file declares `model.name` and `simulation.name`; if either does not match what the binary was compiled for, startup rejects the run before any processing with `Run file selects model.name='X' but this executable was built with MODEL=Y` (and the analogous message for SIMULATION; `src/core/read_parameter_file.c`). There is no runtime model switching — rebuild with the other pair instead.

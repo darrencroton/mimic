@@ -30,13 +30,14 @@ exact means and variances) over test_target_kinds' analytic fixture spec (search
   between the modes reported not converged by its split R-hat, a curved ridge whose chain length
   binds (the ESS target is reached before the required 50 retained tau), and the checks' geometric
   spacing on views of the chain;
-* the move's mixing on a flat 14-D box, at least five times faster than the stretch move's;
+* the adapted move's mixing on a flat 14-D box, at least five times faster than the stretch
+  move's;
 * the stored draws thinned to at most 30,000 steps, the chain and its log posterior alike;
 * the starts (too few distinct ones refused) and ``region --posterior`` on test_validation's
-  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-3 layout,
+  fixture store: its files, identities, settings, seeds, shortfall and truth, its format-4 layout,
   its convergence diagnostics (the estimator, each coordinate's split R-hat and chain length in
   tau, also printed), a posterior without them still read alike by the benchmark and the report,
-  and its refusals.
+  the planted truth recorded but never printed, and its refusals.
 """
 
 import contextlib
@@ -1689,7 +1690,8 @@ class TestTwoModes(unittest.TestCase):
 
 def banana(points: np.ndarray) -> np.ndarray:
     """log p of a curved ridge: x ~ N(0, 1), y = x^2 + N(0, 0.3^2). No linear map undoes its
-    curvature, so its tau is long for an ensemble move (about 730 steps at 56 walkers)."""
+    curvature, so its tau is long for an ensemble move (about 90 to 550 steps at 56 walkers,
+    from seed to seed)."""
     x, y = points[:, 0], points[:, 1]
     return -0.5 * x**2 - 0.5 * ((y - x * x) / 0.3) ** 2
 
@@ -1699,12 +1701,14 @@ class TestStepLimit(unittest.TestCase):
     its 13 sampled coordinates, the 12 searched parameters and the inert one), the ESS target
     1,000 and a minimum of 1,000 draws. With half the steps retained the ESS reaches 1,000 at
     ``2,000 tau / 56``, about 36 tau of steps (18 retained), and 50 tau retained needs 100 tau of
-    steps: the chain length binds first. Measured on the development machine: tau about 730,
-    converged at 74,000 steps (51 tau retained) in about 5 s; on the ESS alone (the length rule set
-    to 0) it would stop at 24,000 steps, 19 tau."""
+    steps: the chain length binds first. Measured on the development machine at this seed: the
+    step adapted to 0.83 of the full one (retained acceptance 0.20), tau about 550, converged at
+    59,000 steps (54 tau retained) in about 4 s; on the ESS alone (the length rule set to 0) it
+    would stop at 12,000 steps, 43 tau of its tau then (140). Over six seeds the median is 21,500
+    steps (12,000 to 59,000), against 24,000 for the full step under the same rules."""
 
     WALKERS = 56
-    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=200_000)
+    SETTINGS = SamplerSettings(walkers=WALKERS, ess=1000, min_draws=1000, max_steps=100_000)
 
     def run_ridge(self, settings=SETTINGS) -> Chain:
         rng = np.random.default_rng(100)
@@ -1830,15 +1834,16 @@ class TestStepLimit(unittest.TestCase):
 class TestFlatBox(unittest.TestCase):
     """The posterior's kind of target at its size: a flat 14-D unit box (``-inf`` outside), 56
     walkers. The stretch move's tau there is about 5,500 steps, so it needs about 550,000 steps to
-    converge; the move's tau must be at least five times lower (measured about 360 with the
-    step-size mixture, converging under the default stop rule at 37,500 steps in about 5 s)."""
+    converge; the move's tau must be at least five times lower (measured about 150, the step
+    adapted to 0.74 of the full one, converging under the default stop rule at 15,000 steps in
+    about 2 s)."""
 
     def test_known_good_tau_five_times_below_the_stretch_moves(self):
         def flat(x):
             return np.where(np.all((x >= 0.0) & (x <= 1.0), axis=1), 0.0, -np.inf)
 
         starts = np.random.default_rng(0).random((56, 14))
-        settings = SamplerSettings(min_draws=1, max_steps=80_000)
+        settings = SamplerSettings(min_draws=1, max_steps=40_000)
         chain = ensemble_sampler(flat, starts, 56, 0, settings)
         self.assertEqual(chain.stopped, "converged", chain.shortfalls)
         self.assertLess(float(chain.autocorrelation.tau.max()), 5_500 / 5)
@@ -1978,15 +1983,15 @@ class TestPosteriorCommand(RegionCommandCase):
         # The truth gives no inert value: its row records none, no q invented.
         self.assertEqual((inert["name"], inert["inert"], inert["truth"]), ("Inert", True, None))
         self.assertIn("posterior: 12 walkers", out)
-        self.assertIn("truth Alpha 0.05: q", out)
-        self.assertIn("first half", out)
+        # The truth is recorded, never printed: the progress log is read without it.
+        self.assertNotIn("truth", out)
         self.assertIn("levels: 0.68, 0.9, 0.9974", out)
         self.assertIn(f"wrote {path}", out)
         self.assertEqual(len(document["starts"]["unit"]), 12)
         self.assertEqual({len(start) for start in document["starts"]["unit"]}, {3})
 
-    def test_known_good_format_3_round_trips(self):
-        """The written posterior.json is format 3 and its layout reads back: ``searched`` the
+    def test_known_good_format_4_round_trips(self):
+        """The written posterior.json is format 4 and its layout reads back: ``searched`` the
         searched parameters, ``inert`` the inert coordinate's name, input and column (the last),
         ``sampled`` both in the chain's order, ``conditioned`` SubSteps only (region.json still
         conditions the inert coordinate), the summary's rows the searched names then the inert
@@ -1997,7 +2002,7 @@ class TestPosteriorCommand(RegionCommandCase):
         document = json.loads(path.read_text())
         region_document = json.loads((path.parent / REGION_JSON).read_text())
         refuse_format(document, path, PosteriorError)  # accepted
-        self.assertEqual(document["format_version"], 3)
+        self.assertEqual(document["format_version"], 4)
         self.assertEqual(document["searched"], ["Alpha", "Gamma"])
         self.assertEqual(
             {k: document["inert"][k] for k in ("name", "input", "column", "region_value")},
@@ -2027,7 +2032,7 @@ class TestPosteriorCommand(RegionCommandCase):
             refuse_format(document, path, PosteriorError)
 
     def test_known_good_convergence_diagnostics_and_a_posterior_without_them(self):
-        """posterior.json (format 3) records the estimator and, per sampled coordinate, its split
+        """posterior.json (format 4) records the estimator and, per sampled coordinate, its split
         R-hat and its retained steps over tau, recomputed here from the stored chain; the printed
         line of each coordinate gives the same split R-hat. The same document with those fields
         deleted is read by the benchmark's loader and by the report alike: the same records, chain
@@ -2040,7 +2045,7 @@ class TestPosteriorCommand(RegionCommandCase):
         [path] = self.posterior_files()
         document = json.loads(path.read_text())
         self.assertEqual(document["format_version"], FORMAT_VERSION)
-        self.assertEqual(FORMAT_VERSION, 3)
+        self.assertEqual(FORMAT_VERSION, 4)
         convergence = document["convergence"]
         self.assertIn("ensemble mean", convergence["estimator"])
         self.assertIn("split potential scale reduction factor", convergence["estimator"])
@@ -2167,7 +2172,7 @@ class TestPosteriorCommand(RegionCommandCase):
         file giving Alpha, Gamma and the inert control Inert (2.0, inside its declared log range
         [0.1, 10]) is read through read_truth with the spec's inert control. posterior.json's
         truth values hold Inert with 2.0, the inert summary row has its q fields (each in [0,
-        1]), and the printed truth line names it."""
+        1]), and the progress log prints no truth."""
         truth = self.write({"Alpha": 0.05, "Gamma": 0.3, "Inert": 2.0}, "truth.yaml")
         status, out, err = self.region(
             "--posterior", *self.QUICK, "--truth", str(truth), fit=self.wide_path
@@ -2186,7 +2191,7 @@ class TestPosteriorCommand(RegionCommandCase):
         for key in ("q", "q_first_half", "q_second_half"):
             self.assertTrue(0.0 <= check[key] <= 1.0, check)
         self.assertIn(check["split_half"], (AGREE, SPLIT))
-        self.assertIn("truth Inert 2: q", out)
+        self.assertNotIn("truth", out)
 
     def test_known_bad_an_inert_truth_outside_its_range_is_refused(self):
         """The rule a searched value meets applies to the inert one: a finite number inside its

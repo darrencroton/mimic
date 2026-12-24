@@ -836,7 +836,9 @@ def last_rung_is_shipped(package: str, box: str, root: Path = DEFAULT_ROOT) -> V
     """Decide whether a package's last rung is the run file the package ships, its own keys aside.
 
     The tree-file range, the output directory and the output snapshots are a rung's own. All else
-    is compared, in order but for the top-level keys and the phases under ``modules``.
+    is compared. The order of the top-level keys and of the keys directly under ``modules``
+    (``pre_timestep``, ``phases``, ``post_timestep``, ``parameters``) does not count; the order of
+    everything below them, the phases inside ``modules.phases`` included, does.
 
     Args:
         package: A package of the ladder.
@@ -1149,21 +1151,8 @@ class _JoinControl:
     join_package: str
 
 
-def _load_join_control(root: Path, box: str) -> _JoinControl:
-    """Read and check the ladder's ``join_control``: present, of its shape, and of this ladder.
-
-    ``rung`` must be the join rung, the first rung of the second of the ladder's two packages, and
-    ``package`` the first package; the name begins with the second package's name and a hyphen,
-    and is neither a shipped control's (``shipped-``) nor a rung's.
-    """
-    path = _ladder_path(root)
-    ladder = _load_yaml(path)
-    if box not in _mapping(ladder.get("boxes"), f"{path}: boxes"):
-        raise CheckError(f"{path} has no box {box!r}")
-    if "join_control" not in ladder:
-        raise CheckError(f"{path} has no join_control")
-    where = f"{path}: join_control"
-    spec = _mapping(ladder["join_control"], where)
+def _join_control_rules(spec: dict[str, Any], where: str) -> dict[str, str]:
+    """Check the fields of a ``join_control`` mapping; return its rule for each parameter."""
     unknown = sorted(str(key) for key in set(spec) - set(JOIN_CONTROL_FIELDS))
     if unknown:
         raise CheckError(f"{where} has the unknown field(s) {unknown}")
@@ -1184,10 +1173,14 @@ def _load_join_control(root: Path, box: str) -> _JoinControl:
                 f"{where}.parameters.{parameter}: the rule {rule!r} is not one of "
                 f"{', '.join(JOIN_CONTROL_RULES)}"
             )
+    return rules
+
+
+def _two_package_rung_names(ladder: dict[str, Any], path: Path, where: str) -> dict[str, list]:
+    """Return the rung names of each of the ladder's two packages, in ladder order."""
     packages = _mapping(ladder.get("packages"), f"{path}: packages")
     if len(packages) != 2:
         raise CheckError(f"{where} needs a ladder of two packages, and it has {len(packages)}")
-    first, second = packages
     names = {}
     for package in packages:
         rungs = _mapping(packages[package], f"{path}: packages.{package}").get("rungs")
@@ -1196,6 +1189,27 @@ def _load_join_control(root: Path, box: str) -> _JoinControl:
         names[package] = [
             _mapping(rung, f"{path}: a rung of {package}").get("name") for rung in rungs
         ]
+    return names
+
+
+def _load_join_control(root: Path, box: str) -> _JoinControl:
+    """Read and check the ladder's ``join_control``: present, of its shape, and of this ladder.
+
+    ``rung`` must be the join rung, the first rung of the second of the ladder's two packages, and
+    ``package`` the first package; the name begins with the second package's name and a hyphen,
+    and is neither a shipped control's (``shipped-``) nor a rung's.
+    """
+    path = _ladder_path(root)
+    ladder = _load_yaml(path)
+    if box not in _mapping(ladder.get("boxes"), f"{path}: boxes"):
+        raise CheckError(f"{path} has no box {box!r}")
+    if "join_control" not in ladder:
+        raise CheckError(f"{path} has no join_control")
+    where = f"{path}: join_control"
+    spec = _mapping(ladder["join_control"], where)
+    rules = _join_control_rules(spec, where)
+    names = _two_package_rung_names(ladder, path, where)
+    first, second = names
     name = spec["name"]
     if name.startswith("shipped-") or not name.startswith(f"{second}-"):
         raise CheckError(f"{where}.name {name!r} does not begin with {second}-, or is a control's")
@@ -1298,61 +1312,67 @@ def _set_aside(a: Any, b: Any, keys: Sequence[tuple[str, ...]]) -> tuple[Any, An
     return a, b
 
 
-def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
-    """Decide whether the join control's run file is the join rung's with the ladder's changes.
+def _refuse_hubble_overrides(path: Path, document: dict[str, Any], box: str) -> None:
+    """Refuse a run file that sets ``hubble_h``, or a simulation config that could set it.
 
-    The ladder's ``join_control`` names the control, the join rung it is made from, the package
-    whose shipped run file for the box gives the values, and a rule for each parameter it sets.
-    The control's run file must equal the join rung's in every key but its output directory and
-    those parameters, each scalar as it is written (``012`` is not ``10``, ``on`` is not
-    ``true``). Its output directory must be its own, under the box and the control's name in
-    ``experiments/lab-ladder/work/runs``. Each parameter must equal, as a decimal, the shipped
-    value (rule ``shipped``) or the exact product of the shipped value and the box's ``hubble_h``
-    (rule ``shipped_times_hubble_h``), a value being read as a decimal only when written as one
-    without an exponent, as the generator reads it. Its ``model.name`` and ``simulation.name``
-    must be the join rung's package and the box. The differences list each named parameter whose
-    value is not the join rung's as a decimal in any finite form, with both values as written.
-    The product reads ``hubble_h`` from the box's simulation_info.yaml alone, so any of the three
-    run files read that sets ``simulation.cosmology.hubble_h``, which Mimic would run with
-    instead, is an error.
-
-    Args:
-        box: A box of the ladder.
-        root: The repository root.
+    Raises:
+        CheckError: ``simulation.cosmology.hubble_h`` or ``simulation.config`` is set.
     """
-    result = Verdict("join_control", {"box": box})
-    spec = None
-    with result.step("the ladder's join_control"):
-        spec = _load_join_control(root, box)
-    if spec is None:
-        return result
+    simulation = document.get("simulation")
+    if not isinstance(simulation, dict):
+        return
+    cosmology = simulation.get("cosmology")
+    if isinstance(cosmology, dict) and "hubble_h" in cosmology:
+        raise CheckError(
+            f"{path}: simulation.cosmology.hubble_h is set, and the join control's "
+            f"product reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+        )
+    if "config" in simulation:
+        raise CheckError(
+            f"{path}: simulation.config is set, so Mimic would load the simulation "
+            "defaults, cosmology included, from that file, and the join control's "
+            f"product reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
+        )
 
-    paths = {
-        "control": _runfile_path(root, box, spec.name),
-        "join": _runfile_path(root, box, spec.rung),
-        "shipped": _shipped_path(root, spec.package, box),
-    }
+
+def _read_join_inputs(
+    result: Verdict, paths: dict[str, Path], box: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Read the three run files; return the documents and the ``modules.parameters`` of each.
+
+    A file that cannot be read or checked is an error of ``result``. It is left out of the
+    documents; its ``modules.parameters`` is kept when they were read before the check that failed
+    (a bad ``output`` section, for instance).
+    """
     documents: dict[str, dict[str, Any]] = {}
     parameters: dict[str, dict[str, Any]] = {}
     for key, path in paths.items():
         with result.step(str(path)):
             document = _parse_texts(_read_input(path), path)
-            simulation = document.get("simulation")
-            cosmology = simulation.get("cosmology") if isinstance(simulation, dict) else None
-            if isinstance(cosmology, dict) and "hubble_h" in cosmology:
-                raise CheckError(
-                    f"{path}: simulation.cosmology.hubble_h is set, and the join control's product "
-                    f"reads hubble_h from simulations/{box}/{SIMULATION_INFO} alone"
-                )
+            _refuse_hubble_overrides(path, document, box)
             modules = _mapping(document.get("modules"), f"{path}: modules")
             parameters[key] = _mapping(modules.get("parameters"), f"{path}: modules.parameters")
             if key != "shipped":
                 _mapping(document.get("output"), f"{path}: output")
             documents[key] = document
-    hubble_h = None
-    if "shipped_times_hubble_h" in spec.rules.values():
-        with result.step("the box's hubble_h"):
-            hubble_h = _box_hubble_h(root, box)
+    return documents, parameters
+
+
+def _expected_values(
+    result: Verdict,
+    spec: _JoinControl,
+    paths: dict[str, Path],
+    parameters: dict[str, dict[str, Any]],
+    hubble_h: decimal.Decimal | None,
+) -> dict[str, tuple[decimal.Decimal, str]]:
+    """Return each parameter's value by its rule, and the text it is written as.
+
+    A parameter that the join rung or the shipped run file lacks is an error of ``result``, as is a
+    shipped value that is not a plain decimal. The entry is missing only when the shipped run file
+    gives no usable value (it lacks the parameter or its value is not a plain decimal) or, for a
+    product rule, when ``hubble_h`` is unknown; a join rung that lacks the parameter still gets
+    its entry from a valid shipped value.
+    """
     expected: dict[str, tuple[decimal.Decimal, str]] = {}
     for parameter, rule in spec.rules.items():
         for key in ("join", "shipped"):
@@ -1374,10 +1394,22 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
         elif hubble_h is not None:
             product = _exact_product(shipped, hubble_h)
             expected[parameter] = product, _decimal_text(product)
-    if result.errors or len(documents) < len(paths):
-        return result
+    return expected
 
-    control, join = documents["control"], documents["join"]
+
+def _structural_failures(
+    result: Verdict,
+    spec: _JoinControl,
+    box: str,
+    control: dict[str, Any],
+    join: dict[str, Any],
+) -> None:
+    """Add a failure for each way the control differs from the join rung beyond its parameters.
+
+    The run files must agree in every key but the output directory and the parameters; the output
+    directory must be the control's own, and its model and simulation names the join rung's
+    package and the box.
+    """
     own = [("output", "output_directory"), *(("modules", "parameters", p) for p in spec.rules)]
     for what, path, a, b in _data_differences(*_set_aside(control, join, own)):
         result.failures.append(
@@ -1404,6 +1436,17 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
                 f"{wanted}"
             )
 
+
+def _parameter_verdicts(
+    result: Verdict,
+    spec: _JoinControl,
+    shipped_path: Path,
+    parameters: dict[str, dict[str, Any]],
+    expected: dict[str, tuple[decimal.Decimal, str]],
+    hubble_h: decimal.Decimal | None,
+) -> None:
+    """Add a failure for each parameter the control sets other than by its rule, and a difference
+    for each whose value is not the join rung's."""
     for parameter, rule in spec.rules.items():
         if parameter not in parameters["control"]:
             result.failures.append(
@@ -1412,11 +1455,10 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
             )
             continue
         text, joined = parameters["control"][parameter], parameters["join"][parameter]
-        value = _plain_decimal(text)
         wanted, wanted_text = expected[parameter]
-        if value != wanted:
+        if _plain_decimal(text) != wanted:
             shown, why = _not_plain_decimal(text)
-            source = paths["shipped"].name
+            source = shipped_path.name
             if rule == "shipped_times_hubble_h":
                 source += f" and hubble_h {hubble_h}"
             result.failures.append(
@@ -1427,6 +1469,54 @@ def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
             result.differences.append(
                 {"parameter": parameter, "join": str(joined), "join_control": str(text)}
             )
+
+
+def join_control(box: str, root: Path = DEFAULT_ROOT) -> Verdict:
+    """Decide whether the join control's run file is the join rung's with the ladder's changes.
+
+    The ladder's ``join_control`` names the control, the join rung it is made from, the package
+    whose shipped run file for the box gives the values, and a rule for each parameter it sets.
+    The control's run file must equal the join rung's in every key but its output directory and
+    those parameters, each scalar as it is written (``012`` is not ``10``, ``on`` is not
+    ``true``). Its output directory must be its own, under the box and the control's name in
+    ``experiments/lab-ladder/work/runs``. Each parameter must equal, as a decimal, the shipped
+    value (rule ``shipped``) or the exact product of the shipped value and the box's ``hubble_h``
+    (rule ``shipped_times_hubble_h``), a value being read as a decimal only when written as one
+    without an exponent, as the generator reads it. Its ``model.name`` and ``simulation.name``
+    must be the join rung's package and the box. The differences list each named parameter whose
+    value is not the join rung's as a decimal in any finite form, with both values as written.
+    The product reads ``hubble_h`` from the box's simulation_info.yaml alone, so any of the three
+    run files read that sets ``simulation.cosmology.hubble_h``, which Mimic would run with
+    instead, or ``simulation.config``, from which Mimic would load the simulation defaults, is an
+    error.
+
+    Args:
+        box: A box of the ladder.
+        root: The repository root.
+    """
+    result = Verdict("join_control", {"box": box})
+    spec = None
+    with result.step("the ladder's join_control"):
+        spec = _load_join_control(root, box)
+    if spec is None:
+        return result
+
+    paths = {
+        "control": _runfile_path(root, box, spec.name),
+        "join": _runfile_path(root, box, spec.rung),
+        "shipped": _shipped_path(root, spec.package, box),
+    }
+    documents, parameters = _read_join_inputs(result, paths, box)
+    hubble_h = None
+    if "shipped_times_hubble_h" in spec.rules.values():
+        with result.step("the box's hubble_h"):
+            hubble_h = _box_hubble_h(root, box)
+    expected = _expected_values(result, spec, paths, parameters, hubble_h)
+    if result.errors or len(documents) < len(paths):
+        return result
+
+    _structural_failures(result, spec, box, documents["control"], documents["join"])
+    _parameter_verdicts(result, spec, paths["shipped"], parameters, expected, hubble_h)
     return result
 
 

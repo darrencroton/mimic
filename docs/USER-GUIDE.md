@@ -147,6 +147,9 @@ Look in `output/sage16-mini-millennium/plots/` for the stellar mass function, ba
 | `--quiet`, `-q` | WARNING and ERROR only, plus the run memory profile below | Batch or production runs |
 | `--skip` | Skips existing output files | Resume interrupted runs |
 | `--compress` | gzip-compresses HDF5 galaxy output (off by default) | Disk-constrained or archival runs |
+| `--build-info` | Prints one JSON line naming the model and simulation the executable was built for, with its version, commit and build date, then exits; takes no run file and starts no MPI, so run it without a launcher (under `mpirun` each process prints its own line) | Checking which build you have, or asking it from a script |
+
+`./mimic --build-info` prints, for example, `{"model": "sage16", "simulation": "mini-millennium", "version": "v1.2", "git_commit": "<40-character hash>", "build_date": "2026-12-25"}`; `version`, `git_commit` and `build_date` are the values the HDF5 `RunProperties/Version` group records for a run of that build (`metadata/version_info.json` records the same version and commit) (`unknown` for a commit when the build was not made in a git checkout). A tool should read it rather than parse the message Mimic gives a run file that names another model or simulation.
 
 `--compress` trades a little CPU for roughly half the HDF5 file size and changes only the on-disk byte layout, not the stored values. It has no effect on binary output. Leave it off unless disk space is a constraint.
 
@@ -866,7 +869,7 @@ Run every command from the repository root as `mimic_venv/bin/python3 bench/mimi
 
 ### Where results are kept
 
-The store is the directory the spec's `store:` entry names; every bench command reads or writes it. The shipped specs name stores on the maintainer's machine, which are not in the repository, so name your own: give `--store PATH` before the stage word (`mimic-bench.py --store PATH report ...`), or set `MIMIC_BENCH_STORE`. The flag wins over the variable and the variable over the spec's `store:`; an empty variable is ignored, and a relative path is taken from the working directory.
+The store is the directory the spec's `store:` entry names; every bench command but `plant points` reads or writes it. The shipped specs name stores on the maintainer's machine, which are not in the repository, or none (a null `store:`, under which every command but `plant points` refuses without a store named), so name your own: give `--store PATH` before the stage word (`mimic-bench.py --store PATH report ...`), or set `MIMIC_BENCH_STORE`. The flag wins over the variable and the variable over the spec's `store:`; an empty variable is ignored, and a relative path is taken from the working directory.
 
 `report` records the SHA-256 of the spec file's bytes and refuses any input whose recorded spec SHA-256 differs from it. Editing the spec's `store:` line changes those bytes, so `report` then refuses the records made under the shipped spec. `--store` and the variable leave the spec file untouched, so the records made under them are still accepted. What each other command refuses is in [REFERENCE.md](../bench/mimic-bench/REFERENCE.md#refusals-by-command).
 
