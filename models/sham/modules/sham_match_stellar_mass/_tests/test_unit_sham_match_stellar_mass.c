@@ -50,9 +50,9 @@ static struct GalaxyData galaxies[MAX_ROWS];
 
 /** File of the target table; the source line holds spaces and an equals sign */
 static char table_path[256];
-static const char table_text[] = "# source: made up for this test, phi = const\n# h: 0.5\n"
-                                 "# mass_h_power: -2\n# phi_h_power: 3\n"
-                                 "0 10 -3\n0 12 -3\n1 10 -2\n1 12 -2\n";
+#define TABLE_HEADER                                                                               \
+  "# source: made up for this test, phi = const\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
+static const char table_text[] = TABLE_HEADER "0 10 -3\n0 12 -3\n1 10 -2\n1 12 -2\n";
 
 /** One parameter of a run file; a NULL value takes it out */
 struct Setting {
@@ -94,6 +94,12 @@ static const struct Setting table_settings[] = {
 /* ============================================================================
  * FIXTURES
  * ============================================================================ */
+
+/** @brief Replace the text of the target table */
+static bool rewrite_table(const char *text) {
+  FILE *file = fopen(table_path, "w");
+  return file != NULL && fputs(text, file) >= 0 && fclose(file) == 0;
+}
 
 static void add_setting(const struct Setting *setting) {
   sham_add_parameter(setting->name,
@@ -397,6 +403,20 @@ int test_target_refusals(void) {
   };
   TEST_ASSERT(check_startup(table_settings, COUNT(table_settings), with_table, COUNT(with_table)),
               "each table is refused with its words, or accepted");
+
+  /* a table 1001 dex wide needs more cells at the smallest scatter than a target may have */
+  static const char wide_table[] = TABLE_HEADER "0 10 -3\n0 1011 -3\n1 10 -3\n1 1011 -3\n";
+  static const struct StartupCase with_wide_table[] = {
+      {.name = "a scatter too small for the target",
+       .changes = {{"ShamStellarMassScatter", "0.001"}},
+       .message = "ShamStellarMassScatter = 0.001 cannot be used with this target",
+       .second_message = "a target 1001 dex wide needs 1.001e+07 cells"},
+  };
+  TEST_ASSERT(rewrite_table(wide_table), "a wide table is written");
+  const bool refused =
+      check_startup(table_settings, COUNT(table_settings), with_wide_table, COUNT(with_wide_table));
+  TEST_ASSERT(rewrite_table(table_text) && refused,
+              "it is refused with its words, and leaves nothing allocated");
 
   /* an output snapshot outside the table: z = 4 at snapshot 2 */
   configure(table_settings, COUNT(table_settings), NULL);
@@ -730,7 +750,10 @@ int test_found_floor(void) {
  * @test   test_failure_leaves_rows_whole
  * @brief  A failure in any operation leaves every row at the defaults and nothing allocated
  *
- * The rows start as assigned. The last case fails in the assignment, after most rows have a mass.
+ * The rows start as assigned. The last case fails in the assignment, at the last row, which has
+ * rank 0 because ShamMpeak rises with the row. Its table is the constant 10^-3 up to 10^48.94 Msun,
+ * so rank K has log10 M = 48.94 - (K + 1/2) / 8. At this h a float holds at most 10^48.833 Msun:
+ * ranks 7 to 1 are given a mass and rank 0 cannot be.
  */
 int test_failure_leaves_rows_whole(void) {
   enum Fault { NO_GALAXY, BAD_VPEAK, REPEATED_ID, BAD_PROPERTY, MASS_TOO_LARGE };
@@ -743,15 +766,14 @@ int test_failure_leaves_rows_whole(void) {
       {"a peak velocity that is not a number", BAD_VPEAK, "SHAM select: row 5"},
       {"a repeated ID", REPEATED_ID, "UniqueGalaxyID 1"},
       {"a property that is not a number", BAD_PROPERTY, "SHAM rank:"},
-      {"a mass that a float cannot hold", MASS_TOO_LARGE, "cannot be given a stellar mass"},
+      {"a mass that a float cannot hold", MASS_TOO_LARGE,
+       "SHAM assign: row 7 (UniqueGalaxyID 8), of rank 0, cannot be given a stellar mass"},
   };
-  static const char tall_table[] = "# source: x\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
-                                   "0 10 -3\n0 60 -3\n1 10 -3\n1 60 -3\n";
+  static const char tall_table[] = TABLE_HEADER "0 10 -3\n0 48.94 -3\n1 10 -3\n1 48.94 -3\n";
   for (size_t i = 0; i < COUNT(cases); i++) {
     const struct Setting changes[MAX_CHANGES] = {{"ShamStellarMassProperty", "mpeak"}};
     if (cases[i].fault == MASS_TOO_LARGE) {
-      FILE *file = fopen(table_path, "w");
-      TEST_ASSERT(file != NULL && fputs(tall_table, file) >= 0 && fclose(file) == 0, "a table");
+      TEST_ASSERT(rewrite_table(tall_table), "another table is written");
     }
     TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
     const size_t before = memory_category_bytes(MEM_UTILITY);

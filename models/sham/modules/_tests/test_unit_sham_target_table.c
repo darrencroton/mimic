@@ -23,6 +23,10 @@
 #define HEADER                                                                                     \
   "# source: A. Author (2000), table 1\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
 
+/** The same, for a table whose values matter only for how a message prints them */
+#define MADE_UP_HEADER                                                                             \
+  "# source: made up for this test\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
+
 /** log10 4: the shift of h^-2 masses between h = 0.5 and h = 1 */
 #define LOG10_4 0.60205999132796239
 
@@ -126,8 +130,8 @@ int test_refusals(void) {
        "line 7: z = 0, log10 M = 9 is given again, first on line 5"},
       /* values that %g would print as 0.1 and 10 */
       {"a pair twice, in many digits",
-       HEADER "0.10000001 9 -2\n0.10000001 10.0000001 -3\n"
-              "0.10000001 10.0000001 -2.5\n",
+       MADE_UP_HEADER "0.10000001 9 -2\n0.10000001 10.0000001 -3\n"
+                      "0.10000001 10.0000001 -2.5\n",
        "line 7: z = 0.10000001, log10 M = 10.000000099999999 is given again, first on line 6"},
       {"another mass", HEADER "0 9 -2\n0 10 -3\n1 9 -2\n1 10.5 -3\n",
        "line 8: z = 1 has log10 M = 10.5 where z = 0 has 10"},
@@ -245,6 +249,18 @@ int test_redshift(void) {
   const int rc = sham_target_table_mass_function(&table, 1.0, 0.0, &f);
   sham_captured_log();
   TEST_ASSERT(rc == -1, "a simulation's h of zero is refused");
+  sham_target_table_free(&table);
+
+  /* a table from just above z = 1 to just above z = 4, which %g would print as 1 and 4 */
+  static const char close[] = MADE_UP_HEADER "1.0000000074505806 9 -2\n1.0000000074505806 10 -2\n"
+                                             "4.0000000298023224 9 -1\n4.0000000298023224 10 -1\n";
+  TEST_ASSERT(read_table(close, &table) == 0, "the table is read");
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+  const int below = sham_target_table_mass_function(&table, 1.0, 0.7, &f);
+  const char *log = sham_captured_log();
+  TEST_ASSERT(below == -1 && strstr(log, "z = 1 is outside its redshifts, 1.0000000074505806 to "
+                                         "4.0000000298023224") != NULL,
+              "the three redshifts are given in full");
   sham_target_table_free(&table);
   check_memory_leaks();
   return TEST_PASS;

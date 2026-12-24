@@ -436,7 +436,11 @@ class Deconvolved:
         centres = 0.5 * (self.edges[1:] + self.edges[:-1])
         objects = VOLUME * np.array([target.between(edge, target.high) for edge in self.edges[:-1]])
         margin = 2.0 * sigma + 1.0e-9
-        used = (centres - target.low > margin) & (target.high - centres > margin) & (objects >= 1.0)
+        used = (
+            (centres - target.low > margin)
+            & (target.high - centres > margin)
+            & (objects >= 1.0 - 1.0e-9)
+        )
         error = np.abs(np.log10(self.scattered[used] / mean[used]))
         self.reconvolution = float(error.max()) if used.any() else None
 
