@@ -1,8 +1,11 @@
 # Mimic sage26 Parameter Ranges
 #
 # The range and sampling scale of each continuous sage26 run-file parameter that the calibration
-# bench (bench/mimic-bench) reads, and whether the bench searches it. Defaults are the run file's
-# values under modules.parameters and are not repeated here.
+# bench (bench/mimic-bench) reads, and whether the bench searches it. Defaults come from
+# modules.parameters in the run file. Entries have no separate default key.
+#
+# Parameter values are dimensionless except for MShockMsun (Msun), EnergySN (erg) and EtaSN
+# (supernovae per solar mass formed).
 #
 # Each entry carries, in this order: name (a modules.parameters key), description (what the
 # parameter does), range ([low, high], containing the run file's value), scale (log or linear),
@@ -10,8 +13,8 @@
 #
 # Each entry's reason states the ground of its range: a bound a module enforces, a range a cited
 # source states, or a design choice about the run file's value, said as such; a held entry's
-# reason also says why it is held. No calibration result is quoted in this file. The entries
-# follow these rules:
+# reason also says why it is held. The only calibration result a reason cites is the sage16
+# model's, as the ground of a widened lower bound. The entries follow these rules:
 #
 # * Every continuous parameter whose domain in models/sage26/README.md's parameter table is an
 #   interval has an entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0;
@@ -24,10 +27,9 @@
 # * A searched parameter that sage16 also has takes the range rule that parameter's reason states
 #   in models/sage16/parameter_ranges.yaml (a factor 5 either side unless the reason states other
 #   factors or fixed bounds), applied to sage26's run-file value and clipped to the bound the
-#   reading modules enforce, with FeedbackReheatingEpsilon's factor 10/3 rounded to 3.33; Yield
-#   takes sage16's cited range. Where sage16's lower bound lies a decade below its factor 5
-#   (SfrEfficiency, RadioModeEfficiency, QuasarModeEfficiency), sage26's is the factor-5 bound:
-#   sage16's wider bound is a design choice about sage16's own value and is not carried over.
+#   reading modules enforce; Yield takes sage16's cited range. Where sage16's lower bound lies a
+#   decade below its factor 5 (SfrEfficiency, RadioModeEfficiency, QuasarModeEfficiency), so does
+#   sage26's, about sage26's run-file value.
 # * RecycleFraction and GlobalBaryonFraction are held for sage16's reasons, with sage16's ranges.
 # * A parameter only sage26 has is searched over the range a cited source states, or held with
 #   the reason its entry gives.
@@ -99,16 +101,22 @@ parameters:
     reason: >-
       the range is 0.2 to 1, the interval over which Li et al. (2024, A&A 690, A108) treat the
       maximum star formation efficiency of feedback-free bursts as a free parameter; the run
-      file's 0.2 is its lower end, and the module enforces [0, 1].
+      file's 0.2 is its lower end, so a best point at 0.2 is at the cited range's lower end, a
+      literature bound, not a face of a range set about the shipped value; the module enforces
+      [0, 1].
 
   - name: SfrEfficiency
     description: Star-formation efficiency
-    range: [0.01, 0.25]
+    range: [0.001, 0.25]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the run file's 0.05. This is a design choice about
-      the shipped value, not a literature bound.
+      the range is a factor 5 above the run file's 0.05 and a factor 50 below it. Its lower end
+      lies a decade below the factor-5 bound, 0.01, because in the sage16 model a calibration's
+      best point lay on the factor-5 lower bound for this parameter and for `RadioModeEfficiency`
+      and `QuasarModeEfficiency`; the wider bound keeps a best point near it inside the search
+      box, not on its face. The modules enforce [0, 1]. This is a design choice about the shipped
+      value, not a literature bound.
 
   - name: StarFormingDiskFactor
     description: >-
@@ -155,13 +163,13 @@ parameters:
 
   - name: FeedbackReheatingEpsilon
     description: Supernova reheating efficiency
-    range: [0.58, 9.657]
+    range: [0.58, 9.667]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 below the run file's 2.9 and 3.33 above it (2.9 x 3.33 = 9.657,
-      sage16's factor 10/3 rounded to two decimals). This is a design choice about the shipped
-      value, not a literature bound.
+      the range is a factor 5 below the run file's 2.9 and 10/3 above it (2.9 x 10/3 = 9.667 to
+      three decimals, sage16's factor 10/3). This is a design choice about the shipped value, not
+      a literature bound.
 
   - name: FeedbackEjectionEfficiency
     description: Supernova ejection efficiency
@@ -183,14 +191,18 @@ parameters:
 
   - name: RadioModeEfficiency
     description: Radio-mode AGN heating efficiency
-    range: [0.01168, 0.292]
+    range: [0.001168, 0.292]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the run file's 0.0584. The Bondi rate carries a
-      factor 1/h beside this parameter, so its normalisation is `RadioModeEfficiency` / h, and
-      the range is set about the run file's 0.0584, not SAGE26's code default 0.08. This is a
-      design choice about the shipped value, not a literature bound.
+      the range is a factor 5 above the run file's 0.0584 and a factor 50 below it. Its lower end
+      lies a decade below the factor-5 bound, 0.01168, because in the sage16 model a calibration's
+      best point lay on the factor-5 lower bound for this parameter and for `SfrEfficiency` and
+      `QuasarModeEfficiency`; the wider bound keeps a best point near it inside the search box,
+      not on its face. The Bondi rate carries a factor 1/h beside this parameter, so its
+      normalisation is `RadioModeEfficiency` / h, and the range is set about the run file's
+      0.0584, not SAGE26's code default 0.08. The modules enforce [0, 1]. This is a design choice
+      about the shipped value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: Black-hole growth efficiency in mergers and instabilities
@@ -203,12 +215,17 @@ parameters:
 
   - name: QuasarModeEfficiency
     description: Quasar-mode wind efficiency
-    range: [0.001, 0.025]
+    range: [0.0001, 0.025]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the run file's 0.005. This is a design choice
-      about the shipped value, not a literature bound.
+      the range is a factor 5 above the run file's 0.005 and a factor 50 below it. Its lower end
+      lies a decade below the factor-5 bound, 0.001, because in the sage16 model a calibration's
+      best point lay on the factor-5 lower bound for this parameter and for `SfrEfficiency` and
+      `RadioModeEfficiency`: its best `QuasarModeEfficiency`, 0.00099, lay below a factor-5
+      lower bound of 0.001. The wider bound keeps a best point near it inside the search box,
+      not on its face. The modules enforce [0, 1]. This is a design choice about the shipped
+      value, not a literature bound.
 
   - name: RecycleFraction
     description: Instantaneous recycling fraction
