@@ -7,7 +7,8 @@
 # Each entry carries, in this order: name (a modules.parameters key), description (what the
 # parameter does), range ([low, high], containing the run file's value), scale (log or linear),
 # searched (true to vary it; false to hold it at the run file's value) and reason. All parameter
-# values are dimensionless.
+# values are dimensionless at the shipped AGNrecipe 2 (Bondi); under AGNrecipe 1,
+# RadioModeEfficiency is a rate.
 
 parameters:
 

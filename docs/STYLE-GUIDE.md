@@ -252,7 +252,7 @@ Tests are part of the style contract because they define how failures are surfac
 - An integration test should run each distinct configuration once (`SharedRuns` in `tests/framework`) and make all its assertions about that run. A case that asserts on a galaxy property should first show the property is non-zero in some rows: a pipeline with no gas supply writes zeros, on which a sign or bound check cannot fail.
 - Use `TEST_SKIP_WITH` or `TestSkipped` for a test that applies to the selected pair but cannot run (missing library, data or fixture), and `TEST_NA_WITH` or `TestNotApplicable` for one that does not apply to the pair at all; NA is for deterministic selection mismatches only, never for a missing environment.
 - Keep module-owned tests near the module; keep cross-module pipeline behavior in the model package `_tests/` or top-level `tests/` as appropriate.
-- A finite-sample gate states its pass probability: a threshold judged on a sample states, beside it, the probability that a correct result passes at the planned sample size.
+- A gate judged on a sample (a test threshold, a validation criterion or a bench gate in a spec or fit definition) states, beside it, the probability that a correct result passes at the planned sample size.
 - Capture long test output to logs under `archive/test-logs/` when running manually.
 - Never simplify failing tests to make them pass.
 

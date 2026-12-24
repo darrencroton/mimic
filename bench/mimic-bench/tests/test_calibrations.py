@@ -19,7 +19,6 @@ from mimic_bench.metadata import RANGES_FILENAME  # noqa: E402
 
 CALIBRATIONS_DIR = REPO_ROOT / "bench" / "calibrations"
 CALIBRATIONS = sorted(CALIBRATIONS_DIR.glob("*.yaml"))
-WITHDRAWN = sorted((CALIBRATIONS_DIR / "withdrawn").glob("*.yaml"))
 FILE_SECTIONS = ("fit_definition", "spec", "template", "parameter_ranges")
 
 
@@ -112,15 +111,29 @@ class TestCalibrations(unittest.TestCase):
 
 
 class TestWithdrawn(unittest.TestCase):
-    def test_a_withdrawn_file_is_not_current_and_no_set_is_current_twice(self):
-        """A withdrawn file is not read as a current one, and a re-recorded set (``-r2``, ...) has
-        one current file: no two current files record the same model, simulation and substeps."""
-        self.assertTrue(WITHDRAWN)
-        for path in WITHDRAWN:
+    def test_a_re_recorded_file_differs_from_its_predecessor_only_in_comment_level_digests(self):
+        """A current file whose ``re_records`` names a withdrawn file re-records that file's set:
+        everything but ``re_records`` and the digests of the template, the parameter ranges and the
+        fit definition's file is equal, so a changed receipt, parameter, best run, identity or spec
+        digest fails. No two current files record the same model, simulation, substeps and fit
+        definition."""
+        comment_level = ("template", "parameter_ranges", "fit_definition")
+        for path in CALIBRATIONS:
+            current = load(path)
+            previous = current.pop("re_records", None)
+            if previous is None:
+                continue
             with self.subTest(file=path.name):
-                self.assertNotIn(path, CALIBRATIONS)
+                predecessor = CALIBRATIONS_DIR / "withdrawn" / previous
+                self.assertTrue(predecessor.is_file(), f"{predecessor} is not withdrawn")
+                earlier = load(predecessor)
+                earlier.pop("re_records", None)
+                for section in comment_level:
+                    del current[section]["sha256"], earlier[section]["sha256"]
+                self.assertEqual(current, earlier)
         sets = [
             (document["model"], document["simulation"], document["substeps"])
+            + (document["fit_definition"]["name"],)
             for document in map(load, CALIBRATIONS)
         ]
         self.assertEqual(len(sets), len(set(sets)))

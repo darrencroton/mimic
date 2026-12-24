@@ -41,6 +41,7 @@
 # The store entries' paths are relative to the run store that the spec's `store:` entry names, and
 # each SHA-256 is that of the file as the store holds it. The run store is not in the repository.
 
+re_records: sage16-millennium-ss10.yaml
 model: sage16
 substeps: 10
 simulation: millennium
@@ -62,7 +63,7 @@ template:
 
 parameter_ranges:
   path: models/sage16/parameter_ranges.yaml
-  sha256: 6f65d0ee3c6d0865233067cc09437272ceff7258d4756c29353d9ab8089e1a4d
+  sha256: 81670e7d7abbb2f1ed3b00e1806f7ecbae767e5a77f77257e20c80df3bb5e1d0
 
 # The 12 searched parameters, dimensionless run-file values.
 parameters:

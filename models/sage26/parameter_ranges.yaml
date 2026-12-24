@@ -13,8 +13,9 @@
 #
 # Each entry's reason states the ground of its range: a bound a module enforces, a range a cited
 # source states, or a design choice about the run file's value, said as such; a held entry's
-# reason also says why it is held. The only calibration result a reason cites is the sage16
-# model's, as the ground of a widened lower bound. The entries follow these rules:
+# reason also says why it is held. The only calibration result a reason cites is the recorded
+# sage16 set's best QuasarModeEfficiency, which lies below its factor-5 bound. The entries follow
+# these rules:
 #
 # * Every continuous parameter whose domain in models/sage26/README.md's parameter table is an
 #   interval has an entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0;
@@ -112,10 +113,10 @@ parameters:
     searched: true
     reason: >-
       the range is a factor 5 above the run file's 0.05 and a factor 50 below it. Its lower end
-      lies a decade below the factor-5 bound, 0.01, because in the sage16 model a calibration's
-      best point lay on the factor-5 lower bound for this parameter and for `RadioModeEfficiency`
-      and `QuasarModeEfficiency`; the wider bound keeps a best point near it inside the search
-      box, not on its face. The modules enforce [0, 1]. This is a design choice about the shipped
+      lies a decade below the factor-5 bound, 0.01, as sage16's rule has it: sage16's lower
+      bounds for this parameter, `RadioModeEfficiency` and `QuasarModeEfficiency` lie a decade
+      below the factor-5 bound, so that a best point near that bound lies inside the search box,
+      not on its face. The modules enforce [0, 1]. This is a design choice about the shipped
       value, not a literature bound.
 
   - name: StarFormingDiskFactor
@@ -196,10 +197,10 @@ parameters:
     searched: true
     reason: >-
       the range is a factor 5 above the run file's 0.0584 and a factor 50 below it. Its lower end
-      lies a decade below the factor-5 bound, 0.01168, because in the sage16 model a calibration's
-      best point lay on the factor-5 lower bound for this parameter and for `SfrEfficiency` and
-      `QuasarModeEfficiency`; the wider bound keeps a best point near it inside the search box,
-      not on its face. The Bondi rate carries a factor 1/h beside this parameter, so its
+      lies a decade below the factor-5 bound, 0.01168, as sage16's rule has it: sage16's lower
+      bounds for this parameter, `SfrEfficiency` and `QuasarModeEfficiency` lie a decade below
+      the factor-5 bound, so that a best point near that bound lies inside the search box, not on
+      its face. The Bondi rate carries a factor 1/h beside this parameter, so its
       normalisation is `RadioModeEfficiency` / h, and the range is set about the run file's
       0.0584, not SAGE26's code default 0.08. The modules enforce [0, 1]. This is a design choice
       about the shipped value, not a literature bound.
@@ -220,11 +221,12 @@ parameters:
     searched: true
     reason: >-
       the range is a factor 5 above the run file's 0.005 and a factor 50 below it. Its lower end
-      lies a decade below the factor-5 bound, 0.001, because in the sage16 model a calibration's
-      best point lay on the factor-5 lower bound for this parameter and for `SfrEfficiency` and
-      `RadioModeEfficiency`: its best `QuasarModeEfficiency`, 0.00099, lay below a factor-5
-      lower bound of 0.001. The wider bound keeps a best point near it inside the search box,
-      not on its face. The modules enforce [0, 1]. This is a design choice about the shipped
+      lies a decade below the factor-5 bound, 0.001, as sage16's rule has it: sage16's lower
+      bounds for this parameter, `SfrEfficiency` and `RadioModeEfficiency` lie a decade below
+      the factor-5 bound, so that a best point near that bound lies inside the search box, not on
+      its face. The recorded sage16 set's best `QuasarModeEfficiency`, 0.00099
+      (`bench/calibrations/sage16-millennium-ss10-r2.yaml`), lies below its factor-5 bound of
+      0.001. The modules enforce [0, 1]. This is a design choice about the shipped
       value, not a literature bound.
 
   - name: RecycleFraction
