@@ -24,13 +24,15 @@ under a box that is not a rung of the ladder (a shipped control's, say) is ignor
 
 Nothing is computed here: a value is drawn as the table gives it, multiplied by the one constant
 that takes the table's unit to the axis's, and a bin is placed at the geometric mean of its edges.
-A value of zero or ``nan`` on the vertical axis is not drawn and its line breaks there. A rung, or
-the join control, whose curve in a panel is drawn exactly as an earlier rung's (the same points,
-with the same breaks between them) lies on it, and is marked ``(= <earlier rung>)`` in the legend
-and listed in the caption under "Curves that coincide exactly with an earlier one, so not seen
-separately:". In the budget figure a rung is a position of its own, so a rung whose densities equal
-an earlier rung's exactly is marked ``(= <earlier rung>)`` on its tick and listed under "Rungs whose
-densities equal an earlier rung's exactly:", and is not said to lie on it. ``SCHEMA.md`` describes
+A value on the vertical axis that is not finite and above zero (zero, negative, infinite or
+``nan``) is not drawn and its line breaks there. A rung, or the join control, whose curve in a
+panel is drawn exactly as an earlier rung's (the same points, with the same breaks between them)
+lies on it, and is marked ``(= <earlier rung>)`` in the legend and listed in the caption under
+"Curves that coincide exactly with an earlier one, so not seen separately:". In the budget figure a
+rung is a position of its own, so a rung with at least one drawn density whose densities equal an
+earlier rung's exactly is marked ``(= <earlier rung>)`` on its tick and listed under "Rungs whose
+densities equal an earlier rung's exactly:", and is not said to lie on it; a rung with no drawn
+density is marked as equal to none. ``SCHEMA.md`` describes
 every table, and the plan of the figures' rules is in the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
@@ -1569,8 +1571,8 @@ def _caption_body(name, data):
             f"{_bins(_width(data, 'smf.csv'), 'smf.csv')} Each rung's line is `smf.csv`: every "
             f"galaxy of any `Type` with `StellarMass` above zero. "
             f"{_join_control_sentence(data, 'smf.csv', 'the panels')}{_baryon_sentence(data)} "
-            f"{_observed_sentence(data)} A value that is zero or `nan` is not drawn and its line "
-            "breaks there."
+            f"{_observed_sentence(data)} A value that is not finite and above zero (zero, "
+            "negative, infinite or `nan`) is not drawn and its line breaks there."
         )
     if name == "shmr_ladder":
         return (
@@ -1580,8 +1582,8 @@ def _caption_body(name, data):
             f"{_bins(_width(data, 'shmr.csv'), 'shmr.csv')} Centrals without stars "
             "enter the quantiles as zeros, so a median of zero is not drawn and the line breaks "
             "there. The shaded range is the 16th to 84th percentile of the last rung of each "
-            "package alone, and is broken where either end is zero or `nan`; a drawn interval "
-            "whose neighbours are not drawn is a vertical bar. "
+            "package alone, and is broken where either end is not finite and above zero; a drawn "
+            "interval whose neighbours are not drawn is a vertical bar. "
             f"{_join_control_sentence(data, 'shmr.csv', 'the panels')}"
         ).rstrip()
     if name == "sfrd_ladder":
@@ -1595,8 +1597,8 @@ def _caption_body(name, data):
             f"{_join_control_sentence(data, 'density.csv', 'the panel')}"
             "The rate is an average over the interval before each snapshot (the mass of stars "
             "formed over the snapshot interval divided by the interval's length), not an "
-            "instantaneous rate. A value that is zero or `nan` is not drawn and its line breaks "
-            "there."
+            "instantaneous rate. A value that is not finite and above zero (zero, negative, "
+            "infinite or `nan`) is not drawn and its line breaks there."
         )
     return (
         f"The cosmic density of each baryon reservoir of the {data.box} box at {z0}, in "
@@ -1604,8 +1606,8 @@ def _caption_body(name, data):
         "reservoir's field over every galaxy of the box, over its volume, times 1e10 from the "
         f"table's `1e10 Msun/h per (Mpc/h)^3`. One panel per package: {package_list}, with "
         "one line and marker per reservoir its package has; `CGMgas` is a `sage26` reservoir. A "
-        "value that is zero or `nan` is not drawn and its line breaks there; a rung without its "
-        "table breaks every line."
+        "value that is not finite and above zero (zero, negative, infinite or `nan`) is not drawn "
+        "and its line breaks there; a rung without its table breaks every line."
     )
 
 

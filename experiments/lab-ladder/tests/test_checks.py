@@ -866,8 +866,10 @@ def assert_absent_inputs_are_errors(case: LastRungTests | OneGroupTests, rung: s
     for path in (case.rung(rung), case.shipped("sage16"), case.ladder):
         with case.subTest(path.name):
             shutil.move(path, case.base / "moved")
-            case.errors(case.judge("sage16"), f"{re.escape(str(path))} is absent")
-            shutil.move(case.base / "moved", path)
+            try:
+                case.errors(case.judge("sage16"), f"{re.escape(str(path))} is absent")
+            finally:
+                shutil.move(case.base / "moved", path)
     case.errors(case.judge("sham"), "no package 'sham'")
     case.errors(case.judge("sage16", "uchuu"), "no box 'uchuu'")
 
@@ -881,11 +883,15 @@ def assert_unreadable_inputs_are_errors(
         with case.subTest(path.name):
             text = path.read_text()
             path.write_text(invalid_yaml)
-            case.errors(case.judge("sage16"), f"{re.escape(str(path))} is not readable YAML")
-            path.write_text(text)
+            try:
+                case.errors(case.judge("sage16"), f"{re.escape(str(path))} is not readable YAML")
+            finally:
+                path.write_text(text)
             case.lock(path)
-            case.errors(case.judge("sage16"), f"{re.escape(str(path))} cannot be read")
-            path.chmod(0o644)
+            try:
+                case.errors(case.judge("sage16"), f"{re.escape(str(path))} cannot be read")
+            finally:
+                path.chmod(0o644)
 
 
 class LastRungTests(LadderCase):
@@ -1722,24 +1728,34 @@ class JoinControlTests(LadderCase):
         ):
             with self.subTest(path.name):
                 shutil.move(path, self.base / "moved")
-                result = self.judge()
-                self.errors(result, f"{re.escape(str(path))} is absent")
-                if path == self.control():
-                    self.assertEqual(len(result.reasons), 1, result.reasons)
-                shutil.move(self.base / "moved", path)
+                try:
+                    result = self.judge()
+                    self.errors(result, f"{re.escape(str(path))} is absent")
+                    if path == self.control():
+                        self.assertEqual(len(result.reasons), 1, result.reasons)
+                finally:
+                    shutil.move(self.base / "moved", path)
         self.errors(self.judge("uchuu"), "no box 'uchuu'")
         for old, new in (("hubble_h: 0.73", "hubble_h: 0"), ("hubble_h: 0.73", "hubble_h: 7.3e-1")):
             with self.subTest(new):
                 text = self.info().read_text()
                 replace_text(self.info(), old, new)
-                self.errors(self.judge(), r"simulation\.cosmology\.hubble_h is .*not a positive")
-                self.info().write_text(text)
+                try:
+                    self.errors(
+                        self.judge(), r"simulation\.cosmology\.hubble_h is .*not a positive"
+                    )
+                finally:
+                    self.info().write_text(text)
         for path in (self.rung(JOIN), self.shipped("sage16")):
             with self.subTest(f"{path.name} without the parameter"):
                 text = path.read_text()
                 replace_text(path, "    ReIncorporationFactor:", "    Other:")
-                self.errors(self.judge(), r"has no parameter ReIncorporationFactor, which join_c")
-                path.write_text(text)
+                try:
+                    self.errors(
+                        self.judge(), r"has no parameter ReIncorporationFactor, which join_c"
+                    )
+                finally:
+                    path.write_text(text)
         replace_text(
             self.shipped("sage16"),
             "FeedbackReheatingEpsilon: 3.0",
