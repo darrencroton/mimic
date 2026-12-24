@@ -147,6 +147,22 @@ GROUPS = (
                 "sham pipeline order unit tests",
                 SHAM_MODULES / "_tests/test_unit_sham_pipeline_order.c",
             ),
+            Test(
+                "sham random number unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_random.c",
+            ),
+            Test(
+                "sham mass function unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_mass_function.c",
+            ),
+            Test(
+                "sham target table unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_target_table.c",
+            ),
+            Test(
+                "sham scatter unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_scatter.c",
+            ),
         ),
     ),
     Group(

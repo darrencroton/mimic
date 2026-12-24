@@ -12,5 +12,9 @@ module:
   tests:
     unit:
       - test_unit_sham_pipeline_order.c
+      - test_unit_sham_random.c
+      - test_unit_sham_mass_function.c
+      - test_unit_sham_target_table.c
+      - test_unit_sham_scatter.c
     integration:
       - test_integration_sham_history_pipeline.py

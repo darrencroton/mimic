@@ -12,6 +12,9 @@ module:
   additional_files:
     - ../../shared/sham_history.c
     - ../../shared/sham_pipeline.c
+    - ../../shared/sham_mass_function.c
+    - ../../shared/sham_target_table.c
+    - ../../shared/sham_scatter.c
 
   dependencies:
     properties:
