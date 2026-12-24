@@ -1,12 +1,13 @@
 # Mimic sage16 Parameter Ranges
 #
 # The range and sampling scale of each sage16 run-file parameter that the calibration bench
-# (bench/mimic-bench) reads, and whether the bench searches it. Defaults are the run file's
-# values under modules.parameters and are not repeated here.
+# (bench/mimic-bench) reads, and whether the bench searches it. Defaults come from
+# modules.parameters in the run file. Entries have no separate default key.
 #
 # Each entry carries, in this order: name (a modules.parameters key), description (what the
 # parameter does), range ([low, high], containing the run file's value), scale (log or linear),
-# searched (true to vary it; false to hold it at the run file's value) and reason.
+# searched (true to vary it; false to hold it at the run file's value) and reason. All parameter
+# values are dimensionless.
 
 parameters:
 

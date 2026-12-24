@@ -159,12 +159,10 @@ SAGE16_EXPECTED = [
 searched: the fourteen less GlobalBaryonFraction and RecycleFraction, which are held."""
 
 SAGE16_DESCRIPTIONS = {
-    "GlobalBaryonFraction": "Cosmic baryon fraction",
     "Yield": "Metal yield per unit stellar mass formed",
 }
-"""The two sage16 descriptions that are not the run file's comment beside the parameter: that
-comment attributes the baryon fraction's 0.17 to Planck 2018, whose value it is not, and gives
-the yield per unit stellar mass where it is per unit mass of stars formed."""
+"""The one sage16 description that is not the run file's comment beside the parameter: that
+comment gives the yield per unit stellar mass where it is per unit mass of stars formed."""
 
 
 def ranges_text(entries: list[dict], header: str = "parameters:\n") -> str:
@@ -377,8 +375,8 @@ class TestSage16ParameterRanges(unittest.TestCase):
         )
 
         # Defaults read independently of the reader, with PyYAML's safe loader; descriptions
-        # are the run file's comment beside each parameter, word for word, but for the two of
-        # SAGE16_DESCRIPTIONS, each of which differs from that comment.
+        # are the run file's comment beside each parameter, word for word, but for the one of
+        # SAGE16_DESCRIPTIONS, which differs from that comment.
         text = template_path.read_text()
         run_file = yaml.safe_load(text)["modules"]["parameters"]
         comments = dict(re.findall(r"^ {4}(\w+): *\S+ +# *(.*?) *$", text, flags=re.MULTILINE))
