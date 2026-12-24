@@ -556,17 +556,19 @@ def test_schechter_term_without_a_density_does_not_overflow():
 
 def test_black_hole_mass_function_skips_without_assigned_black_holes():
     """A run that assigned no black hole mass, its module listed or not, skips the figure with a
-    reason; the same run with assigned rows draws it."""
+    reason; a run with assigned rows draws it."""
     parameters = {"ShamBlackHoleTarget" + name: v for name, v in unprefixed(TARGET).items()}
-    # A run that does not list the module has none of its parameters either
+    listed = {"EnabledModules": {"parameters": parameters}}
     cases = (
-        ("not listed", {}, [-3] * 5),
-        ("listed", {"EnabledModules": {"parameters": parameters}}, [0, -1, -2, 0, -2]),
-    )
-    for case, params, statuses in cases:
+        # What a run without the module writes, which has none of its parameters either
+        ("not listed", {}, 0.0, [-3] * 5),
         # Positive masses, so that the status alone decides
+        ("not listed, positive masses", {}, 1.0, [-3] * 5),
+        ("listed, positive masses", listed, 1.0, [0, -1, -2, 0, -2]),
+    )
+    for case, params, mass, statuses in cases:
         sample = np.rec.fromarrays(
-            [np.ones(5, dtype=np.float32), np.array(statuses, dtype=np.int32)],
+            [np.full(5, mass, dtype=np.float32), np.array(statuses, dtype=np.int32)],
             names=["BlackHoleMass", "BlackHoleMassStatus"],
         )
         with mock.patch.object(SHAM_BHMF, "save_and_close_figure") as save:

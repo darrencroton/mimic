@@ -761,7 +761,7 @@ def test_repeat_and_seed():
     assert first_lines == again_lines, "the log lines of the repeated run differ"
     changed = 0
     # Two independent draws of width 0.2 dex round to one float with probability at most
-    # log10(1 + 2^-23) / (0.2 sqrt(2 pi)) = 1.04e-7, so all 13 masses differ with probability
+    # log10(1 + 2^-23) / (0.2 sqrt(2 pi)) = 1.03e-7, so all 13 masses differ with probability
     # above 0.999998.
     for snapshot, rows in first.items():
         for field in rows.dtype.names:
