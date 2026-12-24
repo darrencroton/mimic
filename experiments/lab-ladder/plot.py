@@ -597,6 +597,26 @@ def rung_directories(product, ladder, box):
     return tuple(rung for rung in ladder.rungs if (base / rung).is_dir())
 
 
+def _absent_snapshots(tables, control, wanted):
+    """Return an :class:`Absent` for each snapshot a table is drawn at that the table lacks.
+
+    ``tables`` maps ``(run, file name)`` to its table, ``control`` is the join control's name or
+    None, and ``wanted`` gives the snapshots each file is drawn at. A table is drawn on the
+    figures of its file, and the join control's on those it is drawn on alone.
+    """
+    absent = []
+    for (run, name), table in tables.items():
+        figures = SNAPSHOT_FIGURES.get(name, ())
+        if run == control:
+            figures = tuple(f for f in figures if f in JOIN_CONTROL_FIGURES[name])
+        if not figures:
+            continue
+        for snapshot in dict.fromkeys(wanted[name]):
+            if not table.has(snapshot):
+                absent.append(Absent(table.path, figures, snapshot))
+    return absent
+
+
 def read_box(product, ladder, box, emit=None):
     """Read and check every table of ``box``, choose its snapshots and return a :class:`BoxData`.
 
@@ -659,15 +679,7 @@ def read_box(product, ladder, box, emit=None):
         "shmr.csv": (z0, z_high),
         "density.csv": (z0,),
     }
-    for (run, name), table in tables.items():
-        figures = SNAPSHOT_FIGURES.get(name, ())
-        if run == control:
-            figures = tuple(f for f in figures if f in JOIN_CONTROL_FIGURES[name])
-        if not figures:
-            continue
-        for snapshot in dict.fromkeys(wanted[name]):
-            if not table.has(snapshot):
-                absent.append(Absent(table.path, figures, snapshot))
+    absent.extend(_absent_snapshots(tables, control, wanted))
     for item in absent:
         emit(f"{box}: {item}")
     return BoxData(box, ladder, tables, observed, redshift, z0, z_high, absent)
@@ -1094,6 +1106,69 @@ def _draw_observed(ax, observed, data, result, panel):
     return handle, _mark(label, NOTHING if nothing else "")
 
 
+@dataclass(frozen=True)
+class _SnapshotCurve:
+    """What a figure of curves by snapshot draws from one table: the file, the column and the
+    factor that gives the drawn values, and the panel's limits."""
+
+    table: str
+    column: str
+    factor: float
+    xlim: tuple
+    ylim: tuple
+
+
+SMF_CURVE = _SnapshotCurve("smf.csv", "number_density", NUMBER_DENSITY_FACTOR, SMF_XLIM, SMF_YLIM)
+SHMR_CURVE = _SnapshotCurve("shmr.csv", "stellar_mass_median", MASS_FACTOR, SHMR_XLIM, SHMR_YLIM)
+
+
+def _draw_snapshot_curves(ax, data, result, panel, snapshot, curve, drawn):
+    """Draw a package's rungs, and the join control where it belongs, on one panel.
+
+    ``panel`` is the panel's ``(package, rungs, styles)`` and ``drawn`` its
+    ``(handles, labels, series)``, to which each curve's legend entry and series are added.
+
+    Returns:
+        The names of the curves the panel holds, the join control's last when it is drawn.
+    """
+    package, rungs, styles = panel
+    handles, labels, series = drawn
+    where = f"snapshot {snapshot}"
+    for rung in rungs:
+        colour, style = styles[rung]
+        table = data.usable(rung, curve.table, snapshot)
+        values = [] if table is None else table.data[snapshot][curve.column]
+        if table is not None:
+            x = _centres(table, snapshot)
+            y = np.asarray(values) * curve.factor
+            _line(ax, f"curve:{rung}", x, y, colour, style)
+            _warn(result, data.box, f"{rung} ({where})", _outside(x, y, curve.xlim, curve.ylim))
+            result.sources.append(table.path)
+            series.append((rung, x, y))
+        state = _state(table, values)
+        if state == NOTHING:
+            result.nothing.append(f"{rung}, {where}")
+        handles.append(_rung_handle(colour, style))
+        labels.append(_mark(short_name(rung), state))
+    if package != _control_package(data):
+        return rungs
+    control = data.ladder.join_control.name
+    _draw_join_control(
+        ax,
+        data,
+        result,
+        data.usable(control, curve.table, snapshot),
+        lambda table: (
+            _centres(table, snapshot),
+            np.asarray(table.data[snapshot][curve.column]) * curve.factor,
+        ),
+        (curve.xlim, curve.ylim),
+        where,
+        drawn,
+    )
+    return (*rungs, control)
+
+
 def figure_smf(data):
     """Draw ``smf_ladder``: the stellar mass function, the packages by the two redshifts."""
     styles = rung_styles(data.ladder)
@@ -1108,44 +1183,15 @@ def figure_smf(data):
             ax = axes[row][column]
             handles, labels, series = [], [], []
             baryon = _draw_baryon(ax, data, snapshot, result, package)
-            for rung in rungs:
-                colour, style = styles[rung]
-                table = data.usable(rung, "smf.csv", snapshot)
-                values = [] if table is None else table.data[snapshot]["number_density"]
-                if table is not None:
-                    x = _centres(table, snapshot)
-                    y = np.asarray(values) * NUMBER_DENSITY_FACTOR
-                    _line(ax, f"curve:{rung}", x, y, colour, style)
-                    _warn(
-                        result,
-                        data.box,
-                        f"{rung} (snapshot {snapshot})",
-                        _outside(x, y, SMF_XLIM, SMF_YLIM),
-                    )
-                    result.sources.append(table.path)
-                    series.append((rung, x, y))
-                state = _state(table, values)
-                if state == NOTHING:
-                    result.nothing.append(f"{rung}, snapshot {snapshot}")
-                handles.append(_rung_handle(colour, style))
-                labels.append(_mark(short_name(rung), state))
-            curves = rungs
-            if package == _control_package(data):
-                control = data.ladder.join_control.name
-                _draw_join_control(
-                    ax,
-                    data,
-                    result,
-                    data.usable(control, "smf.csv", snapshot),
-                    lambda table, s=snapshot: (
-                        _centres(table, s),
-                        np.asarray(table.data[s]["number_density"]) * NUMBER_DENSITY_FACTOR,
-                    ),
-                    (SMF_XLIM, SMF_YLIM),
-                    f"snapshot {snapshot}",
-                    (handles, labels, series),
-                )
-                curves = (*rungs, control)
+            curves = _draw_snapshot_curves(
+                ax,
+                data,
+                result,
+                (package, rungs, styles),
+                snapshot,
+                SMF_CURVE,
+                (handles, labels, series),
+            )
             _note_coincident(result, curves, labels, series, f"snapshot {snapshot}")
             handles.append(baryon[0])
             labels.append(baryon[1])
@@ -1176,44 +1222,15 @@ def figure_shmr(data):
         for column, snapshot in enumerate(snapshots):
             ax = axes[row][column]
             handles, labels, series = [], [], []
-            for rung in rungs:
-                colour, style = styles[rung]
-                table = data.usable(rung, "shmr.csv", snapshot)
-                values = [] if table is None else table.data[snapshot]["stellar_mass_median"]
-                if table is not None:
-                    x = _centres(table, snapshot)
-                    y = np.asarray(values) * MASS_FACTOR
-                    _line(ax, f"curve:{rung}", x, y, colour, style)
-                    _warn(
-                        result,
-                        data.box,
-                        f"{rung} (snapshot {snapshot})",
-                        _outside(x, y, SHMR_XLIM, SHMR_YLIM),
-                    )
-                    result.sources.append(table.path)
-                    series.append((rung, x, y))
-                state = _state(table, values)
-                if state == NOTHING:
-                    result.nothing.append(f"{rung}, snapshot {snapshot}")
-                handles.append(_rung_handle(colour, style))
-                labels.append(_mark(short_name(rung), state))
-            curves = rungs
-            if package == _control_package(data):
-                control = data.ladder.join_control.name
-                _draw_join_control(
-                    ax,
-                    data,
-                    result,
-                    data.usable(control, "shmr.csv", snapshot),
-                    lambda table, s=snapshot: (
-                        _centres(table, s),
-                        np.asarray(table.data[s]["stellar_mass_median"]) * MASS_FACTOR,
-                    ),
-                    (SHMR_XLIM, SHMR_YLIM),
-                    f"snapshot {snapshot}",
-                    (handles, labels, series),
-                )
-                curves = (*rungs, control)
+            curves = _draw_snapshot_curves(
+                ax,
+                data,
+                result,
+                (package, rungs, styles),
+                snapshot,
+                SHMR_CURVE,
+                (handles, labels, series),
+            )
             _note_coincident(result, curves, labels, series, f"snapshot {snapshot}")
             last = rungs[-1]
             colour = styles[last][0]
