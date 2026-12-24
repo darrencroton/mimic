@@ -178,13 +178,19 @@ make check-docs check-format
 **Keep a reference run** before you change anything, so that you can show afterwards what did not change:
 
 ```bash
-make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
-mkdir -p output/reference
-./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml > output/reference/stars.log
-./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml
-cp -r output/sham-micro-uchuu-ascii-horizontal output/reference/stars
-cp -r output/sham-micro-uchuu-ascii-horizontal-black-holes output/reference/both
+if [ -e output/reference ]; then
+  echo "output/reference exists and is kept as it is: move it away to take a new reference"
+else
+  make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal &&
+    mkdir -p output/reference &&
+    ./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml > output/reference/stars.log &&
+    ./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml &&
+    cp -r output/sham-micro-uchuu-ascii-horizontal output/reference/stars &&
+    cp -r output/sham-micro-uchuu-ascii-horizontal-black-holes output/reference/both
+fi
 ```
+
+One reference serves all the recipes. It has to be taken from the unchanged package; to take a new one, first move the old `output/reference` away.
 
 **Comparing two outputs.** This script checks that every column of the first output is in the second with the same bytes. Extra columns in the second are allowed.
 
@@ -380,7 +386,7 @@ rename $old/_tests/test_integration_sham_match_black_hole_mass.py \
   $new/_tests/test_integration_sham_match_gas_mass.py
 ```
 
-4. `sham_match_gas_mass.c`: delete what is the black hole mass's alone, which is the pairs line: `STELLAR_MASS_MODULE_NAME`, `stellar_mass_matched`, `log_pairs()`, and everything in `_process_snapshot()` after the call of `sham_matching_process()`, which it returns. Keep the `_init()`, `_process_snapshot()` and `_cleanup()` names, which the core finds by the module name, and the calls of `sham_check_matching_order()` and `sham_matching_init()`. The `struct ShamMatchDefinition` now names your module, `quantity=gas_mass` for the log, the parameter prefixes `ShamGasMass` and `ShamGasTarget`, the two streams and your `store()`. The module writes `SHAM setup` at startup, and `SHAM floor` and `SHAM audit` at each output snapshot, as the others do.
+4. `sham_match_gas_mass.c`: delete what is the black hole mass's alone, which is the pairs line: `STELLAR_MASS_MODULE_NAME`, `stellar_mass_matched`, `log_pairs()`, and everything in `_process_snapshot()` after the call of `sham_matching_process()`, which it returns. Keep the `_init()`, `_process_snapshot()` and `_cleanup()` names, which the core finds by the module name, and the calls of `sham_check_matching_order()` and `sham_matching_init()`. The `struct ShamMatchDefinition` now names your module, `quantity=gas_mass` for the log, the parameter prefixes `ShamGasMass` and `ShamGasTarget`, the two streams and your `store()`. The module writes `SHAM setup` at startup, and `SHAM floor` and `SHAM audit` at each output snapshot, as the others do. Correct the copied file's header comment: after the renaming it still describes the count of rows without a stellar mass, which you have deleted, and places the module after `sham_match_stellar_mass` alone, although it comes after `sham_match_black_hole_mass` too.
 5. `module_info.yaml`: remove `StellarMassStatus` from `dependencies.properties`, and check the description. Do not list the shared sources in `additional_files`: `sham_halo_history` lists them, and the unit-test runner would link them twice. Add `README.md` with the contract, as the other two modules have.
 6. The order rule. `shared/sham_pipeline.c`: append `"sham_match_gas_mass",` to `sham_matching_modules[]`. Its place there is its place in `modules.post_snapshot`: a run that lists more than one must list them in this order, and each at most once.
 7. A run file. Copy `input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml` to `input/sham_micro-uchuu-ascii-horizontal-gas.yaml` **(made up)**. Add `- sham_match_gas_mass: process_snapshot` as the third entry under `post_snapshot`, set `output_directory: output/sham-gas`, and add the module's parameters under `modules.parameters`. The target here is the fixture's stellar one, so that rows are assigned; put your own in its place:
@@ -431,7 +437,7 @@ The integration test needs the pairs line taken out of `test_log_lines()`: the `
 
 10. The fuzzer, `scripts/fuzz_pipeline.py`, names the modules in patterns that a search for the module names misses. In `_VALIDATION_PATTERN`, change `sham_match_(?:stellar|black_hole)_mass` to `sham_match_(?:stellar|black_hole|gas)_mass`, and `Required model parameter 'ShamBlackHole` to `Required model parameter 'Sham(?:BlackHole|Gas)`.
 11. `modules/_tests/test_integration_sham_history_pipeline.py`: `test_unmatched_rows_say_so()` lists what a run without matching modules writes. Add `"GasMass": 0.0` and `"GasMassStatus": -3` to its `expected`, and name them in its docstring. That list names properties and not modules, so search for those too: `git grep -n "BlackHoleMass" -- models/sham tests scripts` shows every place that names the black hole mass's, and each needs a decision for yours.
-12. Every other list, count or sentence about the modules. On this page: the opening sentence, which says what the package assigns; *A run lists up to four modules* and the module table under it; the [Output Contract](#output-contract) table; under [Parameters](#parameters), the list and *which both matching modules read*; under [Package Contents](#package-contents), *the two matched quantities*, *the four modules* and the run files; and *the two matching modules* under [Build, Run, and Test](#build-run-and-test). `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
+12. Every other list, count or sentence about the modules. On this page: the opening sentence, which says what the package assigns; *A run lists up to four modules* and the module table under it; the [Output Contract](#output-contract) table; under [Parameters](#parameters), the list and *which both matching modules read*; under [Package Contents](#package-contents), *the two matched quantities*, *the four modules* and the run files; and *the two matching modules* under [Build, Run, and Test](#build-run-and-test). The case counts and *two matching modules* in `tests/README.md` and `.agents/skills/mimic-validation-and-qa/SKILL.md`, under `make tests-snapshot-global`, change too, and a search for `sham_match_` misses them. `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
 
 **Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`, `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-gas.yaml`, and `python3 scripts/fuzz_pipeline.py --model sham --simulation micro-uchuu-ascii-horizontal --runs 300`, which must end with `0 failed`. (`--seed` replays that one seed and ignores `--runs`.)
 
@@ -507,7 +513,7 @@ static void list_keep_pipeline(void) {
 5. `scripts/fuzz_pipeline.py` names the survival module in two places. In `_VALIDATION_PATTERN`, change `sham_(?:halo_history|retire_orphans) needs` to `sham_(?:halo_history|retire_orphans|keep_orphans) needs`, so that its refusal counts as deliberate. In `_close_sham_dependencies()`, the pair `("sham_halo_history", "sham_retire_orphans")` closes a sampled pipeline with the survival module that the canonical run file `input/sham_micro-uchuu-ascii-horizontal.yaml` lists. Leave it while that file lists `sham_retire_orphans`; change the name if your copy's canonical run file lists the new module.
 6. A run file: copy `input/sham_micro-uchuu-ascii-horizontal.yaml` to `input/sham_micro-uchuu-ascii-horizontal-keep.yaml` **(made up)**, set `output_directory: output/sham-keep` and replace `sham_retire_orphans` with `sham_keep_orphans`.
 
-7. This page now counts one module too few. Correct *A run lists up to four modules* and add a row to the module table under it; *The first two run together or not at all*, below that table, is now the history module and one survival module; under [Parameters](#parameters) the new module, like `sham_retire_orphans`, takes none; and correct *the four modules* under [Package Contents](#package-contents).
+7. *A run lists up to four modules*, at the top of this page, stays true, since a run has exactly one survival module: say there that `sham_keep_orphans` is an alternative to `sham_retire_orphans`, and add its row to the module table as such. *The first two run together or not at all*, below that table, is now the history module and one survival module; under [Parameters](#parameters) the new module, like `sham_retire_orphans`, takes none. The package's own count, *the four modules* under [Package Contents](#package-contents), becomes five. The new unit test also changes the case count of `make tests-snapshot-global` in `tests/README.md` and `.agents/skills/mimic-validation-and-qa/SKILL.md`.
 
 Run the standard commands, rebuild, run `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-keep.yaml > output/sham-keep.log`, and look at the rows and the candidates:
 
