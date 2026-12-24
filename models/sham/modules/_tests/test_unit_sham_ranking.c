@@ -104,7 +104,10 @@ static void fill_haloes(void) {
     galaxy->ShamVvirAtMpeak = haloes[i].vvir_at_peak;
     galaxy->ShamSnapResolved = haloes[i].snap_resolved;
     galaxy->ShamMajorMergerMass = haloes[i].merger_mass;
-    memcpy(galaxy->ShamMpeakHistory, haloes[i].history, sizeof(haloes[i].history));
+    /* a simulation may have fewer snapshots than the fixture */
+    for (int s = 0; s < SHAM_TEST_CONTEXT_SNAPSHOTS && s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
+      galaxy->ShamMpeakHistory[s] = haloes[i].history[s];
+    }
   }
 }
 
@@ -643,6 +646,35 @@ int test_failed_coupling_writes_nothing(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test   test_missing_property
+ * @brief  Ranking on no property, and coupling a ranking that names none, are refused and say so
+ */
+int test_missing_property(void) {
+  fill_equal(4, 1, 1);
+  const struct SnapshotContext ctx = sham_test_context(SNAPSHOT);
+  const struct ShamPopulation population = whole_snapshot(4);
+  struct ShamRanking ranking;
+  TEST_ASSERT(sham_capture_log(), "a log file is needed");
+  int rc = sham_rank_rows(&ctx, &population, sham_find_rank_property("spin"), NULL, SEED, &ranking,
+                          NULL);
+  const char *log = sham_captured_log();
+  TEST_ASSERT(rc == -1 && strstr(log, "SHAM rank: called without a property") != NULL, "no rank");
+  TEST_ASSERT(ranking.rank == NULL && ranking.count == 0, "the ranking is empty");
+
+  static const double correlations[] = {1.0, -1.0, 0.6};
+  for (size_t i = 0; i < COUNT(correlations); i++) {
+    TEST_ASSERT(sham_capture_log(), "a log file is needed");
+    rc = sham_couple_ranks(&ctx, &population, correlations[i], SHAM_STREAM_BLACK_HOLE_MASS_COUPLING,
+                           SEED, &ranking, NULL);
+    log = sham_captured_log();
+    TEST_ASSERT(rc == -1 && strstr(log, "SHAM couple: the ranking names no property") != NULL,
+                "no coupling");
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -666,6 +698,7 @@ int main(void) {
   TEST_RUN(test_refused_coupling);
   TEST_RUN(test_coupled_ranks_alone);
   TEST_RUN(test_failed_coupling_writes_nothing);
+  TEST_RUN(test_missing_property);
 
   TEST_SUMMARY();
   return TEST_RESULT();

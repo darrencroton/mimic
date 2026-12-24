@@ -1,8 +1,9 @@
 # Mimic SHAM Galaxy Properties Metadata
 #
-# The subhalo abundance matching package declares the stellar mass it assigns,
-# the two peak proxies it accumulates along each resolved branch, the flag that
-# marks rows outside the matched sample, and the halo history of each branch.
+# The subhalo abundance matching package declares the stellar mass it assigns
+# and the outcome of the assignment, the two peak proxies it accumulates along
+# each resolved branch, the flag that marks rows outside the matched sample, and
+# the halo history of each branch.
 # Every other output field (positions, velocities, masses, identities) is core
 # or simulation catalogue data.
 #
@@ -26,6 +27,21 @@ galaxy_properties:
     output_source: galaxy_property
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (generous upper bound)
     sentinels: [0.0]  # Legitimate to have no stars yet
+
+  - name: StellarMassStatus
+    type: int
+    units: dimensionless
+    description: >-
+      Outcome of the stellar mass matching (1 = mass assigned, 0 = not in the catalogue, -1 = rank
+      property unresolved, -2 = beyond the target mass function, -3 = not matched)
+    output: true
+    init_source: default
+    init_value: -3  # SHAM_STATUS_NOT_MATCHED
+    output_source: galaxy_property
+    range: [-3, 1]
+    notes: >-
+      Written by sham_match_stellar_mass; -3 on every row of a run without it and of a snapshot that
+      is not in the output list. enum ShamStatus in shared/sham_assignment.h names the values.
 
   # =============================================================================
   # SHAM PROXIES AND SAMPLE FLAG
@@ -61,15 +77,14 @@ galaxy_properties:
     description: SHAM sample flag (1 = not a sample member, StellarMass 0; 0 = rank-matched member)
     output: true
     init_source: default
-    init_value: 0
+    init_value: 1  # Not a member until a mass is assigned
     output_source: galaxy_property
     range: [0, 1]
     notes: >-
-      sham_rank_match sets 1 on every row in pre_timestep, then 0 on each candidate it assigns a
-      stellar mass at an output snapshot. Rows below the ShamMinVpeak completeness floor, masked
-      candidates below the target's mass floor, and every row of a non-output snapshot keep 1.
-      Consumers select the sample with ShamGhost == 0; the other rows stay in output so halo
-      catalogues remain complete.
+      Written by whichever of sham_match_stellar_mass and sham_rank_match a run lists: 0 on each row
+      it assigns a stellar mass at an output snapshot (StellarMassStatus 1 for the former), and 1 on
+      every other row and at every other snapshot. Consumers select the sample with ShamGhost == 0;
+      the other rows stay in output so halo catalogues remain complete.
 
   # =============================================================================
   # BRANCH HISTORY (sham_halo_history)

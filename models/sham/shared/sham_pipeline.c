@@ -27,10 +27,16 @@ const char *const sham_survival_modules[] = {
     NULL,
 };
 
+const char *const sham_matching_modules[] = {
+    "sham_match_stellar_mass",
+    NULL,
+};
+
 /** Where one module is listed, gathered over every configured phase */
 struct ModulePlaces {
   const char *module;      /**< Module searched for */
-  int pre_timestep;        /**< Its entries in modules.pre_timestep */
+  const char *home;        /**< The one phase it may be in */
+  int entries;             /**< Its entries there */
   const char *other_phase; /**< First other phase that lists it, or NULL */
 };
 
@@ -40,23 +46,23 @@ static void find_module_visitor(const char *phase_name, struct PhaseModuleConfig
   struct ModulePlaces *places = userdata;
   const int entries = module_count_phase_entries(places->module, modules, num_modules,
                                                  PROCESSING_MODE_FULL_HALO, NULL);
-  if (strcmp(phase_name, "pre_timestep") == 0) {
-    places->pre_timestep = entries;
+  if (strcmp(phase_name, places->home) == 0) {
+    places->entries = entries;
   } else if (entries > 0 && places->other_phase == NULL) {
     places->other_phase = phase_name;
   }
 }
 
-/** @brief Count a module's entries in pre_timestep; -1 after logging if another phase lists it */
-static int count_in_pre_timestep(const char *module) {
-  struct ModulePlaces places = {.module = module, .pre_timestep = 0, .other_phase = NULL};
+/** @brief Count a module's entries in its one phase; -1 after logging if another phase lists it */
+static int count_in_phase(const char *module, const char *home) {
+  struct ModulePlaces places = {.module = module, .home = home, .entries = 0, .other_phase = NULL};
   for_each_phase(find_module_visitor, &places);
   if (places.other_phase != NULL) {
-    ERROR_LOG("%s: %s is listed in phase '%s'; it runs only in modules.pre_timestep", ORDER_RULE,
-              module, places.other_phase);
+    ERROR_LOG("%s: %s is listed in phase '%s'; it runs only in modules.%s", ORDER_RULE, module,
+              places.other_phase, home);
     return -1;
   }
-  return places.pre_timestep;
+  return places.entries;
 }
 
 int sham_check_pipeline_order(const char *const *survival_modules) {
@@ -69,7 +75,7 @@ int sham_check_pipeline_order(const char *const *survival_modules) {
     return -1;
   }
 
-  const int history_entries = count_in_pre_timestep(history);
+  const int history_entries = count_in_phase(history, "pre_timestep");
   if (history_entries < 0) {
     return -1;
   }
@@ -81,7 +87,7 @@ int sham_check_pipeline_order(const char *const *survival_modules) {
 
   const char *survival = NULL;
   for (const char *const *name = survival_modules; *name != NULL; name++) {
-    const int entries = count_in_pre_timestep(*name);
+    const int entries = count_in_phase(*name, "pre_timestep");
     if (entries < 0) {
       return -1;
     }
@@ -114,6 +120,37 @@ int sham_check_pipeline_order(const char *const *survival_modules) {
               "changes the rows that show each merger",
               ORDER_RULE, survival, history);
     return -1;
+  }
+  return 0;
+}
+
+int sham_check_matching_order(const char *const *matching_modules) {
+  if (sham_check_pipeline_order(sham_survival_modules) != 0) {
+    return -1;
+  }
+  const char *before = NULL;
+  for (const char *const *name = matching_modules; *name != NULL; name++) {
+    const int entries = count_in_phase(*name, "post_snapshot");
+    if (entries < 0) {
+      return -1;
+    }
+    if (entries == 0) {
+      continue;
+    }
+    if (entries > 1) {
+      ERROR_LOG(
+          "%s: matching module %s must be listed at most once in modules.post_snapshot (found "
+          "%d entries)",
+          ORDER_RULE, *name, entries);
+      return -1;
+    }
+    if (before != NULL && !module_precedes_in_phase(before, *name, MimicConfig.post_snapshot,
+                                                    MimicConfig.num_post_snapshot)) {
+      ERROR_LOG("%s: matching module %s must come after %s in modules.post_snapshot", ORDER_RULE,
+                *name, before);
+      return -1;
+    }
+    before = *name;
   }
   return 0;
 }

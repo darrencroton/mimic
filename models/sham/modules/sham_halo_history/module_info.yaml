@@ -19,6 +19,7 @@ module:
     - ../../shared/sham_rank_property.c
     - ../../shared/sham_ranking.c
     - ../../shared/sham_assignment.c
+    - ../../shared/sham_matching.c
 
   dependencies:
     properties:

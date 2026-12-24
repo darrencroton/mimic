@@ -340,6 +340,18 @@ int test_schechter_domain(void) {
     TEST_ASSERT(rc == cases[i].status, cases[i].name);
     sham_mass_function_free(&f);
   }
+
+  /* a lowest mass just above the highest, 120 Ms: the message must tell them apart */
+  const double highest = good.log_mstar + log10(120.0);
+  const double lowest = highest + 1.0e-9;
+  struct ShamMassFunction f;
+  char expected_mass[128];
+  snprintf(expected_mass, sizeof(expected_mass),
+           "lowest log10 M = %.17g is not below the highest, %.17g,", lowest, highest);
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+  const int too_high = sham_mass_function_schechter(&good, lowest, good.hubble_ref, &f);
+  TEST_ASSERT(strstr(sham_captured_log(), expected_mass) != NULL && too_high == -1,
+              "the two masses are given in full");
   check_memory_leaks();
   return TEST_PASS;
 }

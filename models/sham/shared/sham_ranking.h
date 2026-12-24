@@ -43,9 +43,9 @@ struct ShamRanking {
 /**
  * @brief   Rank a population on a halo property
  *
- * The population may be the catalogue or any other: no mass function is involved. Fails for a row
- * without a galaxy, a resolved row whose property is not finite or is negative, a UniqueGalaxyID
- * repeated on this task, and parameters the property refuses.
+ * The population may be the catalogue or any other: no mass function is involved. Fails without a
+ * property, for a row without a galaxy, a resolved row whose property is not finite or is negative,
+ * a UniqueGalaxyID repeated on this task, and parameters the property refuses.
  *
  * Scratch: 16 bytes per row of the population, and what module_snapshot_rank() takes. The ranking
  * keeps 8 bytes per row.
@@ -67,9 +67,10 @@ int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulatio
 /**
  * @brief   Replace the ranks of a population by a second order, correlated with the first
  *
- * Complete over all tasks when it returns. Fails for a rho_S outside [-1, 1], for any other than 1
- * if the property ranked on can be unresolved, and for a ranking with another number of rows than
- * the population. On failure the ranks are as they were.
+ * Complete over all tasks when it returns. Fails for a ranking that names no property, for a rho_S
+ * outside [-1, 1], for any other than 1 if the property ranked on can be unresolved, and for a
+ * ranking with another number of rows than the population. On failure the ranks are as they were,
+ * and the caller still releases them.
  *
  * The Gaussians are drawn afresh at every snapshot, whatever the scatter in mass does.
  *

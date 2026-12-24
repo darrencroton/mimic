@@ -5,6 +5,7 @@
  * - every violation of the rule, and the pipelines it accepts, as rows of one table. Each row runs
  *   the shared check, and the init() of every module it lists that must call that check
  * - two survival modules in one run, with a list that has a second entry, since the package has one
+ * - the place and the order of the matching modules, with a list that has a second entry too
  * - the same rule through the core's startup, with the pipeline of sham_rank_match, which lists
  *   neither module and must start as if the rule did not exist
  */
@@ -31,12 +32,16 @@ extern int sham_halo_history_init(void);
 extern int sham_halo_history_cleanup(void);
 extern int sham_retire_orphans_init(void);
 extern int sham_retire_orphans_cleanup(void);
+extern int sham_match_stellar_mass_init(void);
+extern int sham_match_stellar_mass_cleanup(void);
 
 #define HISTORY "sham_halo_history"
 #define RETIRE "sham_retire_orphans"
 #define RANK "sham_rank_match"
 #define OTHER "another_module"
 #define SECOND_SURVIVAL "sham_second_survival"
+#define MATCH "sham_match_stellar_mass"
+#define SECOND_MATCH "sham_second_match"
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
@@ -84,13 +89,27 @@ static bool lists(const struct PipelineCase *row, const char *module) {
   return false;
 }
 
-/** @brief A configuration valid for both modules, with the row's pipeline */
+/** @brief What sham_match_stellar_mass needs beside its phase, with the shipped Schechter target */
+static void add_matching_parameters(void) {
+  MimicConfig.BoxSize = SHAM_TEST_BOX_SIZE;
+  MimicConfig.Hubble_h = SHAM_TEST_HUBBLE;
+  sham_add_parameter("ShamSeed", "42");
+  sham_add_parameter("ShamPersistentScatter", "0");
+  sham_add_parameter("ShamStellarMassProperty", "vpeak");
+  sham_add_parameter("ShamStellarMassScatter", "0");
+  for (int k = 0; k < SHAM_NUM_PARAMETERS; k++) {
+    sham_add_parameter(sham_parameter_names[k], sham_default_values[k]);
+  }
+}
+
+/** @brief A configuration valid for each module, with the row's pipeline */
 static void configure(const struct PipelineCase *row) {
   reset_config();
   MimicConfig.SeedAllSubhalos = 1;
   MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH;
   sham_add_parameter("ShamHistoryMinParticles", "20");
   sham_add_parameter("ShamMajorMergerRatio", "0.25");
+  add_matching_parameters();
 
   MimicConfig.pre_timestep = phases[0];
   MimicConfig.num_pre_timestep =
@@ -265,6 +284,80 @@ int test_two_survival_modules_are_refused(void) {
 }
 
 /**
+ * @test   test_matching_modules
+ * @brief  Where a matching module may be listed, what it needs, and the order of two
+ *
+ * Each row runs the check with a list of two matching modules and, where the row lists it, the
+ * init() of sham_match_stellar_mass, which must refuse the same rows but those about the other.
+ */
+int test_matching_modules(void) {
+  static const char *const matching_modules[] = {MATCH, SECOND_MATCH, NULL};
+  static const struct PipelineCase cases[] = {
+      {.name = "one", .pre_timestep = {HISTORY, RETIRE}, .post_snapshot = {MATCH}},
+      {.name = "the other", .pre_timestep = {HISTORY, RETIRE}, .post_snapshot = {SECOND_MATCH}},
+      {.name = "neither", .pre_timestep = {HISTORY, RETIRE}},
+      {.name = "both in order, with other modules",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_snapshot = {OTHER, MATCH, OTHER, SECOND_MATCH}},
+
+      {.name = "a matching module alone",
+       .post_snapshot = {MATCH},
+       .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 0"},
+      {.name = "without a survival module",
+       .pre_timestep = {HISTORY},
+       .post_snapshot = {MATCH},
+       .refusal = HISTORY " needs exactly one survival module after it"},
+      {.name = "without history",
+       .pre_timestep = {RETIRE},
+       .post_snapshot = {MATCH},
+       .refusal = HISTORY " must be listed exactly once in modules.pre_timestep (found 0"},
+      {.name = "beside rank match",
+       .pre_timestep = {HISTORY, RETIRE, RANK},
+       .post_snapshot = {RANK, MATCH},
+       .refusal = RANK " cannot be listed with " HISTORY},
+      {.name = "twice",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_snapshot = {MATCH, MATCH},
+       .refusal = MATCH " must be listed at most once in modules.post_snapshot (found 2"},
+      {.name = "in pre_timestep",
+       .pre_timestep = {HISTORY, RETIRE, MATCH},
+       .refusal =
+           MATCH " is listed in phase 'pre_timestep'; it runs only in modules.post_snapshot"},
+      {.name = "in a substep phase too",
+       .pre_timestep = {HISTORY, RETIRE},
+       .substep_phase = {MATCH},
+       .post_snapshot = {MATCH},
+       .refusal = MATCH " is listed in phase 'physics'"},
+      {.name = "in post_timestep",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_timestep = {MATCH},
+       .refusal = MATCH " is listed in phase 'post_timestep'"},
+      {.name = "both in the wrong order",
+       .pre_timestep = {HISTORY, RETIRE},
+       .post_snapshot = {SECOND_MATCH, MATCH},
+       .refusal = SECOND_MATCH " must come after " MATCH},
+  };
+  for (size_t k = 0; k < COUNT(cases); k++) {
+    configure(&cases[k]);
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = sham_check_matching_order(matching_modules);
+    TEST_ASSERT(as_expected(&cases[k], "the check", rc, sham_captured_log()), cases[k].name);
+
+    if (!lists(&cases[k], MATCH) || lists(&cases[k], SECOND_MATCH)) {
+      continue;
+    }
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int init_rc = sham_match_stellar_mass_init();
+    TEST_ASSERT(as_expected(&cases[k], MATCH, init_rc, sham_captured_log()), cases[k].name);
+    sham_match_stellar_mass_cleanup();
+  }
+  TEST_ASSERT(sham_matching_modules[0] != NULL && strcmp(sham_matching_modules[0], MATCH) == 0,
+              "the stellar module is the package's first");
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test   test_startup_applies_the_rule
  * @brief  module_system_init() starts sham_rank_match's own pipeline and refuses it beside history
  */
@@ -312,6 +405,7 @@ int main(void) {
 
   TEST_RUN(test_every_violation_is_refused);
   TEST_RUN(test_two_survival_modules_are_refused);
+  TEST_RUN(test_matching_modules);
   TEST_RUN(test_startup_applies_the_rule);
 
   TEST_SUMMARY();

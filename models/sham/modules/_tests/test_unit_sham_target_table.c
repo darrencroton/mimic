@@ -124,6 +124,11 @@ int test_refusals(void) {
       {"one mass", HEADER "0 9 -2\n1 9 -2\n", "1 masses given, at least 2 needed"},
       {"a pair twice", HEADER "0 9 -2\n0 10 -3\n0 9 -2.5\n",
        "line 7: z = 0, log10 M = 9 is given again, first on line 5"},
+      /* values that %g would print as 0.1 and 10 */
+      {"a pair twice, in many digits",
+       HEADER "0.10000001 9 -2\n0.10000001 10.0000001 -3\n"
+              "0.10000001 10.0000001 -2.5\n",
+       "line 7: z = 0.10000001, log10 M = 10.000000099999999 is given again, first on line 6"},
       {"another mass", HEADER "0 9 -2\n0 10 -3\n1 9 -2\n1 10.5 -3\n",
        "line 8: z = 1 has log10 M = 10.5 where z = 0 has 10"},
       {"a mass too few", HEADER "0 9 -2\n0 10 -3\n0 11 -4\n1 9 -2\n1 10 -3\n",

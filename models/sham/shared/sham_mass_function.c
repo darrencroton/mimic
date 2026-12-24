@@ -262,9 +262,10 @@ int sham_mass_function_schechter(const struct ShamSchechter *published, double l
   const double log_mstar = published->log_mstar + SCHECHTER_MASS_H_POWER * log_h_ratio;
   const double log_mass_max = log_mstar + log10(SHAM_SCHECHTER_MAX_MASS_RATIO);
   if (!isfinite(log_mstar) || !isfinite(log_mass_min) || !(log_mass_min < log_mass_max)) {
-    ERROR_LOG("SHAM Schechter function: lowest log10 M = %g is not below the highest, %g, for "
-              "log10 Ms = %g at h = %g",
-              log_mass_min, log_mass_max, log_mstar, hubble);
+    ERROR_LOG(
+        "SHAM Schechter function: lowest log10 M = %.17g is not below the highest, %.17g, for "
+        "log10 Ms = %g at h = %g",
+        log_mass_min, log_mass_max, log_mstar, hubble);
     return -1;
   }
 
