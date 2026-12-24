@@ -109,7 +109,8 @@ def plot(
     drawn = 0
     skipped = []
     hidden = []
-    for threshold, colour in zip(thresholds, COLOURS * (len(thresholds) // len(COLOURS) + 1)):
+    colours = COLOURS * (len(thresholds) // len(COLOURS) + 1)  # repeated, so never too few
+    for threshold, colour in zip(thresholds, colours, strict=False):
         sample = member & (log_mstar >= threshold)
         n_sample = int(sample.sum())
         if n_sample < 2:
@@ -133,7 +134,7 @@ def plot(
         lower = np.minimum(xi_err[shown], 0.999 * xi[shown])
         if verbose:
             print(f"  log M* >= {threshold:g}: sample={n_sample}, bins={nbins}")
-            for r, x, e, d in zip(r_centre, xi, xi_err, dd):
+            for r, x, e, d in zip(r_centre, xi, xi_err, dd, strict=True):
                 print(f"  r={r:8.3f}  xi={x:12.4f} +- {e:.4f}  DD={d}")
         ax.errorbar(
             r_centre[shown],

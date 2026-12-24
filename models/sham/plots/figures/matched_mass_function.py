@@ -11,8 +11,8 @@ shared/sham_matching.c):
   2 log10(h_obs / h), phi1 and phi2 by (h / h_obs)^3) and runs from the floor to 120 Ms.
 - A table target is read at the output's own redshift, or at the fixed one of
   <quantity>TargetRedshift. log10 phi is linear in z at fixed mass between two redshifts and
-  linear in log10 M between two masses; a value given at h_ref with power p of h is
-  (h / h_ref)^p times that at h. It runs over the table's own masses.
+  linear in log10 M between two masses; a value X given at h_ref with power p of h is
+  X (h / h_ref)^p at the simulation's h. It runs over the table's own masses.
 
 Densities are per comoving Mpc^3 and per dex at the simulation's h, with no factor of 1+z, the
 units of output_utils.calculate_mass_function(). A table's path is taken from the directory the
@@ -192,7 +192,9 @@ def _table_target(path, redshift_text, hubble_sim, redshift):
     try:
         header, redshifts, log_masses, log_phi = read_table(path)
     except (OSError, ValueError):
-        return Target("Target table not read:\n" + textwrap.fill(path, PATH_WIDTH))
+        # Escaped, or matplotlib typesets what lies between two dollar signs as maths
+        shown = textwrap.fill(path, PATH_WIDTH).replace("$", r"\$")
+        return Target("Target table not read:\n" + shown)
     if not redshifts[0] <= z <= redshifts[-1]:
         return Target(f"Target table has no z = {z:.3g}")
 

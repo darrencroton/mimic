@@ -378,6 +378,7 @@ def matched_figure(figure, parameters, redshift, log_mass=None, axes=None):
     seen = {}
 
     def keep(fig, *_args, **_kwargs):
+        fig.canvas.draw()  # a label that cannot be typeset raises here, as on saving
         axes = fig.axes[0]
         seen["legend"] = [text.get_text() for text in axes.get_legend().get_texts()]
         for line in axes.lines:
@@ -447,6 +448,18 @@ def test_table_target_without_a_mass_function_draws_no_line():
         # The path is wrapped to fit the figure
         named = [text.replace("\n", "") for text in seen["legend"]]
         assert f"Target table not read:{path}" in named, seen["legend"]
+
+
+def test_unread_table_path_with_dollar_signs_is_shown_as_it_is():
+    """Text between two dollar signs is maths to matplotlib: here it would raise, or be typeset."""
+    for path in ("no_such/a$x_$b.txt", "no_such/$x$.txt", r"no_such/\$a$b$.txt"):
+        for figure, prefix in ((SHAM_SMF, "ShamStellarMass"), (SHAM_BHMF, "ShamBlackHoleMass")):
+            parameters = {f"{prefix}TargetTable": path, f"{prefix}TargetRedshift": "snapshot"}
+            legend = matched_figure(figure, parameters, 0.0)["legend"]
+            (entry,) = [label for label in legend if label.startswith("Target")]
+            # With no unescaped dollar sign matplotlib draws the text, each \$ as a dollar sign
+            assert "$" not in entry.replace(r"\$", ""), entry
+            assert entry.replace(r"\$", "$") == f"Target table not read:\n{path}", entry
 
 
 def test_schechter_target_runs_from_the_floor_in_both_figures():
@@ -569,6 +582,7 @@ def main():
             test_stellar_mass_function_draws_a_schechter_target_and_names_an_unread_table,
             test_table_target_is_read_at_the_output_or_a_fixed_redshift,
             test_table_target_without_a_mass_function_draws_no_line,
+            test_unread_table_path_with_dollar_signs_is_shown_as_it_is,
             test_schechter_target_runs_from_the_floor_in_both_figures,
             test_model_bins_fill_the_displayed_range_and_use_their_true_width,
             test_table_named_by_an_unquoted_number_is_not_opened,
