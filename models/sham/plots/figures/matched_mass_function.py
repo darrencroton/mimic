@@ -182,10 +182,17 @@ def _table_target(path, redshift_text, hubble_sim, redshift):
     if z is None:
         return Target("Target table: no redshift to read it at")
 
+    # YAML has already turned an unquoted number into a value that may name another file than
+    # the text Mimic read (2026.10 becomes 2026.1), so only a string is opened.
+    if not isinstance(path, str):
+        return Target(
+            f"Target table not opened: {path!r} is not a name.\n"
+            "Quote a name that reads as a number\nin the run file."
+        )
     try:
-        header, redshifts, log_masses, log_phi = read_table(str(path))
+        header, redshifts, log_masses, log_phi = read_table(path)
     except (OSError, ValueError):
-        return Target("Target table not read:\n" + textwrap.fill(str(path), PATH_WIDTH))
+        return Target("Target table not read:\n" + textwrap.fill(path, PATH_WIDTH))
     if not redshifts[0] <= z <= redshifts[-1]:
         return Target(f"Target table has no z = {z:.3g}")
 

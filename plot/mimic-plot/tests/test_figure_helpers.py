@@ -19,7 +19,9 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+import matplotlib.pyplot as plt
 import numpy as np
+import yaml
 
 HERE = Path(__file__).resolve().parent
 MIMIC_PLOT_DIR = HERE.parent
@@ -281,6 +283,7 @@ def stellar_mass_function_model(log_mass):
             row, column = int(black.shape[0] - row), int(column)
             seen.append(bool(black[row - 2 : row + 3, column - 2 : column + 3].any()))
         drawn.append((*line.get_data(), line.get_marker(), np.array(seen)))
+        plt.close(fig)
         return "not saved"
 
     # A table target, so that no target line can be taken for the model.
@@ -323,6 +326,7 @@ def stellar_mass_function_legend(parameters):
 
     def keep_labels(fig, *_args, **_kwargs):
         labels.extend(text.get_text() for text in fig.axes[0].get_legend().get_texts())
+        plt.close(fig)
         return "not saved"
 
     params = {"EnabledModules": {"parameters": parameters}}
@@ -382,6 +386,7 @@ def matched_figure(figure, parameters, redshift, log_mass=None, axes=None):
                 seen["line"] = (np.asarray(x), np.log10(y))
             if line.get_label().startswith("Model ("):
                 seen["model"] = tuple(np.asarray(v) for v in line.get_data())
+        plt.close(fig)
         return "not saved"
 
     params = {"EnabledModules": {"parameters": parameters}}
@@ -477,13 +482,22 @@ def test_model_bins_fill_the_displayed_range_and_use_their_true_width():
         assert np.allclose(counts, [1, 2, 1, 1], rtol=1e-9), (prefix, x[populated], counts)
 
 
-def test_table_named_by_a_number_is_opened_by_its_name():
-    """A run file's unquoted number is a path, never a file descriptor."""
+def test_table_named_by_an_unquoted_number_is_not_opened():
+    """YAML reads an unquoted 2026.10 as 2026.1, which names another table than Mimic opens."""
     with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
-        Path("2026").write_text(TABLE_TEXT)
-        parameters = {"ShamStellarMassTargetTable": 2026, "ShamStellarMassTargetRedshift": 0}
-        seen = matched_figure(SHAM_SMF, parameters, 0.0)
-        assert "line" in seen, seen["legend"]
+        Path("2026.10").write_text(TABLE_TEXT)
+        # A table that differs: one dex higher everywhere at z = 0 and log10 M = 9
+        Path("2026.1").write_text(TABLE_TEXT.replace("0.0  9.0 -2.0", "0.0  9.0 -1.0"))
+        run = "ShamStellarMassTargetTable: {}\nShamStellarMassTargetRedshift: snapshot\n"
+
+        unquoted = matched_figure(SHAM_SMF, yaml.safe_load(run.format("2026.10")), 0.0)
+        assert "line" not in unquoted and "model" in unquoted, unquoted["legend"]
+        (entry,) = [label for label in unquoted["legend"] if label.startswith("Target")]
+        assert "2026.1 is not a name" in entry and "Quote" in entry, entry
+
+        quoted = matched_figure(SHAM_SMF, yaml.safe_load(run.format('"2026.10"')), 0.0)
+        _, log_phi = quoted["line"]
+        assert math.isclose(log_phi[0], -2.0 + 3.0 * math.log10(2.0)), log_phi[0]
 
 
 def test_a_malformed_table_is_named_and_the_model_still_drawn():
@@ -516,7 +530,7 @@ def test_a_malformed_table_is_named_and_the_model_still_drawn():
 
 def test_schechter_term_without_a_density_does_not_overflow():
     """phi2 = 0 with a steep alpha2, which the module accepts, leaves the first term alone."""
-    values = unprefixed(dict(TARGET, ShamTargetPhi2=0.0, ShamTargetAlpha2=-200.0))
+    values = unprefixed(dict(TARGET, ShamTargetPhi2=0.0, ShamTargetAlpha2=-200.5))
     log_mass = np.linspace(8.0, 12.0, 9)
     got = SHAM_TARGET.schechter_mass_function(log_mass, values, 0.7)
     want = SHAM_TARGET.schechter_mass_function(log_mass, dict(values, Alpha2=-1.47), 0.7)
@@ -557,7 +571,7 @@ def main():
             test_table_target_without_a_mass_function_draws_no_line,
             test_schechter_target_runs_from_the_floor_in_both_figures,
             test_model_bins_fill_the_displayed_range_and_use_their_true_width,
-            test_table_named_by_a_number_is_opened_by_its_name,
+            test_table_named_by_an_unquoted_number_is_not_opened,
             test_a_malformed_table_is_named_and_the_model_still_drawn,
             test_schechter_term_without_a_density_does_not_overflow,
             test_black_hole_mass_function_skips_without_assigned_black_holes,
