@@ -107,9 +107,9 @@ static const char *const sham_parameter_names[SHAM_NUM_PARAMETERS] = {
 };
 
 /**
- * and values: the Baldry et al. (2012) GAMA double Schechter fit at h = 0.7
- * with the fixture's window and completeness floor, as in
- * models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml.
+ * The shipped floor and Schechter stellar target: values, in the order of sham_parameter_names.
+ * They are the Baldry et al. (2012) GAMA double Schechter fit at h = 0.7 with the fixture's window
+ * and completeness floor, as in models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml.
  */
 static const char *const sham_default_values[SHAM_NUM_PARAMETERS] = {
     "10.66", "3.96e-3", "-0.35", "0.79e-3", "-1.47", "0.7", "8.0", "0.2", "80",

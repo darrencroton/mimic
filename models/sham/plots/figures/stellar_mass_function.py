@@ -199,9 +199,19 @@ def plot(
             label="mass floor",
         )
 
-    # Empty bins have nothing to show on the log axis: leave gaps rather than bridging them.
+    # Empty bins have nothing to show on the log axis: leave gaps rather than bridging them. A line
+    # needs two points, so a populated bin between two empty ones gets a marker.
     populated = smf > 0.0
-    ax.plot(xaxis, np.where(populated, smf, np.nan), "k-", label="Model (" + SAMPLE_LABEL + ")")
+    beside = np.pad(populated, 1)
+    isolated = populated & ~beside[:-2] & ~beside[2:]
+    ax.plot(
+        xaxis,
+        np.where(populated, smf, np.nan),
+        "k-",
+        marker="o" if isolated.any() else None,
+        markevery=isolated,
+        label="Model (" + SAMPLE_LABEL + ")",
+    )
 
     # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: the field stellar mass function at
     # 0.0033 < z < 0.05, from the authors' data file. The band runs from phi_min to phi_max, the

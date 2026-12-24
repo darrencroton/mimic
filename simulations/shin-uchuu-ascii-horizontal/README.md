@@ -90,7 +90,7 @@ The first production dataset was made by the legacy version 2 converter (`conver
 | Intracluster stars | 102,497.79 | 102,383.33 | −0.11% |
 | Black holes | 102.910 | 105.223 | +2.25% |
 
-The mean baryon fraction by halo mass differs in all 42 bins, by at most 0.091% (relative), with the same halo count in every bin. No identity of `sham` or `hod` is claimed on the cut dataset: the matching modules of `sham`, and `hod` with its audit, need `forest_chunks: 1`, no production run of either was made on it, and at subset scale their output differs inside split forests, measured and reported, not gated.
+The mean baryon fraction by halo mass differs in all 42 bins, by at most 0.091% (relative), with the same halo count in every bin. No identity of `sham` or `hod` is claimed on the cut dataset: the matching modules of `sham`, and `hod` with its audit, need `forest_chunks: 1`, and no production run of either was made on it. At subset scale the output of `hod` and of the `sham` package's earlier matching module differed inside split forests, measured and reported, not gated; the present matching modules have not been run on this package.
 
 ### Running it chunked, and the laptop-class proxy
 

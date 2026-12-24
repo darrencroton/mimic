@@ -47,7 +47,7 @@ extern int sham_match_stellar_mass_cleanup(void);
 #define UNMATCHED 4
 
 #define HUBBLE 0.5
-#define MAX_ROWS 20
+#define MAX_ROWS 100
 
 /** Most parameters one case changes, and most matching modules one lists */
 #define MAX_CHANGES 9
@@ -886,6 +886,44 @@ int test_pairs(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test   test_no_allocation_growth
+ * @brief  One start and 64 matched snapshots with coupled ranks: each leaves the memory in use as
+ *         init() left it
+ *
+ * Without and with scatter, in a run that also lists the stellar module, so that the pairs are
+ * counted too. Every fourth snapshot is empty; the others hold 1 to MAX_ROWS rows.
+ */
+int test_no_allocation_growth(void) {
+  static const char *const both[MAX_LISTED] = {STARS, BLACK_HOLES};
+  static const char *const scatters[] = {"0", "0.2"};
+  static const int outputs[] = {FIRST_OUTPUT, MIDDLE_OUTPUT, LAST};
+  for (size_t s = 0; s < COUNT(scatters); s++) {
+    const struct Setting changes[MAX_CHANGES] = {{"ShamBlackHoleMassRhoS", "0.6"},
+                                                 {"ShamBlackHoleMassScatter", scatters[s]}};
+    configure(table_settings, COUNT(table_settings), changes);
+    list_matching_modules(both);
+    TEST_ASSERT_EQUAL(sham_match_black_hole_mass_init(), 0, "the module starts");
+    const size_t after_init = memory_category_bytes(MEM_UTILITY);
+    TEST_ASSERT(after_init > 0, "the module holds its target");
+    for (int n = 0; n < 64; n++) {
+      const int count = (n % 4 == 0) ? 0 : 1 + (n * 37) % MAX_ROWS;
+      fill_rows(count);
+      TEST_ASSERT_EQUAL(match(outputs[n % 3], count), 0, "the snapshot is matched");
+      int assigned = 0;
+      for (int row = 0; row < count; row++) {
+        assigned += galaxies[row].BlackHoleMassStatus == SHAM_STATUS_ASSIGNED;
+      }
+      /* with scatter the deconvolved function holds more objects than the target's 16 */
+      TEST_ASSERT(assigned >= ((count < 16) ? count : 16), "the target's objects have rows");
+      TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, "and nothing is kept");
+    }
+    sham_match_black_hole_mass_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 /* ============================================================================
  * MAIN
  * ============================================================================ */
@@ -921,6 +959,7 @@ int main(void) {
   TEST_RUN(test_coupled_order);
   TEST_RUN(test_failed_coupling);
   TEST_RUN(test_pairs);
+  TEST_RUN(test_no_allocation_growth);
 
   unlink(table_path);
   TEST_SUMMARY();

@@ -4,7 +4,8 @@
 Covers: the HOD occupation law() (and its mean_lambda and mean_ncen parts), host_lookup(),
 the unmatched-satellite count of realised_occupation(),
 nfw_enclosed_fraction(), the SHAM stellar-mass-function target_mass_function() with its
-conversion to the simulation's h, and what that figure says of a Schechter target and of a table.
+conversion to the simulation's h, what that figure says of a Schechter target and of a table, and
+that its model shows in every populated bin.
 Needs no Mimic output.
 """
 
@@ -233,6 +234,67 @@ def test_target_mass_function_is_unconverted_at_the_published_h():
     assert np.allclose(got, expected, rtol=1e-12, atol=0.0)
 
 
+def stellar_mass_function_model(log_mass):
+    """The model line that the SHAM figure draws for galaxies of these log10 masses [Msun].
+
+    Returns (its x, its y, its marker, whether a black pixel is within 2 pixels of each point).
+    """
+    hubble_h = 0.7
+    sample = np.rec.fromarrays(
+        [
+            np.array(10.0 ** (np.asarray(log_mass) - 10.0) * hubble_h, dtype=np.float32),
+            np.zeros(len(log_mass), dtype=np.int32),
+        ],
+        names=["StellarMass", "ShamGhost"],
+    )
+    drawn = []
+
+    def keep_model(fig, *_args, **_kwargs):
+        axes = fig.axes[0]
+        (line,) = [ln for ln in axes.lines if ln.get_label().startswith("Model (")]
+        fig.canvas.draw()
+        black = (np.asarray(fig.canvas.buffer_rgba())[..., :3] < 60).all(axis=2)
+        seen = []
+        for x, y in line.get_xydata():
+            column, row = axes.transData.transform((x, y))
+            if not np.isfinite(row):
+                seen.append(False)
+                continue
+            row, column = int(black.shape[0] - row), int(column)
+            seen.append(bool(black[row - 2 : row + 3, column - 2 : column + 3].any()))
+        drawn.append((*line.get_data(), line.get_marker(), np.array(seen)))
+        return "not saved"
+
+    # A table target, so that no target line can be taken for the model.
+    table = {"ShamStellarMassTargetTable": "a/table.txt", "ShamStellarMassTargetRedshift": "0"}
+    params = {"EnabledModules": {"parameters": table}}
+    with mock.patch.object(SHAM_SMF, "save_and_close_figure", keep_model):
+        _, skipped = SHAM_SMF.plot(sample, 1.0e4, {"hubble_h": hubble_h}, params)
+    assert skipped is None, skipped
+    return drawn[0]
+
+
+def test_stellar_mass_function_shows_separated_bins():
+    """A populated bin between empty ones is seen, and the gaps beside it stay empty."""
+    # One galaxy in each of two bins alone, and two in neighbouring bins.
+    log_mass = [9.55, 10.25, 11.05, 11.15]
+    x, y, marker, seen = stellar_mass_function_model(log_mass)
+    populated = np.isfinite(y)
+    assert np.allclose(x[populated], log_mass), x[populated]
+    assert np.allclose(y[populated], 0.7**3 / 1.0e4 / 0.1), y[populated]
+    assert seen[populated].all(), (x[populated], seen[populated])
+    assert marker == "o", marker
+
+
+def test_stellar_mass_function_draws_a_continuous_model_as_a_line():
+    """Without a populated bin on its own the model is a line with no marker, seen in every bin."""
+    x, y, marker, seen = stellar_mass_function_model(np.arange(9.05, 11.0, 0.1))
+    populated = np.isfinite(y)
+    assert populated.sum() == 20 and np.ptp(np.flatnonzero(populated)) == 19, x[populated]
+    assert seen[populated].all(), (x[populated], seen[populated])
+    assert marker == "None", marker
+
+
 def stellar_mass_function_legend(parameters):
     """The legend labels of the SHAM stellar mass function of a small sample, and its skip message."""
     sample = np.rec.fromarrays(
@@ -278,6 +340,8 @@ def main():
             test_nfw_enclosed_fraction_limits_and_monotonicity,
             test_target_mass_function_converts_to_the_simulation_h,
             test_target_mass_function_is_unconverted_at_the_published_h,
+            test_stellar_mass_function_shows_separated_bins,
+            test_stellar_mass_function_draws_a_continuous_model_as_a_line,
             test_stellar_mass_function_draws_a_schechter_target_and_names_a_table,
         ],
         "Figure package helpers (test_figure_helpers.py)",

@@ -494,12 +494,51 @@ int test_target_refusals(void) {
                             COUNT(with_schechter)),
               "each Schechter target is refused with its words, or accepted");
 
-  configure(schechter_settings, COUNT(schechter_settings), NULL);
-  MimicConfig.BoxSize = 0.0;
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  rc = sham_match_stellar_mass_init();
-  log = sham_captured_log();
-  TEST_ASSERT(rc == -1 && strstr(log, "a box of 0 Mpc/h") != NULL, "a box without a volume");
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_box_refusals
+ * @brief  A box or an h of the simulation that gives no finite positive volume, with either target
+ *
+ * The cube of 10^110 is above the largest double.
+ */
+int test_box_refusals(void) {
+  static const struct {
+    double box_size;
+    double hubble;
+    const char *message;
+  } cases[] = {
+      {0.0, HUBBLE, "a box of 0 Mpc/h at h = 0.5 has no volume"},
+      {-100.0, HUBBLE, "a box of -100 Mpc/h at h = 0.5 has no volume"},
+      {NAN, HUBBLE, "a box of nan Mpc/h at h = 0.5 has no volume"},
+      {INFINITY, HUBBLE, "a box of inf Mpc/h at h = 0.5 has no volume"},
+      {1.0e110, HUBBLE, "Mpc/h at h = 0.5 has no volume"},
+      {10.0, 0.0, "a box of 10 Mpc/h at h = 0 has no volume"},
+      {10.0, -0.6774, "a box of 10 Mpc/h at h = -0.677"},
+      {10.0, NAN, "a box of 10 Mpc/h at h = nan has no volume"},
+  };
+  const size_t before = memory_category_bytes(MEM_UTILITY);
+  for (size_t i = 0; i < 2 * COUNT(cases); i++) {
+    const size_t c = i / 2;
+    if (i % 2 == 0) {
+      configure(schechter_settings, COUNT(schechter_settings), NULL);
+    } else {
+      configure(table_settings, COUNT(table_settings), NULL);
+    }
+    MimicConfig.BoxSize = cases[c].box_size;
+    MimicConfig.Hubble_h = cases[c].hubble;
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = sham_match_stellar_mass_init();
+    const char *log = sham_captured_log();
+    if (rc != -1 || strstr(log, cases[c].message) == NULL) {
+      fprintf(stderr, "box %g, h %g: init returned %d, log: %s\n", cases[c].box_size,
+              cases[c].hubble, rc, log);
+    }
+    TEST_ASSERT(rc == -1 && strstr(log, cases[c].message) != NULL, "refused with its words");
+    TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == before, "with nothing allocated");
+  }
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -747,6 +786,36 @@ int test_found_floor(void) {
 }
 
 /**
+ * @test   test_no_allocation_growth
+ * @brief  One start and 64 matched snapshots, without and with scatter: each leaves the memory in
+ *         use as init() left it
+ *
+ * Every fourth snapshot is empty; the others hold 1 to MAX_ROWS rows. What a snapshot kept would
+ * be released with the run, so that only a count after every snapshot shows it.
+ */
+int test_no_allocation_growth(void) {
+  static const char *const scatters[] = {"0", "0.2"};
+  static const int outputs[] = {FIRST_OUTPUT, MIDDLE_OUTPUT, LAST};
+  for (size_t s = 0; s < COUNT(scatters); s++) {
+    const struct Setting changes[MAX_CHANGES] = {{"ShamStellarMassScatter", scatters[s]}};
+    TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
+    const size_t after_init = memory_category_bytes(MEM_UTILITY);
+    TEST_ASSERT(after_init > 0, "the module holds its targets");
+    for (int n = 0; n < 64; n++) {
+      const int count = (n % 4 == 0) ? 0 : 1 + (n * 97) % MAX_ROWS;
+      fill_rows(count, 400.0f);
+      TEST_ASSERT_EQUAL(match(outputs[n % 3], count), 0, "the snapshot is matched");
+      TEST_ASSERT(count == 0 || galaxies[0].StellarMassStatus == SHAM_STATUS_ASSIGNED,
+                  "its first rank has a mass");
+      TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, "and nothing is kept");
+    }
+    sham_match_stellar_mass_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test   test_failure_leaves_rows_whole
  * @brief  A failure in any operation leaves every row at the defaults and nothing allocated
  *
@@ -852,11 +921,13 @@ int main(void) {
 
   TEST_RUN(test_population_and_property_refusals);
   TEST_RUN(test_target_refusals);
+  TEST_RUN(test_box_refusals);
   TEST_RUN(test_setup_line);
   TEST_RUN(test_reset);
   TEST_RUN(test_matched_snapshot);
   TEST_RUN(test_table_redshift);
   TEST_RUN(test_found_floor);
+  TEST_RUN(test_no_allocation_growth);
   TEST_RUN(test_failure_leaves_rows_whole); /* last: it writes another table */
 
   unlink(table_path);

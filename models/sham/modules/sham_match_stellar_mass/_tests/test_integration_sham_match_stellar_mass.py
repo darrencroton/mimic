@@ -16,7 +16,8 @@ Test cases:
   - test_log_lines: the setup, floor and audit lines of the same runs
   - test_shipped_run_file: the run file as shipped gives the masses the package has always given
   - test_repeat_and_seed: a repeated run is identical, and a new seed changes the scatter alone
-  - test_refused_and_failed_runs: a startup refusal, and a run that fails at its first matched halo
+  - test_refused_runs: a run refused at startup reads no snapshot and writes no file
+  - test_run_without_a_floor: a run that fails at its first matched halo
 
 Every case is not applicable (NA) under another simulation than the fixture's.
 """
@@ -128,6 +129,9 @@ def _parameters(rank_property, scatter, target, **others):
     parameters.update(others)
     return parameters
 
+
+#: What the core logs when it opens the run's input and when it has loaded a snapshot of it.
+OPENED_LINES = ("Opened horizontal run", "Loaded snapshot")
 
 #: 1000 particles leave the smallest halo unresolved, and with it a rank property can be.
 RUNS = {
@@ -728,17 +732,21 @@ def test_repeat_and_seed():
     assert changed == sum(EARLIER_ASSIGNED), f"{changed} masses changed"
 
 
-def test_refused_and_failed_runs():
+def test_refused_runs():
     """
-    Test that the executable stops when the module cannot start or cannot match.
+    Test that a run the module refuses stops at startup, before anything is read or written.
 
-    Expected: a non-zero exit and the reason. A run refused at startup writes no output; one whose
-              floor cannot be found stops at snapshot 1, the first with a halo, and writes no row.
-    Validates: the module's return codes reach the exit status. Every refusal is tested in
-               test_unit_sham_match_stellar_mass.c.
+    Expected: a non-zero exit, the reason in the log, neither of the lines of OPENED_LINES, and no
+              HDF5 file of any name. The same lines are in the log of a run that completes.
+    Validates: the module's return code from init() reaches the exit status. Every refusal is tested
+               in test_unit_sham_match_stellar_mass.c.
     """
-    found_floor = {k: v for k, v in RUNS["schechter"].items() if k != "ShamMinVpeak"}
-    found_floor.update(ShamCompletenessFraction=0.9, ShamMinParticles=100)
+    returncode, log, output_dir = _execute("accepted", RUNS["schechter"])
+    assert returncode == 0, f"the accepted run failed (rc={returncode}):\n{log}"
+    for line in OPENED_LINES:
+        assert line in log, f"a run that completes does not log {line!r}:\n{log}"
+    assert (output_dir / "sham.hdf5").exists(), "a run that completes writes its master file"
+
     without_history = {
         k: v
         for k, v in RUNS["schechter"].items()
@@ -751,17 +759,36 @@ def test_refused_and_failed_runs():
             None,
             "above ShamTargetRedshiftMax = 0.1",
         ),
-        "no_floor": (found_floor, None, "snapshot 1 has 1 rows but no bin of ShamVpeak"),
     }
     for name, (parameters, pre_timestep, message) in cases.items():
         returncode, log, output_dir = _execute(name, parameters, pre_timestep=pre_timestep)
         assert returncode != 0, f"{name}: the run completed"
         assert message in log, f"{name}: the log does not hold {message!r}:\n{log}"
-        for path in output_dir.glob("sham_*.hdf5"):
-            assert name == "no_floor", f"{name}: the refused run wrote {path}"
-            with h5py.File(path, "r") as handle:
-                for group in (key for key in handle if key.startswith("Snap")):
-                    assert not len(handle[group]["Galaxies"]), f"{name}: rows in {path}"
+        for line in OPENED_LINES:
+            assert line not in log, f"{name}: the refused run logged {line!r}:\n{log}"
+        written = sorted(output_dir.rglob("*.hdf5"))
+        assert not written, f"{name}: the refused run wrote {written}"
+
+
+def test_run_without_a_floor():
+    """
+    Test a run that starts, and whose floor cannot be found at snapshot 1, the first with a halo.
+
+    Expected: a non-zero exit, the reason in the log after the run was opened, and no galaxy written.
+    Validates: the module's return code from a snapshot reaches the exit status.
+    """
+    parameters = {k: v for k, v in RUNS["schechter"].items() if k != "ShamMinVpeak"}
+    parameters.update(ShamCompletenessFraction=0.9, ShamMinParticles=100)
+    returncode, log, output_dir = _execute("no_floor", parameters)
+    assert returncode != 0, "the run completed"
+    message = "snapshot 1 has 1 rows but no bin of ShamVpeak"
+    assert message in log, f"the log does not hold {message!r}:\n{log}"
+    for line in OPENED_LINES:
+        assert line in log[: log.index(message)], f"{line!r} is not logged before the failure"
+    for path in output_dir.rglob("*.hdf5"):
+        with h5py.File(path, "r") as handle:
+            for group in (key for key in handle if key.startswith("Snap")):
+                assert not len(handle[group]["Galaxies"]), f"rows in {path}"
 
 
 def main():
@@ -775,7 +802,8 @@ def main():
                 test_log_lines,
                 test_shipped_run_file,
                 test_repeat_and_seed,
-                test_refused_and_failed_runs,
+                test_refused_runs,
+                test_run_without_a_floor,
             ],
             "sham_match_stellar_mass (test_integration_sham_match_stellar_mass.py)",
         )

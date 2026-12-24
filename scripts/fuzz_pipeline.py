@@ -144,11 +144,16 @@ _UNREAD_PARAMETER_PATTERN = re.compile(
 # module's name, are the same kind of deliberate contract check. So is a missing required parameter of
 # the black hole module: the base run file does not list that module, so random sampling can add it
 # without its parameters. The two messages left out are failures while a snapshot is matched.
+# A refused target is logged first by the shared code that builds it, in the four "SHAM ..." forms
+# below: only init() calls that code. The other lines of the shared code ("SHAM match", "SHAM select",
+# "SHAM rank", "SHAM couple", "SHAM assign", "SHAM mass:") are failures while a snapshot is matched.
 _VALIDATION_PATTERN = re.compile(
     r"ERROR: sage_\w.*(?:requires|must run after)\s+sage_"
     r"|ERROR: SHAM pipeline order: "
     r"|ERROR: sham_match_(?:stellar|black_hole)_mass: "
     r"(?!invalid snapshot |\d+ of \d+ rows have no galaxy)"
+    r"|ERROR: SHAM (?:Schechter function|mass function|scatter): "
+    r"|ERROR: SHAM target table "
     r"|ERROR: Required model parameter 'ShamBlackHole"
     r"|ERROR: sham_(?:halo_history|retire_orphans) needs model\.seed_all_subhalos: true"
     r"|ERROR: hod_populate (?:is configured in |must be configured exactly once )"
