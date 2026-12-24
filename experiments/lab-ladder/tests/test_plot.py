@@ -49,6 +49,8 @@ SMF_LO = (0.01, 0.01 * 10**0.1, 0.01 * 10**0.2)
 SMF_HI = (0.01 * 10**0.1, 0.01 * 10**0.2, 0.01 * 10**0.3)
 SHMR_LO = (0.1, 0.1 * 10**0.2, 0.1 * 10**0.4)
 SHMR_HI = (0.1 * 10**0.2, 0.1 * 10**0.4, 0.1 * 10**0.6)
+# The plotter's resolution as shipped, read before any test patches it.
+DEFAULT_DPI = plot.DPI
 
 
 def density(rung, bin_):
@@ -130,8 +132,23 @@ def observed_rows():
     return rows
 
 
+def caption_sections(text):
+    """Return the sections of a ``captions.md`` text by figure name."""
+    return {
+        m.group(1): m.group(2)
+        for m in re.finditer(r"### `(\w+)`, \S+\n(.*?)(?=\n### |\Z)", text, re.S)
+    }
+
+
+def expected_label(name):
+    """The label of a run in a legend or on a tick: its name without the package, hyphens as
+    spaces."""
+    return " ".join(name.split("-")[1:])
+
+
 class Product:
-    """A synthetic product directory with every table of one box, and ways to spoil it.
+    """A synthetic product directory with every table the plotter uses for one box, and ways to
+    spoil it.
 
     The join control's tables are written beside the rungs' unless ``control`` is false.
     """
@@ -181,10 +198,7 @@ class PlotTestCase(unittest.TestCase):
     def captions_of(figures):
         """Return the sections of a written ``captions.md`` by figure name."""
         text = (figures / "captions.md").read_text()
-        return {
-            m.group(1): m.group(2)
-            for m in re.finditer(r"### `(\w+)`, \S+\n(.*?)(?=\n### |\Z)", text, re.S)
-        }
+        return caption_sections(text)
 
     @staticmethod
     def line(ax, gid):
@@ -379,7 +393,7 @@ class TestFigures(PlotTestCase):
         self.assertEqual(names26[-1], "reservoir:CGMgas")
         self.assertNotIn("reservoir:CGMgas", names16)
         ticks = [t.get_text() for t in ax16.get_xticklabels()]
-        self.assertEqual(ticks, [plot.short_name(r) for r in SAGE16])
+        self.assertEqual(ticks, [expected_label(r) for r in SAGE16])
         colours = [line.get_color() for line in ax26.get_lines()]
         self.assertEqual(colours, [plot.RESERVOIR_COLORS[q] for q in plot.RESERVOIRS["sage26"]])
 
@@ -490,12 +504,12 @@ class TestFigures(PlotTestCase):
             strict=True,
         ):
             labels = self.legend_labels(ax)
-            self.assertEqual(labels[: len(curves)], [plot.short_name(r) for r in curves])
+            self.assertEqual(labels[: len(curves)], [expected_label(r) for r in curves])
             self.assertTrue(labels[len(curves)].startswith("Baryon fraction x halo mass function"))
         axes = self.draw("sfrd_ladder").figure.axes
-        self.assertEqual(self.legend_labels(axes[0]), [plot.short_name(r) for r in SAGE16])
+        self.assertEqual(self.legend_labels(axes[0]), [expected_label(r) for r in SAGE16])
         self.assertEqual(
-            self.legend_labels(axes[1]), [plot.short_name(r) for r in (*SAGE26, CONTROL)]
+            self.legend_labels(axes[1]), [expected_label(r) for r in (*SAGE26, CONTROL)]
         )
 
     def test_legend_sits_outside_the_axes(self):
@@ -614,14 +628,17 @@ class TestCommand(PlotTestCase):
         self.assertTrue((figures / f"smf_ladder_{BOX}.pdf").read_bytes().startswith(b"%PDF"))
 
     def test_png_is_drawn_at_200_dpi(self):
-        with mock.patch.object(plot, "DPI", 200):
+        self.assertEqual(DEFAULT_DPI, 200)
+        with mock.patch.object(plot, "DPI", DEFAULT_DPI):
             data = self.product.read()
             png = plot.render(plot.figure_sfrd(data).figure, "png")
         self.assertEqual(plot.DPI, 30)
         from PIL import Image
 
-        size = Image.open(io.BytesIO(png)).size
-        self.assertGreater(size[0], 2500)
+        image = Image.open(io.BytesIO(png))
+        self.assertGreater(image.size[0], 2500)
+        self.assertAlmostEqual(image.info["dpi"][0], 200, delta=0.1)
+        self.assertAlmostEqual(image.info["dpi"][1], 200, delta=0.1)
 
     def test_second_run_gives_the_same_bytes(self):
         self.assertEqual(self.command(figures="one")[0], 0)
@@ -704,10 +721,7 @@ class TestCommand(PlotTestCase):
     def test_captions(self):
         self.assertEqual(self.command()[0], 0)
         text = (self.tmp / "figures" / "captions.md").read_text()
-        sections = {
-            m.group(1): m.group(2)
-            for m in re.finditer(r"### `(\w+)`, \S+\n(.*?)(?=\n### |\Z)", text, re.S)
-        }
+        sections = caption_sections(text)
         self.assertEqual(sorted(sections), sorted(plot.FIGURES))
         smf = sections["smf_ladder"]
         self.assertIn(BOX, smf)
@@ -729,7 +743,7 @@ class TestCommand(PlotTestCase):
         self.assertNotRegex(text, r"\d{4}-\d{2}-\d{2}")
 
 
-class TestCorrections(PlotTestCase):
+class TestCaptionsWarningsAndInputHandling(PlotTestCase):
     """Captions and warnings of values outside the axes, the drawing of broken lines and bars, and
     the command's handling of absent tables and of its arguments."""
 
@@ -777,11 +791,14 @@ class TestCorrections(PlotTestCase):
 
     def test_the_outside_paragraph_follows_the_no_table_and_nothing_paragraphs(self):
         self.product.remove(SAGE16[2], "smf.csv")
+        nothing = smf_rows(SAGE16[4], values=[0.0, 0.0, 0.0])
+        self.product.put(SAGE16[4], "smf.csv", plot.SMF_COLUMNS, nothing)
         big = smf_rows(SAGE16[6], values=[20.0, 0.5, 1e-12])
         self.product.put(SAGE16[6], "smf.csv", plot.SMF_COLUMNS, big)
         smf = self.section(self.captions()[0], "smf_ladder")
         order = [
             smf.index("No table, so the curve"),
+            smf.index("Nothing to draw"),
             smf.index("Values outside the axes"),
             smf.index("Drawn from these tables"),
         ]
@@ -1102,7 +1119,7 @@ class TestCoincidentCurves(PlotTestCase):
 
     def marked(self, rung, earlier=None):
         earlier = earlier or self.EARLIER
-        return f"{plot.short_name(rung)} (= {plot.short_name(earlier)})"
+        return f"{expected_label(rung)} (= {expected_label(earlier)})"
 
     def test_mass_function_copies_are_marked_and_listed_per_panel(self):
         self.copy_table("smf.csv", (self.COPY, self.ONE_OFF, self.LATER_COPY, self.SHIFTED))
@@ -1134,19 +1151,20 @@ class TestCoincidentCurves(PlotTestCase):
             ],
         )
         axes = self.draw("smf_ladder").figure.axes
-        short = plot.short_name
         z0 = self.legend_labels(axes[0])
-        self.assertEqual(z0[SAGE16.index(earlier)], short(earlier))
+        self.assertEqual(z0[SAGE16.index(earlier)], expected_label(earlier))
         self.assertEqual(z0[SAGE16.index(self.COPY)], self.marked(self.COPY))
-        self.assertEqual(z0[SAGE16.index(self.ONE_OFF)], short(self.ONE_OFF))
+        self.assertEqual(z0[SAGE16.index(self.ONE_OFF)], expected_label(self.ONE_OFF))
         self.assertEqual(z0[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
-        self.assertEqual(z0[SAGE16.index(self.SHIFTED)], short(self.SHIFTED))
+        self.assertEqual(z0[SAGE16.index(self.SHIFTED)], expected_label(self.SHIFTED))
         z_high = self.legend_labels(axes[1])
         self.assertEqual(z_high[SAGE16.index(self.ONE_OFF)], self.marked(self.ONE_OFF))
-        self.assertEqual(z_high[SAGE16.index(self.SHIFTED)], short(self.SHIFTED))
+        self.assertEqual(z_high[SAGE16.index(self.SHIFTED)], expected_label(self.SHIFTED))
         # The other package's panels have no coincidence.
         for ax in axes[2:]:
-            self.assertEqual(self.legend_labels(ax)[: len(SAGE26)], [short(r) for r in SAGE26])
+            self.assertEqual(
+                self.legend_labels(ax)[: len(SAGE26)], [expected_label(r) for r in SAGE26]
+            )
 
     def test_stellar_to_halo_copies_are_marked_and_listed_per_panel(self):
         self.copy_table("shmr.csv")
@@ -1168,7 +1186,7 @@ class TestCoincidentCurves(PlotTestCase):
         axes = self.draw("shmr_ladder").figure.axes
         z0 = self.legend_labels(axes[0])
         self.assertEqual(z0[SAGE16.index(self.COPY)], self.marked(self.COPY))
-        self.assertEqual(z0[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
+        self.assertEqual(z0[SAGE16.index(self.ONE_OFF)], expected_label(self.ONE_OFF))
         self.assertEqual(
             self.legend_labels(axes[1])[SAGE16.index(self.ONE_OFF)], self.marked(self.ONE_OFF)
         )
@@ -1188,7 +1206,7 @@ class TestCoincidentCurves(PlotTestCase):
         )
         labels = self.legend_labels(self.draw("sfrd_ladder").figure.axes[0])
         self.assertEqual(labels[SAGE16.index(self.COPY)], self.marked(self.COPY))
-        self.assertEqual(labels[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
+        self.assertEqual(labels[SAGE16.index(self.ONE_OFF)], expected_label(self.ONE_OFF))
         self.assertEqual(labels[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
 
     def test_reservoir_density_copies_are_marked_on_the_rung_axis_and_listed(self):
@@ -1208,9 +1226,9 @@ class TestCoincidentCurves(PlotTestCase):
         self.assertNotIn(self.HEADER, self.captions_of(figures)["budget_ladder"])
         self.assertNotIn("lies on", self.captions_of(figures)["budget_ladder"])
         ticks = [t.get_text() for t in self.draw("budget_ladder").figure.axes[0].get_xticklabels()]
-        self.assertEqual(ticks[SAGE16.index(self.EARLIER)], plot.short_name(self.EARLIER))
+        self.assertEqual(ticks[SAGE16.index(self.EARLIER)], expected_label(self.EARLIER))
         self.assertEqual(ticks[SAGE16.index(self.COPY)], self.marked(self.COPY))
-        self.assertEqual(ticks[SAGE16.index(self.ONE_OFF)], plot.short_name(self.ONE_OFF))
+        self.assertEqual(ticks[SAGE16.index(self.ONE_OFF)], expected_label(self.ONE_OFF))
         self.assertEqual(ticks[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
 
     def test_reservoir_densities_equal_only_as_tabled_in_the_budget(self):
@@ -1242,7 +1260,7 @@ class TestCoincidentCurves(PlotTestCase):
             ],
         )
         ticks = [t.get_text() for t in self.draw("budget_ladder").figure.axes[0].get_xticklabels()]
-        self.assertEqual(ticks[SAGE16.index(self.COPY)], plot.short_name(self.COPY))
+        self.assertEqual(ticks[SAGE16.index(self.COPY)], expected_label(self.COPY))
         self.assertEqual(ticks[SAGE16.index(self.ONE_OFF)], self.marked(self.ONE_OFF))
         self.assertEqual(ticks[SAGE16.index(self.LATER_COPY)], self.marked(self.LATER_COPY))
 
@@ -1265,9 +1283,9 @@ class TestCoincidentCurves(PlotTestCase):
         result = self.draw("smf_ladder")
         self.assertEqual(result.coincide, [])
         labels = self.legend_labels(result.figure.axes[0])
-        self.assertEqual(labels[SAGE16.index(self.COPY)], f"{plot.short_name(self.COPY)} (none)")
+        self.assertEqual(labels[SAGE16.index(self.COPY)], f"{expected_label(self.COPY)} (none)")
         self.assertEqual(
-            labels[SAGE16.index(self.ONE_OFF)], f"{plot.short_name(self.ONE_OFF)} (no table)"
+            labels[SAGE16.index(self.ONE_OFF)], f"{expected_label(self.ONE_OFF)} (no table)"
         )
 
     def test_undrawn_values_do_not_tell_drawn_curves_apart(self):
@@ -1382,10 +1400,7 @@ class TestJoinControl(PlotTestCase):
     def captions(self, data=None):
         data = data or self.product.read()
         text = plot.captions_text([(data, plot.draw_box(data))])
-        return {
-            m.group(1): m.group(2)
-            for m in re.finditer(r"### `(\w+)`, \S+\n(.*?)(?=\n### |\Z)", text, re.S)
-        }
+        return caption_sections(text)
 
     def control_lines(self, ax):
         return [
@@ -1481,7 +1496,7 @@ class TestJoinControl(PlotTestCase):
         for ax, rungs in zip(result.figure.axes, (SAGE16, SAGE26), strict=True):
             self.assertEqual(self.control_lines(ax), [])
             ticks = [t.get_text() for t in ax.get_xticklabels()]
-            self.assertEqual(ticks, [plot.short_name(r) for r in rungs])
+            self.assertEqual(ticks, [expected_label(r) for r in rungs])
             self.assertEqual(len(self.line(ax, "reservoir:HotGas").get_xdata()), len(rungs))
         self.assertFalse([path for path in result.sources if CONTROL in path])
         self.assertNotIn(CONTROL, self.captions()["budget_ladder"])

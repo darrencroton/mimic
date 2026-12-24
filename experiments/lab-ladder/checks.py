@@ -1109,8 +1109,8 @@ class _PlainText(str):
 def _scalar_texts(node: yaml.Node, path: Path) -> Any:
     """Convert a composed YAML node to ordered data whose every scalar is its written text.
 
-    A scalar's tag, implicit or explicit (``!!int``, ``!!bool``, ``!!null``, ...), is ignored, as
-    the generator ignores it: a plain scalar is a `_PlainText`, a quoted one a `str`. A key given
+    A scalar's tag, implicit or explicit (``!!int``, ``!!bool``, ``!!null``, ...), is ignored by
+    this comparison: a plain scalar is a `_PlainText`, a quoted one a `str`. A key given
     twice in one mapping, or a key that is not a scalar, is refused.
     """
     if isinstance(node, yaml.ScalarNode):
@@ -1231,8 +1231,8 @@ def _exact_product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal:
 
 
 def _decimal_text(value: decimal.Decimal) -> str:
-    """Write a decimal as the generator writes a product: every digit, no exponent, no trailing
-    zero after the point but at least one digit after it (``0.0584``, ``1.0``, ``300.0``)."""
+    """Write a decimal as the generator writes a product: every digit, no exponent, no redundant
+    fractional zeros and at least one digit after the point (``0.0584``, ``1.0``, ``300.0``)."""
     text = format(value, "f")
     text = text.rstrip("0").rstrip(".") if "." in text else text
     return f"{text}.0" if "." not in text else text

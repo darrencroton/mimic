@@ -33,7 +33,6 @@ LADDER_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LADDER_DIR))
 sys.path.insert(0, str(LADDER_DIR / "tests"))
 
-import generate  # noqa: E402
 import ladder_tables as lt  # noqa: E402
 import reduce  # noqa: E402
 import test_ladder_tables as synthetic  # noqa: E402
@@ -655,7 +654,7 @@ class TestRefusals(ReduceCase):
         pinned |= {"concurrent_at_start", "concurrent_max"}
         self.assertEqual(set(reduce.RECORD_KEYS), pinned)
 
-    def test_a_directory_that_is_not_a_rung_on_a_box_is_refused(self):
+    def test_a_directory_outside_the_declared_boxes_and_runs_is_refused(self):
         for place in ("mini-millennium/sage16-11-more", "mini-millennium/notes", "micro-uchuu"):
             directory = self.runs / place
             name = directory.name
@@ -697,7 +696,7 @@ class TestRefusals(ReduceCase):
                 write_record(directory, run_record("mini-millennium", STARS, **{key: None}))
                 self.assert_refused(self.call_all(), f"{key} has the wrong type")
 
-    def test_controls_and_plain_files_are_ignored(self):
+    def test_shipped_controls_and_plain_files_are_ignored(self):
         self.small_box()
         self.add_run(STARS)
         for place in ("mini-millennium/shipped-sage16", "shipped-controls"):
@@ -843,19 +842,19 @@ class TestLadderFile(ReduceCase):
         first = [i for i, row in enumerate(rows) if row[:2] == ("mini-millennium", self.NEW)]
         self.assertEqual(first[0], last[-1] + 1, "the added rung follows the last one in the grid")
 
-    def test_the_run_of_a_rung_the_ladder_does_not_name_is_refused(self):
-        self.use(self.with_added_rung())
-        directory = self.add_run("sage26-09-unnamed")
-        for status, errors in (self.call_all(), self.call_run(directory)):
-            self.assertEqual(status, 2)
-            self.assertIn("is not a run of the ladder (a rung or the join control)", errors)
-        self.assertFalse(self.product.exists())
-
-    def test_a_rung_is_refused_when_the_ladder_does_not_name_it(self):
-        directory = self.add_run(self.NEW)
-        for result in (self.call_all(), self.call_run(directory)):
-            self.assertEqual(result[0], 2)
-        self.assertFalse(self.product.exists())
+    def test_undeclared_rungs_are_refused(self):
+        for case, text, name in (
+            ("extended ladder", self.with_added_rung(), "sage26-09-unnamed"),
+            ("default ladder", self.text, self.NEW),
+        ):
+            with self.subTest(case):
+                self.use(text)
+                directory = self.add_run(name)
+                for status, errors in (self.call_all(), self.call_run(directory)):
+                    self.assertEqual(status, 2)
+                    self.assertIn("is not a run of the ladder (a rung or the join control)", errors)
+                self.assertFalse(self.product.exists())
+                shutil.rmtree(directory)
 
     def test_a_ladder_that_is_no_ladder_is_refused(self):
         self.add_run(STARS)
@@ -1006,9 +1005,8 @@ class TestLadderFile(ReduceCase):
         self.assertEqual(grid.empty_rung, SAGE16[0])
         self.assertEqual(reduce.rung_tables(SAGE26[0], grid), tuple(EVERY_RUNG))
 
-    def test_the_empty_rung_is_the_generators(self):
-        ladder = self.ladder()
-        self.assertEqual(reduce.grid_of(ladder).empty_rung, generate.empty_rung(ladder))
+    def test_the_empty_rung_is_the_first_sage16_rung(self):
+        self.assertEqual(reduce.grid_of(self.ladder()).empty_rung, EMPTY)
 
     def test_a_ladder_of_one_package_has_no_join(self):
         def drop(ladder):
@@ -1502,12 +1500,18 @@ class TestColumns(unittest.TestCase):
             reduce.JOIN_VS_CONTROL_TABLES.items(), reduce.JOIN_TABLES.values(), strict=True
         ):
             with self.subTest(name):
-                self.assertEqual(columns, reduce.named_columns(join, names))
+                self.assertEqual(
+                    columns,
+                    tuple(
+                        c.replace("_sage16", "_join").replace("_sage26", "_join_control")
+                        for c in join
+                    ),
+                )
                 self.assertFalse([column for column in columns if "sage" in column])
                 kept = [column for column in join if "sage" not in column]
                 self.assertEqual([column for column in columns if column in join], kept)
 
-    def test_named_columns(self):
+    def test_package_suffixes_take_run_names_and_other_columns_are_kept(self):
         names = {"sage16": "join", "sage26": "join_control"}
         self.assertEqual(
             reduce.named_columns(("a", "b_sage16", "c_sage26"), names),

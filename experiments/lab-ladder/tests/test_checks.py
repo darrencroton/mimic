@@ -125,7 +125,7 @@ ALL_RUN_FILES = {**RUN_FILES, **RANGED_RUN_FILES}
 BUILD_A = {
     "version": "v1.7-478-gef1cd8e9",
     "git_commit": "ef1cd8e9f175c6ece4529e215f1188b9737b67bb",
-    "git_branch": "campaign/lab-ladder/n1-ladder",
+    "git_branch": "feature/sample-run",
     "git_date": "2026-12-15",
     "build_date": "2026-12-15",
     "compiler_date": "Dec 15 2026",
@@ -617,18 +617,48 @@ class VerifyRunTests(RunCase):
             handle.create_group("Snap037/Galaxies")
 
         outside = h5py.ExternalLink("gone.hdf5", "/Snap037")
-        for file, change, pattern in (
-            ("model_001.hdf5", relink(h5py.SoftLink("/nowhere")), "Snap037 is not a group"),
-            ("model_001.hdf5", relink(h5py.SoftLink("/Snap063")), "Snap037 is not a group"),
-            ("model_001.hdf5", relink(outside), "Snap037 is not a group"),
-            ("model_001.hdf5", relink(np.arange(3)), "Snap037 is not a group"),
-            ("model.hdf5", relink(h5py.SoftLink("/nowhere")), "Snap037 is not a group"),
-            ("model_001.hdf5", no_galaxies, "Snap037 has no Galaxies dataset"),
-            ("model_001.hdf5", linked_galaxies, "Snap037 has no Galaxies dataset"),
-            ("model_001.hdf5", borrowed_galaxies, "Snap037 has no Galaxies dataset"),
-            ("model_001.hdf5", grouped_galaxies, "Snap037 has no Galaxies dataset"),
+        for case, file, change, pattern in (
+            (
+                "dangling soft link",
+                "model_001.hdf5",
+                relink(h5py.SoftLink("/nowhere")),
+                "Snap037 is not a group",
+            ),
+            (
+                "soft link to another snapshot",
+                "model_001.hdf5",
+                relink(h5py.SoftLink("/Snap063")),
+                "Snap037 is not a group",
+            ),
+            ("external link", "model_001.hdf5", relink(outside), "Snap037 is not a group"),
+            ("dataset", "model_001.hdf5", relink(np.arange(3)), "Snap037 is not a group"),
+            (
+                "dangling soft link",
+                "model.hdf5",
+                relink(h5py.SoftLink("/nowhere")),
+                "Snap037 is not a group",
+            ),
+            ("no Galaxies", "model_001.hdf5", no_galaxies, "Snap037 has no Galaxies dataset"),
+            (
+                "Galaxies a dangling link",
+                "model_001.hdf5",
+                linked_galaxies,
+                "Snap037 has no Galaxies dataset",
+            ),
+            (
+                "Galaxies borrowed",
+                "model_001.hdf5",
+                borrowed_galaxies,
+                "Snap037 has no Galaxies dataset",
+            ),
+            (
+                "Galaxies a group",
+                "model_001.hdf5",
+                grouped_galaxies,
+                "Snap037 has no Galaxies dataset",
+            ),
         ):
-            with self.subTest(file=file, change=change.__name__, pattern=pattern):
+            with self.subTest(case=case, file=file):
                 run = self.make_run()
                 self.edit(run, file, change)
                 self.fails(self.verify(run), rf"{re.escape(file)}: output snapshot {pattern}", 1)
@@ -830,6 +860,34 @@ class LadderCase(Case):
         return self.ladder.parent / "runfiles" / box / f"{name}.yaml"
 
 
+def assert_absent_inputs_are_errors(case: LastRungTests | OneGroupTests, rung: str) -> None:
+    """Assert that ``case.judge`` errs when the run file of `rung`, the shipped run file or the
+    ladder is absent, and on a package or box the ladder does not have."""
+    for path in (case.rung(rung), case.shipped("sage16"), case.ladder):
+        with case.subTest(path.name):
+            shutil.move(path, case.base / "moved")
+            case.errors(case.judge("sage16"), f"{re.escape(str(path))} is absent")
+            shutil.move(case.base / "moved", path)
+    case.errors(case.judge("sham"), "no package 'sham'")
+    case.errors(case.judge("sage16", "uchuu"), "no box 'uchuu'")
+
+
+def assert_unreadable_inputs_are_errors(
+    case: LastRungTests | OneGroupTests, rung: str, invalid_yaml: str
+) -> None:
+    """Assert that ``case.judge`` errs when the run file of `rung`, the shipped run file or the
+    ladder holds `invalid_yaml`, and when it cannot be read."""
+    for path in (case.rung(rung), case.shipped("sage16"), case.ladder):
+        with case.subTest(path.name):
+            text = path.read_text()
+            path.write_text(invalid_yaml)
+            case.errors(case.judge("sage16"), f"{re.escape(str(path))} is not readable YAML")
+            path.write_text(text)
+            case.lock(path)
+            case.errors(case.judge("sage16"), f"{re.escape(str(path))} cannot be read")
+            path.chmod(0o644)
+
+
 class LastRungTests(LadderCase):
     def judge(self, package: str, box: str = BOXES[0]) -> checks.Verdict:
         return checks.last_rung_is_shipped(package, box, self.root)
@@ -960,24 +1018,10 @@ class LastRungTests(LadderCase):
         self.fails(self.judge("sage16"), r"parameters\.SfrEfficiency is 0\.05", 1)
 
     def test_absent_input_is_an_error(self) -> None:
-        for path in (self.rung("sage16-10-radio-mode"), self.shipped("sage16"), self.ladder):
-            with self.subTest(path.name):
-                shutil.move(path, self.base / "moved")
-                self.errors(self.judge("sage16"), f"{re.escape(str(path))} is absent")
-                shutil.move(self.base / "moved", path)
-        self.errors(self.judge("sham"), "no package 'sham'")
-        self.errors(self.judge("sage16", "uchuu"), "no box 'uchuu'")
+        assert_absent_inputs_are_errors(self, "sage16-10-radio-mode")
 
     def test_unreadable_file_is_an_error(self) -> None:
-        for path in (self.rung("sage16-10-radio-mode"), self.shipped("sage16"), self.ladder):
-            with self.subTest(path.name):
-                text = path.read_text()
-                path.write_text("a: [1")
-                self.errors(self.judge("sage16"), f"{re.escape(str(path))} is not readable YAML")
-                path.write_text(text)
-                self.lock(path)
-                self.errors(self.judge("sage16"), f"{re.escape(str(path))} cannot be read")
-                path.chmod(0o644)
+        assert_unreadable_inputs_are_errors(self, "sage16-10-radio-mode", "a: [1")
 
 
 # A ladder of four rungs with, beside it, the run files a person would write for it. It has what
@@ -1165,24 +1209,10 @@ class OneGroupTests(LadderCase):
         self.passes(self.judge("sage16"))
 
     def test_absent_input_is_an_error(self) -> None:
-        for path in (self.rung("sage16-05-supernova"), self.shipped("sage16"), self.ladder):
-            with self.subTest(path.name):
-                shutil.move(path, self.base / "moved")
-                self.errors(self.judge("sage16"), f"{re.escape(str(path))} is absent")
-                shutil.move(self.base / "moved", path)
-        self.errors(self.judge("sham"), "no package 'sham'")
-        self.errors(self.judge("sage16", "uchuu"), "no box 'uchuu'")
+        assert_absent_inputs_are_errors(self, "sage16-05-supernova")
 
     def test_unreadable_file_is_an_error(self) -> None:
-        for path in (self.rung("sage16-05-supernova"), self.shipped("sage16"), self.ladder):
-            with self.subTest(path.name):
-                text = path.read_text()
-                path.write_text("a: 1\na: 2\n")
-                self.errors(self.judge("sage16"), f"{re.escape(str(path))} is not readable YAML")
-                path.write_text(text)
-                self.lock(path)
-                self.errors(self.judge("sage16"), f"{re.escape(str(path))} cannot be read")
-                path.chmod(0o644)
+        assert_unreadable_inputs_are_errors(self, "sage16-05-supernova", "a: 1\na: 2\n")
 
     def test_ladder_that_the_shipped_file_does_not_bear_out_is_an_error(self) -> None:
         for old, new, pattern in (
@@ -1193,11 +1223,6 @@ class OneGroupTests(LadderCase):
                 shutil.copy(LAB / "ladder.yaml", self.ladder)
                 replace_text(self.ladder, old, new)
                 self.errors(self.judge("sage16"), pattern)
-
-
-# ---------------------------------------------------------------------------------------------
-# no_stellar_mass
-# ---------------------------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1310,8 +1335,8 @@ class JoinControlTests(LadderCase):
         )
 
     def test_product_follows_the_box_hubble_h(self) -> None:
-        # On mini-Millennium the product equals the join's value, so the join's value alone does
-        # not tell a control multiplied by h from one that is not.
+        # On mini-Millennium the product equals the join's value, so that value alone cannot tell
+        # computing the product from copying the join's value.
         replace_text(self.info(), "hubble_h: 0.73", "hubble_h: 0.5")
         self.fails(
             self.judge(),
@@ -1687,17 +1712,20 @@ class JoinControlTests(LadderCase):
         self.ladder.write_text(text[: text.index("\n  sage26:\n")] + "\n")
         self.errors(self.judge(), r"join_control needs a ladder of two packages, and it has 1")
 
-    def test_absent_join_control_run_file_is_an_error(self) -> None:
-        shutil.move(self.control(), self.base / "moved")
-        result = self.judge()
-        self.errors(result, f"{re.escape(str(self.control()))} is absent")
-        self.assertEqual(len(result.reasons), 1, result.reasons)
-
     def test_absent_or_unusable_input_is_an_error(self) -> None:
-        for path in (self.rung(JOIN), self.shipped("sage16"), self.info(), self.ladder):
+        for path in (
+            self.control(),
+            self.rung(JOIN),
+            self.shipped("sage16"),
+            self.info(),
+            self.ladder,
+        ):
             with self.subTest(path.name):
                 shutil.move(path, self.base / "moved")
-                self.errors(self.judge(), f"{re.escape(str(path))} is absent")
+                result = self.judge()
+                self.errors(result, f"{re.escape(str(path))} is absent")
+                if path == self.control():
+                    self.assertEqual(len(result.reasons), 1, result.reasons)
                 shutil.move(self.base / "moved", path)
         self.errors(self.judge("uchuu"), "no box 'uchuu'")
         for old, new in (("hubble_h: 0.73", "hubble_h: 0"), ("hubble_h: 0.73", "hubble_h: 7.3e-1")):
@@ -1718,6 +1746,11 @@ class JoinControlTests(LadderCase):
             "FeedbackReheatingEpsilon: .inf",
         )
         self.errors(self.judge(), r"parameter FeedbackReheatingEpsilon is \.inf, not a decimal")
+
+
+# ---------------------------------------------------------------------------------------------
+# no_stellar_mass
+# ---------------------------------------------------------------------------------------------
 
 
 class NoStellarMassTests(RunCase):
@@ -2229,7 +2262,7 @@ class SameContentTests(SameContentCase):
                 self.write(self.b, BUILD_B, count=0)
                 result = self.judge(control=control)
                 self.passes(result)
-                self.assertGreater(len(result.differences), 0)  # the provenance, listed as before
+                self.assertGreater(len(result.differences), 0)  # the two builds' provenance differs
                 shutil.rmtree(self.a)
                 shutil.rmtree(self.b)
 

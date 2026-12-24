@@ -24,14 +24,14 @@ under a box that is not a rung of the ladder (a shipped control's, say) is ignor
 
 Nothing is computed here: a value is drawn as the table gives it, multiplied by the one constant
 that takes the table's unit to the axis's, and a bin is placed at the geometric mean of its edges.
-A value of zero or ``nan`` is not drawn and its line breaks there. A rung, or the join control,
-whose curve in a panel is drawn exactly as an earlier rung's (the same points, with the same breaks
-between them) lies on it, and is marked ``(= <earlier rung>)`` in the legend and listed in the
-caption under "Curves that coincide exactly with an earlier one, so not seen separately:". In the
-budget figure a rung is a position of its own, so a rung whose densities equal an earlier rung's
-exactly is marked ``(= <earlier rung>)`` on its tick and listed under "Rungs whose densities equal
-an earlier rung's exactly:", and is not said to lie on it. ``SCHEMA.md`` describes every table, and
-the plan of the figures' rules is in the constants below.
+A value of zero or ``nan`` on the vertical axis is not drawn and its line breaks there. A rung, or
+the join control, whose curve in a panel is drawn exactly as an earlier rung's (the same points,
+with the same breaks between them) lies on it, and is marked ``(= <earlier rung>)`` in the legend
+and listed in the caption under "Curves that coincide exactly with an earlier one, so not seen
+separately:". In the budget figure a rung is a position of its own, so a rung whose densities equal
+an earlier rung's exactly is marked ``(= <earlier rung>)`` on its tick and listed under "Rungs whose
+densities equal an earlier rung's exactly:", and is not said to lie on it. ``SCHEMA.md`` describes
+every table, and the plan of the figures' rules is in the constants below.
 
 Exit status: 0 when the figures were written, also when a table is missing or a value lies outside
 an axis (a table that is missing is reported on standard error; a value outside an axis on standard

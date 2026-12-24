@@ -8,8 +8,8 @@ Usage::
 
 ``ladder.yaml`` states structure only. Every module entry, parameter value and time-step key is
 read at run time from the shipped run file ``models/<package>/input/<package>_<box>.yaml``, and
-the whole-box tree-file range from ``simulations/<box>/simulation_info.yaml``. A ladder that no
-longer matches a shipped run file is refused, naming the offender, and nothing is written.
+the whole-box tree-file range from ``simulations/<box>/simulation_info.yaml``. A ladder that does
+not match a shipped run file is refused, naming the offender, and nothing is written.
 
 Values are kept as the text the shipped file wrote (``6.0e11`` stays ``6.0e11``), never parsed and
 re-printed, so the generated files carry exactly the shipped values; the classic switch values and a
@@ -18,9 +18,9 @@ directory is made from its box and name. The one parameter value the generator c
 copies as text is the join control's product (``join_control`` in ``ladder.yaml``: a copy of the
 join rung's run file on every box with parameters set from the first package's shipped values): a
 shipped value times the box's ``hubble_h``, computed in decimal arithmetic from the two texts and
-written as the shortest plain decimal equal to the product. Comments are not carried over. The
-output holds no absolute path, date, commit or host name, so it is the same text wherever and
-whenever it is generated.
+written as a plain decimal equal to the product, with no redundant fractional zeros and at least one
+digit after the point. Comments are not carried over. The output holds no absolute path, date,
+commit or host name, so it is the same text wherever and whenever it is generated.
 
 The ladder file, the repository root and the output directory are arguments, with defaults
 beside this script, so that the refusals can be exercised on stand-in files.
@@ -696,11 +696,12 @@ def plain_decimal(text: Value, where: str) -> decimal.Decimal:
 
 
 def decimal_product(left: str, right: str) -> str:
-    """Multiply two decimal texts exactly and write the product as the shortest plain decimal.
+    """Multiply two decimal texts exactly and write the product as a plain decimal.
 
     The product is computed in decimal arithmetic, never in binary floating point, and written
-    with no exponent, no trailing zero and at least one digit after the point: ``0.08`` times
-    ``0.73`` is ``0.0584``, ``2`` times ``0.5`` is ``1.0`` and ``3`` times ``100`` is ``300.0``.
+    with no exponent, no redundant fractional zeros and at least one digit after the point:
+    ``0.08`` times ``0.73`` is ``0.0584``, ``2`` times ``0.5`` is ``1.0`` and ``3`` times ``100`` is
+    ``300.0``.
 
     Raises:
         LadderError: Either text is not a finite decimal written without an exponent.
