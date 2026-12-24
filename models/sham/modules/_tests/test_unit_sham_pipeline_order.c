@@ -6,7 +6,8 @@
  *   the shared check, and the init() of every module it lists that must call that check
  * - two survival modules in one run, with a list that has a second entry, since the package has one
  * - the place and the order of the matching modules, with a list that has a second entry too
- * - the same rule through the core's startup, for a run that matches stellar masses
+ * - the same rule through the core's startup, for a run that matches stellar masses, and what the
+ *   core refuses there before any module's init()
  */
 
 #include "framework/test_framework.h"
@@ -358,7 +359,45 @@ int test_startup_applies_the_rule(void) {
     const int rc = module_system_init();
     TEST_ASSERT(as_expected(&cases[k], "module_system_init()", rc, sham_captured_log()),
                 cases[k].name);
-    module_system_cleanup();
+    TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "cleanup succeeds, also after a refusal");
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test   test_startup_checks_modes_and_repeats
+ * @brief  module_system_init() refuses a mode a module does not have, and one matching module twice
+ */
+int test_startup_checks_modes_and_repeats(void) {
+  static const struct {
+    const char *name;
+    enum ProcessingMode history_mode;
+    enum ProcessingMode survival_mode;
+    int num_matching;
+    const char *refusal;
+  } cases[] = {
+      {"history as process_by_galaxy", PROCESSING_MODE_BY_GALAXY, PROCESSING_MODE_FULL_HALO, 1,
+       "Module '" HISTORY "' does not support processing mode 'process_by_galaxy'"},
+      {"the survival module as process_by_galaxy", PROCESSING_MODE_FULL_HALO,
+       PROCESSING_MODE_BY_GALAXY, 1,
+       "Module '" RETIRE "' does not support processing mode 'process_by_galaxy'"},
+      {"one matching module twice", PROCESSING_MODE_FULL_HALO, PROCESSING_MODE_FULL_HALO, 2,
+       "Module '" MATCH "' is listed more than once"},
+  };
+  ensure_modules_registered();
+  for (size_t k = 0; k < COUNT(cases); k++) {
+    configure_parameters();
+    test_pre_timestep_add(HISTORY, cases[k].history_mode);
+    test_pre_timestep_add(RETIRE, cases[k].survival_mode);
+    for (int n = 0; n < cases[k].num_matching; n++) {
+      test_post_snapshot_add(MATCH, PROCESSING_MODE_SNAPSHOT);
+    }
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = module_system_init();
+    const char *log = sham_captured_log();
+    TEST_ASSERT(rc != 0 && strstr(log, cases[k].refusal) != NULL, cases[k].name);
+    TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "cleanup succeeds after a refusal");
   }
   check_memory_leaks();
   return TEST_PASS;
@@ -382,6 +421,7 @@ int main(void) {
   TEST_RUN(test_two_survival_modules_are_refused);
   TEST_RUN(test_matching_modules);
   TEST_RUN(test_startup_applies_the_rule);
+  TEST_RUN(test_startup_checks_modes_and_repeats);
 
   TEST_SUMMARY();
   return TEST_RESULT();

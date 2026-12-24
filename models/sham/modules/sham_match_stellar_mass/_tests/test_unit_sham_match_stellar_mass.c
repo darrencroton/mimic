@@ -10,6 +10,8 @@
  */
 
 #include "framework/test_framework.h"
+#include "core/module_registry.h"
+#include "framework/test_phase_config.h"
 #include "util/error.h"
 #include "util/memory.h"
 
@@ -257,6 +259,12 @@ int test_population_and_property_refusals(void) {
       {.name = "a floor too low",
        .changes = {{"ShamMinVpeak", "0.999"}},
        .message = "ShamMinVpeak = 0.999"},
+      {.name = "a floor of zero",
+       .changes = {{"ShamMinVpeak", "0"}},
+       .message = "ShamMinVpeak = 0 must be at least 1"},
+      {.name = "a negative floor",
+       .changes = {{"ShamMinVpeak", "-80"}},
+       .message = "ShamMinVpeak = -80 must be at least 1"},
       {.name = "a floor below the upper limit", .changes = {{"ShamMinVpeak", "9999.99"}}},
       {.name = "a floor too high",
        .changes = {{"ShamMinVpeak", "10000"}},
@@ -366,6 +374,29 @@ int test_population_and_property_refusals(void) {
 }
 
 /**
+ * @test   test_malformed_numbers
+ * @brief  Each parameter of the floor and of the Schechter target refuses text that is no finite
+ *         number, and is named
+ */
+int test_malformed_numbers(void) {
+  static const char *const malformed[] = {"nan",   "inf", "infinity", "-inf",
+                                          "1e400", "1,0", "abc",      ""};
+  for (size_t p = 0; p < SHAM_NUM_PARAMETERS; p++) {
+    char message[128];
+    snprintf(message, sizeof(message), "Parameter '%s': ", sham_parameter_names[p]);
+    for (size_t m = 0; m < COUNT(malformed); m++) {
+      const struct StartupCase bad = {.name = malformed[m],
+                                      .changes = {{sham_parameter_names[p], malformed[m]}},
+                                      .message = message};
+      TEST_ASSERT(check_startup(schechter_settings, COUNT(schechter_settings), &bad, 1),
+                  "refused, naming the parameter");
+    }
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test   test_target_refusals
  * @brief  A table or the eight Schechter parameters: every other choice, and every bad value
  */
@@ -428,6 +459,18 @@ int test_target_refusals(void) {
                   strstr(log, "z = 4 is outside its redshifts, 0 to 1") != NULL,
               "an output snapshot outside the table is refused at startup");
 
+  /* an output snapshot whose redshift is not a number, with either target */
+  static const char *const no_redshift[] = {"output snapshot 5 has z = nan", "z = nan is outside"};
+  for (int with = 0; with < 2; with++) {
+    configure(with == 0 ? schechter_settings : table_settings,
+              with == 0 ? COUNT(schechter_settings) : COUNT(table_settings), NULL);
+    MimicConfig.ZZ[FIRST_OUTPUT] = NAN;
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    rc = sham_match_stellar_mass_init();
+    log = sham_captured_log();
+    TEST_ASSERT(rc == -1 && strstr(log, no_redshift[with]) != NULL, no_redshift[with]);
+  }
+
   static const struct StartupCase with_schechter[] = {
       {.name = "the Schechter target"},
       {.name = "a table as well",
@@ -475,7 +518,14 @@ int test_target_refusals(void) {
       {.name = "a negative density",
        .changes = {{"ShamTargetPhi1", "-1"}},
        .message = "ShamTargetPhi1 = -1"},
+      {.name = "a negative second density",
+       .changes = {{"ShamTargetPhi2", "-1e-4"}},
+       .message = "ShamTargetPhi2 = -"},
       {.name = "h above 2", .changes = {{"ShamTargetHubble", "2.5"}}},
+      {.name = "a small h", .changes = {{"ShamTargetHubble", "0.01"}}},
+      {.name = "a negative h",
+       .changes = {{"ShamTargetHubble", "-0.7"}},
+       .message = "ShamTargetHubble = -0.69999999999999996"},
       {.name = "h of zero",
        .changes = {{"ShamTargetHubble", "0"}},
        .message = "ShamTargetHubble = 0"},
@@ -486,6 +536,15 @@ int test_target_refusals(void) {
       {.name = "a slope of -2",
        .changes = {{"ShamTargetAlpha2", "-2"}},
        .message = "ShamTargetAlpha2 = -2"},
+      {.name = "a slope that overflows",
+       .changes = {{"ShamTargetAlpha2", "-400.5"}},
+       .message = "ShamTargetAlpha2 = -400.5"},
+      /* the highest mass is 120 Ms: 10.66 + 2 log10(0.7 / 0.5) + log10 120 = 13.0314 */
+      {.name = "a lowest mass just below the highest",
+       .changes = {{"ShamTargetLogMassFloor", "13.03"}}},
+      {.name = "a lowest mass just above the highest",
+       .changes = {{"ShamTargetLogMassFloor", "13.04"}},
+       .message = "ShamTargetLogMassFloor = 13.0"},
       {.name = "a lowest mass above the highest",
        .changes = {{"ShamTargetLogMassFloor", "14"}},
        .message = "ShamTargetLogMassFloor = 14"},
@@ -651,6 +710,10 @@ int test_matched_snapshot(void) {
     galaxies[i].ShamVvirAtMpeak = 100.0;
     galaxies[i].ShamVmaxAtMpeak = (i == 3) ? 0.0f : 200.0f - (float)i;
   }
+  struct Halo rows_before[19];
+  struct GalaxyData expected[19];
+  memcpy(rows_before, halos, sizeof(rows_before));
+  memcpy(expected, galaxies, sizeof(expected));
   TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
   const int rc = match(LAST, 19);
   const char *log = captured_lines();
@@ -663,6 +726,14 @@ int test_matched_snapshot(void) {
   }
   TEST_ASSERT(holds(17, SHAM_STATUS_BEYOND_TARGET, 0.0), "the row beyond the target");
   TEST_ASSERT(holds(18, SHAM_STATUS_NOT_IN_CATALOGUE, 0.0), "the row below the floor");
+  for (int i = 0; i < 19; i++) {
+    expected[i].StellarMass = galaxies[i].StellarMass;
+    expected[i].StellarMassStatus = galaxies[i].StellarMassStatus;
+    expected[i].ShamGhost = galaxies[i].ShamGhost;
+  }
+  TEST_ASSERT(memcmp(expected, galaxies, sizeof(expected)) == 0 &&
+                  memcmp(rows_before, halos, sizeof(rows_before)) == 0,
+              "nothing else is written, the peaks of a row without a mass included");
 
   /* 18 / 8000; 17 rows are resolved, so all 16 / 8000 of the target is assignable, down to 10^10 */
   const char *floor_line =
@@ -786,6 +857,38 @@ int test_found_floor(void) {
 }
 
 /**
+ * @test   test_no_candidates
+ * @brief  With a fixed floor, no rows and rows that are all below it: both log lines, and no mass
+ */
+int test_no_candidates(void) {
+  TEST_ASSERT_EQUAL(start_with_table(NULL), 0, "the module starts");
+  const size_t after_init = memory_category_bytes(MEM_UTILITY);
+  for (int count = 0; count <= 5; count += 5) {
+    fill_rows(count, 79.9f);
+    char lines[512];
+    snprintf(lines, sizeof(lines),
+             "SHAM floor quantity=stellar_mass snapshot=7 vpeak=80 kind=fixed "
+             "bin_total=unavailable bin_good=unavailable rows=%d candidates=0 density=0\n"
+             "SHAM audit quantity=stellar_mass snapshot=7 z=0 candidates=0 resolved=0 assigned=0 "
+             "unresolved=0 beyond=0 assignable_density=0 reconvolution_dex=unavailable "
+             "leakage_log_mass=unavailable\n",
+             count);
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = match(LAST, count);
+    const char *log = captured_lines();
+    TEST_ASSERT_EQUAL(rc, 0, "a snapshot without candidates is matched");
+    TEST_ASSERT_STRING_EQUAL(log, lines, "its log lines");
+    for (int i = 0; i < count; i++) {
+      TEST_ASSERT(holds(i, SHAM_STATUS_NOT_IN_CATALOGUE, 0.0), "no row has a mass");
+    }
+    TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, "nothing is kept");
+  }
+  sham_match_stellar_mass_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test   test_no_allocation_growth
  * @brief  One start and 64 matched snapshots, without and with scatter: each leaves the memory in
  *         use as init() left it
@@ -885,10 +988,57 @@ int test_failure_leaves_rows_whole(void) {
   TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
   const struct SnapshotContext ctx = {UNMATCHED, 1.5, 0.0, &MimicConfig};
   const int no_rows = sham_match_stellar_mass_process_snapshot(&ctx, NULL, 3);
+  const int negative = sham_match_stellar_mass_process_snapshot(&ctx, halos, -1);
   const int no_context = sham_match_stellar_mass_process_snapshot(NULL, halos, 3);
   sham_captured_log();
-  TEST_ASSERT(no_rows == -1 && no_context == -1, "rows without an array, and no context");
+  TEST_ASSERT(no_rows == -1 && negative == -1 && no_context == -1,
+              "rows without an array, a negative number of them, and no context");
   sham_match_stellar_mass_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* ============================================================================
+ * REGISTERED DISPATCH
+ * ============================================================================ */
+
+/**
+ * @test   test_registered_dispatch
+ * @brief  The generated registration runs the module in post_snapshot, with the shipped target
+ *
+ * Two rows in micro-Uchuu's volume, (100 / 0.6774)^3 Mpc^3. The masses of ranks 0 and 1 were
+ * calculated as those of test_shipped_target in test_unit_sham_mass_function.c.
+ */
+int test_registered_dispatch(void) {
+  static const double log_mass[] = {11.6546209191, 11.6018621946};
+  const struct SnapshotContext ctx = sham_test_context(LAST);
+  MimicConfig.BoxSize = SHAM_TEST_BOX_SIZE;
+  MimicConfig.Hubble_h = SHAM_TEST_HUBBLE;
+  MimicConfig.SeedAllSubhalos = 1;
+  MimicConfig.NOUT = 1;
+  MimicConfig.ListOutputSnaps[0] = LAST;
+  sham_add_parameter("ShamHistoryMinParticles", "20");
+  sham_add_parameter("ShamMajorMergerRatio", "0.25");
+  for (size_t i = 0; i < COUNT(schechter_settings); i++) {
+    add_setting(&schechter_settings[i]);
+  }
+  ensure_modules_registered();
+  test_pre_timestep_add("sham_halo_history", PROCESSING_MODE_FULL_HALO);
+  test_pre_timestep_add("sham_retire_orphans", PROCESSING_MODE_FULL_HALO);
+  test_post_snapshot_add("sham_match_stellar_mass", PROCESSING_MODE_SNAPSHOT);
+  TEST_ASSERT_EQUAL(module_system_init(), 0, "module_system_init succeeds");
+
+  sham_test_row(&halos[0], &galaxies[0], 0, 100, 250.0f);
+  sham_test_row(&halos[1], &galaxies[1], 1, 101, 120.0f);
+  execute_post_snapshot(&ctx, halos, 2); /* fatal on a non-zero return */
+  for (int i = 0; i < 2; i++) {
+    const double mass = (double)galaxies[i].StellarMass * 1.0e10 / SHAM_TEST_HUBBLE;
+    TEST_ASSERT(galaxies[i].StellarMassStatus == SHAM_STATUS_ASSIGNED && galaxies[i].ShamGhost == 0,
+                "the dispatched snapshot assigns both rows");
+    TEST_ASSERT_DOUBLE_EQUAL(log10(mass), log_mass[i], 1.0e-7, "the mass of its rank");
+  }
+  execute_post_snapshot(&ctx, NULL, 0);
+  TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "module_system_cleanup succeeds");
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -920,6 +1070,7 @@ int main(void) {
   }
 
   TEST_RUN(test_population_and_property_refusals);
+  TEST_RUN(test_malformed_numbers);
   TEST_RUN(test_target_refusals);
   TEST_RUN(test_box_refusals);
   TEST_RUN(test_setup_line);
@@ -927,7 +1078,9 @@ int main(void) {
   TEST_RUN(test_matched_snapshot);
   TEST_RUN(test_table_redshift);
   TEST_RUN(test_found_floor);
+  TEST_RUN(test_no_candidates);
   TEST_RUN(test_no_allocation_growth);
+  TEST_RUN(test_registered_dispatch);
   TEST_RUN(test_failure_leaves_rows_whole); /* last: it writes another table */
 
   unlink(table_path);

@@ -73,7 +73,9 @@ int test_only_type_2_rows_change(void) {
 
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
+  const size_t before_step = memory_category_bytes(MEM_UTILITY);
   TEST_ASSERT_EQUAL(sham_retire_orphans_process(&ctx, rows, NUM_ROWS), 0, "the FoF step succeeds");
+  TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == before_step, "and keeps no memory");
   TEST_ASSERT(memcmp(rows, expected_rows, sizeof(rows)) == 0,
               "each Type 2 row is Type 3 and no other byte of any row changed");
   TEST_ASSERT(memcmp(galaxies, expected_galaxies, sizeof(galaxies)) == 0, "nor of any galaxy");

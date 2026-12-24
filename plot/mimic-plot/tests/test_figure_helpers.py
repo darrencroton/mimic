@@ -213,7 +213,11 @@ def schechter(log_mass, log_ms, phi1, phi2):
 
 
 def test_target_mass_function_converts_to_the_simulation_h():
-    """The h conversion reproduces the two worked examples of the package README."""
+    """The h conversion gives the converted parameters worked out for two simulations.
+
+    The first row is the worked example of the package README, micro-Uchuu's h. The second is the
+    same calculation at the Millennium simulations' h, which the README does not quote.
+    """
     log_mass = np.linspace(8.0, 12.0, 9)
     worked = (
         (0.6774, 10.68851, 3.58870e-3, 7.15927e-4),

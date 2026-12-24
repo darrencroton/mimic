@@ -433,30 +433,39 @@ int test_scatter_streams(void) {
 /**
  * @test   test_order_and_record
  * @brief  Neither the order of the rows nor the wish for a record changes a bit of any result
+ *
+ * A row below the floor stands last in the first order and in the middle of the other.
  */
 int test_order_and_record(void) {
-  static const int shuffled[NUM_SCATTERED] = {6, 11, 4, 9, 2, 7, 12, 5, 10, 3, 8, 1};
+  enum { NUM_ROWS = NUM_SCATTERED + 1, SLOW = NUM_ROWS };
+  static const int shuffled[NUM_ROWS] = {6, 11, 4, 9, 2, 7, SLOW, 12, 5, 10, 3, 8, 1};
   struct Matched matched;
   TEST_ASSERT_EQUAL(build_matched(10.0, 0.1, &matched), 0, "the target is built");
   const struct ShamMatchedQuantity holes = {"black hole mass", SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
                                             false, &matched.scatter};
   struct Result plain, recorded, moved;
   fill_scattered(in_order);
-  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 0.6, &holes, false, &plain), 0, "plain");
-  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 0.6, &holes, true, &recorded), 0, "recorded");
-  fill_scattered(shuffled);
-  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 0.6, &holes, true, &moved), 0, "shuffled");
-
-  TEST_ASSERT(plain.mass[0] > 0.0f, "there are masses to compare");
-  TEST_ASSERT(memcmp(plain.mass, recorded.mass, NUM_SCATTERED * sizeof(float)) == 0, "masses");
-  TEST_ASSERT(memcmp(plain.status, recorded.status, NUM_SCATTERED * sizeof(int)) == 0, "statuses");
-  for (int i = 0; i < NUM_SCATTERED; i++) {
+  sham_test_row(&halos[NUM_SCATTERED], &galaxies[NUM_SCATTERED], 0, SLOW, 79.0f);
+  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, false, &plain), 0, "plain");
+  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, true, &recorded), 0, "recorded");
+  for (int i = 0; i < NUM_ROWS; i++) {
+    const int id = shuffled[i];
+    const float vpeak = (id == SLOW) ? 79.0f : 400.0f - 10.0f * (float)id;
+    sham_test_row(&halos[i], &galaxies[i], i % 2, id, vpeak);
+  }
+  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, true, &moved), 0, "shuffled");
+  TEST_ASSERT(plain.mass[0] > 0.0f && plain.status[SLOW - 1] == 0,
+              "there are masses to compare, and a row without one");
+  TEST_ASSERT(memcmp(plain.mass, recorded.mass, NUM_ROWS * sizeof(float)) == 0, "masses");
+  TEST_ASSERT(memcmp(plain.status, recorded.status, NUM_ROWS * sizeof(int)) == 0, "statuses");
+  for (int i = 0; i < NUM_ROWS; i++) {
     const int original = shuffled[i] - 1;
     TEST_ASSERT(moved.mass[i] == recorded.mass[original] &&
                     moved.status[i] == recorded.status[original] &&
                     moved.rank[i] == recorded.rank[original] &&
                     moved.final_rank[i] == recorded.final_rank[original] &&
-                    moved.scattered_log_mass[i] == recorded.scattered_log_mass[original],
+                    memcmp(&moved.scattered_log_mass[i], &recorded.scattered_log_mass[original],
+                           sizeof(double)) == 0,
                 "a row's results go with its ID");
   }
   TEST_ASSERT(plain.totals.num_assigned == moved.totals.num_assigned &&

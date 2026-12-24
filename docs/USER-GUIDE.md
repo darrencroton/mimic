@@ -429,7 +429,7 @@ make MODEL=hod SIMULATION=micro-uchuu-horizontal
 
 Satellites are created records. The output keeps every FoF scaffold row, so select the sample with `HODGhost == 0`. All ten parameters are run-file parameters (five occupation: `HODLogMmin`, `HODSigmaLogM`, `HODLogM0`, `HODLogM1`, `HODAlpha`; four concentration: `HODConcA`, `HODConcLogMpivot`, `HODConcB`, `HODConcC`; and the integer seed `HODSeed`); the fit's halo mass definition and cosmology differ from the catalogue's, so read the [hod README](../models/hod/README.md) caveats before drawing scientific conclusions. The vertical driver can run it too, on a package whose identity space fits (`models/hod/input/hod_mini-millennium.yaml`).
 
-**Rank-match halos to an observed stellar mass function** using the `sham` package, which assigns stellar masses by matching the rank of each halo's peak maximum circular velocity to the Baldry et al. (2012) mass function, rescaled to the simulation's `h`:
+**Rank-match halos to an observed stellar mass function** using the `sham` package, with a run file that assigns stellar masses by matching the rank of each halo's peak maximum circular velocity to the Baldry et al. (2012) mass function, rescaled to the simulation's `h`:
 
 ```bash
 make MODEL=sham SIMULATION=micro-uchuu-horizontal

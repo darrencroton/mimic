@@ -15,16 +15,16 @@ The first two run together or not at all, under either driver, and need `model.s
 
 ## Scientific Status
 
-- **Targets.** The shipped stellar mass runs use one published function, measured at low redshift, and apply it only to output snapshots inside a declared redshift window (`ShamTargetRedshiftMax`); startup fails if any output snapshot lies outside it. A target may instead be a table with a mass function at several redshifts.
+- **Targets.** The shipped runs that match stellar masses alone use one published function, measured at low redshift; the example with both quantities uses made-up targets. A Schechter target applies only to output snapshots inside a declared redshift window (`ShamTargetRedshiftMax`); startup fails if any output snapshot lies outside it. A target may instead be a table with a mass function at several redshifts.
 - **Scatter.** Each quantity can scatter in log mass at a fixed rank. The target is then deconvolved first, so the scattered masses still follow it, as closely as the deconvolution allows. The shipped runs that match stellar masses alone have zero scatter; the example with both quantities scatters each of them.
 - **Halos of the catalogue only.** The rows matched are Type 0 (FoF central) and Type 1 (resolved subhalo). With `model.seed_all_subhalos: true` core creates a galaxy on every halo that inherits none, so every halo of the catalogue has a row. A galaxy leaves the run when its subhalo is lost.
-- **No observational parity claim.** The matched rows reproduce their target by construction, within three limits: the halos of the box are a finite sample of it; it holds only inside the target's range of mass, so candidates too many for the target get no mass (status -2); and with scatter the deconvolution leaves an error, which `reconvolution_dex` in the `SHAM audit` line gives. Nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run files use a small synthetic population that is not a complete cosmological volume, and no real-box result has been measured with these modules (see [First Real-Data Measurement](#first-real-data-measurement)).
+- **No observational parity claim.** The matched rows reproduce their target by construction, within four limits. The halos of the box are a finite sample of it. It holds only inside the target's range of mass, so candidates too many for the target get no mass (status -2). Where the resolved candidates run out before the target does, the ranks below them have no row, so the target is not followed below the mass at which they run out; with scatter, the masses those ranks would have given are missing above that point too. `leakage_log_mass` in the `SHAM audit` line shows how far up that reaches: it is the mass above which they would have added less than 5%. Last, with scatter the deconvolution leaves an error, which `reconvolution_dex` in the same line gives; it does not measure the rows that are missing. Nothing here claims that the resulting clustering, satellite fractions or stellar-to-halo relation match observations. The fixture run files use a small synthetic population that is not a complete cosmological volume, and no real-box result has been measured with these modules (see [First Real-Data Measurement](#first-real-data-measurement)).
 
 Each module's README is its exact contract: parameters, properties, statuses, log lines and failure rules.
 
 ## Target and Conventions
 
-The target is the Baldry et al. (2012) GAMA `z < 0.06` double Schechter stellar mass function (Chabrier IMF, stated validity `10^8` to `10^11.5 Msun`):
+The target of the shipped runs that match stellar masses alone is the Baldry et al. (2012) GAMA `z < 0.06` double Schechter stellar mass function (Chabrier IMF, stated validity `10^8` to `10^11.5 Msun`):
 
 ```text
 Phi(M) dM = exp(-M/Ms) [phi1 (M/Ms)^alpha1 + phi2 (M/Ms)^alpha2] dM/Ms
