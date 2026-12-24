@@ -4,8 +4,10 @@ answers.
 Each target is a plain vectorised log density (no emulator, no region), small enough to run in a
 few seconds:
 
-* a correlated four-dimensional Gaussian whose every eigen-direction's variance the adapted move
-  keeps, within four standard errors from the bench's own ``tau``, with and without resets;
+* the retained chain's distribution (each coordinate's mean, variance and CDF at three quantiles,
+  within 5 standard errors from the bench's own ``tau``) on a 12-D box whose step is adapted below
+  the full one and on a correlated four-dimensional Gaussian where a walker is reset, and the
+  control: a chain that keeps its adaptation window fails it;
 * the adaptation: the rule by hand (each update's step, its bounds), the factor a refused-everything
   target drives to its lower bound by the hand-computed updates and freezes at the window's end, the
   retained acceptance near the target on a bounded box whose full step overshoots, the full step
@@ -35,6 +37,7 @@ from dataclasses import replace
 from unittest import mock
 
 import numpy as np
+from scipy import stats
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,7 +51,6 @@ from mimic_bench.posterior import (  # noqa: E402
     FORMAT_VERSION,
     READ_FORMATS,
     RESET_NOTE,
-    RESET_STEPS,
     SETTLE_TAUS,
     PosteriorError,
     Reset,
@@ -124,27 +126,76 @@ def lobe_share(chain):
     return float((chain.chain[:, :, 0] > 4.0).mean())
 
 
-class TestAdaptedMoveKeepsTheTarget(unittest.TestCase):
-    """Every retained draw comes from one fixed symmetric kernel, so the posterior is kept: on the
-    correlated Gaussian, the retained chain's variance along each eigen-direction is the truth's
-    within four standard errors, the error ``sqrt(2 tau / draws)`` from the bench's ``tau``, with
-    resets (the default) and without."""
+def series_of(chain, mean, var, quantiles):
+    """Per coordinate of ``chain`` (steps, walkers, coordinates), the series whose means are its
+    mean, its variance about the true ``mean`` and its CDF at the true 5%, 50% and 95% quantiles,
+    each with its true value."""
+    for d in range(chain.shape[2]):
+        y = chain[:, :, d]
+        yield y, mean[d]
+        yield (y - mean[d]) ** 2, var[d]
+        for p, q in zip((0.05, 0.5, 0.95), quantiles[d], strict=True):
+            yield (y <= q).astype(np.float64), p
 
-    def test_known_good_each_eigen_direction_keeps_its_variance(self):
+
+def z_scores(chain, mean, var, quantiles, errors=None):
+    """Each series' mean less its true value over its standard error, ``sd sqrt(tau / draws)``
+    with the bench's ``tau`` (:func:`series_of`), or over ``errors`` when given; and the errors."""
+    draws = chain.shape[0] * chain.shape[1]
+    pairs = list(series_of(chain, mean, var, quantiles))
+    if errors is None:
+        taus = [float(autocorrelation(series).tau[0]) for series, _ in pairs]
+        errors = [
+            series.std() * math.sqrt(tau / draws)
+            for (series, _), tau in zip(pairs, taus, strict=True)
+        ]
+    z = [
+        (series.mean() - target) / error
+        for (series, target), error in zip(pairs, errors, strict=True)
+    ]
+    return np.abs(np.array(z)), errors
+
+
+class TestRetainedDistribution(unittest.TestCase):
+    """Every retained draw comes from one fixed symmetric kernel after the adaptation and the
+    resets, so the retained chain has the target's distribution: each coordinate's mean, variance
+    and CDF at its 5%, 50% and 95% quantiles lie within 5 standard errors of the truth, the errors
+    from the bench's ``tau`` (itself uncertain by about a fifth at the 80 or so ``tau`` retained),
+    on a target whose step is adapted below the full one and on one where a walker is reset; the
+    control: a chain that keeps the adaptation window and its start fails the same check, judged
+    by the errors of a valid chain of the same length."""
+
+    def test_known_good_a_box_whose_step_is_adapted(self):
+        """A flat 12-D unit box (48 walkers, 12,000 steps), whose full step is accepted about a
+        tenth of the time: the factor falls below 0.9; each coordinate is uniform."""
+        starts = np.random.default_rng(1).random((48, 12))
+        settings = SamplerSettings(walkers=48, ess=10, min_draws=10**9, max_steps=12_000)
+        chain = ensemble_sampler(flat_box, starts, 48, 1, settings)
+        self.assertLess(chain.step_factor, 0.9)
+        z, _ = z_scores(chain.chain, [0.5] * 12, [1 / 12] * 12, [[0.05, 0.5, 0.95]] * 12)
+        self.assertLess(z.max(), 5.0, z.round(2))
+
+    def test_known_good_a_gaussian_with_a_reset_and_the_bad_control(self):
+        """The correlated four-dimensional Gaussian, its 16 starts displaced by 0.3 in the first
+        coordinate (30 sd along its narrowest direction), 12,000 steps: a walker is reset, and
+        each eigen-direction is N(0, sd^2). The control keeps every step of 6,000 from the start,
+        the adaptation running to step 3,000 (the burn-in made 0, the window held there): its
+        largest deviation, against the valid chain's errors, exceeds 5."""
         log_p, rotation, sds = gaussian_target()
-        base = SamplerSettings(walkers=WALKERS, ess=10, min_draws=10**9, max_steps=12_000)
-        for reset_steps in (RESET_STEPS, 0):
-            with self.subTest(reset_steps=reset_steps):
-                settings = replace(base, reset_steps=reset_steps)
-                chain = ensemble_sampler(log_p, gaussian_starts(), WALKERS, 3, settings)
-                self.assertEqual((chain.stopped, chain.steps), ("max_steps", 12_000))
-                self.assertGreaterEqual(chain.burn, chain.last_change)
-                projected = (chain.chain - 0.5) @ rotation
-                tau = autocorrelation(projected).tau
-                draws = projected.shape[0] * WALKERS
-                ratio = projected.reshape(-1, D).var(axis=0) / sds**2
-                z = (ratio - 1.0) / np.sqrt(2.0 * tau / draws)
-                self.assertTrue(np.all(np.abs(z) < 4.0), (ratio, z, tau))
+        starts = gaussian_starts()
+        starts[:, 0] += 0.3
+        quantiles = [[stats.norm.ppf(p) * sd for p in (0.05, 0.5, 0.95)] for sd in sds]
+        settings = SamplerSettings(walkers=WALKERS, ess=10, min_draws=10**9, max_steps=12_000)
+        chain = ensemble_sampler(log_p, starts, WALKERS, 0, settings)
+        self.assertTrue(chain.resets)
+        z, errors = z_scores((chain.chain - 0.5) @ rotation, [0.0] * D, sds**2, quantiles)
+        self.assertLess(z.max(), 5.0, z.round(2))
+        kept = replace(settings, max_steps=6_000, burn_fraction=0.0, reset_steps=0)
+        with mock.patch.object(SamplerSettings, "adapt_until", lambda self: 3_000):
+            early = ensemble_sampler(log_p, starts, WALKERS, 0, kept)
+        self.assertEqual((early.adapted_at, early.chain.shape[0]), (3_000, chain.chain.shape[0]))
+        bad, _ = z_scores((early.chain - 0.5) @ rotation, [0.0] * D, sds**2, quantiles, errors)
+        self.assertGreater(bad.max(), 5.0, bad.round(2))
 
 
 class TestAdaptation(unittest.TestCase):

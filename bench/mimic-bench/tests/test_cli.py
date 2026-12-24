@@ -26,11 +26,15 @@ import mimic_bench.cli as cli  # noqa: E402
 from common import (  # noqa: E402
     BENCH_DIR,
     MINI_STORE_SPEC,
+    REPO_ROOT,
     fake_calibration_mimic_script,
     fake_mimic_root,
     tmp_path,
 )
 from mimic_bench.calibration_spec import STORE_ENV  # noqa: E402
+
+SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
+SAGE16_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
 
 COMMANDS = (
     "run",
@@ -227,9 +231,9 @@ class TestStoreOverride(unittest.TestCase):
         self.own = self.base / "own-store"
         self.spec = write_spec(self.base, self.own)
 
-    def run_stage(self, *arguments: str) -> tuple[int, str]:
+    def run_stage(self, *arguments: str, root: Path | None = None) -> tuple[int, str]:
         err = io.StringIO()
-        with mock.patch.object(cli, "REPO_ROOT", self.root):
+        with mock.patch.object(cli, "REPO_ROOT", root or self.root):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 try:
                     status = cli.main(list(arguments))
@@ -269,29 +273,41 @@ class TestStoreOverride(unittest.TestCase):
                 shutil.rmtree(expected)
 
     def test_a_null_store_spec_needs_the_flag_or_the_variable_as_a_table(self):
+        """``run`` refuses a null-store spec without the flag or the variable; ``plant points``,
+        which reads and writes no store, does not."""
         spec = write_spec(self.base, None)
-        arguments = ["run", "--spec", str(spec), "--set", "test", "--workers", "1"]
+        run = ["run", "--spec", str(spec), "--set", "test", "--workers", "1"]
+        sage16 = yaml.safe_load(SAGE16_SPEC.read_text())
+        sage16["store"] = None
+        points_spec = self.base / "sage16-null-store.yaml"
+        points_spec.write_text(yaml.safe_dump(sage16, sort_keys=False))
+        points_out = self.base / "points.json"
+        points = [
+            *("plant", "points", "--spec", str(points_spec), "--rule", str(SAGE16_RULE)),
+            *("--seed", "7", "--out", str(points_out)),
+        ]
         flag, variable = self.base / "flag-store", self.base / "variable-store"
-        for flag_value, variable_value, expected in (
-            (None, None, None),
-            (None, "", None),
-            (flag, None, flag),
-            (None, variable, variable),
+        for arguments, root, flag_value, variable_value, produced in (
+            (run, self.root, None, None, None),
+            (run, self.root, None, "", None),
+            (run, self.root, flag, None, flag / "runs"),
+            (run, self.root, None, variable, variable / "runs"),
+            (points, REPO_ROOT, None, None, points_out),
         ):
-            with self.subTest(flag=flag_value, variable=variable_value):
+            with self.subTest(command=arguments[0], flag=flag_value, variable=variable_value):
                 given = [] if flag_value is None else ["--store", str(flag_value)]
                 with mock.patch.dict(os.environ):
                     os.environ.pop(STORE_ENV, None)
                     if variable_value is not None:
                         os.environ[STORE_ENV] = variable_value and str(variable_value)
-                    status, err = self.run_stage(*given, *arguments)
-                if expected is None:
+                    status, err = self.run_stage(*given, *arguments, root=root)
+                if produced is None:
                     self.assertEqual(status, 1, err)
                     self.assertIn("--store", err)
                     self.assertIn(STORE_ENV, err)
                 else:
                     self.assertEqual(status, 0, err)
-                    self.assertTrue((expected / "runs").is_dir())
+                    self.assertTrue(produced.exists(), produced)
 
     def test_a_relative_flag_is_made_absolute_against_the_working_directory(self):
         with mock.patch.dict(os.environ):

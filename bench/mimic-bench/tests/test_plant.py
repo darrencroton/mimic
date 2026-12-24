@@ -1622,18 +1622,23 @@ def raw_field(record, key):
 
 
 def judgeable(inputs):
-    """A loaded posterior raised in memory to what the posterior agreement rule judges: the bench's
-    default settings (the fixture's are a test's), a posterior seed of its own (100 plus its region
-    seed), and each coordinate's ESS 10^6 and chain at least 20 tau, so its draws resolve any
-    tolerance. The rule's statistics are tested on hand-built records (test_posterior_agreement);
-    this tests a command's use of it on real records and draws."""
+    """A loaded posterior raised in memory to what the posterior agreement rule's rules take: the
+    bench's default settings (the fixture's are a test's), a posterior seed of its own (100 plus
+    its region seed), each coordinate's recorded ESS 10^6 and chain at least 20 tau, and its
+    retained steps and stored thinning scaled alike so the retained draws reach 200,000 over the
+    same stored chain. The rule's statistics are tested on hand-built records and chains
+    (test_posterior_agreement); this tests a command's use of it on real records and draws."""
     posterior = inputs.posterior
     settings = raw_field(posterior, "settings")
     seed = raw_field(posterior, "region_settings")["seed"]
     settings.update(ess_target=1000, rhat_max=1.1, min_draws=200_000, posterior_seed=100 + seed)
-    for entry in raw_field(posterior, "convergence")["parameters"]:
+    convergence = raw_field(posterior, "convergence")
+    for entry in convergence["parameters"]:
         entry["ess"] = 1e6
         entry["chain_taus"] = max(entry["chain_taus"] or 0.0, 20.0)
+    scale = math.ceil(200_000 / (convergence["retained_steps"] * settings["walkers"]))
+    convergence["retained_steps"] *= scale
+    convergence["stored_thinning"] *= scale
 
 
 def sha256_of(path):
@@ -1754,6 +1759,27 @@ class TestRun(ScoreCase):
                 if options:
                     with self.assertRaisesRegex(PlantError, next(iter(options))):
                         self.run_control(out)
+
+    def test_a_resumed_control_reads_only_the_current_score_formats(self):
+        """A finished control copied and run again skips its scored points: with P1's score
+        stamped format 2 (an agreement judged by one absolute tolerance) the run is refused,
+        naming the file and the remedy; with it a format-3 score whose stored verdict is ``not
+        tested``, the control's verdict is ``not tested``, never PASS."""
+        out = tmp_path(self) / "control"
+        shutil.copytree(self.control, out)
+        score = out / "P1" / plant.SCORE_JSON
+        document = json.loads(score.read_text())
+        score.write_text(json.dumps({**document, "format_version": 2}))
+        with self.assertRaises(PlantError) as caught:
+            self.run_control(out)
+        self.assertIn(f"{score}: a plant score of format 2, not 1 or 3", str(caught.exception))
+        self.assertIn("score P1 again with plant score", str(caught.exception))
+        untested = {**document, "format_version": 3, "verdict": "not tested"}
+        score.write_text(json.dumps({**untested, "not_tested": ["recovery: as stamped"]}))
+        status, printed, err = self.run_control(out)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads((out / plant.RUN_JSON).read_text())["verdict"], "not tested")
+        self.assertIn("plant run: not tested over 2 point(s)", printed)
 
     def test_a_control_interrupted_at_its_last_score_goes_on_without_redoing_a_step(self):
         self.assertEqual(self.runs[0], self.runs[1])  # the second call launched no Mimic run
@@ -2184,9 +2210,15 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         cls.other_emulator_twin = twin_region(cls.region, twins / "seed-7", 7, other_emulator)
         cls.other_n_twin = twin_region(cls.region, twins / "seed-8", 8, other_n)
 
-    def scored(self, independent):
+    def scored(self, independent, resolution_errors=1e-9):
+        """The score against ``independent``, each record raised to what the rules take
+        (:func:`judgeable`) and the resolution made fine (``RESOLUTION_ERRORS`` 10^-9, so the
+        fixture's short chains resolve the tolerance where their indicators' windows are found)
+        unless ``resolution_errors`` says otherwise."""
         out = tmp_path(self) / "score.json"
-        with altered_inputs(judgeable):
+        with altered_inputs(judgeable), mock.patch.object(
+            posterior_agreement_module, "RESOLUTION_ERRORS", resolution_errors
+        ):
             status, printed, err = self.score(out, **{"independent-region": independent})
         self.assertEqual(status, 0, err)
         return json.loads(out.read_text()), printed
@@ -2276,8 +2308,8 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         each agreement clause is ``not tested`` (its flag false, against ``agree``) and judges
         nothing, the rules still pass the convergence clause, the recovery gate names each
         coordinate as not tested, and the score prints not tested, never PASS."""
-        with mock.patch.object(posterior_agreement_module, "RESOLUTION_ERRORS", 1e9):
-            document, printed = self.scored(self.twin)
+        document, printed = self.scored(self.twin, resolution_errors=1e9)
+        self.assertEqual(document["verdict"], "not tested")  # stored as printed
         recovery = document["gates"]["recovery"]
         for clause in recovery["clauses"]["agreement"].values():
             self.assertEqual(
@@ -2296,11 +2328,13 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
                 raw_field(inputs.benchmark, "agreement")["vacuous"] = True
 
         out = tmp_path(self) / "score.json"
-        with altered_inputs(vacuous):
+        with altered_inputs(vacuous), mock.patch.object(
+            posterior_agreement_module, "RESOLUTION_ERRORS", 1e-9
+        ):
             status, printed, err = self.score(out, **{"independent-region": self.twin})
         self.assertEqual(status, 0, err)
         document = json.loads(out.read_text())
-        self.assertEqual((document["verdict"], len(document["not_tested"])), ("PASS", 1))
+        self.assertEqual((document["verdict"], len(document["not_tested"])), ("not tested", 1))
         self.assertTrue(printed.startswith(f"plant score: {plant.NOT_TESTED} ("), printed)
         self.assertLess(
             printed.index("; not tested: "),

@@ -1248,6 +1248,17 @@ def settle_taus(correlation: Autocorrelation, gap: int) -> float:
     return gap / float(tau.max()) if tau.size else math.nan
 
 
+def settling_shortfall(settled: Mapping[str, Any], number: Callable[[Any], str]) -> str:
+    """The shortfall of an unmet ``convergence.settled`` block, each number written by
+    ``number``."""
+    taus = settled["taus"]
+    begins = "an unmeasured number of" if taus is None else number(taus)
+    return (
+        f"the retained chain is not settled: its retained steps begin {begins} tau after the "
+        f"last reset or step-size update, below {number(settled['required_taus'])}"
+    )
+
+
 def projected_steps(
     correlation: Autocorrelation, settings: SamplerSettings, walkers: int, last_change: int = 0
 ) -> int | None:

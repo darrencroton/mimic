@@ -676,6 +676,37 @@ class TestBenchmarkCommand(BenchmarkCase):
         self.assertEqual(document["agreement"]["agree"], False)
         self.assertEqual(document["agreement"]["score_null_fraction"], 1e-12)
 
+    def test_a_posterior_that_is_only_unsettled_is_recorded_and_named(self):
+        """Every coordinate on target and the draws enough, the retained chain not settled: the
+        benchmark records the settling block and prints it as the reason; a rerun of a file
+        written without the block is unchanged."""
+        settled = {"last_change_step": 4000, "taus": 3.2, "required_taus": 5, "met": False}
+
+        def only_unsettled(document):
+            document["convergence"].update(
+                {"converged": False, "draws_short": False, "shortfall": [], "settled": settled}
+            )
+
+        directory = self.rewrite_posterior("unsettled", only_unsettled)
+        status, out, err = self.main(*self.SMALL, region=directory)
+        self.assertEqual(status, 0, err + out)
+        [path] = self.benchmark_files()
+        document = json.loads(path.read_text())
+        self.assertEqual(
+            document["posterior"]["convergence"],
+            {"converged": False, "draws_short": False, "shortfall": [], "settled": settled},
+        )
+        self.assertIn(
+            "posterior: not converged (the retained chain is not settled: its retained steps "
+            "begin 3.2 tau after the last reset or step-size update, below 5)",
+            out,
+        )
+        del document["posterior"]["convergence"]["settled"]
+        path.write_text(json.dumps(document, indent=2) + "\n")
+        status, out, err = self.main(*self.SMALL, region=directory)
+        self.assertEqual(status, 0, err + out)
+        self.assertIn("unchanged (already written)", out)
+
     def test_known_bad_a_rerun_after_failures_reuses_them_and_reproduces_the_benchmark(self):
         """The fake Mimic fails only the second round's runs (the three searches'
         second generation, its fault set for that one round); the searches go on, polishing their

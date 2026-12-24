@@ -61,6 +61,7 @@ from mimic_bench.posterior import (
     ParameterClass,
     Summary,
     classify,
+    settling_shortfall,
 )
 from mimic_bench.region import VOLUME_INTERVAL_SCOPE, rule_of_three_value
 from mimic_bench.report_inputs import (
@@ -258,9 +259,15 @@ def _parameters_section(w: Writer, inputs: Inputs) -> None:
         )
         convergence = posterior["convergence"]
         short = ", ".join(_code(entry["name"]) for entry in convergence["shortfall"])
+        reasons = [f"short: {short}"] if short else []
+        reasons += _chain_shortfalls(w, convergence)
         w.add(
             f"Posterior converged: {w.flag(convergence, 'converged')}"
-            + (f" (short: {short}; these intervals and flags are not final)" if short else "")
+            + (
+                f" ({'; '.join(reasons)}; these intervals and flags are not final)"
+                if reasons
+                else ""
+            )
             + ".",
             "",
         )
@@ -588,11 +595,23 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
             if entry["name"] in ess
             for text in _shortfall_texts(w, entry, ess[entry["name"]], settings)
         )
+        + "".join(f"; {text}" for text in _chain_shortfalls(w, convergence))
         + f"; the prior's support is {_code(inputs.posterior['prior_support'])}. The region "
         "above is judged with the inert coordinate at its recorded value; the posterior samples "
         "it, so its draws can reach beyond the region's ranges.",
         "",
     )
+
+
+def _chain_shortfalls(w: Writer, convergence: Record) -> list[str]:
+    """What keeps a posterior from converged beside its coordinates' shortfalls: too few retained
+    draws, and a retained chain not settled (from the ``convergence.settled`` block, every number
+    traced; a posterior of format 2 or 3 records none)."""
+    texts = ["too few draws"] if convergence.flag("draws_short") else []
+    settled = convergence.get("settled")
+    if settled is not None and not settled.flag("met"):
+        texts.append(settling_shortfall(settled, lambda value: w.n(value, "posterior")))
+    return texts
 
 
 def _shortfall_texts(w: Writer, entry: Record, ess: Any, settings: Record) -> list[str]:

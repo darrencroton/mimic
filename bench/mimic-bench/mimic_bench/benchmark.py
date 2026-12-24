@@ -96,6 +96,7 @@ from mimic_bench.posterior import (
     PosteriorRecord,
     Summary,
     read_posterior,
+    settling_shortfall,
 )
 from mimic_bench.region import (
     REGION_JSON,
@@ -399,11 +400,12 @@ UNCOMPARED_FIELDS = (
     ("manifest",),
     ("agreement", "tightening"),
     ("best", "outside_region_box"),
+    ("posterior", "convergence", "settled"),
 )
 """The fields of ``benchmark.json`` (paths of keys) a rerun is compared without: how a path is
 spelled; the fit file's SHA-256, whose meaning the fit identity holds; the emulator gate's result,
 which a later validation record changes; the library versions; the rule prose, whose meaning the
-scoring code's SHA-256 in ``settings`` holds; and two fields derived from compared ones, which a
+scoring code's SHA-256 in ``settings`` holds; and three fields derived from compared ones, which a
 file written before they were recorded lacks."""
 
 
@@ -450,6 +452,7 @@ def benchmark_head(
     each input file by its :func:`canonical_spelling` beside its SHA-256; ``validation`` is the
     emulator gate's result (:func:`mimic_bench.validation.emulator_gate`)."""
     convergence = posterior.document["convergence"]
+    settled = convergence.get("settled")  # recorded by posterior format 4 only
 
     def spelled(path: Path) -> str:
         return canonical_spelling(path, spec.store)
@@ -490,6 +493,7 @@ def benchmark_head(
                     {"name": entry["name"], "kinds": entry.get("kinds")}
                     for entry in convergence["shortfall"]
                 ],
+                **({} if settled is None else {"settled": dict(settled)}),
             },
         },
         "settings": dict(settings),
@@ -906,10 +910,13 @@ def _report(
     convergence = document["posterior"]["convergence"]
     short = [entry["name"] for entry in convergence["shortfall"]]
     short += ["too few draws"] if convergence["draws_short"] else []
+    settled = convergence.get("settled")
+    if settled is not None and not settled["met"]:
+        short += [settling_shortfall(settled, "{:.3g}".format)]
     report(
         "posterior: converged"
         if convergence["converged"]
-        else f"posterior: not converged ({', '.join(short)})"
+        else f"posterior: not converged ({'; '.join(short)})"
     )
     for point in failed:
         report(f"failed: run {point.key} ({point.set_name} {point.row_id}): {point.reason}")

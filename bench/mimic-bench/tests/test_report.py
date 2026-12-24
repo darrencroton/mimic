@@ -1032,6 +1032,7 @@ class TestRefusals(ReportCase):
                 {"name": alpha, "reason": "", "kinds": ["ess", "chain_length", "rhat"]},
                 {"name": beta, "reason": "", "kinds": ["window", "rhat_unavailable"]},
             ]
+            document["convergence"]["settled"]["met"] = True
 
         copy = self.region_copy("every-kind", every_kind)
         out = tmp_path(self) / "report"
@@ -1069,6 +1070,47 @@ class TestRefusals(ReportCase):
                     "--region", str(self.region_copy(name, change)), fragment=fragment
                 )
                 self.assertIn("convergence.shortfall.0.kinds", err)
+
+    def test_a_posterior_that_is_only_unsettled_names_the_settling_shortfall(self):
+        """Every coordinate on target and the draws enough, the retained chain not settled: both
+        posterior lines give that as the reason, its numbers traced; a posterior that records no
+        settling (formats 2 and 3) gives none."""
+        settled = {"last_change_step": 4000, "taus": 3.2, "required_taus": 5, "met": False}
+
+        def only_unsettled(document):
+            document["convergence"].update(
+                {"converged": False, "draws_short": False, "shortfall": [], "settled": settled}
+            )
+
+        def records_no_settling(document):
+            only_unsettled(document)
+            del document["convergence"]["settled"]
+
+        reason = (
+            "the retained chain is not settled: its retained steps begin 3.2 [posterior] tau "
+            "after the last reset or step-size update, below 5 [posterior]"
+        )
+        for name, change, expected in (
+            ("only-unsettled", only_unsettled, reason),
+            ("no-settling", records_no_settling, None),
+        ):
+            with self.subTest(case=name):
+                out = tmp_path(self) / "report"
+                status, _, err = self.report_main(
+                    out, "--region", str(self.region_copy(name, change))
+                )
+                self.assertEqual(status, 0, err)
+                markdown = (out / "report.md").read_text()
+                if expected is None:
+                    self.assertNotIn("settled", markdown)
+                    self.assertIn("Posterior converged: no.", markdown)
+                else:
+                    self.assertIn(
+                        f"Posterior converged: no ({expected}; these intervals and flags are not final).",
+                        markdown,
+                    )
+                    self.assertIn(f"converged no; {expected}; the prior's support", markdown)
+                    self.assertEqual(untraced(markdown, self.free_text()), [])
 
     def test_known_bad_a_field_missing(self):
         """A benchmark.json without its agreement block, or with a score that is not a number, is
@@ -1450,7 +1492,7 @@ def posterior_record(r_ab: float, r_az: float = 0.9) -> report_module.Record:
         "r_threshold": 0.5,
         "draws": 400,
     }
-    convergence = {"converged": False, "shortfall": [{"name": "B"}]}
+    convergence = {"converged": False, "draws_short": False, "shortfall": [{"name": "B"}]}
     return report_module.Record(
         {"summary": summary, "convergence": convergence}, Path("posterior.json")
     )

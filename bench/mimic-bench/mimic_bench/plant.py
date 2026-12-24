@@ -909,10 +909,12 @@ AGREEMENT_SCORE_FORMAT_VERSION = 3
 """The format of a score judged with an independent posterior: format 1 with the independent
 region's files under ``inputs``, the recovery gate's ``convergence`` clause the agreement rule's
 rules (with the posterior agreement record, format
-:data:`mimic_bench.posterior_agreement.FORMAT_VERSION`) and its ``agreement`` clauses each searched
-coordinate's verdict. Format 2, whose one convergence clause held the largest quantile difference
-against an absolute tolerance, is not read again by the bench. A score without an independent
-posterior is format 1."""
+:data:`mimic_bench.posterior_agreement.FORMAT_VERSION`), its ``agreement`` clauses each searched
+coordinate's verdict, and ``verdict`` PASS, FAIL or :data:`NOT_TESTED` (its :func:`headline`). A
+score without an independent posterior is format 1."""
+SCORE_FORMATS = (SCORE_FORMAT_VERSION, AGREEMENT_SCORE_FORMAT_VERSION)
+"""The score formats ``plant run`` reads when it resumes (:func:`read_score`); any other, format 2
+among them (an agreement judged by one absolute tolerance), is refused."""
 GATE_GROUPS = {
     "recovery": ("chi2_per_bin", "sigma"),
     "inert": ("total_index", "unconstrained_width"),
@@ -1278,7 +1280,8 @@ def score_gates(
 
 def headline(score: Mapping[str, Any]) -> str:
     """A score's verdict as printed: FAIL when its gates fail, :data:`NOT_TESTED` when they pass
-    with something not tested, else PASS (its ``verdict`` field is PASS or FAIL)."""
+    with something not tested, else PASS (a format-1 ``verdict`` field is PASS or FAIL; a format-3
+    one is this headline already)."""
     return NOT_TESTED if score["verdict"] == "PASS" and score["not_tested"] else score["verdict"]
 
 
@@ -1470,6 +1473,8 @@ def _score_document(
         for tag in ("region", "region.npz", "posterior", "draws"):
             path, digest = other.files[tag]
             files[f"independent_{tag}"] = {"path": str(path), "sha256": digest}
+    if independent is not None:
+        result["verdict"] = headline(result)
     document = {
         "format_version": (
             SCORE_FORMAT_VERSION if independent is None else AGREEMENT_SCORE_FORMAT_VERSION
@@ -1522,7 +1527,9 @@ def score_command(
 ) -> int:
     """``plant score``: judge a planted calibration's stored outputs against its truth, with the
     gates of the rule that drew point ``label`` of the points file. With ``independent``, a
-    second region directory of the same calibration at another region seed, the recovery gate's
+    second region directory of the same calibration at another region seed and posterior seed
+    (``plant run`` samples each region at a posterior seed equal to its region seed), the recovery
+    gate's
     convergence clause is the posterior agreement rule
     (:func:`mimic_bench.posterior_agreement.posterior_agreement`) on the two posteriors, and the
     score is format :data:`AGREEMENT_SCORE_FORMAT_VERSION`; without it, the posterior's recorded
@@ -1536,8 +1543,8 @@ def score_command(
             inside the calibration or the planted run's store (as directories), or an input that
             disagrees with another (an emulator trained under other inputs than the planted run's
             included), or, with ``independent``, what the posterior agreement rule refuses of the
-            pair (another calibration, the same region seed, a posterior with no convergence
-            estimator, or a record or stored chain it cannot read), naming it.
+            pair (another calibration, the same region or posterior seed, a posterior with no
+            convergence estimator, or a record or stored chain it cannot read), naming it.
         CalibrationSpecError, FitDefinitionError, EmulatorError, RegionError, TrainingError: As
             the spec, fit, emulator and its training data are loaded (read without the lock:
             nothing here writes to a store).
@@ -1600,18 +1607,21 @@ def run_command(
     ``emulator.txt``, kept while it serves the point's planted spec), its validation (its record
     exists), the region with its posterior (``posterior.json`` in the directory its settings
     name), the sensitivity analysis (its file), the benchmark (rerun, it replays its stored runs
-    and runs none) and the score (``P<N>/plant-score.json``). A posterior that did not converge
-    stops the control before its point's sensitivity analysis and benchmark: ``plant score`` fails
-    the point on it unless the point is judged against an independent posterior
+    and runs none) and the score (``P<N>/plant-score.json``, of a format in
+    :data:`SCORE_FORMATS`; another is refused, naming the remedy). A posterior that did not
+    converge stops the control before its point's sensitivity analysis and benchmark: ``plant
+    score`` fails the point on it unless the point is judged against an independent posterior
     (``--independent-region``), which this command does not make. The planted emulator is trained
     as ``emulate`` trains the calibration's, with ``floor_empty`` and ``min_finite_fraction``
     (:class:`~mimic_bench.training.TrainingOptions`; both change the training identity).
     ``settings`` maps a step of :data:`STEPS` to keyword settings its command takes (``posterior``:
     of :class:`SamplerSettings`) in place of the defaults; the command line gives the posterior's
     ``max_steps`` and the region's ``seed``, so a new seed names a new region directory and its
-    rerun samples a new posterior. A planted run that failed is run again; ``out`` belongs to the
-    request that first used it (:func:`bind_request`): the spec, fit, rule and points files,
-    ``train``, ``validate``, the training options and the two stores, not the settings.
+    rerun samples a new posterior, at a posterior seed equal to the region seed, so two regions of
+    a point are independent posteriors for ``plant score --independent-region``. A planted run
+    that failed is run again; ``out`` belongs to the request that first used it
+    (:func:`bind_request`): the spec, fit, rule and points files, ``train``, ``validate``, the
+    training options and the two stores, not the settings.
 
     Returns:
         0 when the verdict is written; 2 when a point's posterior did not converge; else the first
@@ -1678,6 +1688,7 @@ def run_command(
     for label in labels:
         built = out / label
         if (built / SCORE_JSON).exists():
+            read_score(built / SCORE_JSON, label)
             continue
         if not built.exists():
             arguments = (fit_path, points_path, label, planted_store, built, run_point)
@@ -1703,9 +1714,12 @@ def run_command(
         common = {"allow_unvalidated": allow_unvalidated, "report": report}
         sampled: list[str] = []
         if not (region / POSTERIOR_JSON).exists():
+            # The posterior seed is the region seed, so regions of two region seeds are
+            # independent posteriors for plant score --independent-region.
+            posterior = SamplerSettings(**{**steps["posterior"], "seed": chosen["seed"]})
             region_command(
                 planted_spec_path, repo_root, planted_fit_path, identity, substeps=substeps,
-                posterior=SamplerSettings(**steps["posterior"]), truth=truth,
+                posterior=posterior, truth=truth,
                 **{**common, "report": _tee(report, sampled)}, **steps["region"],
             )  # fmt: skip
         convergence = json.loads((region / POSTERIOR_JSON).read_bytes())["convergence"]
@@ -1720,7 +1734,8 @@ def run_command(
                 f"{need[-1] if need else ''}; plant score fails a point whose posterior did not "
                 "converge unless it is judged against an independent posterior "
                 "(--independent-region): run again with a larger --max-steps and another "
-                "--region-seed, or score the point by hand with --independent-region",
+                "--region-seed, or score the point by hand with --independent-region and a "
+                "region of another --region-seed (its posterior seed is its region seed)",
                 file=sys.stderr,
             )
             return 2
@@ -1826,6 +1841,26 @@ def _shared_emulator(
     return identity
 
 
+def read_score(path: Path, label: str) -> tuple[dict[str, Any], bytes]:
+    """A point's written score and its bytes, of a format in :data:`SCORE_FORMATS`.
+
+    Raises:
+        PlantError: For a score of another format, naming the file and how to score the point
+            again.
+    """
+    data = path.read_bytes()
+    document = json.loads(data)
+    version = document.get("format_version") if isinstance(document, dict) else None
+    if type(version) is not int or version not in SCORE_FORMATS:
+        raise PlantError(
+            f"{path}: a plant score of format {version!r}, not "
+            f"{' or '.join(map(str, SCORE_FORMATS))}: move it aside and score {label} again with "
+            "plant score (the command plant build printed, with --independent-region where the "
+            "point needs one), then run plant run again"
+        )
+    return document, data
+
+
 def _verdict(out: Path, labels: Sequence[str], report: Callable[[str], None]) -> int:
     """Write ``plant-run.json``, the verdict over the points' scores with each score file's path
     (relative to ``out``, so the directory can be moved) and SHA-256, and print it with one line
@@ -1834,8 +1869,8 @@ def _verdict(out: Path, labels: Sequence[str], report: Callable[[str], None]) ->
     points = []
     for label in labels:
         relative = f"{label}/{SCORE_JSON}"
-        data = (out / relative).read_bytes()
-        points.append({"point": label, "verdict": headline(json.loads(data)), "score": relative})
+        document, data = read_score(out / relative, label)
+        points.append({"point": label, "verdict": headline(document), "score": relative})
         points[-1]["sha256"] = sha256_bytes(data)
         report(f"  {label}: {points[-1]['verdict']} ({(out / relative).resolve()})")
     found = {point["verdict"] for point in points}

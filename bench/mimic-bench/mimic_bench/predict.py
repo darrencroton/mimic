@@ -36,7 +36,7 @@ from mimic_bench.design import SobolDesign, proposed_design, resolve_mapping
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import load_fit_definition
 from mimic_bench.multi_emulator import MultiEmulator, Prediction, load_emulator
-from mimic_bench.posterior import PosteriorRecord, read_posterior
+from mimic_bench.posterior import PosteriorRecord, read_posterior, settling_shortfall
 from mimic_bench.reduction import reducer_set_identity
 from mimic_bench.region import (
     REGIONS,
@@ -403,10 +403,16 @@ def predict_command(
     report(_validation_text(validation))
     convergence = posterior.document["convergence"]
     short = [entry["name"] for entry in convergence["shortfall"]]
+    settled = convergence.get("settled")  # recorded by posterior format 4 only
+    record = {
+        "converged": convergence["converged"],
+        "short": short,
+        "draws_short": convergence["draws_short"],
+        **({} if settled is None else {"settled": dict(settled)}),
+    }
     if not convergence["converged"]:
         report(
-            f"posterior not converged: short coordinates {short or 'none named (draws short)'}; "
-            "the band is only as good as the chain"
+            f"posterior not converged: {_shortfalls(record)}; the band is only as good as the chain"
         )
     report(
         f"predict: {draws} draws of {len(rows)} stored rows (seed {seed}), {len(columns)} columns "
@@ -433,7 +439,7 @@ def predict_command(
         "levels": list(posterior.levels),
         "conditioned": conditioned,
         "stored_thinning": "absent" if thinning is None else thinning,
-        "convergence": {"converged": convergence["converged"], "short": short},
+        "convergence": record,
         "validation": validation,
         "note": PREDICT_NOTE,
         "unsupported": unsupported,
@@ -524,6 +530,20 @@ def _rate_text(label: str, rate: Mapping[str, Any]) -> str:
     return f"{label} {observed} of {rate['pairs']} (nominal {rate['nominal']:g}, {interval})"
 
 
+def _shortfalls(convergence: Mapping[str, Any]) -> str:
+    """What keeps a posterior from converged, from the record's ``convergence`` block: the short
+    coordinates, too few draws, and a chain not settled (when the posterior records it)."""
+    reasons = []
+    if convergence["short"]:
+        reasons.append(f"short coordinates {', '.join(convergence['short'])}")
+    if convergence["draws_short"]:
+        reasons.append("too few draws")
+    settled = convergence.get("settled")
+    if settled is not None and not settled["met"]:
+        reasons.append(settling_shortfall(settled, "{:.3g}".format))
+    return "; ".join(reasons) or "no shortfall recorded"
+
+
 def _markdown(document: Mapping[str, Any]) -> str:
     """The tables of ``document``, under one line of its qualification (the region's validation
     status and whether the posterior converged): per statistic, each column's unit, median and
@@ -537,9 +557,8 @@ def _markdown(document: Mapping[str, Any]) -> str:
     validation = document["validation"]
     status = validation["status"] if isinstance(validation, Mapping) else validation
     convergence = document["convergence"]
-    short = ", ".join(convergence["short"]) or "none named (draws short)"
     posterior = (
-        "converged" if convergence["converged"] else f"not converged, short coordinates {short}"
+        "converged" if convergence["converged"] else f"not converged, {_shortfalls(convergence)}"
     )
     lines = [
         f"# predict {document['region']['directory']}",

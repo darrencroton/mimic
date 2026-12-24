@@ -267,7 +267,12 @@ class TestBand(PredictCase):
         stored = json.loads((self.directory / "posterior.json").read_text())["convergence"]
         self.assertEqual(
             document["convergence"],
-            {"converged": stored["converged"], "short": [s["name"] for s in stored["shortfall"]]},
+            {
+                "converged": stored["converged"],
+                "short": [s["name"] for s in stored["shortfall"]],
+                "draws_short": stored["draws_short"],
+                "settled": stored["settled"],
+            },
         )
         units = {i.name: i.output_space for i in statistic_infos(self.spec)}
         table = self.written()[0].with_suffix(".md").read_text()
@@ -292,10 +297,40 @@ class TestBand(PredictCase):
         status, out, err = self.predict("--draws", str(DRAWS), region=thin)
         self.assertEqual(status, 0, err)
         document = json.loads(self.written(thin)[0].read_text())
-        self.assertEqual(document["convergence"], {"converged": False, "short": [name]})
+        self.assertEqual(
+            document["convergence"], {"converged": False, "short": [name], "draws_short": False}
+        )
         self.assertRegex(out, rf"not converged.*{name}")
         table = self.written(thin)[0].with_suffix(".md").read_text()
         self.assertRegex(table, rf"Posterior: not converged, short coordinates {name}\.")
+        self.assertNotIn("settled", out + table)
+
+    def test_a_posterior_that_is_only_unsettled_names_the_settling_shortfall(self):
+        """Every coordinate on target and the draws enough, the retained chain not settled: the
+        file records the settling block, and the screen and the table give that as the reason."""
+        unsettled = self.mine / "regions" / "unsettled"
+        shutil.copytree(self.directory, unsettled)
+        record = json.loads((unsettled / "posterior.json").read_text())
+        settled = {"last_change_step": 4000, "taus": 3.2, "required_taus": 5, "met": False}
+        record["convergence"].update(
+            {"converged": False, "draws_short": False, "shortfall": [], "settled": settled}
+        )
+        (unsettled / "posterior.json").write_text(json.dumps(record, indent=2) + "\n")
+        status, out, err = self.predict("--draws", str(DRAWS), region=unsettled)
+        self.assertEqual(status, 0, err)
+        document = json.loads(self.written(unsettled)[0].read_text())
+        self.assertEqual(
+            document["convergence"],
+            {"converged": False, "short": [], "draws_short": False, "settled": settled},
+        )
+        reason = (
+            "the retained chain is not settled: its retained steps begin 3.2 tau after the last "
+            "reset or step-size update, below 5"
+        )
+        self.assertIn(f"posterior not converged: {reason}; the band is only", out)
+        table = self.written(unsettled)[0].with_suffix(".md").read_text()
+        self.assertIn(f"Posterior: not converged, {reason}.", table)
+        self.assertNotIn("too few draws", out + table)
 
     def test_unsupported_columns_are_listed_with_the_emulator_s_reason_and_not_predicted(self):
         status, out, err = self.predict("--draws", str(DRAWS))

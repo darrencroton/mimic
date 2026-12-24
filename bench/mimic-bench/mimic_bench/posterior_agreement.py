@@ -23,38 +23,45 @@ primary and the independent posterior:
 - The rules (:func:`chain_rules`). Each posterior converged, or misses only the chain length:
   every sampled coordinate's window found, its ESS at least the recorded ``settings.ess_target``
   and its split R-hat at most the recorded ``settings.rhat_max``, its retained chain at least
-  :data:`MIN_AGREEMENT_TAUS` ``tau`` long, its retained draws at the minimum (``draws_short``
-  false), its retained chain settled where the record says, and no recorded shortfall of another
-  kind than ``chain_length``.
+  :data:`MIN_AGREEMENT_TAUS` ``tau`` long, its retained draws (``retained_steps`` times
+  ``walkers``) at least ``settings.min_draws``, its retained chain settled (:func:`settling`), and
+  no recorded shortfall of another kind than ``chain_length``. A condition the record cannot judge
+  (the settling of a record without what it needs) is unjudged: the pair is then not tested.
 - The quantiles (:func:`coordinate_agreement`). For each searched coordinate and each of
-  :data:`AGREEMENT_QUANTILES`, the two posteriors' quantiles of their stored draws (unit
-  coordinates) differ by ``delta``; each quantile's Monte Carlo standard error is
-  ``sqrt(p (1 - p) / ESS) / f``, ESS the coordinate's recorded effective sample size and ``f`` the
-  draws' density at the quantile (:func:`quantile_errors`), and the two combine in quadrature to
-  ``se``; the resolution is ``3 se``. The coordinate's tolerance is the smaller of
-  :data:`AGREEMENT_TOLERANCE` and :data:`WIDTH_FRACTION` of its pooled 90% width. A quantile is
-  ``not tested`` when the resolution is not below the tolerance, else ``agree`` when ``|delta|``
-  is at most the tolerance, ``disagree`` when it exceeds the tolerance by more than the
-  resolution, and ``not tested`` between (:func:`quantile_verdict`). A coordinate disagrees when
-  any quantile does, else is not tested when any is, else agrees.
+  :data:`AGREEMENT_QUANTILES`, the two posteriors' quantiles ``q(p)`` of their stored draws (unit
+  coordinates) differ by ``delta``. Each posterior's resolution at ``p`` is an order-statistic
+  interval in probability (:func:`quantile_resolution`): ``sigma = sqrt(p (1 - p) / ESS_p)``, with
+  ``ESS_p`` the effective sample size of the indicator ``x <= q(p)`` along the stored chain, and
+  the resolution the larger of ``q(p + 3 sigma) - q(p)`` and ``q(p) - q(p - 3 sigma)``, so a chain
+  that mixes slowly between the centre and a tail, or a low-density gap near ``q(p)``, makes it
+  large. The two posteriors' resolutions combine in quadrature. The coordinate's tolerance is the
+  smaller of :data:`AGREEMENT_TOLERANCE` and :data:`WIDTH_FRACTION` of its pooled 90% width. A
+  quantile is ``not tested`` when the resolution is not below the tolerance, else ``agree`` when
+  ``|delta|`` is at most the tolerance, ``disagree`` when it exceeds the tolerance by more than
+  the resolution, and ``not tested`` between (:func:`quantile_verdict`). ``agree`` then excludes,
+  at the three-standard-error level, a true difference above the tolerance plus the resolution
+  (under twice the tolerance); the strict form, a resolved difference below the tolerance, would
+  fail identical posteriors at the floor ESS. A coordinate disagrees when any quantile does, else
+  is not tested when any is, else agrees.
 - The inert coordinate is not judged with the searched ones: each posterior's inert quantiles are
-  judged by the same rule against the uniform distribution's (``p``, density 1), and reported.
+  judged by the same rule against the uniform distribution's (``q(p) = p``, exact), and reported.
 
 The verdict is :data:`PASS` when the rules are met and every searched coordinate agrees,
 :data:`FAIL` when a rule is unmet or a searched coordinate disagrees, and :data:`NOT_TESTED`
-otherwise, never a pass. The judgement's mode is ``converged`` when both posteriors converged and
-``agreement`` otherwise.
+otherwise (a rule unjudged, or a coordinate not tested), never a pass. The judgement's mode is
+``converged`` when both posteriors converged and ``agreement`` otherwise.
 
 The pair must be of one calibration and independent: the same spec file, fit definition, emulator,
 training data, reducer set and sampled coordinates, the same region ``n``, ``substeps`` and
-``inert`` value (:data:`SHARED`), the same judging settings (:data:`SETTINGS`), each at least the
-bench's defaults (:data:`SETTING_FLOORS`), and another region seed and another posterior seed. A
-pair that is not is refused, naming the field.
+``inert`` value (:data:`SHARED`), the same prior support (``region_empty``), the same judging
+settings (:data:`SETTINGS`), each at least the bench's defaults (:data:`SETTING_FLOORS`), and
+another region seed and another posterior seed. A pair that is not is refused, naming the
+field.
 
 The stored draws may be thinned to every k-th retained step (``convergence.stored_thinning``);
-their quantiles estimate the whole retained chain's, and the recorded ESS, of the whole retained
-chain, is the error's: the thinning keeps fewer than ``MAX_STORED_STEPS`` steps, far more than
-``tau`` apart.
+their quantiles estimate the whole retained chain's, and each ``ESS_p`` is the stored draws over
+the indicator's ``tau`` in stored steps, the retained chain's ESS when the thinning is shorter
+than that ``tau``.
 
 Usage:
     record = posterior_agreement(
@@ -80,7 +87,9 @@ from mimic_bench.posterior import (
     RHAT_MAX,
     RHAT_SHORT,
     RHAT_UNAVAILABLE,
+    SETTLE_TAUS,
     WINDOW_SHORT,
+    autocorrelation,
 )
 from mimic_bench.report_inputs import load_inputs
 from mimic_bench.store_files import field_at
@@ -94,18 +103,16 @@ searched range, linear in log10 of the value for a log-scaled parameter)."""
 WIDTH_FRACTION = 0.1
 """A coordinate's tolerance is at most this fraction of its pooled 90% width: a shift of a tenth of
 the 90% interval, about a third of a standard deviation for a Gaussian, the smallest a reader of a
-central interval would act on. At the floor ESS of 1,000 a Gaussian's resolution (three combined
-standard errors) is about 0.28 sd at the 5% and 95% quantiles and 0.17 sd at the median, so a pair at
-the floor can be tested."""
+central interval would act on. At an ESS of 1,000 per quantile a Gaussian's combined resolution is
+about 0.28 sd at the 5% and 95% quantiles and 0.17 sd at the median, so such a pair can be
+tested."""
 RESOLUTION_ERRORS = 3.0
-"""The combined standard errors that make a quantile difference's resolution."""
-DENSITY_SPAN = 0.025
-"""The density at quantile ``p`` is ``2 DENSITY_SPAN`` over the distance between the draws'
-``p - DENSITY_SPAN`` and ``p + DENSITY_SPAN`` quantiles."""
+"""The standard errors, in probability, of each side of a quantile's resolution interval."""
 MIN_AGREEMENT_TAUS = 20
 """The shortest retained chain, in ``tau``, either posterior may have, whatever its walkers: the
 length at which the bench's ``tau`` estimator is shown within 10% of the truth (test_posterior's
-``TestAutocorrelationBias``, 18 ``tau``), so the recorded ESS the errors rest on can be trusted."""
+``TestAutocorrelationBias``, 18 ``tau``), so the ESS the rules and the resolutions rest on can be
+trusted."""
 AGREEMENT_QUANTILES = (0.05, 0.50, 0.95)
 """The quantiles compared: the 90% central interval's ends and the median."""
 TOLERATED = (LENGTH_SHORT,)
@@ -127,6 +134,7 @@ SHARED = (
     ("region_settings.n", "the region's sample size"),
     ("region_settings.substeps", "the region's SubSteps"),
     ("region_settings.inert", "the region's inert value"),
+    ("region_empty", "the prior's support (the whole box of an empty region, else the region)"),
 )
 """The fields the two posteriors must record alike, each with what it names."""
 SETTINGS = ("ess_target", "rhat_max", "min_draws")
@@ -146,19 +154,23 @@ AGREEMENT_RULE = (
     "a reproducibility check of the central intervals under one sampler, not a convergence test, "
     "blind to a bias both chains share: each posterior converged, or misses only the chain length "
     "(every sampled coordinate's window found, ESS at least its settings.ess_target, split R-hat "
-    "at most its settings.rhat_max, chain_taus at least min_chain_taus_floor, draws_short false, "
-    "settled where recorded, no shortfall but chain_length); the two share the spec, fit "
-    "definition, emulator, training, reducer set, sampled coordinates, the region's n, substeps "
-    "and inert value and the judging settings (ess_target at least 1000, rhat_max at most 1.1, "
+    "at most its settings.rhat_max, chain_taus at least min_chain_taus_floor, retained_steps x "
+    "walkers at least min_draws, settled, no shortfall but chain_length; a condition the record "
+    "cannot judge leaves the pair not tested); the two share the spec, fit definition, emulator, "
+    "training, reducer set, sampled coordinates, the region's n, substeps and inert value, the "
+    "prior's support and the judging settings (ess_target at least 1000, rhat_max at most 1.1, "
     "min_draws at least 200000), and differ in the region seed and the posterior seed; per "
-    "searched coordinate and quantile (5%, 50%, 95% of the stored draws, unit coordinates), delta "
-    "the difference, se the two quantiles' Monte Carlo standard errors sqrt(p (1 - p) / ESS) / "
-    "density combined in quadrature, resolution 3 se, tolerance min(0.02, 0.1 x the pooled 90% "
-    "width): not tested when the resolution is not below the tolerance, else agree when |delta| "
-    "<= tolerance, disagree when |delta| > tolerance + resolution, not tested between; PASS when "
-    "the rules are met and every searched coordinate agrees, FAIL when a rule is unmet or one "
-    "disagrees, else not tested; the inert coordinate is judged against the uniform distribution "
-    "by the same rule and reported, not gated"
+    "searched coordinate and quantile p (5%, 50%, 95% of the stored draws, unit coordinates), "
+    "delta the difference of the two quantiles q(p); each posterior's resolution the larger of "
+    "q(p + 3 sigma) - q(p) and q(p) - q(p - 3 sigma), sigma = sqrt(p (1 - p) / ESS_p), ESS_p the "
+    "effective sample size of the indicator x <= q(p) along its stored chain; the two combined in "
+    "quadrature; tolerance min(0.02, 0.1 x the pooled 90% width): not tested when the resolution "
+    "is not below the tolerance, else agree when |delta| <= tolerance, disagree when |delta| > "
+    "tolerance + resolution, not tested between, so agree excludes at the 3-se level a true "
+    "difference above tolerance + resolution (under twice the tolerance); PASS when the rules are "
+    "met and every searched coordinate agrees, FAIL when a rule is unmet or one disagrees, else "
+    "not tested; the inert coordinate is judged against the uniform distribution by the same rule "
+    "and reported, not gated"
 )
 """The rule, as recorded with each judgement."""
 
@@ -223,23 +235,25 @@ def chain_rules(posterior: PosteriorDraws, error: type[ValueError]) -> dict[str,
     Each sampled coordinate's ``window_found``, ``ess``, ``rhat`` and ``chain_taus`` are read from
     ``convergence.parameters``; the ESS and the split R-hat are judged against the posterior's
     recorded ``settings.ess_target`` and ``settings.rhat_max``, the chain length against
-    :data:`MIN_AGREEMENT_TAUS`. ``convergence.draws_short`` must be false, ``convergence.settled``
-    true where it is recorded, and every recorded shortfall of kind ``chain_length``
-    (:data:`TOLERATED`). Each condition missed is listed once in ``unmet``: first each coordinate's
-    figures, in the sampled order, then the minimum draws and the settling, then each recorded
-    shortfall kind but ``chain_length`` that its coordinate's figures do not already show.
+    :data:`MIN_AGREEMENT_TAUS`. The retained draws, ``convergence.retained_steps`` times
+    ``settings.walkers``, must reach ``settings.min_draws``; the retained chain must be settled
+    (:func:`settling`); and every recorded shortfall must be of kind ``chain_length``
+    (:data:`TOLERATED`). Each condition missed is listed once in ``unmet``: first each
+    coordinate's figures, in the sampled order, then the minimum draws and the settling, then each
+    recorded shortfall kind but ``chain_length`` that its coordinate's figures do not already show.
+    A settling the record cannot judge is listed in ``unjudged``.
 
     Returns:
         ``file``, ``converged`` (the recorded flag), the region and posterior seeds, the recorded
         judging settings (:data:`SETTINGS`), the recorded ``shortfall`` (each coordinate's
-        ``name``, ``kinds`` and ``reason``), ``unmet`` (each condition missed, as text) and
-        ``rules_met``.
+        ``name``, ``kinds`` and ``reason``), ``unmet`` and ``unjudged`` (each condition, as text)
+        and ``rules_met`` (neither).
 
     Raises:
         error: If a field it reads is missing or not of its type (a flag not true or false, a
-            figure not a finite number, a bool included, a name or reason not text), the record
-            has no convergence estimator, or its coordinates are not the sampled ones, naming the
-            file and the field.
+            figure not a finite number, a bool included, a name or reason not text, a format-4
+            ``convergence.settled`` without its fields), the record has no convergence estimator,
+            or its coordinates are not the sampled ones, naming the file and the field.
     """
     where, document = posterior.where, posterior.document
     convergence = field_at(document, "convergence", where, error)
@@ -253,7 +267,7 @@ def chain_rules(posterior: PosteriorDraws, error: type[ValueError]) -> dict[str,
     rhat_max = _setting(document, "rhat_max", where, error)
     min_draws = _setting(document, "min_draws", where, error)
     names = _coordinate_names(document, where, error)
-    unmet, shown = [], {name: set() for name in names}
+    unmet, unjudged, shown = [], [], {name: set() for name in names}
     for i, entry in enumerate(_entries(document, "convergence.parameters", where, error)):
         at, name = f"convergence.parameters[{i}]", names[i]
         window = _typed_field(entry, at, "window_found", bool, where, error)
@@ -278,13 +292,20 @@ def chain_rules(posterior: PosteriorDraws, error: type[ValueError]) -> dict[str,
         ):
             length = "unavailable" if taus is None else f"{taus:.3g} tau"
             unmet.append(f"{name}: chain length {length}, below {MIN_AGREEMENT_TAUS} tau")
-    if _typed_field(convergence, "convergence", "draws_short", bool, where, error):
-        unmet.append("the retained draws are below the minimum")
-    if "settled" in convergence:
-        if not _typed_field(
-            convergence["settled"], "convergence.settled", "met", bool, where, error
-        ):
-            unmet.append("the retained chain is not settled")
+    retained, walkers = (
+        _positive_int(field_at(document, key, where, error), where, key, error)
+        for key in ("convergence.retained_steps", "settings.walkers")
+    )
+    if retained * walkers < min_draws:
+        unmet.append(
+            f"the retained draws ({retained} steps x {walkers} walkers) are below the minimum "
+            f"{min_draws}"
+        )
+    settled = settling(document, where, error)
+    if settled is None:
+        unjudged.append("the settling cannot be judged from the record")
+    elif not settled:
+        unmet.append("the retained chain is not settled")
     shortfall = []
     for i, entry in enumerate(_entries(document, "convergence.shortfall", where, error)):
         at = f"convergence.shortfall[{i}]"
@@ -309,8 +330,44 @@ def chain_rules(posterior: PosteriorDraws, error: type[ValueError]) -> dict[str,
         "min_draws": min_draws,
         "shortfall": shortfall,
         "unmet": unmet,
-        "rules_met": not unmet,
+        "unjudged": unjudged,
+        "rules_met": not unmet and not unjudged,
     }
+
+
+def settling(document: Any, where: str, error: type[ValueError]) -> bool | None:
+    """Whether a posterior's retained chain is settled: format 4's recorded
+    ``convergence.settled.met``; for formats 2 and 3, computed from the record as the sampler
+    judges it, ``burn_in_steps`` less the last reset's step (``convergence.resets.last_step``,
+    none in format 2) at least :data:`mimic_bench.posterior.SETTLE_TAUS` times the largest
+    recorded ``tau``; None when the record does not hold what that needs.
+
+    Raises:
+        error: If a format-4 record's ``convergence.settled`` is missing, or its ``met`` is not
+            true or false.
+    """
+    convergence = document["convergence"]
+    if document.get("format_version") == 4:
+        block = field_at(document, "convergence.settled", where, error)
+        if not isinstance(block, Mapping):
+            raise error(f"{where}: convergence.settled: {block!r} is not an object")
+        return _typed_field(block, "convergence.settled", "met", bool, where, error)
+    burn = convergence.get("burn_in_steps")
+    resets = convergence.get("resets") if document.get("format_version") == 3 else {"last_step": 0}
+    last = resets.get("last_step") if isinstance(resets, Mapping) else None
+    taus = [entry.get("tau") for entry in convergence["parameters"] if isinstance(entry, Mapping)]
+    usable = [t for t in taus if _is_number(t) and math.isfinite(t) and t > 0]
+    if not (_is_count(burn) and _is_count(last) and usable and len(usable) == len(taus)):
+        return None
+    return burn - last >= SETTLE_TAUS * max(usable)
+
+
+def _is_number(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float))
+
+
+def _is_count(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 0
 
 
 def _setting(document: Any, key: str, where: str, error: type[ValueError]) -> float:
@@ -335,8 +392,8 @@ def _coordinate_names(document: Any, where: str, error: type[ValueError]) -> lis
     return names
 
 
-def stored_draws(posterior: PosteriorDraws, error: type[ValueError]) -> np.ndarray:
-    """The stored chain as draws, shape (steps x walkers, sampled coordinates).
+def stored_chain(posterior: PosteriorDraws, error: type[ValueError]) -> np.ndarray:
+    """The stored chain, shape (stored steps, walkers, sampled coordinates), checked.
 
     Raises:
         error: If ``convergence.retained_steps``, ``convergence.stored_thinning`` or
@@ -360,22 +417,43 @@ def stored_draws(posterior: PosteriorDraws, error: type[ValueError]) -> np.ndarr
         )
     if not np.all(np.isfinite(chain)):
         raise error(f"{where}: the stored chain holds a non-finite value")
-    return chain.reshape(-1, chain.shape[2])
+    return chain
 
 
-def quantile_errors(values: np.ndarray, ess: float) -> tuple[np.ndarray, np.ndarray]:
-    """The :data:`AGREEMENT_QUANTILES` of ``values`` (``np.quantile``, ``method="linear"``) and
-    each one's Monte Carlo standard error ``sqrt(p (1 - p) / ess) / f``, ``f`` the density there
-    (:data:`DENSITY_SPAN`); an error is infinite where ``ess`` is not positive and 0 where the
-    draws around the quantile coincide."""
+class Resolved(NamedTuple):
+    """One posterior's quantiles of one coordinate (:func:`quantile_resolution`), each with its
+    indicator's effective sample size and its resolution, in :data:`AGREEMENT_QUANTILES` order."""
+
+    quantiles: np.ndarray
+    ess: np.ndarray
+    resolution: np.ndarray
+
+
+def quantile_resolution(walkers: np.ndarray) -> Resolved:
+    """The :data:`AGREEMENT_QUANTILES` ``q(p)`` of a coordinate's stored chain ``walkers`` (steps,
+    walkers), by ``np.quantile`` with ``method="linear"``, and at each its resolution: ``ESS_p`` is
+    the stored draws over the ``tau`` of the indicator ``walkers <= q(p)``
+    (:func:`mimic_bench.posterior.autocorrelation`, a walker whose indicator never changes counted
+    as fully correlated; 0 when no window is found within the chain or that ``tau`` is not finite
+    and positive), ``sigma = sqrt(p (1 - p) /
+    ESS_p)``, and the resolution the larger of ``q(p + 3 sigma) - q(p)`` and ``q(p) - q(p - 3
+    sigma)``, the probabilities clipped to [0, 1]; infinite when ``ESS_p`` is 0."""
+    values = walkers.ravel()
     p = np.asarray(AGREEMENT_QUANTILES)
     quantiles = np.quantile(values, p, method="linear")
-    low = np.quantile(values, p - DENSITY_SPAN, method="linear")
-    high = np.quantile(values, p + DENSITY_SPAN, method="linear")
-    if not ess > 0:
-        return quantiles, np.full(p.size, math.inf)
-    spread = np.sqrt(p * (1.0 - p) / ess)
-    return quantiles, spread * (high - low) / (2.0 * DENSITY_SPAN)
+    ess = np.zeros(p.size)
+    resolution = np.full(p.size, math.inf)
+    for k, q in enumerate(quantiles):
+        indicator = autocorrelation((walkers <= q).astype(np.float64))
+        # The window, not the still-walker flag: a walker whose indicator never changes (one that
+        # never visits a tail in the stored steps) counts as fully correlated in tau.
+        if indicator.window[0] < walkers.shape[0] - 1 and indicator.ess[0] > 0:
+            ess[k] = float(indicator.ess[0])
+            sigma = math.sqrt(p[k] * (1.0 - p[k]) / ess[k])
+            span = RESOLUTION_ERRORS * sigma
+            low, high = np.quantile(values, [max(0.0, p[k] - span), min(1.0, p[k] + span)])
+            resolution[k] = max(float(high - q), float(q - low))
+    return Resolved(quantiles, ess, resolution)
 
 
 def quantile_verdict(delta: float, tolerance: float, resolution: float) -> str:
@@ -398,35 +476,34 @@ def combined_verdict(verdicts: Sequence[str]) -> str:
     return AGREE
 
 
-def coordinate_agreement(
-    name: str, mine: np.ndarray, theirs: np.ndarray, ess: tuple[float, float]
-) -> dict[str, Any]:
+def coordinate_agreement(name: str, mine: np.ndarray, theirs: np.ndarray) -> dict[str, Any]:
     """One searched coordinate's judgement (see the module docstring) from the two posteriors'
-    draws of it and their recorded ESS."""
-    mine_q, mine_se = quantile_errors(mine, ess[0])
-    theirs_q, theirs_se = quantile_errors(theirs, ess[1])
-    pooled = np.quantile(np.concatenate([mine, theirs]), [0.05, 0.95], method="linear")
+    stored chains of it, each (steps, walkers)."""
+    primary, independent = quantile_resolution(mine), quantile_resolution(theirs)
+    pooled = np.quantile(np.concatenate([mine.ravel(), theirs.ravel()]), [0.05, 0.95])
     width = float(pooled[1] - pooled[0])
     tolerance = min(AGREEMENT_TOLERANCE, WIDTH_FRACTION * width)
     rows = []
     for k, p in enumerate(AGREEMENT_QUANTILES):
-        delta = float(mine_q[k] - theirs_q[k])
-        se = math.hypot(float(mine_se[k]), float(theirs_se[k]))
-        resolution = RESOLUTION_ERRORS * se
+        delta = float(primary.quantiles[k] - independent.quantiles[k])
+        resolution = math.hypot(float(primary.resolution[k]), float(independent.resolution[k]))
         rows.append(
             {
                 "quantile": p,
-                "primary": float(mine_q[k]),
-                "independent": float(theirs_q[k]),
+                "primary": float(primary.quantiles[k]),
+                "independent": float(independent.quantiles[k]),
                 "delta": delta,
-                "se": _finite_or_none(se),
+                "ess": [float(primary.ess[k]), float(independent.ess[k])],
+                "resolutions": [
+                    _finite_or_none(float(primary.resolution[k])),
+                    _finite_or_none(float(independent.resolution[k])),
+                ],
                 "resolution": _finite_or_none(resolution),
                 "verdict": quantile_verdict(delta, tolerance, resolution),
             }
         )
     return {
         "name": name,
-        "ess": list(ess),
         "pooled_width_90": width,
         "tolerance": tolerance,
         "quantiles": rows,
@@ -434,27 +511,28 @@ def coordinate_agreement(
     }
 
 
-def uniform_agreement(name: str, values: np.ndarray, ess: float) -> dict[str, Any]:
-    """One posterior's inert coordinate judged against the uniform distribution on [0, 1] by
-    :func:`quantile_verdict`, each quantile's error its own (the uniform's quantile is exact) and
-    the tolerance :data:`AGREEMENT_TOLERANCE` (a uniform's 90% width is 0.9)."""
-    quantiles, errors = quantile_errors(values, ess)
+def uniform_agreement(name: str, walkers: np.ndarray) -> dict[str, Any]:
+    """One posterior's inert coordinate, its stored chain ``walkers`` (steps, walkers), judged
+    against the uniform distribution on [0, 1] by :func:`quantile_verdict`: the uniform's quantile
+    is exact, so the resolution is the posterior's own, and the tolerance
+    :data:`AGREEMENT_TOLERANCE` (a uniform's 90% width is 0.9)."""
+    resolved = quantile_resolution(walkers)
     rows = []
     for k, p in enumerate(AGREEMENT_QUANTILES):
-        delta = float(quantiles[k] - p)
-        resolution = RESOLUTION_ERRORS * float(errors[k])
+        delta = float(resolved.quantiles[k] - p)
+        resolution = float(resolved.resolution[k])
         rows.append(
             {
                 "quantile": p,
-                "value": float(quantiles[k]),
+                "value": float(resolved.quantiles[k]),
                 "delta": delta,
+                "ess": float(resolved.ess[k]),
                 "resolution": _finite_or_none(resolution),
                 "verdict": quantile_verdict(delta, AGREEMENT_TOLERANCE, resolution),
             }
         )
     return {
         "name": name,
-        "ess": ess,
         "tolerance": AGREEMENT_TOLERANCE,
         "quantiles": rows,
         "verdict": combined_verdict([row["verdict"] for row in rows]),
@@ -509,15 +587,6 @@ def check_pair(
             )
 
 
-def _ess(document: Any, where: str, error: type[ValueError]) -> list[float]:
-    entries = _entries(document, "convergence.parameters", where, error)
-    return [
-        _finite(_field(e, f"convergence.parameters[{i}]", "ess", where, error), where,
-                f"convergence.parameters[{i}].ess", error)
-        for i, e in enumerate(entries)
-    ]  # fmt: skip
-
-
 def posterior_agreement(
     primary: PosteriorDraws,
     independent: PosteriorDraws,
@@ -536,20 +605,18 @@ def posterior_agreement(
         :func:`uniform_agreement`).
 
     Raises:
-        error: As :func:`check_pair`, :func:`chain_rules` and :func:`stored_draws`.
+        error: As :func:`check_pair`, :func:`chain_rules` and :func:`stored_chain`.
     """
     check_pair(primary, independent, error)
     judged = {
         "primary": chain_rules(primary, error),
         "independent": chain_rules(independent, error),
     }
-    draws = [stored_draws(side, error) for side in (primary, independent)]
-    ess = [_ess(side.document, side.where, error) for side in (primary, independent)]
+    chains = [stored_chain(side, error) for side in (primary, independent)]
     names = list(primary.document["sampled"])
     inert = len(names) - 1
     coordinates = [
-        coordinate_agreement(names[d], draws[0][:, d], draws[1][:, d], (ess[0][d], ess[1][d]))
-        for d in range(inert)
+        coordinate_agreement(names[d], chains[0][:, :, d], chains[1][:, :, d]) for d in range(inert)
     ]
     excess = max(
         (
@@ -559,24 +626,28 @@ def posterior_agreement(
         ),
         default=(math.nan, None, None),
     )
-    rules = all(side["rules_met"] for side in judged.values())
+    unmet = any(side["unmet"] for side in judged.values())
+    unjudged = any(side["unjudged"] for side in judged.values())
     agreement = combined_verdict([entry["verdict"] for entry in coordinates])
-    verdict = (
-        FAIL if not rules or agreement == DISAGREE else PASS if agreement == AGREE else NOT_TESTED
-    )
+    if unmet or agreement == DISAGREE:
+        verdict = FAIL
+    elif unjudged or agreement == NOT_TESTED:
+        verdict = NOT_TESTED
+    else:
+        verdict = PASS
     return {
         "format_version": FORMAT_VERSION,
         "rule": AGREEMENT_RULE,
         "mode": CONVERGED if all(side["converged"] for side in judged.values()) else AGREEMENT,
         "verdict": verdict,
-        "rules_met": rules,
+        "rules_met": not unmet and not unjudged,
         "quantiles": list(AGREEMENT_QUANTILES),
         "min_chain_taus_floor": MIN_AGREEMENT_TAUS,
         "largest_excess": {"value": excess[0], "coordinate": excess[1], "quantile": excess[2]},
         "posteriors": judged,
         "coordinates": coordinates,
         "inert": {
-            role: uniform_agreement(names[inert], draws[k][:, inert], ess[k][inert])
+            role: uniform_agreement(names[inert], chains[k][:, :, inert])
             for k, role in enumerate(("primary", "independent"))
         },
     }
@@ -585,7 +656,7 @@ def posterior_agreement(
 def verdict_line(record: Mapping[str, Any]) -> str:
     """The judgement in one line: the verdict, the mode, each searched coordinate not agreeing
     (its verdict, largest ``|delta|`` and tolerance), the inert coordinate's verdicts, and each
-    posterior's shortfalls, then its unmet conditions under its role."""
+    posterior's shortfalls, then its unmet and unjudged conditions under its role."""
     parts = [f"mode {record['mode']}"]
     others = []
     for entry in record["coordinates"]:
@@ -607,6 +678,8 @@ def verdict_line(record: Mapping[str, Any]) -> str:
         parts.append(f"{role}: {state}")
         if side["unmet"]:
             parts.append(f"{role} unmet: {', '.join(side['unmet'])}")
+        if side["unjudged"]:
+            parts.append(f"{role} unjudged: {', '.join(side['unjudged'])}")
     return f"{record['verdict']} ({'; '.join(parts)})"
 
 
@@ -628,7 +701,7 @@ def agreement_command(
         PosteriorAgreementError: For other than two regions; a pair :func:`check_pair` refuses;
             a posterior :func:`chain_rules` cannot read (no convergence estimator, coordinates
             that are not the sampled ones, a missing or mistyped field or setting); or a stored
-            chain :func:`central_quantiles` cannot read (a retained steps, thinning or walkers
+            chain :func:`stored_chain` cannot read (a retained steps, thinning or walkers
             that is not a positive integer, a chain of another shape, a non-finite value).
         ReportError: For a region directory or posterior ``report`` refuses.
         CalibrationSpecError, FitDefinitionError: As the spec and fit definition are loaded.
