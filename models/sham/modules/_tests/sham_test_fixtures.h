@@ -31,10 +31,10 @@
 static int passed = 0;
 static int failed = 0;
 
-/** Box side of every synthetic SHAM run, Mpc/h (the micro-Uchuu fixture's) */
+/** Box side the unit tests that set one give MimicConfig, Mpc/h (the micro-Uchuu fixture's) */
 #define SHAM_TEST_BOX_SIZE 100.0
 
-/** Simulation Hubble parameter of every synthetic SHAM run (the micro-Uchuu fixture's) */
+/** Simulation Hubble parameter those tests give MimicConfig (the micro-Uchuu fixture's) */
 #define SHAM_TEST_HUBBLE 0.6774
 
 /** Number of parameters of the shipped floor and Schechter stellar target */

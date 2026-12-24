@@ -93,8 +93,8 @@ parameters:
       a completeness choice (how far down the published fit is used), not a coefficient of
       the target
 
-  # README domain: finite. Cut to [0.0, 0.2], 0.1 either side of the real-data run file's 0.1,
-  # which also holds the fixture run file's 0.2.
+  # README domain: not below the redshift of any output snapshot. Cut to [0.0, 0.2], 0.1 either side
+  # of the real-data run file's 0.1, which also holds the fixture run file's 0.2.
   - name: ShamTargetRedshiftMax
     description: Largest output-snapshot redshift the target may be applied at
     range: [0.0, 0.2]
