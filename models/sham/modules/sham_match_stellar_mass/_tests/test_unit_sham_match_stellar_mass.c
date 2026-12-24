@@ -65,7 +65,7 @@ struct Setting {
 /** In place of the path of the table, which is not known before the test runs */
 #define TABLE "<table>"
 
-/** The Schechter target of the package's run files, which holds up to z = 1 */
+/** The Schechter target of the package's run files, its redshift window widened to z = 1 */
 static const struct Setting schechter_settings[] = {
     {"ShamSeed", "42"},
     {"ShamPersistentScatter", "0"},
@@ -100,7 +100,11 @@ static const struct Setting table_settings[] = {
 /** @brief Replace the text of the target table */
 static bool rewrite_table(const char *text) {
   FILE *file = fopen(table_path, "w");
-  return file != NULL && fputs(text, file) >= 0 && fclose(file) == 0;
+  if (file == NULL) {
+    return false;
+  }
+  const bool written = fputs(text, file) >= 0;
+  return fclose(file) == 0 && written;
 }
 
 static void add_setting(const struct Setting *setting) {
@@ -385,11 +389,11 @@ int test_malformed_numbers(void) {
     char message[128];
     snprintf(message, sizeof(message), "Parameter '%s': ", sham_parameter_names[p]);
     for (size_t m = 0; m < COUNT(malformed); m++) {
-      const struct StartupCase bad = {.name = malformed[m],
-                                      .changes = {{sham_parameter_names[p], malformed[m]}},
-                                      .message = message};
-      TEST_ASSERT(check_startup(schechter_settings, COUNT(schechter_settings), &bad, 1),
-                  "refused, naming the parameter");
+      char label[256];
+      snprintf(label, sizeof(label), "%s='%s'", sham_parameter_names[p], malformed[m]);
+      const struct StartupCase bad = {
+          .name = label, .changes = {{sham_parameter_names[p], malformed[m]}}, .message = message};
+      TEST_ASSERT(check_startup(schechter_settings, COUNT(schechter_settings), &bad, 1), label);
     }
   }
   check_memory_leaks();
@@ -623,7 +627,9 @@ int test_setup_line(void) {
                "epoch_snapshot=unavailable epoch_redshift=unavailable scatter=0.14999999999999999 "
                "rho_s=unavailable target=table source=made up for this test, phi = const\n"},
       {.changes = {{"ShamStellarMassProperty", "valpha"}, {"ShamStellarMassAlpha", "-0.0"}},
-       .line = "property=valpha alpha=0 epoch"},
+       .line = "SHAM setup quantity=stellar_mass property=valpha alpha=0 "
+               "epoch_snapshot=unavailable epoch_redshift=unavailable scatter=0 rho_s=unavailable "
+               "target=schechter source=unavailable\n"},
       /* z = 5.5 is midway between snapshots 1 and 2, of which the earlier is taken; the line gives
        * that snapshot's redshift and not the run file's */
       {.changes = {{"ShamStellarMassProperty", "mass_at_epoch"}, {"ShamStellarMassEpoch", "5.5"}},
@@ -639,10 +645,9 @@ int test_setup_line(void) {
     }
     TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
     const int rc = sham_match_stellar_mass_init();
-    const char *log = sham_captured_log();
-    const char *first = strstr(log, "SHAM setup");
-    TEST_ASSERT(rc == 0 && strstr(log, cases[i].line) != NULL, cases[i].line);
-    TEST_ASSERT(first != NULL && strstr(first + 1, "SHAM setup") == NULL, "one line");
+    const char *log = captured_lines();
+    TEST_ASSERT_EQUAL(rc, 0, cases[i].line);
+    TEST_ASSERT_STRING_EQUAL(log, cases[i].line, cases[i].line);
     sham_match_stellar_mass_cleanup();
   }
   check_memory_leaks();
@@ -741,20 +746,23 @@ int test_matched_snapshot(void) {
       "bin_good=unavailable rows=19 candidates=18 density=0.0022499999999999998\n"
       "SHAM audit quantity=stellar_mass snapshot=7 z=0 candidates=18 resolved=17 assigned=16 "
       "unresolved=1 beyond=1 assignable_density=";
-  const char *density = strstr(log, floor_line);
-  TEST_ASSERT(density == log, "the floor line and then the counts of the audit line");
+  TEST_ASSERT(strncmp(log, floor_line, strlen(floor_line)) == 0,
+              "the floor line and then the counts of the audit line");
   double assignable = 0.0;
   double leakage = 0.0;
   const int read =
-      sscanf(density + strlen(floor_line),
-             "%lf reconvolution_dex=unavailable leakage_log_mass=%lf\n", &assignable, &leakage);
-  TEST_ASSERT(read == 2 && strchr(strchr(log, '\n') + 1, '\n')[1] == '\0',
-              "the rest of the audit line, and no other");
+      sscanf(log + strlen(floor_line), "%lf reconvolution_dex=unavailable leakage_log_mass=%lf",
+             &assignable, &leakage);
+  TEST_ASSERT_EQUAL(read, 2, "the two numbers of the audit line");
   TEST_ASSERT_DOUBLE_EQUAL(assignable, 2.0e-3, 1.0e-12, "the target's total is assignable");
   TEST_ASSERT_DOUBLE_EQUAL(leakage, 10.0, 1.0e-8, "down to its lowest mass");
+  char whole[1024];
+  snprintf(whole, sizeof(whole), "%s%.17g reconvolution_dex=unavailable leakage_log_mass=%.17g\n",
+           floor_line, assignable, leakage);
+  TEST_ASSERT_STRING_EQUAL(log, whole, "the two lines whole, and no other");
 
-  /* a row that was assigned a mass loses it at the next snapshot */
-  TEST_ASSERT_EQUAL(match(UNMATCHED, 19), 0, "a later snapshot that is not matched");
+  /* a row that was assigned a mass loses it at a snapshot that is not matched */
+  TEST_ASSERT_EQUAL(match(UNMATCHED, 19), 0, "a snapshot that is not output");
   TEST_ASSERT(all_reset(19), "keeps no mass");
   sham_match_stellar_mass_cleanup();
   check_memory_leaks();
@@ -783,15 +791,17 @@ int test_table_redshift(void) {
         {"ShamStellarMassTargetRedshift", cases[i].target_redshift}};
     TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
     for (int s = 0; s < 3; s++) {
+      char label[256];
+      snprintf(label, sizeof(label), "target_redshift=%s snapshot=%d", cases[i].target_redshift,
+               snapshots[s]);
       fill_rows(1, 200.0f);
       TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
       const int rc = match(snapshots[s], 1);
       const char *log = captured_lines();
-      TEST_ASSERT_EQUAL(rc, 0, "the snapshot is matched");
+      TEST_ASSERT_EQUAL(rc, 0, label);
       const double height = pow(10.0, cases[i].redshift[s] - 3.0);
-      TEST_ASSERT(holds(0, SHAM_STATUS_ASSIGNED, 12.0 - 0.5 / (8000.0 * height)),
-                  "the mass of the redshift asked for");
-      TEST_ASSERT(strstr(log, own_redshift[s]) != NULL, "z= is the snapshot's own redshift");
+      TEST_ASSERT(holds(0, SHAM_STATUS_ASSIGNED, 12.0 - 0.5 / (8000.0 * height)), label);
+      TEST_ASSERT(strstr(log, own_redshift[s]) != NULL, label); /* z= is the snapshot's own */
     }
     sham_match_stellar_mass_cleanup();
   }
@@ -1051,8 +1061,7 @@ int test_registered_dispatch(void) {
 static bool write_table(void) {
   test_temp_template(table_path, sizeof(table_path), "mimic_sham_match_XXXXXX");
   const int fd = mkstemp(table_path);
-  FILE *file = (fd < 0) ? NULL : fdopen(fd, "w");
-  return file != NULL && fputs(table_text, file) >= 0 && fclose(file) == 0;
+  return fd >= 0 && close(fd) == 0 && rewrite_table(table_text);
 }
 
 int main(void) {

@@ -43,7 +43,7 @@
 #define BALDRY_PHI1 3.96e-3
 #define BALDRY_PHI2 0.79e-3
 
-/** Lowest mass of every Schechter function here */
+/** Default lowest mass of a Schechter function, log10 M [Msun] at the simulation's h */
 #define LOWEST 8.0
 
 /** A mass and the density above it */
@@ -251,7 +251,8 @@ int test_schechter_cell_means(void) {
 
 /**
  * @test   test_schechter_hubble
- * @brief  Published values at h = 0.5 used at h = 1: masses fall by 4 and densities rise by 8
+ * @brief  The Baldry coefficients, taken as a fit at h = 0.5, used at h = 1: masses fall by 4 and
+ *         densities rise by 8
  *
  * The lowest mass is already at the simulation's h, so it is given 4 times lower to cover the same
  * part of the function; the densities are then 8 times those of test_schechter_inverse.
@@ -466,21 +467,18 @@ int test_density_at_the_total(void) {
                   sham_mass_function_log_linear(9, fine_mass, fine_phi, &tables[1]) == 0,
               "both tables are built");
   for (int i = 0; i < 2; i++) {
-    TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&tables[i]) / total, 1.0, 1.0e-14,
-                             "the total");
+    const char *label = (i == 0) ? "coarse table" : "fine table";
+    TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&tables[i]) / total, 1.0, 1.0e-14, label);
     double log_mass = -1.0;
-    TEST_ASSERT(sham_mass_function_inverse(&tables[i], total, &log_mass), "assigned at the total");
-    TEST_ASSERT_DOUBLE_EQUAL(log_mass, 8.0, MASS_TOLERANCE, "the lower end at the total");
+    TEST_ASSERT(sham_mass_function_inverse(&tables[i], total, &log_mass), label);
+    TEST_ASSERT_DOUBLE_EQUAL(log_mass, 8.0, MASS_TOLERANCE, label);
     log_mass = -1.0;
-    TEST_ASSERT(sham_mass_function_inverse(&tables[i], total * (1.0 + 1.0e-10), &log_mass),
-                "assigned one part in 10^10 above the total");
-    TEST_ASSERT(log_mass == 8.0, "exactly the lower end above the total");
+    TEST_ASSERT(sham_mass_function_inverse(&tables[i], total * (1.0 + 1.0e-10), &log_mass), label);
+    TEST_ASSERT(log_mass == 8.0, label);
     log_mass = -1.0;
-    TEST_ASSERT(!sham_mass_function_inverse(&tables[i], total * (1.0 + 1.0e-8), &log_mass),
-                "not assigned one part in 10^8 above the total");
-    TEST_ASSERT(!sham_mass_function_inverse(&tables[i], NAN, &log_mass),
-                "nor at a density that is not a number");
-    TEST_ASSERT(log_mass == -1.0, "no mass is written when none is assigned");
+    TEST_ASSERT(!sham_mass_function_inverse(&tables[i], total * (1.0 + 1.0e-8), &log_mass), label);
+    TEST_ASSERT(!sham_mass_function_inverse(&tables[i], NAN, &log_mass), label);
+    TEST_ASSERT(log_mass == -1.0, label);
     sham_mass_function_free(&tables[i]);
   }
   check_memory_leaks();

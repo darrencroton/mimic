@@ -36,12 +36,18 @@ static char path[256];
 static int read_table(const char *text, struct ShamTargetTable *table) {
   test_temp_template(path, sizeof(path), "mimic_sham_table_XXXXXX");
   const int fd = mkstemp(path);
-  FILE *file = (fd < 0) ? NULL : fdopen(fd, "w");
+  if (fd < 0) {
+    return -2;
+  }
+  FILE *file = fdopen(fd, "w");
   if (file == NULL) {
+    close(fd);
+    unlink(path);
     return -2;
   }
   const bool written = fputs(text, file) >= 0;
   if (fclose(file) != 0 || !written) {
+    unlink(path);
     return -2;
   }
   const int rc = sham_target_table_read(path, table);
@@ -232,10 +238,10 @@ int test_redshift(void) {
   struct ShamMassFunction f;
   TEST_ASSERT(read_table(text, &table) == 0, "the table is read");
   for (size_t i = 0; i < COUNT(inside); i++) {
-    TEST_ASSERT(sham_target_table_mass_function(&table, inside[i].redshift, 0.7, &f) == 0,
-                "a redshift inside the table");
-    TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&f) / inside[i].total, 1.0, 1.0e-13,
-                             "log10 phi is linear in redshift");
+    char label[256];
+    snprintf(label, sizeof(label), "table z=%.17g", inside[i].redshift);
+    TEST_ASSERT(sham_target_table_mass_function(&table, inside[i].redshift, 0.7, &f) == 0, label);
+    TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&f) / inside[i].total, 1.0, 1.0e-13, label);
     sham_mass_function_free(&f);
   }
   for (size_t i = 0; i < COUNT(outside); i++) {

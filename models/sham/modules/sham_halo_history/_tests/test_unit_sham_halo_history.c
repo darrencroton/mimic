@@ -89,7 +89,7 @@ static void set_halo(int i, int type, double mvir, float vmax, double vvir, int 
   rows[i].Len = len;
 }
 
-/** @brief Row i merges into the branch of main_row, as make_orphan() leaves it */
+/** @brief Make row i a lost branch, without mass or particles, whose local central is main_row */
 static void lose_branch(int i, int main_row) {
   rows[i].Type = 2;
   rows[i].Mvir = 0.0;
@@ -450,7 +450,8 @@ int test_two_branch_mergers(void) {
     }
     TEST_ASSERT(memcmp(&lost_before, &galaxies[1], sizeof(lost_before)) == 0,
                 "nothing is written on the lost branch");
-    TEST_ASSERT_EQUAL(galaxies[0].ShamSnapResolved, -1, "neither branch was ever resolved");
+    TEST_ASSERT(galaxies[0].ShamSnapResolved == -1 && galaxies[1].ShamSnapResolved == -1,
+                cases[k].name);
     sham_halo_history_cleanup();
   }
   check_memory_leaks();

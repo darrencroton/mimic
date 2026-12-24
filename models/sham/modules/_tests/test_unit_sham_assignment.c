@@ -141,7 +141,8 @@ static const double intrinsic_mass[NUM_SCATTERED] = {
 
 /**
  * @test   test_masses_without_scatter
- * @brief  Twenty rows on a target of sixteen objects, with an orphan and a slow halo among them
+ * @brief  Twenty eligible rows on a target of sixteen objects, with an orphan and a slow halo
+ *         besides
  */
 int test_masses_without_scatter(void) {
   /* M h / 1e10 at h = 0.5 for log10 M = 12 - (K + 1/2) / 8 */
@@ -152,7 +153,7 @@ int test_masses_without_scatter(void) {
   for (int i = 0; i < 20; i++) {
     sham_test_row(&halos[i], &galaxies[i], i % 2, i + 1, 400.0f - 10.0f * (float)i);
   }
-  sham_test_row(&halos[20], &galaxies[20], 2, 21, 390.0f); /* no longer a halo */
+  sham_test_row(&halos[20], &galaxies[20], 2, 21, 390.0f); /* Type 2 orphan */
   sham_test_row(&halos[21], &galaxies[21], 0, 22, 79.0f);  /* below the floor */
   struct Matched matched;
   TEST_ASSERT_EQUAL(build_matched(10.0, 0.0, &matched), 0, "the target is built");
@@ -161,13 +162,15 @@ int test_masses_without_scatter(void) {
   struct Result result;
   memset(&result, 0x55, sizeof(result));
   TEST_ASSERT_EQUAL(match(22, 5, "vpeak", 1.0, &stars, true, &result), 0, "matched");
+  char label[256];
   for (int i = 0; i < 22; i++) {
+    snprintf(label, sizeof(label), "row %d, ID %d", i, i + 1);
     const bool assigned = i < 16;
     const int status = assigned ? 1 : (i < 20) ? -2 : 0;
-    TEST_ASSERT_EQUAL(result.status[i], status, "a status");
-    TEST_ASSERT_EQUAL(result.final_rank[i], (i < 20) ? i : -1, "a rank");
+    TEST_ASSERT_EQUAL(result.status[i], status, label);
+    TEST_ASSERT_EQUAL(result.final_rank[i], (i < 20) ? i : -1, label);
     if (assigned) {
-      TEST_ASSERT_DOUBLE_EQUAL(result.mass[i] / expected[i], 1.0, 1.0e-6, "a mass");
+      TEST_ASSERT_DOUBLE_EQUAL(result.mass[i] / expected[i], 1.0, 1.0e-6, label);
       TEST_ASSERT_DOUBLE_EQUAL(result.log_mass[i], 12.0 - (i + 0.5) / 8.0, 1.0e-12, "its log");
       TEST_ASSERT(result.scattered_log_mass[i] == result.log_mass[i], "nothing is added");
       TEST_ASSERT(stores(result.mass[i], result.scattered_log_mass[i]), "stored to a float");
@@ -400,6 +403,10 @@ int test_scatter_streams(void) {
        {0.0867825395247821, 1.3079576770015, 1.23819258194659}},
       {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
        false,
+       5,
+       {0.858902609034033, -0.49642806833018, -0.294081140695554}},
+      {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
+       false,
        6,
        {0.341907433149479, -0.650238622782278, 0.768334671239102}},
       {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
@@ -422,7 +429,10 @@ int test_scatter_streams(void) {
         match(NUM_SCATTERED, cases[c].snapshot, "vpeak", 1.0, &quantity, true, &result), 0,
         "matched");
     for (int i = 0; i < 3; i++) {
-      TEST_ASSERT_DOUBLE_EQUAL(result.deviate[i], cases[c].deviate[i], 1.0e-13, cases[c].stream);
+      char label[256];
+      snprintf(label, sizeof(label), "%s persistent=%d snapshot=%d ID=%d", cases[c].stream,
+               cases[c].persistent, cases[c].snapshot, i + 1);
+      TEST_ASSERT_DOUBLE_EQUAL(result.deviate[i], cases[c].deviate[i], 1.0e-13, label);
     }
   }
   free_matched(&matched);
@@ -432,7 +442,8 @@ int test_scatter_streams(void) {
 
 /**
  * @test   test_order_and_record
- * @brief  Neither the order of the rows nor the wish for a record changes a bit of any result
+ * @brief  A record leaves the masses and statuses as they are, and shuffled rows keep their masses,
+ *         statuses, ranks and scattered masses by ID
  *
  * A row below the floor stands last in the first order and in the middle of the other.
  */
@@ -492,6 +503,8 @@ int test_partial_record(void) {
   TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, true, &whole), 0, "a whole record");
   /* bit b of a case: array b of the record is wanted */
   for (unsigned int wanted = 0; wanted < 32; wanted++) {
+    char label[256];
+    snprintf(label, sizeof(label), "record mask %#x", wanted);
     struct Result part, untouched;
     memset(&part, 0x55, sizeof(part));
     memset(&untouched, 0x55, sizeof(untouched));
@@ -502,7 +515,7 @@ int test_partial_record(void) {
         .deviate = (wanted & 8u) ? part.deviate : NULL,
         .scattered_log_mass = (wanted & 16u) ? part.scattered_log_mass : NULL,
     };
-    TEST_ASSERT_EQUAL(match_into(NUM_ROWS, 5, "vpeak", 0.6, &holes, &record, &part), 0, "matched");
+    TEST_ASSERT_EQUAL(match_into(NUM_ROWS, 5, "vpeak", 0.6, &holes, &record, &part), 0, label);
     const struct {
       const char *name;
       const void *found, *whole, *untouched;
@@ -518,11 +531,12 @@ int test_partial_record(void) {
     };
     for (size_t b = 0; b < COUNT(arrays); b++) {
       const void *expected = ((wanted >> b) & 1u) ? arrays[b].whole : arrays[b].untouched;
-      TEST_ASSERT(memcmp(arrays[b].found, expected, NUM_ROWS * arrays[b].size) == 0,
-                  arrays[b].name);
+      char array_label[256];
+      snprintf(array_label, sizeof(array_label), "record mask %#x, %s", wanted, arrays[b].name);
+      TEST_ASSERT(memcmp(arrays[b].found, expected, NUM_ROWS * arrays[b].size) == 0, array_label);
     }
-    TEST_ASSERT(memcmp(part.mass, whole.mass, NUM_ROWS * sizeof(float)) == 0, "the masses");
-    TEST_ASSERT(memcmp(part.status, whole.status, NUM_ROWS * sizeof(int)) == 0, "the statuses");
+    TEST_ASSERT(memcmp(part.mass, whole.mass, NUM_ROWS * sizeof(float)) == 0, label);
+    TEST_ASSERT(memcmp(part.status, whole.status, NUM_ROWS * sizeof(int)) == 0, label);
   }
   free_matched(&matched);
   check_memory_leaks();
@@ -531,7 +545,8 @@ int test_partial_record(void) {
 
 /**
  * @test   test_ranking_of_other_rows
- * @brief  A ranking of another number of rows than the population is refused and nothing is written
+ * @brief  A ranking of another number of rows than the population is refused, leaves the
+ *         rows' outputs as they were and clears the totals
  */
 int test_ranking_of_other_rows(void) {
   struct Matched matched;
@@ -573,7 +588,8 @@ int test_ranking_of_other_rows(void) {
 
 /**
  * @test   test_mass_that_cannot_be_stored
- * @brief  A mass beyond a float fails the snapshot, names its row and leaves every output as it was
+ * @brief  A mass beyond a float fails the snapshot, names its row and leaves what the assignment
+ *         writes for each row as it was
  *
  * From 10^47 to 10^49 Msun, masses above 10^48.83 Msun = 3.4e38 x 1e10 / 0.5 are too large: rank 0
  * at 48.94 and rank 1 at 48.81 lie on the two sides.
@@ -601,7 +617,7 @@ int test_mass_that_cannot_be_stored(void) {
   for (int i = 0; i < 2; i++) {
     TEST_ASSERT(result.status[i] == -99 && result.mass[i] == -99.0f &&
                     result.final_rank[i] == -99 && result.log_mass[i] == -99.0,
-                "nothing is written");
+                "status, mass, final rank and mass before scatter are untouched");
   }
   TEST_ASSERT_EQUAL(result.totals.num_assigned, 0, "nor counted");
   free_matched(&matched);

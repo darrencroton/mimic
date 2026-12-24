@@ -107,7 +107,11 @@ static const struct Setting schechter_settings[] = {
 /** @brief Write the text of the target table */
 static bool write_table(const char *text) {
   FILE *file = fopen(table_path, "w");
-  return file != NULL && fputs(text, file) >= 0 && fclose(file) == 0;
+  if (file == NULL) {
+    return false;
+  }
+  const bool written = fputs(text, file) >= 0;
+  return fclose(file) == 0 && written;
 }
 
 /** @brief List matching modules in post_snapshot, in this order; the first NULL ends them */
@@ -625,7 +629,10 @@ int test_setup_line(void) {
        .line = "SHAM setup quantity=black_hole_mass property=valpha alpha=0.5 "
                "epoch_snapshot=unavailable epoch_redshift=unavailable scatter=0 rho_s=1 "
                "target=schechter source=unavailable\n"},
-      {.changes = {{"ShamBlackHoleMassRhoS", "-0.0"}}, .line = " rho_s=0 target"},
+      {.changes = {{"ShamBlackHoleMassRhoS", "-0.0"}},
+       .line = "SHAM setup quantity=black_hole_mass property=vpeak alpha=unavailable "
+               "epoch_snapshot=unavailable epoch_redshift=unavailable scatter=0 rho_s=0 "
+               "target=schechter source=unavailable\n"},
   };
   for (size_t i = 0; i < COUNT(cases); i++) {
     if (cases[i].table) {
@@ -636,8 +643,8 @@ int test_setup_line(void) {
     TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
     const int rc = sham_match_black_hole_mass_init();
     const char *log = captured_lines();
-    TEST_ASSERT(rc == 0 && strstr(log, cases[i].line) != NULL, cases[i].line);
-    TEST_ASSERT(strchr(log, '\n')[1] == '\0', "one line");
+    TEST_ASSERT_EQUAL(rc, 0, cases[i].line);
+    TEST_ASSERT_STRING_EQUAL(log, cases[i].line, cases[i].line);
     sham_match_black_hole_mass_cleanup();
   }
   check_memory_leaks();
@@ -723,9 +730,21 @@ int test_matched_snapshot(void) {
       "bin_good=unavailable rows=19 candidates=18 density=0.0022499999999999998\n"
       "SHAM audit quantity=black_hole_mass snapshot=7 z=0 candidates=18 resolved=17 assigned=16 "
       "unresolved=1 beyond=1 assignable_density=";
-  TEST_ASSERT(strncmp(log, lines, strlen(lines)) == 0, "the floor line and the audit line");
-  TEST_ASSERT(strchr(strchr(log, '\n') + 1, '\n')[1] == '\0',
-              "and no other, since no stellar mass is matched");
+  TEST_ASSERT(strncmp(log, lines, strlen(lines)) == 0,
+              "the floor line and then the counts of the audit line");
+  double assignable = 0.0;
+  double leakage = 0.0;
+  const int read =
+      sscanf(log + strlen(lines), "%lf reconvolution_dex=unavailable leakage_log_mass=%lf",
+             &assignable, &leakage);
+  TEST_ASSERT_EQUAL(read, 2, "the two numbers of the audit line");
+  TEST_ASSERT_DOUBLE_EQUAL(assignable, 2.0e-3, 1.0e-12, "the target's total is assignable");
+  TEST_ASSERT_DOUBLE_EQUAL(leakage, 6.0, 1.0e-8, "down to its lowest mass");
+  char whole[1024];
+  snprintf(whole, sizeof(whole), "%s%.17g reconvolution_dex=unavailable leakage_log_mass=%.17g\n",
+           lines, assignable, leakage);
+  TEST_ASSERT_STRING_EQUAL(log, whole,
+                           "the two lines whole, and no other, since no stellar mass is matched");
 
   for (int i = 0; i < 19; i++) {
     galaxies[i].BlackHoleMass = before[i].BlackHoleMass;
@@ -840,8 +859,8 @@ int test_failed_coupling(void) {
  * @brief  The black holes in rows without an assigned stellar mass, and when they are counted
  *
  * Rows 0 to 15 are assigned a black hole mass, and rows 16 and 17 are beyond the target. The
- * stellar statuses are set by hand, as the stellar module would have left them: -2, 0, -1 and -3 in
- * rows 1, 4, 6 and 9, which count, and -2 in row 16, which does not.
+ * stellar statuses are made up to test the count alone: -2, 0, -1 and -3 in rows 1, 4, 6 and 9,
+ * which count, and -2 in row 16, which does not. The stellar masses stay those of fill_rows().
  */
 int test_pairs(void) {
   static const char *const both[MAX_LISTED] = {STARS, BLACK_HOLES};
@@ -908,15 +927,17 @@ int test_no_allocation_growth(void) {
     TEST_ASSERT(after_init > 0, "the module holds its target");
     for (int n = 0; n < 64; n++) {
       const int count = (n % 4 == 0) ? 0 : 1 + (n * 37) % MAX_ROWS;
+      char label[256];
+      snprintf(label, sizeof(label), "scatter=%s iteration=%d rows=%d", scatters[s], n, count);
       fill_rows(count);
-      TEST_ASSERT_EQUAL(match(outputs[n % 3], count), 0, "the snapshot is matched");
+      TEST_ASSERT_EQUAL(match(outputs[n % 3], count), 0, label);
       int assigned = 0;
       for (int row = 0; row < count; row++) {
         assigned += galaxies[row].BlackHoleMassStatus == SHAM_STATUS_ASSIGNED;
       }
       /* with scatter the deconvolved function holds more objects than the target's 16 */
-      TEST_ASSERT(assigned >= ((count < 16) ? count : 16), "the target's objects have rows");
-      TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, "and nothing is kept");
+      TEST_ASSERT(assigned >= ((count < 16) ? count : 16), label);
+      TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, label);
     }
     sham_match_black_hole_mass_cleanup();
   }

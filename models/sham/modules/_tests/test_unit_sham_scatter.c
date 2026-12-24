@@ -31,8 +31,8 @@
 /** Simulation volume, Mpc^3, of a case that does not depend on it */
 #define VOLUME 1.0e6
 
-/** The target of the full-matrix program: it rises, falls and is then steep. 100 cells at 0.1 dex
- */
+/** The target of the full-matrix program: it rises, falls and is then steep. With a scatter of 0.1
+ * dex its one dex is 100 cells of 0.01 dex */
 static const double curved_mass[] = {9.0, 9.3, 9.7, 10.0};
 static const double curved_phi[] = {-2.0, -1.5, -3.0, -6.0};
 #define CURVED_SIGMA 0.1
@@ -68,8 +68,10 @@ int test_kernel(void) {
   /* 134 cells away it is 4.7e-41, below the 1e-40 at which an element may be left out */
   TEST_ASSERT_EQUAL(scatter.kernel_length, 134, "the length of the kernel");
   for (size_t i = 0; i < COUNT(elements); i++) {
+    char label[256];
+    snprintf(label, sizeof(label), "kernel distance %d", elements[i].distance);
     TEST_ASSERT_DOUBLE_EQUAL(scatter.kernel[elements[i].distance] / elements[i].probability, 1.0,
-                             1.0e-12, "a probability");
+                             1.0e-12, label);
   }
   sham_scatter_free(&scatter);
   sham_mass_function_free(&target);
@@ -205,19 +207,21 @@ int test_curved_target(void) {
   struct ShamMassFunction target;
   struct ShamScatter scatter;
   for (size_t i = 0; i < COUNT(errors); i++) {
-    TEST_ASSERT(build_curved(CURVED_SIGMA, errors[i].volume, &target, &scatter) == 0,
-                "the scatter is built");
-    TEST_ASSERT_EQUAL(scatter.num_cells, 100, "the number of cells");
-    TEST_ASSERT(scatter.has_reconvolution_error == errors[i].available,
-                "whether the reconvolution error is available");
-    TEST_ASSERT_DOUBLE_EQUAL(scatter.reconvolution_error, errors[i].error, 1.0e-9,
-                             "the reconvolution error");
+    char label[256];
+    snprintf(label, sizeof(label), "volume %.17g Mpc^3", errors[i].volume);
+    TEST_ASSERT(build_curved(CURVED_SIGMA, errors[i].volume, &target, &scatter) == 0, label);
+    TEST_ASSERT_EQUAL(scatter.num_cells, 100, label);
+    TEST_ASSERT(scatter.has_reconvolution_error == errors[i].available, label);
+    TEST_ASSERT_DOUBLE_EQUAL(scatter.reconvolution_error, errors[i].error, 1.0e-9, label);
     for (size_t k = 0; k < COUNT(cells); k++) {
+      char cell_label[256];
+      snprintf(cell_label, sizeof(cell_label), "volume %.17g Mpc^3, cell %d", errors[i].volume,
+               cells[k].cell);
       TEST_ASSERT_DOUBLE_EQUAL(scatter.intrinsic.height[cells[k].cell] / cells[k].height, 1.0,
-                               1.0e-9, "the height of a cell");
+                               1.0e-9, cell_label);
     }
     TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(sham_scatter_intrinsic(&scatter)),
-                             1.018258255071401e-02, 1.0e-13, "the total of psi");
+                             1.018258255071401e-02, 1.0e-13, label);
     sham_scatter_free(&scatter);
     sham_mass_function_free(&target);
   }
@@ -385,9 +389,16 @@ int test_two_targets_at_once(void) {
   TEST_ASSERT(sham_mass_function_schechter(&fit, 8.0, 0.7, &targets[1]) == 0 &&
                   sham_scatter_build(&targets[1], 0.2, 1.0e6, &scatters[1]) == 0,
               "the second is built");
-  sham_scatter_leakage(&scatters[1], 100, &leakage);
+  struct ShamLeakage second;
+  sham_scatter_leakage(&scatters[1], 100, &second);
+  TEST_ASSERT(second.has_mass, "the second has a leakage mass");
+  TEST_ASSERT_DOUBLE_EQUAL(second.assignable_density, 1.0e-4, 1.0e-13, "100 rows in 10^6 Mpc^3");
   sham_scatter_leakage(&scatters[0], 729, &leakage);
   TEST_ASSERT_DOUBLE_EQUAL(leakage.log_mass, 9.64, 1.0e-9, "the first, used after the second");
+  sham_scatter_leakage(&scatters[1], 100, &leakage);
+  TEST_ASSERT(leakage.has_mass == second.has_mass && leakage.log_mass == second.log_mass &&
+                  leakage.assignable_density == second.assignable_density,
+              "the second, used again after the first");
 
   /* total of the Schechter function: see test_unit_sham_mass_function.c */
   TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&targets[1]), 3.25173247822879777e-02, 1.0e-14,

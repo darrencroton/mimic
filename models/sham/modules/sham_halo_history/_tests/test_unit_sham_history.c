@@ -50,7 +50,11 @@ int test_running_peak(void) {
       {"beyond the end of the history", {SKIP, 1.0f, SKIP, 3.0f, 5.0f, SKIP}, 40, true, 5.0f},
       {"before the branch began", {SKIP, 1.0f, SKIP, 3.0f, 5.0f, SKIP}, 0, false, 0.0f},
       {"before the first snapshot", {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}, -1, false, 0.0f},
-      {"at a zero entry", {0.0f, SKIP, 3.0f, SKIP, SKIP, SKIP}, 1, true, 0.0f},
+      {"a skipped snapshot after a zero entry",
+       {0.0f, SKIP, 3.0f, SKIP, SKIP, SKIP},
+       1,
+       true,
+       0.0f},
       {"a single entry", {SKIP, SKIP, SKIP, SKIP, SKIP, 7.0f}, 5, true, 7.0f},
       {"never observed", {SKIP, SKIP, SKIP, SKIP, SKIP, SKIP}, 5, false, 0.0f},
   };
@@ -116,7 +120,10 @@ int test_formation_redshift(void) {
       /* z = 10 to 4, half way; reading a skipped snapshot as zero would lose the entry below */
       {"across skipped snapshots", {1.0f, SKIP, SKIP, 4.0f, SKIP, 4.0f}, true, 7.0},
       /* z = 8 to 0, three quarters of the way */
-      {"at the last snapshot", {0.5f, 1.0f, SKIP, SKIP, SKIP, 16.0f}, true, 2.0},
+      {"a crossing bracketed by the last snapshot",
+       {0.5f, 1.0f, SKIP, SKIP, SKIP, 16.0f},
+       true,
+       2.0},
       /* the last entry below half counts, not the first: z = 6 to 4, half way */
       {"from the last entry below half", {0.25f, 0.5f, 1.0f, 4.0f, SKIP, SKIP}, true, 5.0},
       {"an entry of exactly half", {1.0f, SKIP, 2.0f, 3.0f, 4.0f, SKIP}, true, 6.0},

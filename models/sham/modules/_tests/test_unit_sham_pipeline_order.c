@@ -145,7 +145,8 @@ static bool as_expected(const struct PipelineCase *row, const char *caller, int 
 
 /**
  * @test   test_every_violation_is_refused
- * @brief  Each pipeline of the table is accepted or refused, by the check and by both init()s
+ * @brief  Each pipeline of the table is accepted or refused, by the check and by the init() of each
+ *         history or survival module it lists
  */
 int test_every_violation_is_refused(void) {
   static const struct PipelineCase cases[] = {
@@ -267,8 +268,8 @@ int test_two_survival_modules_are_refused(void) {
  * @test   test_matching_modules
  * @brief  Where a matching module may be listed, what it needs, and the order of two
  *
- * Each row runs the check with a list of two matching modules and, where the row lists it, the
- * init() of sham_match_stellar_mass, which must refuse the same rows but those about the other.
+ * Each row runs the check with a list of two matching modules. A row that lists
+ * sham_match_stellar_mass without the second one also runs its init().
  */
 int test_matching_modules(void) {
   static const char *const matching_modules[] = {MATCH, SECOND_MATCH, NULL};
@@ -354,7 +355,9 @@ int test_startup_applies_the_rule(void) {
     for (int n = 0; n < MAX_ENTRIES && cases[k].pre_timestep[n] != NULL; n++) {
       test_pre_timestep_add(cases[k].pre_timestep[n], PROCESSING_MODE_FULL_HALO);
     }
-    test_post_snapshot_add(MATCH, PROCESSING_MODE_SNAPSHOT);
+    for (int n = 0; n < MAX_ENTRIES && cases[k].post_snapshot[n] != NULL; n++) {
+      test_post_snapshot_add(cases[k].post_snapshot[n], PROCESSING_MODE_SNAPSHOT);
+    }
     TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
     const int rc = module_system_init();
     TEST_ASSERT(as_expected(&cases[k], "module_system_init()", rc, sham_captured_log()),
