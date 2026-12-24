@@ -1185,7 +1185,8 @@ def recovery_gate(
             for reason in reasons
         ] + [
             f"the posterior agreement cannot test {name}'s quantiles (a resolution not below its "
-            "tolerance, or an indicator's split R-hat above its bound)"
+            "tolerance, an indicator's split R-hat above its bound, or a walker held wholly on a "
+            "quantile's minority side)"
             for name, clause in clauses["agreement"].items()
             if clause["value"] == NOT_TESTED
         ]
