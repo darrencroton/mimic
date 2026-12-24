@@ -859,6 +859,8 @@ class TestLadderFile(ReduceCase):
                     self.assertFalse(self.product.exists())
                 finally:
                     shutil.rmtree(directory)
+                    if self.product.exists():  # a failing row's product, set aside for the next row
+                        shutil.move(self.product, self.tmp / f"product left by the {case}")
 
     def test_a_ladder_that_is_no_ladder_is_refused(self):
         self.add_run(STARS)
