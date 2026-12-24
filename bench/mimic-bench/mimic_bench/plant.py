@@ -1045,16 +1045,23 @@ def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
 def agreement_clauses(record: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """The recovery gate's convergence judged by a posterior agreement record
     (:func:`mimic_bench.posterior_agreement.posterior_agreement`): the ``convergence`` clause, the
-    rules met by both posteriors (with each one's unmet conditions, the mode and the whole record),
-    and the ``agreement`` clauses, each searched coordinate's verdict against ``agree`` (with its
-    tolerance and its largest ``|delta|`` and resolution). A coordinate the record could not test
-    has the value :data:`NOT_TESTED`, so it judges nothing (:func:`_gate`)."""
+    rules met by both posteriors (with each one's unmet and unjudged conditions, the mode and the
+    whole record), and the ``agreement`` clauses, each searched coordinate's verdict against
+    ``agree`` (with its tolerance and its largest ``|delta|`` and resolution). A rule the record
+    could not judge, with none unmet, and a coordinate it could not test have the value
+    :data:`NOT_TESTED`, so they judge nothing (:func:`_gate`); an unmet rule fails the clause
+    whatever else is unjudged."""
+    posteriors = record["posteriors"].items()
+    unmet = {role: side["unmet"] for role, side in posteriors}
+    unjudged = {role: side["unjudged"] for role, side in posteriors}
     rules = record["rules_met"] is True
+    untested = not any(unmet.values()) and any(unjudged.values())
     convergence = _clause(
-        rules,
+        NOT_TESTED if untested else rules,
         True,
         rules,
-        unmet={role: side["unmet"] for role, side in record["posteriors"].items()},
+        unmet=unmet,
+        unjudged=unjudged,
         mode=record["mode"],
         posterior_agreement=record,
     )
@@ -1121,9 +1128,9 @@ def recovery_gate(
     every searched parameter, constrained or not, is :data:`CONTAINED` in the central
     ``containment_level`` interval, the posterior converged (its recorded flag; with an
     ``agreement`` record, both posteriors meet the agreement rule's rules and every searched
-    coordinate agrees, :func:`agreement_clauses`, a coordinate it cannot resolve listed as not
-    tested), and the best run's score per masked column is at most ``chi2_per_bin`` with no
-    column's standardised residual above ``sigma`` in magnitude.
+    coordinate agrees, :func:`agreement_clauses`, a rule it cannot judge or a coordinate it cannot
+    test listed as not tested), and the best run's score per masked column is at most
+    ``chi2_per_bin`` with no column's standardised residual above ``sigma`` in magnitude.
 
     Raises:
         PlantError: As :func:`check_recovery_rule` on the posterior's recorded levels, or if the
@@ -1169,9 +1176,16 @@ def recovery_gate(
     if agreement is None:
         clauses["convergence"] = convergence_clause(posterior["convergence"])
     else:
-        clauses["convergence"], clauses["agreement"] = agreement_clauses(agreement)
+        convergence, clauses["agreement"] = agreement_clauses(agreement)
+        clauses["convergence"] = convergence
+        unjudged = convergence["unjudged"].items() if convergence["value"] == NOT_TESTED else ()
         untested = [
-            f"the posterior agreement cannot resolve {name}'s quantiles within its tolerance"
+            f"the posterior agreement cannot judge the {role} posterior: {reason}"
+            for role, reasons in unjudged
+            for reason in reasons
+        ] + [
+            f"the posterior agreement cannot test {name}'s quantiles (a resolution not below its "
+            "tolerance, or an indicator's split R-hat above its bound)"
             for name, clause in clauses["agreement"].items()
             if clause["value"] == NOT_TESTED
         ]

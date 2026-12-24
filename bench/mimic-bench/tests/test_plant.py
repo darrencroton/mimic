@@ -1527,6 +1527,11 @@ class ScoreCase(unittest.TestCase):
             "--posterior",
             "--max-steps",
             "60",
+            # The control's judging settings, so the posterior agreement rule judges the two.
+            "--ess",
+            str(SETTINGS["posterior"]["ess"]),
+            "--min-draws",
+            str(SETTINGS["posterior"]["min_draws"]),
         )
         [cls.other_region] = set((store / "regions").iterdir()) - regions
 
@@ -1621,24 +1626,16 @@ def raw_field(record, key):
     return dict.__getitem__(record, key)
 
 
-def judgeable(inputs):
-    """A loaded posterior raised in memory to what the posterior agreement rule's rules take: the
-    bench's default settings (the fixture's are a test's), a posterior seed of its own (100 plus
-    its region seed), each coordinate's recorded ESS 10^6 and chain at least 20 tau, and its
-    retained steps and stored thinning scaled alike so the retained draws reach 200,000 over the
-    same stored chain. The rule's statistics are tested on hand-built records and chains
-    (test_posterior_agreement); this tests a command's use of it on real records and draws."""
-    posterior = inputs.posterior
-    settings = raw_field(posterior, "settings")
-    seed = raw_field(posterior, "region_settings")["seed"]
-    settings.update(ess_target=1000, rhat_max=1.1, min_draws=200_000, posterior_seed=100 + seed)
-    convergence = raw_field(posterior, "convergence")
-    for entry in convergence["parameters"]:
-        entry["ess"] = 1e6
-        entry["chain_taus"] = max(entry["chain_taus"] or 0.0, 20.0)
-    scale = math.ceil(200_000 / (convergence["retained_steps"] * settings["walkers"]))
-    convergence["retained_steps"] *= scale
-    convergence["stored_thinning"] *= scale
+def judgeable():
+    """The posterior agreement rule's setting floors lowered to the fixture's own settings (ESS
+    target 50, 400 draws), so its posteriors (12 walkers, 6,000 retained steps, far below the
+    bench's floors) are judged as written. The floors and the rule's statistics are tested on
+    hand-built records and chains (test_posterior_agreement); this tests a command's use of it on
+    real records and draws."""
+    return mock.patch.dict(
+        posterior_agreement_module.SETTING_FLOORS,
+        {"ess_target": (50, "at least"), "min_draws": (400, "at least")},
+    )
 
 
 def sha256_of(path):
@@ -2156,8 +2153,9 @@ class TestScoreRefusals(ScoreCase):
 
 def twin_region(source, target, seed, change=None):
     """A copy of region directory ``source`` at ``target`` recorded as computed at region seed
-    ``seed``: ``region.json``'s ``settings.seed``, and ``posterior.json``'s
-    ``region_settings.seed`` and ``region.sha256``, rewritten; ``change``, when given, alters the
+    ``seed`` and, as ``plant run`` samples it, posterior seed ``seed``: ``region.json``'s
+    ``settings.seed``, and ``posterior.json``'s ``region_settings.seed``, ``region.sha256`` and
+    ``settings.posterior_seed``, rewritten; ``change``, when given, alters the
     posterior document further before it is written. The draws are ``source``'s, byte for byte."""
     shutil.copytree(source, target)
     region = json.loads((target / "region.json").read_text())
@@ -2167,6 +2165,7 @@ def twin_region(source, target, seed, change=None):
     posterior = json.loads((target / "posterior.json").read_text())
     posterior["region"]["sha256"] = hashlib.sha256(data).hexdigest()
     posterior["region_settings"]["seed"] = seed
+    posterior["settings"]["posterior_seed"] = seed
     if change is not None:
         change(posterior)
     (target / "posterior.json").write_text(json.dumps(posterior, indent=2) + "\n")
@@ -2174,9 +2173,17 @@ def twin_region(source, target, seed, change=None):
 
 
 def short_of_chain_length(posterior):
-    """Record a posterior as short only of chain length in its first coordinate."""
-    entry = posterior["convergence"]["parameters"][0]
-    entry["chain_taus"] = 30.0
+    """Record a posterior as short only of chain length in its first coordinate: its chain 30 tau
+    long, and what follows from that as the sampler computes it (its ``tau``, its ESS, walkers
+    times 30, and the settling against the largest ``tau``)."""
+    convergence = posterior["convergence"]
+    entry = convergence["parameters"][0]
+    retained, walkers = convergence["retained_steps"], posterior["settings"]["walkers"]
+    entry.update(chain_taus=30.0, tau=retained / 30.0, ess=walkers * 30.0)
+    settled = convergence["settled"]
+    largest = max(parameter["tau"] for parameter in convergence["parameters"])
+    settled["taus"] = (convergence["burn_in_steps"] - settled["last_change_step"]) / largest
+    settled["met"] = settled["taus"] >= settled["required_taus"]
     posterior["convergence"]["converged"] = False
     posterior["convergence"]["shortfall"] = [
         {
@@ -2210,13 +2217,19 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         cls.other_emulator_twin = twin_region(cls.region, twins / "seed-7", 7, other_emulator)
         cls.other_n_twin = twin_region(cls.region, twins / "seed-8", 8, other_n)
 
+        def format_3_without_resets(posterior):
+            posterior["format_version"] = 3
+            del posterior["convergence"]["settled"], posterior["convergence"]["resets"]
+
+        cls.unsettleable = twin_region(cls.region, twins / "seed-9", 9, format_3_without_resets)
+
     def scored(self, independent, resolution_errors=1e-9):
-        """The score against ``independent``, each record raised to what the rules take
-        (:func:`judgeable`) and the resolution made fine (``RESOLUTION_ERRORS`` 10^-9, so the
+        """The score against ``independent``, under the fixture's setting floors
+        (:func:`judgeable`) and with the resolution made fine (``RESOLUTION_ERRORS`` 10^-9, so the
         fixture's short chains resolve the tolerance where their indicators' windows are found)
         unless ``resolution_errors`` says otherwise."""
         out = tmp_path(self) / "score.json"
-        with altered_inputs(judgeable), mock.patch.object(
+        with judgeable(), mock.patch.object(
             posterior_agreement_module, "RESOLUTION_ERRORS", resolution_errors
         ):
             status, printed, err = self.score(out, **{"independent-region": independent})
@@ -2321,14 +2334,30 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         self.assertTrue(printed.startswith(f"plant score: {plant.NOT_TESTED} ("), printed)
         self.assertIn("convergence by posterior agreement: not tested (", printed)
 
+    def test_a_record_that_cannot_show_its_settling_is_not_tested_never_failed(self):
+        """An independent posterior of format 3 recorded without its resets: its settling cannot be
+        judged and nothing is unmet, so the convergence clause is not tested (judging nothing, its
+        reason named in the gate's ``not_tested``) and the score is not tested, as
+        ``posterior-agree`` says, never FAIL."""
+        document, _ = self.scored(self.unsettleable)
+        recovery = document["gates"]["recovery"]
+        clause = recovery["clauses"]["convergence"]
+        reason = "the settling cannot be judged from the record"
+        self.assertEqual((clause["value"], clause["pass"]), ("not tested", False))
+        self.assertEqual(clause["unjudged"], {"primary": [], "independent": [reason]})
+        self.assertIn(
+            f"the posterior agreement cannot judge the independent posterior: {reason}",
+            recovery["not_tested"],
+        )
+        self.assertEqual((recovery["pass"], document["verdict"]), (True, "not tested"))
+
     def test_the_agreement_text_follows_the_not_tested_text_on_the_printed_line(self):
         def vacuous(inputs):
-            judgeable(inputs)
             if inputs.benchmark is not None:  # the primary's inputs: the independent has none
                 raw_field(inputs.benchmark, "agreement")["vacuous"] = True
 
         out = tmp_path(self) / "score.json"
-        with altered_inputs(vacuous), mock.patch.object(
+        with judgeable(), altered_inputs(vacuous), mock.patch.object(
             posterior_agreement_module, "RESOLUTION_ERRORS", 1e-9
         ):
             status, printed, err = self.score(out, **{"independent-region": self.twin})
@@ -2364,7 +2393,7 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         ):
             with self.subTest(named=named):
                 out = tmp_path(self) / "score.json"
-                with altered_inputs(judgeable):
+                with judgeable():
                     status, _, err = self.score(out, **{"independent-region": independent})
                 self.assertEqual(status, 1, err)
                 self.assertIn(f"{independent / 'posterior.json'}: {named} ", err)

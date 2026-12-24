@@ -3,17 +3,20 @@
 * The quantile verdict at its boundaries (table-driven), the combined verdict, and the resolution:
   the indicator's ESS of independent draws near their count, the order-statistic interval of a
   uniform at its closed form, and an infinite resolution where the indicator's ``tau`` is not
-  settled.
-* On hand-built records and chains of independent draws (each record internally consistent: its
-  retained draws, stored every 50th step, reach its minimum): a known-good pair passes, every
+  settled; the indicator's split R-hat near 1 for independent draws and far above its bound for a
+  walker held in a tail.
+* On hand-built records and chains of independent draws (each record internally consistent, as
+  the sampler writes one: its walkers, retained steps, stored thinning, each coordinate's ``tau``,
+  chain length and ESS, and its settling): a known-good pair passes, every
   searched coordinate agreeing and the inert coordinate reported against the uniform, not gated;
   the known-bad pair, one coordinate shifted by 0.03 (about two of its tolerance), fails, naming
   it; a near-uniform coordinate whose draws cannot resolve 0.02 is not tested, never a pass; two
   draws of one balanced bimodal posterior with a thin bridge, whose medians fall in either mode,
-  are not tested, never disagree; and the known limit: two unconverged chains that disagree only
-  below their 5% quantile pass.
-* Two chains of the sampler at two seeds on a correlated Gaussian (correlated draws): every
-  quantile agrees or is not tested.
+  are not tested, never disagree; one walker held in a narrow tail mode, which a coordinate's
+  R-hat passes, leaves that quantile not tested, never disagree; and the known limit: two
+  unconverged chains that disagree only below their 5% quantile pass.
+* Two converged chains of the sampler at two seeds on a correlated Gaussian, each with its own
+  convergence record: the pair passes.
 * The rules: a chain-length shortfall alone passes in mode ``agreement``; each other unmet
   condition (an R-hat or ESS beyond the recorded bound, a window not found, an unavailable R-hat, a
   chain shorter than 20 tau, the minimum draws, an unsettled chain, a shortfall of another kind)
@@ -21,8 +24,8 @@
   settings or of settings below the bench's defaults is refused, naming the field; a stored chain
   that is not the recorded retained chain is refused.
 * ``posterior-agree`` on the planted control of ``test_plant`` (its P1 region, a copy recorded at
-  another region seed and its real unconverged second region), each record raised in memory to what
-  the rule judges (:func:`test_plant.judgeable`): it prints the verdict line and the record, writes
+  another region seed and its real unconverged second region), under the fixture's setting floors
+  (:func:`test_plant.judgeable`): it prints the verdict line and the record, writes
   nothing, and refuses other than two regions.
 """
 
@@ -35,6 +38,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import scipy.stats
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -42,7 +46,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mimic_bench.posterior_agreement as agreement_module  # noqa: E402
 import test_plant  # noqa: E402
 from common import class_tmp_path  # noqa: E402
-from mimic_bench.posterior import SamplerSettings, ensemble_sampler  # noqa: E402
+from mimic_bench.posterior import (  # noqa: E402
+    MAX_STORED_STEPS,
+    SETTLE_TAUS,
+    SamplerSettings,
+    convergence_json,
+    ensemble_sampler,
+    split_rhat,
+)
 from mimic_bench.posterior_agreement import (  # noqa: E402
     AGREE,
     AGREEMENT,
@@ -64,6 +75,9 @@ from mimic_bench.posterior_agreement import (  # noqa: E402
     PosteriorAgreementError,
     PosteriorDraws,
     combined_verdict,
+    coordinate_agreement,
+    indicator_rhat,
+    mixed,
     posterior_agreement,
     quantile_resolution,
     quantile_verdict,
@@ -71,16 +85,45 @@ from mimic_bench.posterior_agreement import (  # noqa: E402
 )
 
 SAMPLED = ["a", "b", "inert"]
-STEPS, WALKERS, THINNING = 500, 8, 50
+WALKERS, STEPS, CHAIN_TAUS = 20, 10_000, 50.0
+"""The fixture posterior: 20 walkers, 10,000 retained steps (200,000 draws, the minimum), stored
+whole (below ``MAX_STORED_STEPS``), each coordinate's chain 50 tau long (ESS 1,000)."""
 DRAWS = STEPS * WALKERS
+LAST_CHANGE = 5000
+"""The last reset or step-size update, as the sampler's defaults leave it."""
 SD = 0.05
 
 
-def document(seed=1, posterior_seed=0, ess=10_000.0, retained=STEPS * THINNING, thinning=THINNING):
+def sized(record, walkers=None, retained=None, **chain_taus):
+    """``record`` with its walkers, its retained steps and the named coordinates' chain lengths (in
+    tau) set, and what follows from them as the sampler computes it: the stored thinning, a burn-in
+    as long as the retained chain, each coordinate's ``tau`` (retained steps over its chain length)
+    and ESS (walkers times its chain length), and the settling against the largest ``tau``."""
+    settings, convergence = record["settings"], record["convergence"]
+    settings["walkers"] = walkers or settings["walkers"]
+    retained = retained or convergence["retained_steps"]
+    convergence.update(
+        retained_steps=retained,
+        burn_in_steps=retained,
+        stored_thinning=max(1, math.ceil(retained / MAX_STORED_STEPS)),
+    )
+    for entry in convergence["parameters"]:
+        taus = chain_taus.get(entry["name"], entry.get("chain_taus", CHAIN_TAUS))
+        entry.update(chain_taus=taus, tau=retained / taus, ess=settings["walkers"] * taus)
+    taus = (retained - LAST_CHANGE) / max(entry["tau"] for entry in convergence["parameters"])
+    convergence["settled"] = {
+        "last_change_step": LAST_CHANGE,
+        "taus": taus,
+        "required_taus": SETTLE_TAUS,
+        "met": taus >= SETTLE_TAUS,
+    }
+    return record
+
+
+def document(seed=1, posterior_seed=0):
     """A converged posterior's record (format 4) at the bench's default settings, with the fields
-    the rule reads: 25,000 retained steps of 8 walkers (200,000 draws, the minimum) stored every
-    50th; each coordinate's recorded ESS ``ess`` and chain 60 tau long."""
-    return {
+    the rule reads, :func:`sized` at the fixture's walkers and retained steps."""
+    record = {
         "format_version": 4,
         "spec": {"sha256": "1" * 64},
         "fit_definition": {"identity": "2" * 64},
@@ -99,39 +142,34 @@ def document(seed=1, posterior_seed=0, ess=10_000.0, retained=STEPS * THINNING, 
         },
         "convergence": {
             "estimator": "tau: ...",
-            "retained_steps": retained,
-            "stored_thinning": thinning,
+            "retained_steps": STEPS,
             "converged": True,
-            "burn_in_steps": retained,
-            "settled": {"last_change_step": 5000, "taus": 40.0, "required_taus": 5, "met": True},
-            "resets": {"last_step": 5000},
-            "parameters": [
-                {
-                    "name": name,
-                    "window_found": True,
-                    "tau": retained / 60.0,
-                    "ess": ess,
-                    "rhat": 1.01,
-                    "chain_taus": 60.0,
-                }
-                for name in SAMPLED
-            ],
+            "resets": {"last_step": LAST_CHANGE},
+            "parameters": [{"name": name, "window_found": True, "rhat": 1.01} for name in SAMPLED],
             "shortfall": [],
         },
     }
+    return sized(record)
 
 
-def chain(seed=0):
-    """Independent draws: ``a`` and ``b`` N(0.5, 0.05^2), the inert coordinate uniform; shape
-    (steps, walkers, 3)."""
+def chain(seed=0, record=None):
+    """Independent draws of the stored chain ``record`` (:func:`document` when not given)
+    describes: ``a`` and ``b`` N(0.5, 0.05^2), the inert coordinate uniform; shape (stored steps,
+    walkers, 3)."""
+    convergence = (record or document())["convergence"]
+    steps = math.ceil(convergence["retained_steps"] / convergence["stored_thinning"])
+    walkers = (record or document())["settings"]["walkers"]
     rng = np.random.default_rng(seed)
-    draws = 0.5 + SD * rng.standard_normal((STEPS, WALKERS, 3))
-    draws[:, :, 2] = rng.random((STEPS, WALKERS))
+    draws = 0.5 + SD * rng.standard_normal((steps, walkers, 3))
+    draws[:, :, 2] = rng.random((steps, walkers))
     return draws
 
 
 def short(record, name="a", kinds=("chain_length",)):
-    """``record`` recorded as unconverged with a shortfall of ``kinds`` in ``name``."""
+    """``record`` recorded as unconverged with a shortfall of ``kinds`` in ``name``; with
+    ``chain_length`` among them, its chain 25 tau long over 48 walkers (ESS 1,200)."""
+    if "chain_length" in kinds:
+        sized(record, walkers=48, **{name: 25.0})
     record["convergence"]["converged"] = False
     record["convergence"]["shortfall"].append(
         {"name": name, "reason": "as recorded", "kinds": list(kinds)}
@@ -141,13 +179,15 @@ def short(record, name="a", kinds=("chain_length",)):
 
 def pair(primary=None, independent=None, draws=None, other_draws=None):
     """The primary (region seed 1, posterior seed 0) and the independent posterior (region seed 2,
-    posterior seed 4), converged, of independent draws."""
+    posterior seed 4), converged unless given, each of independent draws of its record's stored
+    chain unless given."""
+    primary, independent = primary or document(1), independent or document(2, 4)
     return (
-        PosteriorDraws("primary/posterior.json", primary or document(1), chain(0) if draws is None else draws),
+        PosteriorDraws("primary/posterior.json", primary, chain(0, primary) if draws is None else draws),
         PosteriorDraws(
             "independent/posterior.json",
-            independent or document(2, 4),
-            chain(1) if other_draws is None else other_draws,
+            independent,
+            chain(1, independent) if other_draws is None else other_draws,
         ),
     )  # fmt: skip
 
@@ -184,20 +224,26 @@ class TestVerdicts(unittest.TestCase):
 
     def test_the_quantile_verdict_at_its_boundaries(self):
         rows = (
-            # (delta, tolerance, resolution, verdict)
-            (0.01, 0.02, 0.019, AGREE),
-            (0.02, 0.02, 0.019, AGREE),  # |delta| at the tolerance
-            (-0.02, 0.02, 0.019, AGREE),
-            (0.039, 0.02, 0.019, NOT_TESTED),  # at the tolerance plus the resolution
-            (0.03901, 0.02, 0.019, DISAGREE),
-            (-0.05, 0.02, 0.01, DISAGREE),
-            (0.0, 0.02, 0.02, NOT_TESTED),  # the resolution at the tolerance
-            (0.5, 0.02, 0.03, NOT_TESTED),  # unresolved, however far apart
-            (0.0, 0.02, math.inf, NOT_TESTED),
+            # (delta, tolerance, resolution, mixed, verdict)
+            (0.01, 0.02, 0.019, True, AGREE),
+            (0.02, 0.02, 0.019, True, AGREE),  # |delta| at the tolerance
+            (-0.02, 0.02, 0.019, True, AGREE),
+            (0.039, 0.02, 0.019, True, NOT_TESTED),  # at the tolerance plus the resolution
+            (0.03901, 0.02, 0.019, True, DISAGREE),
+            (-0.05, 0.02, 0.01, True, DISAGREE),
+            (0.0, 0.02, 0.02, True, NOT_TESTED),  # the resolution at the tolerance
+            (0.5, 0.02, 0.03, True, NOT_TESTED),  # unresolved, however far apart
+            (0.0, 0.02, math.inf, True, NOT_TESTED),
+            (0.0, 0.02, 0.001, False, NOT_TESTED),  # an indicator's R-hat above its bound
+            (0.5, 0.02, 0.001, False, NOT_TESTED),
         )
-        for delta, tolerance, resolution, verdict in rows:
-            with self.subTest(row=(delta, tolerance, resolution)):
-                self.assertEqual(quantile_verdict(delta, tolerance, resolution), verdict)
+        for delta, tolerance, resolution, is_mixed, verdict in rows:
+            with self.subTest(row=(delta, tolerance, resolution, is_mixed)):
+                self.assertEqual(quantile_verdict(delta, tolerance, resolution, is_mixed), verdict)
+        self.assertEqual(
+            [mixed(1.1), mixed(1.0, 1.1001), mixed(math.nan), mixed(math.inf)],
+            [True, False, False, False],
+        )
 
     def test_the_combined_verdict(self):
         for verdicts, combined in (
@@ -214,7 +260,10 @@ class TestVerdicts(unittest.TestCase):
         form ``3 sqrt(p (1 - p) / n)`` (a uniform's quantile function is the identity; the larger of
         two sampled half-widths, each a difference of order statistics a few hundred draws apart). Walkers
         that never cross the median (half of them always below it, half always above) give its
-        indicator no window within the chain: its ESS is 0 and its resolution infinite."""
+        indicator no window within the chain: its ESS is 0 and its resolution infinite. The
+        indicators' split R-hat is within 0.01 of 1 for the independent draws, infinite for the
+        split walkers' median (every sequence constant, the walkers apart), and NaN for a chain of
+        fewer than 4 steps."""
         p = np.array(AGREEMENT_QUANTILES)
         n = 100_000
         resolved = quantile_resolution(np.random.default_rng(0).random((200, 500)))
@@ -224,19 +273,22 @@ class TestVerdicts(unittest.TestCase):
         split[:, :250] *= 0.5
         split[:, 250:] = 0.5 + 0.5 * split[:, 250:]
         stuck = quantile_resolution(split)
-        self.assertEqual((stuck.ess[1], stuck.resolution[1]), (0.0, math.inf))
+        self.assertEqual(
+            (stuck.ess[1], stuck.resolution[1], stuck.rhat[1]), (0.0, math.inf, math.inf)
+        )
+        np.testing.assert_allclose(resolved.rhat, 1.0, atol=0.01)
+        self.assertTrue(math.isnan(indicator_rhat(np.array([[0.0, 1.0]] * 3))))
 
 
 class TestJudgement(unittest.TestCase):
     """The pair's judgement at a real ESS."""
 
     def test_known_good_independent_draws_of_one_posterior_pass(self):
-        """Two sets of 4,000 independent draws of one posterior, each recorded with ESS 4,000:
-        every searched coordinate agrees within its tolerance, ``min(0.02, 0.1 x`` the pooled 90%
-        width``)`` (about 0.0164 for an sd of 0.05), and the pair passes in mode ``converged``. The
-        inert coordinate is judged against the uniform and reported, not gated: at ESS 4,000 its
-        median's resolution, about 0.024, is not below 0.02, so it is not tested, and the pair
-        still passes."""
+        """Two sets of 200,000 independent draws of one posterior: every searched coordinate agrees
+        within its tolerance, ``min(0.02, 0.1 x`` the pooled 90% width``)`` (about 0.0164 for an sd
+        of 0.05), and the pair passes in mode ``converged``. The inert coordinate is judged against
+        the uniform and reported, not gated: its median's resolution is about ``3 sqrt(0.25 /
+        200,000)``, 0.0034, and it agrees."""
         primary, independent = pair()
         record = posterior_agreement(primary, independent)
         self.assertEqual(
@@ -253,9 +305,9 @@ class TestJudgement(unittest.TestCase):
             self.assertEqual(entry["verdict"], AGREE)
             expected = np.quantile(primary.chain[:, :, d], AGREEMENT_QUANTILES)
             np.testing.assert_allclose([q["primary"] for q in entry["quantiles"]], expected)
-        self.assertEqual(record["inert"]["primary"]["verdict"], NOT_TESTED)
+        self.assertEqual(record["inert"]["primary"]["verdict"], AGREE)
         median = record["inert"]["primary"]["quantiles"][1]
-        self.assertAlmostEqual(median["resolution"], 3 * math.sqrt(0.25 / DRAWS), delta=0.003)
+        self.assertAlmostEqual(median["resolution"], 3 * math.sqrt(0.25 / DRAWS), delta=0.0005)
         self.assertTrue(record["rules_met"])
         json.dumps(record, allow_nan=False)  # a JSON record as written
 
@@ -277,17 +329,19 @@ class TestJudgement(unittest.TestCase):
                 self.assertTrue(record["rules_met"])
 
     def test_an_unresolved_coordinate_is_not_tested_never_passed(self):
-        """A near-uniform searched coordinate of 4,000 draws, whose median's combined resolution
-        is about 0.034 (``3 sqrt(0.25 / 4,000)``, combined over the two), cannot resolve 0.02: it
-        is not tested and so is the pair, the rules met."""
+        """A near-uniform searched coordinate held for 50 steps at a time (an indicator ESS of
+        about 4,000 of the 200,000 draws), whose median's combined resolution is about 0.034
+        (``3 sqrt(0.25 / 4,000)``, combined over the two), cannot resolve 0.02: it is not tested
+        and so is the pair, the rules met."""
         uniform = [chain(seed) for seed in (0, 1)]
         for seed, draws in enumerate(uniform):
-            draws[:, :, 0] = np.random.default_rng(10 + seed).random((STEPS, WALKERS))
+            held = np.random.default_rng(10 + seed).random((STEPS // 50, WALKERS))
+            draws[:, :, 0] = held.repeat(50, axis=0)
         record = posterior_agreement(*pair(None, None, *uniform))
         a = coordinate(record, "a")
         self.assertEqual(a["verdict"], NOT_TESTED)
-        expected = math.sqrt(2) * 3 * math.sqrt(0.25 / DRAWS)
-        self.assertAlmostEqual(a["quantiles"][1]["resolution"], expected, delta=0.004)
+        expected = math.sqrt(2) * 3 * math.sqrt(0.25 / 4000)
+        self.assertAlmostEqual(a["quantiles"][1]["resolution"], expected, delta=0.006)
         self.assertEqual((record["verdict"], record["rules_met"]), (NOT_TESTED, True))
 
     def test_a_low_density_gap_at_a_quantile_is_not_tested_never_disagree(self):
@@ -315,34 +369,69 @@ class TestJudgement(unittest.TestCase):
                 self.assertNotEqual(record["verdict"], FAIL)
 
     def test_known_good_two_correlated_chains_of_the_sampler(self):
-        """The sampler at seeds 0 and 1 on a four-dimensional Gaussian (sds 0.01 to 0.1 along a
-        rotation, 16 walkers, 30,000 steps, 15,000 retained, tau about 15), its first two
-        coordinates judged as ``a`` and ``b`` and its third as the inert one: every quantile of
-        the searched coordinates agrees or is not tested, none disagrees."""
+        """The sampler at posterior seeds 0 and 4 on a correlated Gaussian in ``a`` and ``b`` (sds
+        0.01 and 0.05 along a rotation) and a uniform inert coordinate, 32 walkers at the bench's
+        default settings, each posterior with the convergence record the sampler wrote: each
+        converges at 15,000 steps (7,500 retained, largest tau about 13), no quantile disagrees,
+        and the pair passes (measured: every searched quantile agrees, each indicator's ESS about
+        24,000 to 28,000 and its split R-hat at most 1.002)."""
         rng = np.random.default_rng(1)
-        rotation, _ = np.linalg.qr(rng.standard_normal((4, 4)))
-        precision = np.linalg.inv(rotation @ np.diag(np.geomspace(0.01, 0.1, 4) ** 2) @ rotation.T)
+        rotation, _ = np.linalg.qr(rng.standard_normal((2, 2)))
+        precision = np.linalg.inv(rotation @ np.diag([0.01**2, 0.05**2]) @ rotation.T)
 
         def log_p(x):
-            y = x - 0.5
-            return -0.5 * np.einsum("ij,jk,ik->i", y, precision, y)
+            y = x[:, :2] - 0.5
+            inside = np.all((x >= 0.0) & (x <= 1.0), axis=1)
+            return np.where(inside, -0.5 * np.einsum("ij,jk,ik->i", y, precision, y), -np.inf)
 
-        starts = 0.5 + 0.02 * np.random.default_rng(3).standard_normal((16, 4))
-        settings = SamplerSettings(walkers=16, ess=10, min_draws=10**9, max_steps=30_000)
-        chains = [ensemble_sampler(log_p, starts, 16, seed, settings).chain for seed in (0, 1)]
-        records = []
-        for region_seed, posterior_seed in ((1, 0), (2, 4)):
-            record = document(region_seed, posterior_seed, retained=15_000, thinning=1)
-            record["settings"]["walkers"] = 16
-            records.append(record)
-        record = posterior_agreement(
-            PosteriorDraws("primary/posterior.json", records[0], chains[0][:, :, :3]),
-            PosteriorDraws("independent/posterior.json", records[1], chains[1][:, :, :3]),
+        walkers = 32
+        starts = np.column_stack(
+            [
+                0.5 + 0.02 * np.random.default_rng(3).standard_normal((walkers, 2)),
+                np.random.default_rng(4).random(walkers),
+            ]
         )
+        sides = []
+        for role, region_seed, posterior_seed in (("primary", 1, 0), ("independent", 2, 4)):
+            sampled = ensemble_sampler(log_p, starts, walkers, posterior_seed, SamplerSettings())
+            record = document(region_seed, posterior_seed)
+            record["settings"]["walkers"] = walkers
+            record["convergence"] = convergence_json(sampled, SAMPLED, inert=2)
+            self.assertTrue(record["convergence"]["converged"])
+            sides.append(PosteriorDraws(f"{role}/posterior.json", record, sampled.chain))
+        record = posterior_agreement(*sides)
         verdicts = [q["verdict"] for c in record["coordinates"] for q in c["quantiles"]]
         self.assertNotIn(DISAGREE, verdicts)
-        self.assertIn(AGREE, verdicts)
-        self.assertNotEqual(record["verdict"], FAIL)
+        self.assertEqual((record["verdict"], record["mode"]), (PASS, CONVERGED))
+
+    def test_a_walker_held_in_a_narrow_tail_mode_is_not_tested_never_disagree(self):
+        """36 walkers of an autocorrelated chain (AR(1), coefficient 0.9, mapped onto [0.02, 1]),
+        one of them held in a narrow mode on [0, 0.01] in the primary: the coordinate's split
+        R-hat, about 1.05, passes; the 5% quantile's indicator is constant in that walker, so its
+        ESS (about 23,000) and resolution (about 0.004) look precise and the quantiles differ by
+        about 0.028, a disagreement; its split R-hat over every walker, about 1.49, is above 1.1,
+        so the quantile is not tested, never disagree. The median and 95% quantiles, whose
+        indicators the held walker barely moves, agree."""
+
+        def autocorrelated(seed, steps=6000, walkers=36):
+            rng = np.random.default_rng(seed)
+            z = np.empty((steps, walkers))
+            z[0] = rng.standard_normal(walkers)
+            noise = math.sqrt(1 - 0.9**2) * rng.standard_normal((steps, walkers))
+            for t in range(1, steps):
+                z[t] = 0.9 * z[t - 1] + noise[t]
+            return 0.02 + 0.98 * scipy.stats.norm.cdf(z)
+
+        held, free = autocorrelated(0), autocorrelated(1)
+        held[:, 0] = np.random.default_rng(2).uniform(0.0, 0.01, held.shape[0])
+        self.assertLess(float(split_rhat(held)[0]), 1.1)
+        resolved = quantile_resolution(held)
+        self.assertGreater(resolved.rhat[0], 1.4)
+        self.assertLess(max(resolved.rhat[1:]), 1.1)
+        rows = coordinate_agreement("a", held, free)["quantiles"]
+        self.assertGreater(abs(rows[0]["delta"]), rows[0]["resolution"] + 0.02)
+        self.assertEqual([row["verdict"] for row in rows], [NOT_TESTED, AGREE, AGREE])
+        self.assertGreater(rows[0]["rhat"][0], 1.4)
 
     def test_known_limit_a_disagreement_below_the_5_percent_quantile_passes(self):
         """Two posteriors short of chain length (25 tau, above the 20 tau floor) whose ``b``
@@ -350,12 +439,10 @@ class TestJudgement(unittest.TestCase):
         chain found and the other did not, of the real one's mass): the compared quantiles and the
         densities at them are unchanged, so the pair passes. The rule compares central intervals
         and is blind to such a tail."""
-        draws, other = chain(0), chain(0).copy()
+        records = [short(document(1)), short(document(2, 4))]
+        draws, other = chain(0, records[0]), chain(0, records[1])
         values = other[:, :, 1]
         values[values < np.quantile(values, 0.01)] = 0.1
-        records = [short(document(1)), short(document(2, 4))]
-        for record in records:
-            record["convergence"]["parameters"][0]["chain_taus"] = 25.0
         record = posterior_agreement(*pair(*records, draws, other))
         self.assertEqual((record["verdict"], record["mode"]), (PASS, AGREEMENT))
         self.assertLess(np.quantile(other[:, :, 1], 0.005), 0.11)
@@ -387,15 +474,12 @@ class TestRules(unittest.TestCase):
             return change
 
         def window(record):  # its ESS is below the target too: not judged without the window
+            sized(record, a=45.0)
             entry(record)["window_found"] = False
-            entry(record)["ess"] = 900.0
 
-        def draws_short(record):
-            record["settings"]["min_draws"] = 200_000
-            record["convergence"]["retained_steps"] = 24_951  # still 500 stored steps
-
-        def unsettled(record):
-            record["convergence"]["settled"]["met"] = False
+        def unsettled(record):  # a reset at 9,500, 2.5 tau before the first retained step
+            record["convergence"]["resets"]["last_step"] = 9_500
+            record["convergence"]["settled"].update(last_change_step=9_500, taus=2.5, met=False)
 
         def other_kind(record):
             short(record, "b", ("chain_length", "rhat"))
@@ -407,11 +491,11 @@ class TestRules(unittest.TestCase):
         cases = (
             ("rhat above the bound", put("rhat", 1.12), "a: split R-hat 1.1200 above 1.1"),
             ("rhat unavailable", put("rhat", None), "a: split R-hat unavailable"),
-            ("ESS below the target", put("ess", 900.0), "a: ESS 900 below 1000"),
+            ("ESS below the target", lambda r: sized(r, a=45.0), "a: ESS 900 below 1000"),
             ("window not found", window, "a: window not found"),
-            ("a chain below 20 tau", put("chain_taus", 19.9), "a: chain length 19.9 tau, below 20 tau"),
+            ("a chain below 20 tau", lambda r: sized(r, walkers=64, a=19.9), "a: chain length 19.9 tau, below 20 tau"),
             ("chain length unavailable", put("chain_taus", None), "a: chain length unavailable, below 20 tau"),
-            ("draws short", draws_short, "the retained draws (24951 steps x 8 walkers) are below the minimum 200000"),
+            ("draws short", lambda r: sized(r, retained=9_999), "the retained draws (9999 steps x 20 walkers) are below the minimum 200000"),
             ("unsettled", unsettled, "the retained chain is not settled"),
             ("another shortfall kind", other_kind, "b: shortfall rhat"),
             ("a kind beside its figure", beside_its_figure, "a: split R-hat 1.2000 above 1.1"),
@@ -429,9 +513,9 @@ class TestRules(unittest.TestCase):
                     self.assertEqual(record["posteriors"][other]["unmet"], [])
 
     def test_the_settling_of_a_format_2_or_3_record_is_computed(self):
-        """Formats 2 and 3 record no ``settled``: it is the burn-in (25,000 steps) less the last
-        reset's step (none in format 2) against five times the largest ``tau`` (about 417): met
-        for format 2 and for format 3 with its last reset at 5,000, unmet with it at 23,000, and
+        """Formats 2 and 3 record no ``settled``: it is the burn-in (10,000 steps) less the last
+        reset's step (none in format 2) against five times the largest ``tau`` (200): met for
+        format 2 and for format 3 with its last reset at 5,000, unmet with it at 9,500, and
         unjudged (the pair not tested, never PASS) for a format-3 record without its resets or a
         record whose ``tau`` is null."""
 
@@ -450,7 +534,7 @@ class TestRules(unittest.TestCase):
         for record, verdict, unmet, unjudged in (
             (older(2), PASS, [], []),
             (older(3, 5_000), PASS, [], []),
-            (older(3, 23_000), FAIL, ["the retained chain is not settled"], []),
+            (older(3, 9_500), FAIL, ["the retained chain is not settled"], []),
             (older(3), NOT_TESTED, [], ["the settling cannot be judged from the record"]),
             (
                 older(2, tau=False),
@@ -468,11 +552,10 @@ class TestRules(unittest.TestCase):
                 )
 
     def test_the_unmet_conditions_are_listed_in_order(self):
-        record = document(2, 4)
+        record = sized(document(2, 4), retained=9_999)
         b, inert = record["convergence"]["parameters"][1:]
         inert["rhat"], b["window_found"], b["rhat"] = 1.2, False, None
-        record["convergence"]["retained_steps"] = 24_951
-        short(record, "a", ("chain_length", "ess"))
+        short(record, "a", ("ess",))
         judged = posterior_agreement(*pair(independent=record))["posteriors"]["independent"]
         self.assertEqual(
             judged["unmet"],
@@ -480,7 +563,7 @@ class TestRules(unittest.TestCase):
                 "b: window not found",
                 "b: split R-hat unavailable",
                 "inert: split R-hat 1.2000 above 1.1",
-                "the retained draws (24951 steps x 8 walkers) are below the minimum 200000",
+                "the retained draws (9999 steps x 20 walkers) are below the minimum 200000",
                 "a: shortfall ess",
             ],
         )
@@ -532,8 +615,8 @@ class TestRules(unittest.TestCase):
                         f"{'at most' if key == 'rhat_max' else 'at least'} the bench's default",
                         str(caught.exception),
                     )
-        stricter = [document(1), document(2, 4)]
-        for record in stricter:
+        stricter = [sized(document(1), walkers=40), sized(document(2, 4), walkers=40)]
+        for record in stricter:  # ESS 2,000 over 40 walkers
             record["settings"]["ess_target"] = 2000
         self.assertEqual(posterior_agreement(*pair(*stricter))["verdict"], PASS)
         with self.assertRaises(PosteriorAgreementError) as caught:
@@ -641,16 +724,26 @@ class TestRules(unittest.TestCase):
                 "another thinning",
                 put(3, "convergence", "stored_thinning"),
                 None,
-                "not (8334, 8, 3) (8334 steps: the 25000 retained, every 3; settings.walkers 8; "
+                "not (3334, 20, 3) (3334 steps: the 10000 retained, every 3; settings.walkers 20; "
                 "3 sampled coordinates)",
             ),
-            ("burned again", None, chain()[STEPS // 2 :], "shape (250, 8, 3), not (500, 8, 3)"),
-            ("another walker count", None, chain()[:, :6], "shape (500, 6, 3), not (500, 8, 3)"),
+            (
+                "burned again",
+                None,
+                chain()[STEPS // 2 :],
+                "shape (5000, 20, 3), not (10000, 20, 3)",
+            ),
+            (
+                "another walker count",
+                None,
+                chain()[:, :6],
+                "shape (10000, 6, 3), not (10000, 20, 3)",
+            ),
             (
                 "another coordinate count",
                 None,
                 chain()[:, :, :2],
-                "shape (500, 8, 2), not (500, 8, 3)",
+                "shape (10000, 20, 2), not (10000, 20, 3)",
             ),
         )
         for name, change, draws, refused in cases:
@@ -659,7 +752,8 @@ class TestRules(unittest.TestCase):
                 if change is not None:
                     change(record)
                 with self.assertRaises(PosteriorAgreementError) as caught:
-                    posterior_agreement(*pair(independent=record, other_draws=draws))
+                    stored = chain(1) if draws is None else draws  # the unchanged record's
+                    posterior_agreement(*pair(independent=record, other_draws=stored))
                 self.assertIn(
                     f"independent/posterior.json: {'' if draws is None else 'a '}",
                     str(caught.exception),
@@ -676,7 +770,7 @@ class TestRules(unittest.TestCase):
         self.assertEqual(
             verdict_line(passed),
             "PASS (mode agreement; every searched coordinate agrees; inert coordinate against "
-            "uniform: primary not tested, independent not tested (not gated); primary: short a "
+            "uniform: primary agree, independent agree (not gated); primary: short a "
             "chain_length; independent: converged)",
         )
         primary, independent = document(1), document(2, 4)
@@ -702,9 +796,9 @@ class TestRules(unittest.TestCase):
 
 class TestCommand(test_plant.ScoreCase):
     """``posterior-agree`` on the planted control's P1 region, a copy of it recorded at region
-    seed 5 and the control's second region (seed 3, 60 steps, unconverged), each record raised in
-    memory to what the rules take (:func:`test_plant.judgeable`) and the resolution made fine, as
-    test_plant's ``TestScoreWithAnIndependentRegion.scored`` makes it."""
+    seed 5 and the control's second region (seed 3, 60 steps, unconverged), under the fixture's
+    setting floors (:func:`test_plant.judgeable`) and with the resolution made fine, as
+    test_plant's ``TestScoreWithAnIndependentRegion.scored`` judges them."""
 
     @classmethod
     def setUpClass(cls):
@@ -714,16 +808,7 @@ class TestCommand(test_plant.ScoreCase):
     def agree(self, *regions):
         arguments = [item for region in regions for item in ("--region", str(region))]
         before = test_plant.files_under(self.base / "store", *regions)
-        real = agreement_module.load_inputs
-
-        def load(*arguments, **options):
-            inputs = real(*arguments, **options)
-            test_plant.judgeable(inputs)
-            return inputs
-
-        with mock.patch.object(agreement_module, "load_inputs", load), mock.patch.object(
-            agreement_module, "RESOLUTION_ERRORS", 1e-9
-        ):
+        with test_plant.judgeable(), mock.patch.object(agreement_module, "RESOLUTION_ERRORS", 1e-9):
             status, out, err = test_plant.invoke(
                 self.root,
                 "posterior-agree",

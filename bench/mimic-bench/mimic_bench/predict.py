@@ -16,9 +16,10 @@ could land in, which includes it. A rate from fewer than :data:`MIN_RATE_RUNS` r
 its interval marked unreliable.
 
 ``predict-<h>.json`` (``format_version`` 1) is written once into the region directory, under the
-store lock, and never replaced: the same bytes are left unchanged, other bytes are refused.
-``predict-<h>.md`` beside it holds the same numbers as tables. ``h`` hashes the statistics as
-requested, the draws, seed, K, the region's and posterior's SHA-256 and the emulator identity.
+store lock, and never replaced: a file equal to the output without :data:`UNCOMPARED_FIELDS` is
+left unchanged, with its tables, and any other is refused. ``predict-<h>.md`` beside it holds the
+same numbers as tables. ``h`` hashes the statistics as requested, the draws, seed, K, the region's
+and posterior's SHA-256 and the emulator identity.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
+from mimic_bench.benchmark_base import differences
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import canonical_json
 from mimic_bench.design import SobolDesign, proposed_design, resolve_mapping
@@ -54,6 +56,9 @@ from mimic_bench.validation import clustered_ratio_interval
 from scipy.special import ndtr
 
 FORMAT_VERSION = 1
+UNCOMPARED_FIELDS = (("convergence", "draws_short"), ("convergence", "settled"))
+"""The fields of ``predict-<h>.json`` (paths of keys) a rerun is compared without: two copied from
+the posterior's ``convergence`` block, which a file written before they were recorded lacks."""
 PREDICT_JSON_PREFIX = "predict-"
 """``<store>/regions/<region directory>/predict-<h>.json``."""
 
@@ -491,12 +496,13 @@ def predict_command(
         path.with_suffix(".md"): _markdown(document).encode("utf-8"),
     }
     with StoreLock(store):
+        earlier = path.exists() and path.read_bytes() != outputs[path]
+        if earlier and differences(path.read_bytes(), document, UNCOMPARED_FIELDS):
+            raise _other_content(path)
         for target, data in outputs.items():
-            if target.exists() and target.read_bytes() != data:
-                raise PredictError(
-                    f"{target}: already holds other content; a written prediction is never "
-                    "replaced, so move it aside to predict again"
-                )
+            # A prediction an earlier writer wrote without UNCOMPARED_FIELDS keeps its tables.
+            if not earlier and target.exists() and target.read_bytes() != data:
+                raise _other_content(target)
         new = [target for target in outputs if not target.exists()]
         for target in new:
             write_atomic(target, outputs[target])
@@ -528,6 +534,13 @@ def _rate_text(label: str, rate: Mapping[str, Any]) -> str:
     else:
         interval = f"{rate['interval'][0]:.3f}-{rate['interval'][1]:.3f}"
     return f"{label} {observed} of {rate['pairs']} (nominal {rate['nominal']:g}, {interval})"
+
+
+def _other_content(target: Path) -> PredictError:
+    return PredictError(
+        f"{target}: already holds other content; a written prediction is never replaced, so move "
+        "it aside to predict again"
+    )
 
 
 def _shortfalls(convergence: Mapping[str, Any]) -> str:

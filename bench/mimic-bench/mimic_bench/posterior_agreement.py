@@ -34,13 +34,18 @@ primary and the independent posterior:
   ``ESS_p`` the effective sample size of the indicator ``x <= q(p)`` along the stored chain, and
   the resolution the larger of ``q(p + 3 sigma) - q(p)`` and ``q(p) - q(p - 3 sigma)``, so a chain
   that mixes slowly between the centre and a tail, or a low-density gap near ``q(p)``, makes it
-  large. The two posteriors' resolutions combine in quadrature. The coordinate's tolerance is the
-  smaller of :data:`AGREEMENT_TOLERANCE` and :data:`WIDTH_FRACTION` of its pooled 90% width. A
-  quantile is ``not tested`` when the resolution is not below the tolerance, else ``agree`` when
-  ``|delta|`` is at most the tolerance, ``disagree`` when it exceeds the tolerance by more than
-  the resolution, and ``not tested`` between (:func:`quantile_verdict`). ``agree`` then excludes,
-  at the three-standard-error level, a true difference above the tolerance plus the resolution
-  (under twice the tolerance); the strict form, a resolved difference below the tolerance, would
+  large. The two posteriors' resolutions combine in quadrature. The integrated autocorrelation
+  cannot see a walker held on one side of ``q(p)`` (its indicator is constant), so each
+  posterior's indicator also has its split R-hat over every walker (:func:`indicator_rhat`). The
+  coordinate's tolerance is the smaller of :data:`AGREEMENT_TOLERANCE` and
+  :data:`WIDTH_FRACTION` of its pooled 90% width. A quantile is ``not tested`` when either
+  indicator's R-hat exceeds :data:`~mimic_bench.posterior.RHAT_MAX` or the resolution is not below
+  the tolerance, else ``agree`` when ``|delta|`` is at most the tolerance, ``disagree`` when it
+  exceeds the tolerance by more than the resolution, and ``not tested`` between
+  (:func:`quantile_verdict`). ``agree`` then excludes, at about the three-standard-error level, a
+  true difference above the tolerance plus the resolution (under twice the tolerance); the level
+  is approximate, as the resolution is the larger side of an interval that is asymmetric where the
+  density changes across it. The strict form, a resolved difference below the tolerance, would
   fail identical posteriors at the floor ESS. A coordinate disagrees when any quantile does, else
   is not tested when any is, else agrees.
 - The inert coordinate is not judged with the searched ones: each posterior's inert quantiles are
@@ -102,10 +107,10 @@ AGREEMENT_TOLERANCE = 0.02
 searched range, linear in log10 of the value for a log-scaled parameter)."""
 WIDTH_FRACTION = 0.1
 """A coordinate's tolerance is at most this fraction of its pooled 90% width: a shift of a tenth of
-the 90% interval, about a third of a standard deviation for a Gaussian, the smallest a reader of a
-central interval would act on. At an ESS of 1,000 per quantile a Gaussian's combined resolution is
-about 0.28 sd at the 5% and 95% quantiles and 0.17 sd at the median, so such a pair can be
-tested."""
+the 90% interval, 0.33 standard deviation for a Gaussian, the smallest a reader of a central
+interval would act on. At an indicator ESS of 1,000 per quantile in each posterior a Gaussian's
+combined resolution is 0.17 sd at the median, which is tested, and 0.35 sd at the 5% and 95%
+quantiles, which are not; they are from an indicator ESS of about 1,100."""
 RESOLUTION_ERRORS = 3.0
 """The standard errors, in probability, of each side of a quantile's resolution interval."""
 MIN_AGREEMENT_TAUS = 20
@@ -164,10 +169,12 @@ AGREEMENT_RULE = (
     "delta the difference of the two quantiles q(p); each posterior's resolution the larger of "
     "q(p + 3 sigma) - q(p) and q(p) - q(p - 3 sigma), sigma = sqrt(p (1 - p) / ESS_p), ESS_p the "
     "effective sample size of the indicator x <= q(p) along its stored chain; the two combined in "
-    "quadrature; tolerance min(0.02, 0.1 x the pooled 90% width): not tested when the resolution "
-    "is not below the tolerance, else agree when |delta| <= tolerance, disagree when |delta| > "
-    "tolerance + resolution, not tested between, so agree excludes at the 3-se level a true "
-    "difference above tolerance + resolution (under twice the tolerance); PASS when the rules are "
+    "quadrature; tolerance min(0.02, 0.1 x the pooled 90% width): not tested when either "
+    "posterior's split R-hat of the indicator over every walker exceeds 1.1 or the resolution is "
+    "not below the tolerance, else agree when |delta| <= tolerance, disagree when |delta| > "
+    "tolerance + resolution, not tested between, so agree excludes at about the 3-se level "
+    "(approximate where the interval is asymmetric) a true difference above tolerance + "
+    "resolution (under twice the tolerance); PASS when the rules are "
     "met and every searched coordinate agrees, FAIL when a rule is unmet or one disagrees, else "
     "not tested; the inert coordinate is judged against the uniform distribution by the same rule "
     "and reported, not gated"
@@ -422,11 +429,36 @@ def stored_chain(posterior: PosteriorDraws, error: type[ValueError]) -> np.ndarr
 
 class Resolved(NamedTuple):
     """One posterior's quantiles of one coordinate (:func:`quantile_resolution`), each with its
-    indicator's effective sample size and its resolution, in :data:`AGREEMENT_QUANTILES` order."""
+    indicator's effective sample size, its resolution and its indicator's split R-hat, in
+    :data:`AGREEMENT_QUANTILES` order."""
 
     quantiles: np.ndarray
     ess: np.ndarray
     resolution: np.ndarray
+    rhat: np.ndarray
+
+
+def indicator_rhat(indicator: np.ndarray) -> float:
+    """The split R-hat of a 0/1 series ``indicator`` (steps, walkers): the local R-hat of Vehtari
+    et al. (2021, Bayesian Analysis 16, 667) at one quantile. Each walker's ``n = steps // 2``
+    first and last steps are two sequences, a sequence that never changes included, so a walker
+    held on one side of the quantile raises the variance of the sequences' means; ``R = sqrt(((n -
+    1) / n W + B / n) / W)``, ``W`` the mean of the sequences' variances and ``B / n`` the variance
+    of their means. Infinite when every sequence is constant and they differ; NaN for fewer than 4
+    steps or a series that never differs anywhere.
+
+    The integrated autocorrelation of the indicator misses such a walker: its constant series has
+    no autocorrelation to add, so a walker trapped in a tail makes the quantile look precise."""
+    steps = indicator.shape[0]
+    if steps < 4:
+        return math.nan
+    n = steps // 2
+    sequences = np.concatenate([indicator[:n], indicator[steps - n :]], axis=1)
+    within = float(sequences.var(axis=0, ddof=1).mean())
+    between = float(sequences.mean(axis=0).var(ddof=1))
+    if within == 0.0:
+        return math.inf if between > 0.0 else math.nan
+    return math.sqrt(((n - 1) / n * within + between) / within)
 
 
 def quantile_resolution(walkers: np.ndarray) -> Resolved:
@@ -435,16 +467,19 @@ def quantile_resolution(walkers: np.ndarray) -> Resolved:
     the stored draws over the ``tau`` of the indicator ``walkers <= q(p)``
     (:func:`mimic_bench.posterior.autocorrelation`, a walker whose indicator never changes counted
     as fully correlated; 0 when no window is found within the chain or that ``tau`` is not finite
-    and positive), ``sigma = sqrt(p (1 - p) /
-    ESS_p)``, and the resolution the larger of ``q(p + 3 sigma) - q(p)`` and ``q(p) - q(p - 3
-    sigma)``, the probabilities clipped to [0, 1]; infinite when ``ESS_p`` is 0."""
+    and positive), ``sigma = sqrt(p (1 - p) / ESS_p)``, and the resolution the larger of ``q(p + 3
+    sigma) - q(p)`` and ``q(p) - q(p - 3 sigma)``, the probabilities clipped to [0, 1]; infinite
+    when ``ESS_p`` is 0. Each quantile's indicator also has its :func:`indicator_rhat`."""
     values = walkers.ravel()
     p = np.asarray(AGREEMENT_QUANTILES)
     quantiles = np.quantile(values, p, method="linear")
     ess = np.zeros(p.size)
     resolution = np.full(p.size, math.inf)
+    rhat = np.full(p.size, math.nan)
     for k, q in enumerate(quantiles):
-        indicator = autocorrelation((walkers <= q).astype(np.float64))
+        below = (walkers <= q).astype(np.float64)
+        rhat[k] = indicator_rhat(below)
+        indicator = autocorrelation(below)
         # The window, not the still-walker flag: a walker whose indicator never changes (one that
         # never visits a tail in the stored steps) counts as fully correlated in tau.
         if indicator.window[0] < walkers.shape[0] - 1 and indicator.ess[0] > 0:
@@ -453,14 +488,20 @@ def quantile_resolution(walkers: np.ndarray) -> Resolved:
             span = RESOLUTION_ERRORS * sigma
             low, high = np.quantile(values, [max(0.0, p[k] - span), min(1.0, p[k] + span)])
             resolution[k] = max(float(high - q), float(q - low))
-    return Resolved(quantiles, ess, resolution)
+    return Resolved(quantiles, ess, resolution, rhat)
 
 
-def quantile_verdict(delta: float, tolerance: float, resolution: float) -> str:
-    """One quantile's verdict: :data:`NOT_TESTED` when ``resolution`` is not below
-    ``tolerance``, else :data:`AGREE` when ``|delta| <= tolerance``, :data:`DISAGREE` when
-    ``|delta| > tolerance + resolution`` and :data:`NOT_TESTED` between."""
-    if not resolution < tolerance:
+def mixed(*rhats: float) -> bool:
+    """Whether each indicator's split R-hat is at most :data:`RHAT_MAX` (none NaN or infinite)."""
+    return all(math.isfinite(r) and r <= RHAT_MAX for r in rhats)
+
+
+def quantile_verdict(delta: float, tolerance: float, resolution: float, is_mixed: bool) -> str:
+    """One quantile's verdict: :data:`NOT_TESTED` when its indicators are not ``is_mixed``
+    (:func:`mixed`) or ``resolution`` is not below ``tolerance``, else :data:`AGREE` when ``|delta|
+    <= tolerance``, :data:`DISAGREE` when ``|delta| > tolerance + resolution`` and
+    :data:`NOT_TESTED` between."""
+    if not is_mixed or not resolution < tolerance:
         return NOT_TESTED
     if abs(delta) <= tolerance:
         return AGREE
@@ -487,6 +528,7 @@ def coordinate_agreement(name: str, mine: np.ndarray, theirs: np.ndarray) -> dic
     for k, p in enumerate(AGREEMENT_QUANTILES):
         delta = float(primary.quantiles[k] - independent.quantiles[k])
         resolution = math.hypot(float(primary.resolution[k]), float(independent.resolution[k]))
+        rhats = (float(primary.rhat[k]), float(independent.rhat[k]))
         rows.append(
             {
                 "quantile": p,
@@ -499,7 +541,8 @@ def coordinate_agreement(name: str, mine: np.ndarray, theirs: np.ndarray) -> dic
                     _finite_or_none(float(independent.resolution[k])),
                 ],
                 "resolution": _finite_or_none(resolution),
-                "verdict": quantile_verdict(delta, tolerance, resolution),
+                "rhat": [_finite_or_none(r) for r in rhats],
+                "verdict": quantile_verdict(delta, tolerance, resolution, mixed(*rhats)),
             }
         )
     return {
@@ -521,6 +564,7 @@ def uniform_agreement(name: str, walkers: np.ndarray) -> dict[str, Any]:
     for k, p in enumerate(AGREEMENT_QUANTILES):
         delta = float(resolved.quantiles[k] - p)
         resolution = float(resolved.resolution[k])
+        rhat = float(resolved.rhat[k])
         rows.append(
             {
                 "quantile": p,
@@ -528,7 +572,8 @@ def uniform_agreement(name: str, walkers: np.ndarray) -> dict[str, Any]:
                 "delta": delta,
                 "ess": float(resolved.ess[k]),
                 "resolution": _finite_or_none(resolution),
-                "verdict": quantile_verdict(delta, AGREEMENT_TOLERANCE, resolution),
+                "rhat": _finite_or_none(rhat),
+                "verdict": quantile_verdict(delta, AGREEMENT_TOLERANCE, resolution, mixed(rhat)),
             }
         )
     return {

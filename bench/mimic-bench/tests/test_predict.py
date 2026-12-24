@@ -406,7 +406,7 @@ class TestBand(PredictCase):
         self.assertEqual(self.predict("--draws", str(DRAWS), "--seed", "1")[0], 0)
         self.assertEqual(len(self.written()), 2)
 
-    def test_an_existing_file_of_equal_bytes_is_unchanged_and_of_other_bytes_refused(self):
+    def test_an_existing_file_of_equal_bytes_is_unchanged_and_of_other_content_refused(self):
         self.assertEqual(self.predict("--draws", str(DRAWS))[0], 0)
         [path] = self.written()
         data = path.read_bytes()
@@ -414,11 +414,30 @@ class TestBand(PredictCase):
         self.assertEqual(status, 0)
         self.assertIn(f"unchanged (already written) {path}", out)
         self.assertEqual(path.read_bytes(), data)
-        path.write_bytes(data + b" ")
+        other = json.loads(data)
+        other["draws"] += 1
+        path.write_text(json.dumps(other, indent=2) + "\n")
         status, _, err = self.predict("--draws", str(DRAWS))
         self.assertEqual(status, 1, err)
         self.assertIn(str(path), err)
-        self.assertEqual(path.read_bytes(), data + b" ")
+        self.assertEqual(json.loads(path.read_text()), other)
+
+    def test_a_prediction_written_without_the_later_convergence_fields_is_unchanged(self):
+        """A file whose ``convergence`` block lacks ``draws_short`` and ``settled``, as an earlier
+        writer wrote it, is the same prediction: a rerun leaves it and its tables as they are."""
+        self.assertEqual(self.predict("--draws", str(DRAWS))[0], 0)
+        [path] = self.written()
+        earlier = json.loads(path.read_text())
+        earlier["convergence"] = {k: earlier["convergence"][k] for k in ("converged", "short")}
+        data = (json.dumps(earlier, indent=2) + "\n").encode("utf-8")
+        path.write_bytes(data)
+        tables = path.with_suffix(".md")
+        tables.write_bytes(tables.read_bytes() + b"as an earlier writer wrote it\n")
+        tabled = tables.read_bytes()
+        status, out, err = self.predict("--draws", str(DRAWS))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f"unchanged (already written) {path}", out)
+        self.assertEqual((path.read_bytes(), tables.read_bytes()), (data, tabled))
 
     def test_a_thinned_posterior_is_read_as_stored(self):
         """The copy keeps every second step and records ``stored_thinning`` 2: its stored rows are
