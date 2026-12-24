@@ -20,6 +20,10 @@ Converted: 22,580,924 halos across 50 snapshots and 440,651 forests, with no gap
 
 Cosmology, box size and particle mass match `simulations/micro-uchuu-hdf5/simulation_info.yaml` exactly.
 
+## Main branch, halo mass and `Len`
+
+The conversion keeps the main branch uchuutools stored in the source files, and applies the vertical reader's own conventions to the mass and `Len` (`convert/mimic-convert/adapters/ctrees_hdf5.py`). What they are is in [`micro-uchuu-hdf5`](../micro-uchuu-hdf5/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `Mvir`, not the M200c that `halo_properties.yaml` calls it, and `Len` is derived from that mass.
+
 ## Regenerating the dataset
 
 Run the converter phases in order against the vertical package, emitting to a workdir outside the repository, then install the written snapshot files at the permanent destination:
