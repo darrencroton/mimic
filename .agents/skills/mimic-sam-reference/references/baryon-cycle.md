@@ -15,7 +15,7 @@ Before the first stars, the universe's gas was cold and neutral. Early stars and
 
 ### sage_prepare_infall_budget
 
-The universe has a fixed ratio of ordinary matter to total matter: `GlobalBaryonFraction` (0.17, Planck 2018). A halo of mass `Mvir` "should" therefore contain `0.17 × Mvir` of baryons (less any reionization suppression). This module sums all baryons already present across every galaxy in the FoF group — ColdGas + HotGas + EjectedGas + StellarMass + ICS + BlackHoleMass — and stores the shortfall as the snapshot's infall budget (`InfallingGas`, and the diagnostic `HaloBaryonFraction`). The budget can be negative if the halo lost dark mass (e.g. tidal stripping), in which case gas is removed.
+The universe has a fixed ratio of ordinary matter to total matter: `GlobalBaryonFraction` (0.17, the package's cosmic baryon fraction). A halo of mass `Mvir` "should" therefore contain `0.17 × Mvir` of baryons (less any reionization suppression). This module sums all baryons already present across every galaxy in the FoF group — ColdGas + HotGas + EjectedGas + StellarMass + ICS + BlackHoleMass — and stores the shortfall as the snapshot's infall budget (`InfallingGas`, and the diagnostic `HaloBaryonFraction`). The budget can be negative if the halo lost dark mass (e.g. tidal stripping), in which case gas is removed.
 
 ### sage_set_disk_scale_radius
 

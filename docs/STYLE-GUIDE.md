@@ -211,6 +211,7 @@ Documentation should help users and developers understand the active contract, n
 - Figures and documents never mirror an upstream code's presentation mistakes (a mislabelled axis, a title that names a selection the figure does not apply, a unit with a stray factor); only deliberate physics quirks are mirrored, each marked `SAGE parity:`.
 - Markdown prose should not be manually hard-wrapped — write full paragraphs as single long lines; editors and rendered views soft-wrap automatically.
 - Code blocks and YAML/shell examples within Markdown follow the 100-character guideline; keep them readable without horizontal scrolling.
+- A byte-for-byte quoted log keeps its own line lengths.
 - Apply these rules to all `.md` files: project docs, READMEs, and skill files.
 
 **Never cite a gitignored or machine-local document as the source of a technical fact.** A committed comment, test, or document that says "see X" must resolve for anyone who clones the repository. Operational working files — a root `HANDOFF.md`, anything under `archive/` — are legitimate to *name* as the place work is tracked, but a fact they carry must be stated where it is used and evidenced against committed code. Prefer `path.c:line` to a prose pointer; a shorthand tag whose key lives only in an untracked file is the failure mode this rule exists to stop.
@@ -251,6 +252,7 @@ Tests are part of the style contract because they define how failures are surfac
 - An integration test should run each distinct configuration once (`SharedRuns` in `tests/framework`) and make all its assertions about that run. A case that asserts on a galaxy property should first show the property is non-zero in some rows: a pipeline with no gas supply writes zeros, on which a sign or bound check cannot fail.
 - Use `TEST_SKIP_WITH` or `TestSkipped` for a test that applies to the selected pair but cannot run (missing library, data or fixture), and `TEST_NA_WITH` or `TestNotApplicable` for one that does not apply to the pair at all; NA is for deterministic selection mismatches only, never for a missing environment.
 - Keep module-owned tests near the module; keep cross-module pipeline behavior in the model package `_tests/` or top-level `tests/` as appropriate.
+- A gate judged on a sample (a test threshold, a validation criterion or a bench gate in a spec or fit definition) states, beside it, the probability that a correct result passes at the planned sample size.
 - Capture long test output to logs under `archive/test-logs/` when running manually.
 - Never simplify failing tests to make them pass.
 

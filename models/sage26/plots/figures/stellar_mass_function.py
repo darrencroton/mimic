@@ -160,8 +160,8 @@ def plot(
     # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: the field stellar mass function at
     # 0.0033 < z < 0.05, from the authors' data file. The band runs from phi_min to phi_max, the
     # range over the stellar mass estimates (phi_max renormalised by 1.13 to z < 0.1), the band
-    # SAGE drew. The masses are the mean of Kroupa and Chabrier estimates and every value assumes
-    # H0 = 70 (table_h 0.7): the conversions take them to the run's h.
+    # SAGE drew. Each galaxy's log M is the mean of its Kroupa and Chabrier estimates, and every
+    # value assumes H0 = 70 (table_h 0.7): the conversions take them to the run's h.
     baldry_table, _ = read_table("baldry2008_smf")
     baldry_log_mass, baldry_phi_min, baldry_phi_max = (
         baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi_min", "phi_max")

@@ -1,0 +1,126 @@
+# The sage16 benchmark parameter set on Millennium at ten substeps, re-recorded.
+#
+# Re-recording. This file records the set that `sage16-millennium-ss10.yaml` (in `withdrawn/`)
+# recorded, and names the same receipts: the same store entries, best run, executable, commit and
+# check record, the same fit definition, spec and parameter values. Only the SHA-256 of two
+# repository files differ, the run-file template's and the parameter ranges', because only their
+# comments changed (they load to the same data). The identities the receipts carry (the fit
+# definition's, the reducer set's, the emulator's training identity and the best run's key)
+# recompute to the recorded values.
+#
+# What this file is: the best run that the bench's `benchmark` command found for `sage16` on
+# Millennium tree files 0-7 with SubSteps held at 10, under the fit definition named below
+# (`sage16-fit-core`, the z = 0 stellar mass function against Baldry et al. 2008), from the
+# emulator, region and posterior that the store entries below name. The emulator's validation
+# under the fit definition's criterion passed, marginally on its false-exclusion clause (0.0508
+# against 0.075, its interval crossing the limit); the posterior converged; the three searches
+# agree; and the best run is labelled consistent at the fit definition's implausibility cut. The
+# file records where the values came from; it does not judge the statistics the spec holds back.
+#
+# What the verdicts do and do not establish. The fits' `false_exclusion_max` of 0.075 was chosen
+# with this emulator's 13 false exclusions in 256 held-out runs on `validation2` known (the
+# `false_exclusion` count and denominator of the validation record under `store_entries`), so its
+# validation pass is not a blind test. The held-back check (`sage16-check-heldback`) of the best
+# run fails three of its four statistics (chi-squared per point: `smf_z1p25` 19.80, `smf_z2p25`
+# 9.83, `bhbm_z0` 7.14); `sfrd` passes at 0.81. Those numbers are the check record in the run
+# store, `checks/7b46c623cd96f50ee2da05fd73914bc88646249dffce0e4e90df549ed2969958-e711e1b8655c0bf65bd344abe194489deff14f16a0083eab2ef2f87231b2b02a/check.json`
+# (SHA-256 3fefdc00bd46d3cebc30a56df02bf4d1f8b19f8b9779964162f4e119f5b1025a), which is not among
+# the store entries below. The best run was made by the executable with SHA-256
+# 7a28fe0a8b6036df6c8a1e2de07c7cd4e66faa4ea49b36040672792d7237ce09, built at commit
+# 3697b8bac5ebb0db1b14cec34f829195622efb32, as the `attempts` of the best run's stored
+# `record.json` (under `best_run` below) record.
+#
+# `parameters` are the searched parameters in the spec's order, dimensionless, copied from the
+# physical point (not the unit coordinates) of the `best` block of the benchmark's
+# `benchmark.json`. Each equals the value in the best run's stored run file (`run.yaml`, under
+# `best_run` below) and reads back as the same float. The run file's other parameters
+# (GlobalBaryonFraction, AGNrecipe and RecycleFraction) hold the template's values. The spec's
+# inert control, InertControl, is a design coordinate that is never written to a run file, so the
+# best run has no value of it.
+#
+# The store entries' paths are relative to the run store that the spec's `store:` entry names, and
+# each SHA-256 is that of the file as the store holds it. The run store is not in the repository.
+
+re_records: sage16-millennium-ss10.yaml
+model: sage16
+substeps: 10
+simulation: millennium
+tree_files: {first: 0, last: 7}
+
+fit_definition:
+  name: sage16-fit-core
+  identity: 2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423
+  path: bench/mimic-bench/specs/sage16-fit-core.yaml
+  sha256: 82a66335c20273be18813f72af26d7621d17f54d084c46501fb2ea702543b44a
+
+spec:
+  path: bench/mimic-bench/specs/sage16-calibration.yaml
+  sha256: ff4f0e74528d0b21f38861f89f577f7d0e5aacea1f83e0dff8a190f8ee1ce188
+
+template:
+  path: models/sage16/input/sage16_millennium.yaml
+  sha256: e2db7dae62a1461bc8e9187f8c1a3e22bc26cc5c91d7283c073b499fabeadfbd
+
+parameter_ranges:
+  path: models/sage16/parameter_ranges.yaml
+  sha256: 81670e7d7abbb2f1ed3b00e1806f7ecbae767e5a77f77257e20c80df3bb5e1d0
+
+# The 12 searched parameters, dimensionless run-file values.
+parameters:
+  SfrEfficiency: 0.03712852318263306
+  StarFormingDiskFactor: 3.8298828839731316
+  FeedbackReheatingEpsilon: 5.052747154379256
+  FeedbackEjectionEfficiency: 0.3085452499798209
+  ReIncorporationFactor: 0.17430561290696475
+  RadioModeEfficiency: 0.031944024724342865
+  BlackHoleGrowthRate: 0.03229339574463801
+  QuasarModeEfficiency: 0.0009912924750002739
+  Yield: 0.023081600711501074
+  FracZleaveDisk: 0.2485049471304799
+  ThresholdMajorMerger: 0.4620653439776429
+  ThresholdSatDisruption: 1.3626684289061188
+
+# The best run: its run key; its score, the sum over the fit's masked columns of
+# weight x (y - z)^2 / (sigma_obs^2 + sigma_disc^2 + V), V the run's own noise variance; and its
+# consistency. The label is the bench's rule: consistent when the second-largest implausibility
+# of the run's real values lies below the cut (the rule forgives one column). The largest and the
+# second-largest implausibility are recorded with their columns.
+best_run:
+  key: e711e1b8655c0bf65bd344abe194489deff14f16a0083eab2ef2f87231b2b02a
+  score: 1.9186774833908238
+  consistency:
+    label: consistent
+    cut: 3.0
+    largest_implausibility: 0.7706464690013862
+    largest_column: [smf_z0, "[11.2, 11.3)"]
+    second_largest_implausibility: 0.6189644687893164
+    second_largest_column: [smf_z0, "[10.5, 10.6)"]
+
+# The bench's verdicts as its stored records give them: the validation record's, the posterior's
+# convergence (met by the sampler's own stop rule, not by agreement with a second posterior) and
+# the benchmark's.
+validation: {set: validation2, verdict: pass, marginal: true}
+posterior: {converged: true}
+benchmark_verdict: {searches: agree, best: consistent, vacuous: false}
+
+store_entries:
+  validation:
+    - path: emulators/ff5b547bafb46eaee60ba84b5781c3058b6f39de2367384ad5d7c51272185aef/validation/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423/validation2.json
+      sha256: 0789107661337d954792eeeef93f6a6d80c64ce66298a4fb8c492fb996867f9f
+  region:
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-ff5b547bafb46eaee60ba84b5781c3058b6f39de2367384ad5d7c51272185aef-ss10-3060b56ddfdf/region.json
+      sha256: 8abdb98b676b28cbcad63c4c88ee403532e2abffac380d4f56ffcac90d93dc08
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-ff5b547bafb46eaee60ba84b5781c3058b6f39de2367384ad5d7c51272185aef-ss10-3060b56ddfdf/region.npz
+      sha256: 7082b3de905fb2e344b3f4c15eee92ed6495fa16053efd4cdc13ec7146d1846c
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-ff5b547bafb46eaee60ba84b5781c3058b6f39de2367384ad5d7c51272185aef-ss10-3060b56ddfdf/posterior.json
+      sha256: 935ad75c87d6494255c8050229e20d5569c21dc4f75be4b2f105dc2374297df4
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-ff5b547bafb46eaee60ba84b5781c3058b6f39de2367384ad5d7c51272185aef-ss10-3060b56ddfdf/posterior-draws.npz
+      sha256: 7d8d573d56143dc4a5a89b3dc153abcb56d624610c46c49341f88bb6b2bef412
+  benchmark:
+    - path: benchmarks/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-42291575cb7a/benchmark.json
+      sha256: 63bade010981cb19080a4af1703b04d4addbb59f3348300b897ad9b3452214b4
+  best_run:
+    - path: runs/e711e1b8655c0bf65bd344abe194489deff14f16a0083eab2ef2f87231b2b02a/run.yaml
+      sha256: 04ebd36c84d677c9198c77acda9de39b5f316cae3951b1007bfbd72924e611f4
+    - path: runs/e711e1b8655c0bf65bd344abe194489deff14f16a0083eab2ef2f87231b2b02a/record.json
+      sha256: 32d3809d28760e5c5301e7046886f34b7d87cad65dbc756ae0ced3f107528f05
