@@ -179,9 +179,9 @@ make check-docs check-format
 
 ```bash
 make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
-./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml
-./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml
 mkdir -p output/reference
+./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml > output/reference/stars.log
+./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-black-holes.yaml
 cp -r output/sham-micro-uchuu-ascii-horizontal output/reference/stars
 cp -r output/sham-micro-uchuu-ascii-horizontal-black-holes output/reference/both
 ```
@@ -399,7 +399,7 @@ rename $old/_tests/test_integration_sham_match_black_hole_mass.py \
     ShamGasTargetRedshiftMax: 0.2
 ```
 
-The seed, the persistence switch and the floor are shared and are already there. In the `SHAM audit` line, `beyond` counts the candidates ranked past the end of the target: it holds fewer objects above its mass floor, in the volume, than there are candidates, and those rows get status -2 and no mass. With another target `assigned` can therefore be less than `candidates`, and zero if the target holds less than one object in the box.
+The seed, the persistence switch and the floor are shared and are already there. The row of rank `r`, counted from 0, takes the mass above which a mass function holds the density `(r + 0.5) / volume` (`sham_rank_density()`, `shared/sham_assignment.c`), in the volume of the box. That function is the target when the scatter is 0, and otherwise the deconvolved one (`sham_scatter_intrinsic()`), not the target itself. In the `SHAM audit` line, `beyond` counts the candidates whose rank asks for a density that the function does not reach above its mass floor: they get status -2 and no mass. With another target `assigned` can therefore be less than `candidates`, and it is zero if the function holds less than half an object in the box.
 
 8. Tests. The unit test needs two changes:
     - delete `test_pairs()` and its `TEST_RUN` line;
@@ -431,41 +431,39 @@ The integration test needs the pairs line taken out of `test_log_lines()`: the `
 
 10. The fuzzer, `scripts/fuzz_pipeline.py`, names the modules in patterns that a search for the module names misses. In `_VALIDATION_PATTERN`, change `sham_match_(?:stellar|black_hole)_mass` to `sham_match_(?:stellar|black_hole|gas)_mass`, and `Required model parameter 'ShamBlackHole` to `Required model parameter 'Sham(?:BlackHole|Gas)`.
 11. `modules/_tests/test_integration_sham_history_pipeline.py`: `test_unmatched_rows_say_so()` lists what a run without matching modules writes. Add `"GasMass": 0.0` and `"GasMassStatus": -3` to its `expected`, and name them in its docstring. That list names properties and not modules, so search for those too: `git grep -n "BlackHoleMass" -- models/sham tests scripts` shows every place that names the black hole mass's, and each needs a decision for yours.
-12. Every other list that names the modules: the module table and [Output Contract](#output-contract) table of this page, and the lists under [Parameters](#parameters) and [Package Contents](#package-contents). `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
+12. Every other list, count or sentence about the modules. On this page: the opening sentence, which says what the package assigns; *A run lists up to four modules* and the module table under it; the [Output Contract](#output-contract) table; under [Parameters](#parameters), the list and *which both matching modules read*; under [Package Contents](#package-contents), *the two matched quantities*, *the four modules* and the run files; and *the two matching modules* under [Build, Run, and Test](#build-run-and-test). `git grep -n "sham_match_"` finds the rest: the Developer Guide and User Guide sentences that list the matching modules, the skills under `.agents/skills/` that do, the module list in the docstring of `tests/manual/run_snapshot_global_battery.py`, and `tests/manual/test_distributed_identity.py`, whose `SHAM_QUANTITIES` lists the quantities of the run file `simulations/mini-millennium-horizontal/_tests/input/forest_blocks_sham.yaml`. Add the module to both if the distributed gate should run it.
 
 **Build, test and run.** Run the standard commands, then `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal`, `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-gas.yaml`, and `python3 scripts/fuzz_pipeline.py --model sham --simulation micro-uchuu-ascii-horizontal --runs 300`, which must end with `0 failed`. (`--seed` replays that one seed and ignores `--runs`.)
 
-That random run does not show what happened to your module: its log gives a module count for each pipeline, and only the first error line of a refusal. This script repeats the sampler and the classifier over fixed seeds, counts the pipelines that held the module, and checks that a refusal from its own `init()` (a sampled pipeline has none of its parameters) is counted as `VALIDATION`, a deliberate refusal, and not `FAIL`:
+That random run does not show what happened to your module, so check the two patterns of step 10 directly. This script runs your run file twice, once without `ShamGasMassProperty` and once with a correlation that the module refuses (`sham_match_gas_mass: ShamGasMassRhoS = 2 must be from -1 to 1`), and requires the fuzzer to classify each as `VALIDATION`, a deliberate refusal:
 
 ```bash
 python3 - <<'EOF'
 import sys
 import tempfile
-from pathlib import Path
+import yaml
 
 sys.path.insert(0, "scripts")
 import fuzz_pipeline as fuzz
 
-modules = fuzz.discover_modules("sham", True)
-base = fuzz.load_base_config("sham", "micro-uchuu-ascii-horizontal")
-sampled = own = 0
+run_file = "models/sham/input/sham_micro-uchuu-ascii-horizontal-gas.yaml"
 with tempfile.TemporaryDirectory() as output:
-    for seed in range(3000):
-        config = fuzz.generate_config(seed, base, modules, Path(output))
-        if "sham_match_gas_mass" not in str(config["modules"]):
-            continue
-        sampled += 1
-        status, reason = fuzz.classify(*fuzz.run_mimic_dropping_unread(config, 120), strict=False)
-        assert status != "FAIL", f"seed {seed}: {reason}"
-        if "sham_match_gas_mass:" in reason or "'ShamGas" in reason:
-            assert status == "VALIDATION", f"seed {seed}: {status} {reason}"
-            own += 1
-print(f"sampled in {sampled} pipelines, refused by its own init in {own}, none failed")
-assert own
+    for name, value in (("ShamGasMassProperty", None), ("ShamGasMassRhoS", 2)):
+        with open(run_file) as handle:
+            config = yaml.safe_load(handle)
+        config["output"]["output_directory"] = output
+        if value is None:
+            del config["modules"]["parameters"][name]
+        else:
+            config["modules"]["parameters"][name] = value
+        result = fuzz.run_mimic_dropping_unread(config, 120)
+        status, reason = fuzz.classify(*result, strict=False)
+        print(status, reason)
+        assert status == "VALIDATION", f"{name}: {status} {reason}"
 EOF
 ```
 
-It fails if the module is never refused by its own `init()` in these seeds, or if the patterns of step 10 are not changed.
+It fails with either of the two changes of step 10 left out.
 
 **See that it is right.** The log holds `SHAM audit quantity=gas_mass` lines with `assigned` above zero from snapshot 1. The integration test compares every row's status and mass with a calculation from the definitions. To show that it changed no other module's results, compare the reference run of both quantities with the new run (the comparison script above, with `output/reference/both/sham.hdf5` and `output/sham-gas/sham.hdf5`): every old column must be unchanged.
 
@@ -509,10 +507,12 @@ static void list_keep_pipeline(void) {
 5. `scripts/fuzz_pipeline.py` names the survival module in two places. In `_VALIDATION_PATTERN`, change `sham_(?:halo_history|retire_orphans) needs` to `sham_(?:halo_history|retire_orphans|keep_orphans) needs`, so that its refusal counts as deliberate. In `_close_sham_dependencies()`, the pair `("sham_halo_history", "sham_retire_orphans")` closes a sampled pipeline with the survival module that the canonical run file `input/sham_micro-uchuu-ascii-horizontal.yaml` lists. Leave it while that file lists `sham_retire_orphans`; change the name if your copy's canonical run file lists the new module.
 6. A run file: copy `input/sham_micro-uchuu-ascii-horizontal.yaml` to `input/sham_micro-uchuu-ascii-horizontal-keep.yaml` **(made up)**, set `output_directory: output/sham-keep` and replace `sham_retire_orphans` with `sham_keep_orphans`.
 
+7. This page now counts one module too few. Correct *A run lists up to four modules* and add a row to the module table under it; *The first two run together or not at all*, below that table, is now the history module and one survival module; under [Parameters](#parameters) the new module, like `sham_retire_orphans`, takes none; and correct *the four modules* under [Package Contents](#package-contents).
+
 Run the standard commands, rebuild, run `./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal-keep.yaml > output/sham-keep.log`, and look at the rows and the candidates:
 
 ```bash
-grep "SHAM floor" output/sham-keep.log
+grep -o "SHAM floor.*" output/reference/stars.log output/sham-keep.log
 python3 - output/reference/stars/sham.hdf5 output/sham-keep/sham.hdf5 <<'EOF'
 import sys
 sys.path.insert(0, "plot/mimic-plot")
@@ -525,7 +525,7 @@ for snapshot in range(6):
 EOF
 ```
 
-The output now has more rows, among them `Type` 2 rows, and the `rows=` and `candidates=` numbers of the `SHAM floor` lines are what they were: the lost rows are in the output and not in the population (their `StellarMassStatus` is 0 and `ShamGhost` 1).
+The output now has more rows, among them `Type` 2 rows, and the `rows=` and `candidates=` numbers of the `SHAM floor` lines are the same in the two logs: the lost rows are in the output and not in the population (their `StellarMassStatus` is 0 and `ShamGhost` 1).
 
 **Step 2: the candidates.** Admit the kept rows to the matching.
 
@@ -533,7 +533,7 @@ The output now has more rows, among them `Type` 2 rows, and the `rows=` and `can
 2. `modules/_tests/test_unit_sham_population.c`: `test_catalogue_rows` pins that a `Type` 2 row is not counted. Make its last row (`Type` 2 with a negative velocity, which is now checked and refused) `Type` 3, expect three catalogue rows (indices 0, 2 and 3) and `num_rows` 5, and correct the comments and the message. `modules/_tests/test_unit_sham_assignment.c` has one more: in `test_masses_without_scatter`, the row commented `no longer a halo` is `Type` 2; make it `Type` 3.
 3. A galaxy kept after its subhalo is lost still carries the history it had: `sham_halo_history` does not update a `Type` 2 row, its `Vmax` and position are those last measured and its `Mvir` is zero. Choose the rank property with this in mind, and document it in the module's README.
 
-Run the standard commands, rebuild and run the same run file again, and repeat the check. The `rows=` and `candidates=` numbers of the `SHAM floor` lines have risen at the snapshots that have `Type` 2 rows, and `assigned` with them. Correct the statements elsewhere that no longer hold: on this page, *Halos of the catalogue only* under [Scientific Status](#scientific-status), the definition of a candidate under [Candidates and Rank Property](#candidates-and-rank-property), and two figures under [Plots](#plots) (`sham_stellar_halo_relation` draws a `Type` 2 row neither as a central nor as a satellite, and `sham_satellite_fraction` counts `Type` 1 alone as satellites); and every `Type` 0 or 1 in the comments of `shared/sham_population.c` and `shared/sham_population.h`.
+Run the standard commands, rebuild and run the same run file again, and repeat the check. The `rows=` and `candidates=` numbers of the `SHAM floor` lines are now higher than in the reference log at the snapshots that have `Type` 2 rows, and `assigned` with them. Correct the statements elsewhere that no longer hold: on this page, *Halos of the catalogue only* under [Scientific Status](#scientific-status), the definition of a candidate under [Candidates and Rank Property](#candidates-and-rank-property), and two figures under [Plots](#plots) (`sham_stellar_halo_relation` draws a `Type` 2 row neither as a central nor as a satellite, and `sham_satellite_fraction` counts `Type` 1 alone as satellites); and every `Type` 0 or 1 in the comments of `shared/sham_population.c` and `shared/sham_population.h`.
 
 ### Recipe 4: Copy the Package
 
