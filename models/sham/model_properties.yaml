@@ -129,7 +129,8 @@ galaxy_properties:
     notes: >-
       Counted once, at the snapshot where the merging branch is first lost, on the branch it merges
       into. The two masses are the lost branch's peak and this branch's running peak at the snapshot
-      of that peak; the merger is major when smaller over larger is at least ShamMajorMergerRatio.
+      of that peak; the merger is major when smaller over larger is at least ShamMajorMergerRatio
+      less 1e-6, an allowance for the rounding of the stored masses.
       The lost branch's own ShamMajorMergerMass is not passed on.
 
   - name: ShamUnmeasuredMergers

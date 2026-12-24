@@ -258,8 +258,8 @@ int test_branch_history(void) {
        160.0f, 20.0f, 45, 3, 150.0f, 110.5, 1},
       {"recovers above it", 7, 0, 20.1, 140.0f, 112.25, 41, /**/
        160.0f, 20.1f, 45, 3, 140.0f, 112.25, 1},
-      /* 20.1000001 and 20.1 are one float, so this only equals the peak */
-      {"rises by less than a float can hold", 8, 0, 20.1000001, 130.0f, 113.0, 41, /**/
+      /* 20.1f is 20.10000038, so 20.1000005 is above it and rounds to it: the peak is equalled */
+      {"rises by less than a float can hold", 8, 0, 20.1000005, 130.0f, 113.0, 41, /**/
        160.0f, 20.1f, 45, 3, 140.0f, 112.25, 1},
   };
   static const struct Entry history[] = {{2, 10.0f}, {3, 20.0f}, {5, 20.0f},
@@ -542,8 +542,10 @@ static int permuted_step(int snapshot, const int *order, struct Halo *logical) {
  * @test   test_row_order_does_not_matter
  * @brief  All 120 orders of a group with two main branches and three mergers give the same bytes
  *
- * Central A (16) gains 8 and 4, satellite B (8) gains 2.5; both main branches also grow at the
- * snapshot of the mergers, which must not enter any ratio.
+ * Central A (100000) gains 100000 and 32000, satellite B (8) gains 2.5; both main branches also
+ * grow at the snapshot of the mergers, which must not enter any ratio. A inherits a sum of 1e-5f,
+ * so small that 1e-5f + 32000 + 100000 and 1e-5f + 100000 + 32000 differ in their last bit when
+ * added from the left: only the two new masses added first give one answer for both orders.
  */
 int test_row_order_does_not_matter(void) {
   configure("20", "0.25");
@@ -562,7 +564,7 @@ int test_row_order_does_not_matter(void) {
     if (!permutation) {
       continue;
     }
-    static const double mass[GROUP_ROWS] = {16.0, 8.0, 8.0, 4.0, 2.5};
+    static const double mass[GROUP_ROWS] = {100000.0, 8.0, 100000.0, 32000.0, 2.5};
     struct Halo logical[GROUP_ROWS];
     for (int i = 0; i < GROUP_ROWS; i++) {
       start_branch(i, i == 0 ? 0 : 1, 100 + i);
@@ -570,8 +572,9 @@ int test_row_order_does_not_matter(void) {
       logical[i] = rows[i];
     }
     TEST_ASSERT_EQUAL(permuted_step(0, order, logical), 0, "five branches observed");
-    logical[0].Mvir = 1000.0;
-    logical[1].Mvir = 1000.0;
+    galaxies[0].ShamMajorMergerMass = 1.0e-5f;
+    logical[0].Mvir = 1.0e6;
+    logical[1].Mvir = 1.0e6;
     for (int i = 2; i < GROUP_ROWS; i++) {
       logical[i].Type = 2;
       logical[i].Mvir = 0.0;
@@ -581,9 +584,10 @@ int test_row_order_does_not_matter(void) {
     TEST_ASSERT_EQUAL(permuted_step(1, order, logical), 0, "three of them merge");
     if (orders == 0) {
       memcpy(reference, galaxies, sizeof(reference));
-      TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 12.0, "A gains 8 + 4");
+      TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 1.0e-5f + 132000.0,
+                  "A adds the step's 132000 to the sum it inherited");
       TEST_ASSERT(galaxies[1].ShamMajorMergerMass == 2.5, "B gains 2.5");
-      TEST_ASSERT(galaxies[0].ShamMpeak == 1000.0f, "A has grown");
+      TEST_ASSERT(galaxies[0].ShamMpeak == 1.0e6f, "A has grown");
     }
     TEST_ASSERT(memcmp(reference, galaxies, sizeof(reference)) == 0,
                 "every order gives every branch the same bytes");

@@ -19,9 +19,11 @@
 #include <float.h>
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "error.h"
 #include "globals.h"
+#include "memory.h"
 #include "module_interface.h"
 #include "module_registry.h"
 #include "types.h"
@@ -128,8 +130,11 @@ static int validate_row(const struct Halo *halos, int ngal, int i) {
  * The ratio is taken when the lost branch peaked, not when it disappeared: by then
  * it has been stripped and its host has grown. That snapshot is earlier than this
  * one, so it does not matter whether the main branch's row has been updated yet.
+ *
+ * A major merger's mass goes into step_mass, the main branch's total for this step.
  */
-static void record_merger(const struct GalaxyData *lost, struct GalaxyData *main_branch) {
+static void record_merger(const struct GalaxyData *lost, struct GalaxyData *main_branch,
+                          double *step_mass) {
   int peak_snapshot = 0;
   float main_peak = 0.0f;
   const bool measured =
@@ -145,8 +150,34 @@ static void record_merger(const struct GalaxyData *lost, struct GalaxyData *main
   const double smaller = fmin((double)lost->ShamMpeak, (double)main_peak);
   const double larger = fmax((double)lost->ShamMpeak, (double)main_peak);
   if (smaller / larger >= major_merger_ratio - SHAM_MERGER_RATIO_ALLOWANCE) {
-    main_branch->ShamMajorMergerMass += smaller;
+    *step_mass += smaller;
   }
+}
+
+/**
+ * @brief Record every merger of this step on the branch it merged into
+ *
+ * Each branch's mergers are totalled apart from the sum it inherited and added to it
+ * once. Added one at a time, two mergers and that sum would be a sum of three terms,
+ * whose last bits depend on the order of the rows.
+ */
+static void record_mergers(struct Halo *halos, int ngal) {
+  double *step_mass = mymalloc_cat((size_t)ngal * sizeof(*step_mass), MEM_UTILITY);
+  for (int i = 0; i < ngal; i++) {
+    step_mass[i] = 0.0;
+  }
+  for (int i = 0; i < ngal; i++) {
+    if (newly_lost(&halos[i])) {
+      const int main_row = halos[i].CentralHalo;
+      record_merger(halos[i].galaxy, halos[main_row].galaxy, &step_mass[main_row]);
+    }
+  }
+  for (int i = 0; i < ngal; i++) {
+    if (step_mass[i] > 0.0) {
+      halos[i].galaxy->ShamMajorMergerMass += step_mass[i];
+    }
+  }
+  myfree(step_mass);
 }
 
 /** @brief Bring one observed branch's history up to this snapshot */
@@ -211,8 +242,8 @@ int sham_halo_history_init(void) {
 
   history_ready = true;
   INFO_LOG("SHAM halo history initialized: resolved at %d particles, major mergers at mass ratio "
-           ">= %.6g",
-           min_particles, major_merger_ratio);
+           ">= %.6g less %g",
+           min_particles, major_merger_ratio, SHAM_MERGER_RATIO_ALLOWANCE);
   return 0;
 }
 
@@ -243,13 +274,16 @@ int sham_halo_history_process(struct ModuleContext *ctx, struct Halo *halos, int
     }
   }
 
+  bool any_lost = false;
   for (int i = 0; i < ngal; i++) {
-    struct Halo *h = &halos[i];
-    if (h->Type <= 1) {
-      observe_branch(h, snapshot);
-    } else if (newly_lost(h)) {
-      record_merger(h->galaxy, halos[h->CentralHalo].galaxy);
+    if (halos[i].Type <= 1) {
+      observe_branch(&halos[i], snapshot);
+    } else if (newly_lost(&halos[i])) {
+      any_lost = true;
     }
+  }
+  if (any_lost) {
+    record_mergers(halos, ngal);
   }
   return 0;
 }
