@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import mimic_bench.cli as cli  # noqa: E402
 import mimic_bench.plant as plant  # noqa: E402
+import mimic_bench.posterior_agreement as posterior_agreement_module  # noqa: E402
 import mimic_bench.region as region_module  # noqa: E402
 from common import (  # noqa: E402
     BENCH_DIR,
@@ -57,7 +58,7 @@ from mimic_bench import design  # noqa: E402
 from mimic_bench.calibration_spec import STORE_ENV, load_calibration_spec  # noqa: E402
 from mimic_bench.component_contracts import target_columns  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
-from mimic_bench.multi_emulator import load_emulator  # noqa: E402
+from mimic_bench.multi_emulator import EmulateResult, load_emulator  # noqa: E402
 from mimic_bench.plant import (  # noqa: E402
     PlantError,
     PlantRule,
@@ -772,7 +773,7 @@ class TestStoredPoint(BuildCase):
     """The point is a proposed set of the planted store, under the mapping its file records."""
 
     def stored_row(self, mapping):
-        planted = dataclasses.replace(self.spec, store=self.stores[mapping])
+        planted = dataclasses.replace(self.spec, declared_store=self.stores[mapping])
         [row] = stored_design(planted, self.stores[mapping], "plant-p1").rows
         return row
 
@@ -913,6 +914,19 @@ class TestRefusals(BuildCase):
             with self.subTest(planted=planted):
                 self.assertIn("--planted-store", self.refuse(planted, out=out))
                 self.assertFalse(out.exists())
+
+    def test_a_spec_with_a_null_store_is_checked_against_the_store_in_effect_only(self):
+        """The store ``--store`` or the environment names is the only calibration store; the
+        spec file declares none."""
+        spec = dataclasses.replace(self.spec, declared_store=self.base / "in-effect")
+        raw = {"store": None}
+        plant.check_outside_stores(
+            spec, raw, self.spec_path, self.base / "planted", self.base / "o"
+        )
+        with self.assertRaisesRegex(PlantError, "--planted-store"):
+            plant.check_outside_stores(
+                spec, raw, self.spec_path, self.base / "in-effect" / "p", self.base / "o"
+            )
 
     def test_a_case_variant_of_an_absent_calibration_store_is_refused_before_storing(self):
         spelled = self.spec.store.with_name(self.spec.store.name.upper())
@@ -1607,8 +1621,56 @@ def raw_field(record, key):
     return dict.__getitem__(record, key)
 
 
+def judgeable(inputs):
+    """A loaded posterior raised in memory to what the posterior agreement rule judges: the bench's
+    default settings (the fixture's are a test's), a posterior seed of its own (100 plus its region
+    seed), and each coordinate's ESS 10^6 and chain at least 20 tau, so its draws resolve any
+    tolerance. The rule's statistics are tested on hand-built records (test_posterior_agreement);
+    this tests a command's use of it on real records and draws."""
+    posterior = inputs.posterior
+    settings = raw_field(posterior, "settings")
+    seed = raw_field(posterior, "region_settings")["seed"]
+    settings.update(ess_target=1000, rhat_max=1.1, min_draws=200_000, posterior_seed=100 + seed)
+    for entry in raw_field(posterior, "convergence")["parameters"]:
+        entry["ess"] = 1e6
+        entry["chain_taus"] = max(entry["chain_taus"] or 0.0, 20.0)
+
+
 def sha256_of(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class TestRunRequest(unittest.TestCase):
+    """The request ``plant run`` binds ``--out`` to, and the options the command line gives it."""
+
+    REQUEST = {"spec_sha256": "a" * 64, "train": ["train"], "validate": None}
+    DEFAULTS = {"floor_empty": False, "min_finite_fraction": 0.95}
+
+    def test_a_format_1_request_reads_as_the_default_training_options(self):
+        out = tmp_path(self)
+        document = {"format_version": 1, **self.REQUEST}
+        (out / plant.REQUEST_JSON).write_text(json.dumps(document))
+        plant.bind_request(out, {**self.REQUEST, **self.DEFAULTS})
+        with self.assertRaisesRegex(PlantError, "floor_empty"):
+            plant.bind_request(out, {**self.REQUEST, **self.DEFAULTS, "floor_empty": True})
+
+    def test_a_request_of_another_format_is_refused(self):
+        out = tmp_path(self)
+        (out / plant.REQUEST_JSON).write_text(json.dumps({"format_version": 3, **self.REQUEST}))
+        with self.assertRaisesRegex(PlantError, "format 3"):
+            plant.bind_request(out, {**self.REQUEST, **self.DEFAULTS})
+
+    def test_the_command_line_gives_the_training_options_to_the_control(self):
+        base = ["plant", "run", "--spec", "s.yaml", "--fit", "f.yaml", "--rule", "r.yaml"]
+        base += ["--points", "p.json", "--planted-store", "ps", "--out", "o", "--train", "a"]
+        given = ["--floor-empty", "--min-finite-fraction", "0.5"]
+        for extra, expected in (([], (False, 0.95)), (given, (True, 0.5))):
+            with self.subTest(extra=extra):
+                with mock.patch.object(cli, "plant_run_command", return_value=0) as called:
+                    status, err = run(base + extra)
+                self.assertEqual(status, 0, err)
+                options = called.call_args.kwargs
+                self.assertEqual((options["floor_empty"], options["min_finite_fraction"]), expected)
 
 
 class TestRun(ScoreCase):
@@ -1661,6 +1723,37 @@ class TestRun(ScoreCase):
         stopped = [(status, made, benchmarked) for status, _, made, benchmarked in self.unconverged]
         self.assertEqual(stopped, [(2, 1, False), (2, 0, False)])
         self.assertIn("P1", self.unconverged[0][1])
+        self.assertIn("--independent-region", self.unconverged[0][1])
+
+    def test_the_training_options_reach_the_planted_emulator_and_bind_the_out(self):
+        """``floor_empty`` and ``min_finite_fraction`` go to ``emulate``'s training of the planted
+        emulator (its defaults when absent) and are part of the request ``--out`` belongs to."""
+        cases = {
+            "defaults": ({}, False, 0.95),
+            "floor_empty": ({"floor_empty": True}, True, 0.95),
+            "min_finite_fraction": ({"min_finite_fraction": 0.9}, False, 0.9),
+        }
+        for name, (options, floor_empty, fraction) in cases.items():
+            with self.subTest(name):
+                out, trained = tmp_path(self) / name, []
+
+                def stop_at_emulate(*arguments, trained=trained, **settings):
+                    trained.append(settings)
+                    return EmulateResult(2, None)
+
+                with mock.patch.object(plant, "emulate_command", stop_at_emulate):
+                    status, _, err = self.run_control(out, **options)
+                self.assertEqual(status, 2, err)
+                self.assertEqual(
+                    [(s["floor_empty"], s["min_finite_fraction"]) for s in trained],
+                    [(floor_empty, fraction)],
+                )
+                request = json.loads((out / plant.REQUEST_JSON).read_text())
+                self.assertEqual(request["floor_empty"], floor_empty)
+                self.assertEqual(request["min_finite_fraction"], fraction)
+                if options:
+                    with self.assertRaisesRegex(PlantError, next(iter(options))):
+                        self.run_control(out)
 
     def test_a_control_interrupted_at_its_last_score_goes_on_without_redoing_a_step(self):
         self.assertEqual(self.runs[0], self.runs[1])  # the second call launched no Mimic run
@@ -2093,7 +2186,8 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
 
     def scored(self, independent):
         out = tmp_path(self) / "score.json"
-        status, printed, err = self.score(out, **{"independent-region": independent})
+        with altered_inputs(judgeable):
+            status, printed, err = self.score(out, **{"independent-region": independent})
         self.assertEqual(status, 0, err)
         return json.loads(out.read_text()), printed
 
@@ -2128,14 +2222,29 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         self.assertNotIn("posterior agreement", printed)
 
     def test_known_good_an_agreeing_converged_independent_posterior_passes_in_converged_mode(self):
+        """The independent region holds P1's own draws, so every searched coordinate agrees: the
+        convergence clause is the rules met (value, threshold and flag alike), each searched
+        coordinate's agreement clause ``agree`` against ``agree``, and the score format 3."""
         document, printed = self.scored(self.twin)
-        self.assertEqual(document["format_version"], 2)
-        clause = document["gates"]["recovery"]["clauses"]["convergence"]
+        self.assertEqual(document["format_version"], 3)
+        clauses = document["gates"]["recovery"]["clauses"]
+        convergence = clauses["convergence"]
         self.assertEqual(
-            (clause["value"], clause["threshold"], clause["pass"], clause["mode"]),
-            (0.0, 0.02, True, "converged"),
+            (convergence["value"], convergence["threshold"], convergence["pass"]),
+            (True, True, True),
         )
-        record = clause["posterior_agreement"]
+        self.assertEqual(
+            (convergence["mode"], convergence["unmet"]),
+            ("converged", {"primary": [], "independent": []}),
+        )
+        searched = json.loads((self.region / "posterior.json").read_text())["searched"]
+        self.assertEqual(list(clauses["agreement"]), searched)
+        for clause in clauses["agreement"].values():
+            self.assertEqual(
+                (clause["value"], clause["threshold"], clause["pass"], clause["largest_delta"]),
+                ("agree", "agree", True, 0.0),
+            )
+        record = convergence["posterior_agreement"]
         self.assertEqual(record["posteriors"]["independent"]["region_seed"], 5)
         self.assertEqual(record["posteriors"]["primary"]["region_seed"], 1)
         for tag, name in (
@@ -2162,8 +2271,27 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
             (False, [], ["chain_length"]),
         )
 
+    def test_an_unresolved_coordinate_is_not_tested_never_passed(self):
+        """With the resolution made coarse (``RESOLUTION_ERRORS`` 10^9) no quantile is resolved:
+        each agreement clause is ``not tested`` (its flag false, against ``agree``) and judges
+        nothing, the rules still pass the convergence clause, the recovery gate names each
+        coordinate as not tested, and the score prints not tested, never PASS."""
+        with mock.patch.object(posterior_agreement_module, "RESOLUTION_ERRORS", 1e9):
+            document, printed = self.scored(self.twin)
+        recovery = document["gates"]["recovery"]
+        for clause in recovery["clauses"]["agreement"].values():
+            self.assertEqual(
+                (clause["value"], clause["threshold"], clause["pass"]),
+                ("not tested", "agree", False),
+            )
+        self.assertTrue(recovery["clauses"]["convergence"]["pass"])
+        self.assertEqual(len(recovery["not_tested"]), len(recovery["clauses"]["agreement"]))
+        self.assertTrue(printed.startswith(f"plant score: {plant.NOT_TESTED} ("), printed)
+        self.assertIn("convergence by posterior agreement: not tested (", printed)
+
     def test_the_agreement_text_follows_the_not_tested_text_on_the_printed_line(self):
         def vacuous(inputs):
+            judgeable(inputs)
             if inputs.benchmark is not None:  # the primary's inputs: the independent has none
                 raw_field(inputs.benchmark, "agreement")["vacuous"] = True
 
@@ -2182,11 +2310,13 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
     def test_known_bad_an_unconverged_independent_posterior_fails_the_recovery_gate(self):
         document, printed = self.scored(self.other_region)
         clause = document["gates"]["recovery"]["clauses"]["convergence"]
-        self.assertFalse(clause["pass"])
+        self.assertEqual((clause["value"], clause["pass"]), (False, False))
+        self.assertEqual(clause["unmet"]["primary"], [])
+        self.assertTrue(clause["unmet"]["independent"])
         record = clause["posterior_agreement"]
-        self.assertEqual(record["posteriors"]["primary"]["unmet"], [])
-        self.assertTrue(record["posteriors"]["independent"]["unmet"])
-        self.assertGreater(record["largest_difference"]["value"], 0)  # its own draws are compared
+        self.assertGreater(
+            max(abs(q["delta"]) for c in record["coordinates"] for q in c["quantiles"]), 0
+        )  # its own draws are compared
         self.assertEqual(
             (document["gates"]["recovery"]["pass"], document["verdict"]), (False, "FAIL")
         )
@@ -2200,7 +2330,8 @@ class TestScoreWithAnIndependentRegion(ScoreCase):
         ):
             with self.subTest(named=named):
                 out = tmp_path(self) / "score.json"
-                status, _, err = self.score(out, **{"independent-region": independent})
+                with altered_inputs(judgeable):
+                    status, _, err = self.score(out, **{"independent-region": independent})
                 self.assertEqual(status, 1, err)
                 self.assertIn(f"{independent / 'posterior.json'}: {named} ", err)
                 self.assertFalse(out.exists())

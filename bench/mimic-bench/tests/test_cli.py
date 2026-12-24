@@ -164,10 +164,10 @@ class TestReadmeUsage(unittest.TestCase):
                 self.assertEqual(self.disagreements(text), [f"{stage}: {option}"])
 
 
-def write_spec(directory: Path, store: Path) -> Path:
-    """The test calibration spec with its store at ``store``."""
+def write_spec(directory: Path, store: Path | None) -> Path:
+    """The test calibration spec with its store at ``store`` (null when None)."""
     raw = yaml.safe_load(MINI_STORE_SPEC.read_text())
-    raw["store"] = str(store)
+    raw["store"] = None if store is None else str(store)
     path = directory / "spec.yaml"
     path.write_text(yaml.safe_dump(raw, sort_keys=False))
     return path
@@ -267,6 +267,31 @@ class TestStoreOverride(unittest.TestCase):
                 for other in {flag, variable, self.own} - {Path(expected)}:
                     self.assertFalse(other.exists(), other)
                 shutil.rmtree(expected)
+
+    def test_a_null_store_spec_needs_the_flag_or_the_variable_as_a_table(self):
+        spec = write_spec(self.base, None)
+        arguments = ["run", "--spec", str(spec), "--set", "test", "--workers", "1"]
+        flag, variable = self.base / "flag-store", self.base / "variable-store"
+        for flag_value, variable_value, expected in (
+            (None, None, None),
+            (None, "", None),
+            (flag, None, flag),
+            (None, variable, variable),
+        ):
+            with self.subTest(flag=flag_value, variable=variable_value):
+                given = [] if flag_value is None else ["--store", str(flag_value)]
+                with mock.patch.dict(os.environ):
+                    os.environ.pop(STORE_ENV, None)
+                    if variable_value is not None:
+                        os.environ[STORE_ENV] = variable_value and str(variable_value)
+                    status, err = self.run_stage(*given, *arguments)
+                if expected is None:
+                    self.assertEqual(status, 1, err)
+                    self.assertIn("--store", err)
+                    self.assertIn(STORE_ENV, err)
+                else:
+                    self.assertEqual(status, 0, err)
+                    self.assertTrue((expected / "runs").is_dir())
 
     def test_a_relative_flag_is_made_absolute_against_the_working_directory(self):
         with mock.patch.dict(os.environ):

@@ -40,7 +40,7 @@ from mimic_bench.design import SobolDesignError
 from mimic_bench.extensions import ExtensionError
 from mimic_bench.fit_definition import FitDefinitionError
 from mimic_bench.metadata import MetadataError
-from mimic_bench.multi_emulator import SAVED_EMULATOR, EmulatorError, emulate_command
+from mimic_bench.multi_emulator import EmulatorError, emulate_command
 from mimic_bench.plant import PlantError, build_command, points_command
 from mimic_bench.plant import run_command as plant_run_command
 from mimic_bench.plant import score_command
@@ -196,29 +196,19 @@ def _run_emulate(args: argparse.Namespace) -> int:
     sets = [name.strip() for name in args.train.split(",")]
     if args.validate is not None:
         check_validation_request(args.spec, REPO_ROOT, args.validate, args.fit, sets)
-    saved: list[str] = []
-
-    def report(line: str) -> None:
-        print(line)
-        match = SAVED_EMULATOR.match(line)
-        if match is not None:
-            saved.append(match.group(1))
-
     options = {
         name: default if getattr(args, name) is None else getattr(args, name)
         for name, default in EMULATE_DEFAULTS.items()
     }
-    status = emulate_command(args.spec, REPO_ROOT, sets, report=report, **options)
+    status, identity = emulate_command(args.spec, REPO_ROOT, sets, **options)
     if status != EXIT_OK or args.validate is None:
         return status
-    if len(saved) != 1:
-        raise RuntimeError(f"emulate reported {len(saved)} saved emulator ids, expected one")
     try:
-        return validate_command(args.spec, REPO_ROOT, saved[0], args.validate, args.fit)
+        return validate_command(args.spec, REPO_ROOT, identity, args.validate, args.fit)
     except REFUSED_INPUT_ERRORS as exc:
         print(
-            f"error: {exc}\nemulator {saved[0]} is saved; validate it again with --emulator "
-            f"{saved[0]}",
+            f"error: {exc}\nemulator {identity} is saved; validate it again with --emulator "
+            f"{identity}",
             file=sys.stderr,
         )
         return EXIT_FAIL
@@ -299,7 +289,7 @@ def _run_region(args: argparse.Namespace) -> int:
 
 def _run_benchmark(args: argparse.Namespace) -> int:
     """Run the ``benchmark`` stage."""
-    return benchmark_command(
+    result = benchmark_command(
         args.spec,
         REPO_ROOT,
         args.fit,
@@ -318,6 +308,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
         score_null_fraction=args.score_null_fraction,
         allow_unvalidated=args.allow_unvalidated,
     )
+    return result.status
 
 
 def _run_check(args: argparse.Namespace) -> int:
@@ -438,6 +429,8 @@ def _run_plant(args: argparse.Namespace) -> int:
             workers=args.workers,
             timeout_s=args.timeout_s,
             allow_unvalidated=args.allow_unvalidated,
+            floor_empty=args.floor_empty,
+            min_finite_fraction=args.min_finite_fraction,
             settings={
                 "posterior": {"max_steps": args.max_steps},
                 "region": {"seed": args.region_seed},
@@ -1165,6 +1158,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--train",
         required=True,
         help="comma-separated design sets of the calibration store to fit the planted emulator on",
+    )
+    control.add_argument(
+        "--min-finite-fraction",
+        type=_number_or_text,
+        default=MIN_FINITE_FRACTION,
+        metavar="F",
+        help="the planted emulator's training option of the same name, as emulate "
+        f"--min-finite-fraction (default {MIN_FINITE_FRACTION})",
+    )
+    control.add_argument(
+        "--floor-empty",
+        action="store_true",
+        help="the planted emulator's training option of the same name, as emulate --floor-empty",
     )
     control.add_argument(
         "--validate",

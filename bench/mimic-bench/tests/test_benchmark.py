@@ -1016,7 +1016,7 @@ class TestBenchmarkCommand(BenchmarkCase):
 
     def test_known_bad_a_posterior_of_another_format_version_is_refused(self):
         """A posterior of format 1 (the inert coordinate conditioned, the chain of the searched
-        parameters only), and a format-2 record stamped 1, 4, "2" or nothing: each refused
+        parameters only), and a format-2 record stamped 1, 5, "2" or nothing: each refused
         (exit 1) by the version check, naming the file, the version found and the remedy, never
         by a later shape check, before any set is stored."""
         names = [parameter.name for parameter in self.spec.parameters.searched]
@@ -1027,7 +1027,7 @@ class TestBenchmarkCommand(BenchmarkCase):
             del document["inert"]
 
         cases = [("format-1", format_1, stored[:, :, : len(names)], "1")]
-        for value in (1, 4, "2", None):
+        for value in (1, 5, "2", None):
 
             def stamp(document, value=value):
                 if value is None:
@@ -1607,7 +1607,7 @@ class TestSearchControls(BenchmarkCase):
         """``benchmark_command`` called directly with :data:`CONTROL`'s settings (and
         ``settings``), its printed lines returned."""
         lines: list[str] = []
-        status = benchmark_module.benchmark_command(
+        result = benchmark_module.benchmark_command(
             self.spec_path,
             self.root,
             self.fit_path,
@@ -1622,7 +1622,7 @@ class TestSearchControls(BenchmarkCase):
             report=lines.append,
             **settings,
         )
-        return status, lines
+        return result.status, lines
 
     def rounds_of(self, call) -> tuple[object, list[list[str]]]:
         """``call()`` with every round's set names recorded, in order."""

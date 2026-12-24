@@ -62,7 +62,7 @@ from mimic_bench.posterior import (
     Summary,
     classify,
 )
-from mimic_bench.region import VOLUME_INTERVAL_SCOPE
+from mimic_bench.region import VOLUME_INTERVAL_SCOPE, rule_of_three_value
 from mimic_bench.report_inputs import (
     DEFAULT_WIDTH_THRESHOLD,
     LEVELS,
@@ -567,7 +567,7 @@ def _region_section(w: Writer, inputs: Inputs) -> None:
         w.add(
             f"Empty region: {best['label']}, second-largest I "
             f"{w.n(best['second_largest'], 'region')}, rule-of-three value for the volume fraction "
-            f"{w.n(best['rule_of_three_upper_bound'], 'region')}.",
+            f"{w.n(rule_of_three_value(region), 'region')}.",
             "",
         )
     w.add(

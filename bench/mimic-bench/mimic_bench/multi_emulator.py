@@ -88,7 +88,7 @@ import uuid
 import warnings
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 import joblib
 import numpy as np
@@ -120,9 +120,6 @@ EMULATORS = "emulators"
 
 EMULATOR_JSON = "emulator.json"
 """The file in an emulator's directory that its id hashes."""
-
-SAVED_EMULATOR = re.compile(r"emulator ([0-9a-f]{64}) \(")
-"""The line :func:`emulate_command` reports once an emulator is saved, capturing its id."""
 
 ENVIRONMENT_JSON = "environment.json"
 """The sidecar in an emulator's directory holding the fitting process's environment record
@@ -1162,6 +1159,14 @@ def save_when_unlocked(
             signal.signal(signum, handler)
 
 
+class EmulateResult(NamedTuple):
+    """What :func:`emulate_command` returns: the exit ``status`` and the saved emulator's
+    ``identity`` (None when none was saved)."""
+
+    status: int
+    identity: str | None
+
+
 def emulate_command(
     spec_path: Path,
     repo_root: Path,
@@ -1174,15 +1179,16 @@ def emulate_command(
     min_finite_fraction: float = MIN_FINITE_FRACTION,
     floor_empty: bool = False,
     report: Callable[[str], None] = print,
-) -> int:
+) -> EmulateResult:
     """Run ``emulate`` (locking and interruption: see the module docstring), reporting through
     ``report``. ``calibrate_set`` defaults to the last of ``sets``; ``min_finite_fraction`` and
     ``floor_empty`` are :class:`~mimic_bench.training.TrainingOptions`, recorded in the training
     identity when not default.
 
     Returns:
-        0 when the emulator is fitted and saved; 2 when SIGINT or SIGTERM ends the wait for the
-        lock or arrives during the save.
+        An :class:`EmulateResult`: status 0 when the emulator is fitted and saved; 2 when SIGINT
+        or SIGTERM ends the wait for the lock (no identity) or arrives during the save (the
+        identity of the emulator that was saved).
 
     Raises:
         CalibrationSpecError, MetadataError, ExtensionError: If the spec is refused.
@@ -1256,7 +1262,7 @@ def emulate_command(
             "was not saved",
             file=sys.stderr,
         )
-        return EXIT_ERROR
+        return EmulateResult(EXIT_ERROR, None)
     report(f"emulator {identity} ({len(emulator.models)} columns fitted in {seconds:.1f} s)")
     if late_signal is not None:
         print(
@@ -1264,7 +1270,7 @@ def emulate_command(
             f"{identity} was saved",
             file=sys.stderr,
         )
-        return EXIT_ERROR
+        return EmulateResult(EXIT_ERROR, identity)
     report(f"supported columns ({len(emulator.models)}):")
     for model in emulator.models:
         report(f"  {model.column.statistic} {model.column.label}")
@@ -1275,7 +1281,7 @@ def emulate_command(
             f"(finite in {entry.finite_fraction:.3f} of the training rows)"
         )
     report_variance_scales(emulator, calibrate_set, report)
-    return EXIT_OK
+    return EmulateResult(EXIT_OK, identity)
 
 
 def report_variance_scales(

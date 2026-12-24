@@ -99,7 +99,7 @@ from mimic_bench.store_inputs import (
 from mimic_bench.training import RunColumns, TrainingError, run_columns
 from mimic_bench.validation import emulator_gate
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 """The version of ``rescore.json``'s layout."""
 
 RESCORES = "rescores"
@@ -421,7 +421,7 @@ def _region_json(result: Region) -> dict[str, Any]:
             if result.best is None
             else {
                 **result.best.as_json(names, columns),
-                "rule_of_three_upper_bound": result.rule_of_three,
+                "rule_of_three_value": result.rule_of_three,
             }
         ),
     }

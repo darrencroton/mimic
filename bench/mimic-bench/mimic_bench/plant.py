@@ -41,7 +41,7 @@ import re
 import shlex
 import shutil
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
@@ -53,12 +53,7 @@ from mimic_bench.benchmark import benchmark_command, run_bound
 from mimic_bench.calibration_spec import CalibrationSpec, load_calibration_spec
 from mimic_bench.component_contracts import target_columns
 from mimic_bench.fit_definition import FitDefinition, load_fit_definition
-from mimic_bench.multi_emulator import (
-    SAVED_EMULATOR,
-    EmulatorError,
-    emulate_command,
-    load_emulator,
-)
+from mimic_bench.multi_emulator import EmulatorError, emulate_command, load_emulator
 from mimic_bench.posterior import (
     AGREE,
     DEFAULT_LEVELS,
@@ -73,6 +68,7 @@ from mimic_bench.posterior import (
     read_truth,
     sampled_dimension,
 )
+from mimic_bench.posterior_agreement import AGREE as AGREE_VERDICT
 from mimic_bench.posterior_agreement import PosteriorDraws, posterior_agreement, verdict_line
 from mimic_bench.provenance import sha256_bytes
 from mimic_bench.reduction import model_edges, reducer_set_identity
@@ -113,9 +109,11 @@ from mimic_bench.store_files import (
 )
 from mimic_bench.store_inputs import read_lineage
 from mimic_bench.training import (
+    MIN_FINITE_FRACTION,
     NO_RUN,
+    NoUsableRunError,
     RunColumns,
-    TrainingError,
+    TrainingOptions,
     run_columns,
     training_data,
 )
@@ -809,13 +807,15 @@ def check_outside_stores(
 ) -> None:
     """Refuse a planted store or ``out`` that is or lies inside a calibration store: the store in
     effect or the one the spec file declares (they differ under an override), compared as
-    directories.
+    directories (a spec whose ``store`` is null declares none).
 
     Raises:
         PlantError: Naming ``--planted-store`` or ``--out``.
     """
-    declared = Path(raw_spec["store"])
-    stores = [spec.store, declared if declared.is_absolute() else spec_path.parent / declared]
+    stores = [spec.store]
+    if raw_spec["store"] is not None:
+        declared = Path(raw_spec["store"])
+        stores.append(declared if declared.is_absolute() else spec_path.parent / declared)
     if any(is_or_inside(planted_store, store) for store in stores):
         raise PlantError(f"--planted-store: {planted_store} is a calibration store or inside one")
     if any(is_or_inside(out, store) for store in stores):
@@ -866,7 +866,7 @@ def build_command(
     planted_store, out = planted_store.resolve(), out.resolve()
     if out.exists():
         raise PlantError(f"--out: {out} exists")
-    planted = replace(spec, store=planted_store)
+    planted = replace(spec, declared_store=planted_store)
     row = design.SobolRow(f"{point.set_name}-0000", point.cells, 0)
     columns = tuple(design.sobol_columns(spec))
     one = design.with_keep(design.SobolDesign(point.set_name, columns, (row,), point.mapping), 1)
@@ -878,8 +878,8 @@ def build_command(
     with StoreLock(planted_store):
         try:
             data = training_data(planted, planted_store, [point.set_name])
-        except TrainingError as exc:
-            if NO_RUN not in str(exc):
+        except NoUsableRunError as exc:
+            if any(entry.reason != NO_RUN for entry in exc.excluded):
                 raise
             command = ["mimic-bench.py", "--store", str(planted_store), "run"]
             command += ["--spec", str(spec_path), "--set", point.set_name]
@@ -905,10 +905,14 @@ def build_command(
 
 
 SCORE_FORMAT_VERSION = 1
-AGREEMENT_SCORE_FORMAT_VERSION = 2
+AGREEMENT_SCORE_FORMAT_VERSION = 3
 """The format of a score judged with an independent posterior: format 1 with the independent
-region's files under ``inputs`` and the posterior agreement record in the convergence clause. A
-score without one is format 1."""
+region's files under ``inputs``, the recovery gate's ``convergence`` clause the agreement rule's
+rules (with the posterior agreement record, format
+:data:`mimic_bench.posterior_agreement.FORMAT_VERSION`) and its ``agreement`` clauses each searched
+coordinate's verdict. Format 2, whose one convergence clause held the largest quantile difference
+against an absolute tolerance, is not read again by the bench. A score without an independent
+posterior is format 1."""
 GATE_GROUPS = {
     "recovery": ("chi2_per_bin", "sigma"),
     "inert": ("total_index", "unconstrained_width"),
@@ -974,20 +978,25 @@ def _clause(value: Any, threshold: Any, passed: bool, **information: Any) -> dic
     return {"value": value, "threshold": threshold, "pass": bool(passed), **information}
 
 
-PER_PARAMETER = {"recovery": ("width", "containment"), "agreement": ("parameters",)}
+PER_PARAMETER = {
+    "recovery": ("width", "containment", "agreement"),
+    "agreement": ("parameters",),
+}
 """Each gate's clauses that are a mapping of clauses by parameter name; every other clause of a
 gate is one clause."""
 
 
 def _gate(name: str, clauses: Mapping[str, Any], not_tested: Sequence[str] = ()) -> dict[str, Any]:
     """Gate ``name`` of named clauses (:data:`PER_PARAMETER` says which are by parameter); it
-    passes when every clause does. ``not_tested`` says what the gate could not judge: its
-    clauses that judge nothing do not fail it, and are named here."""
+    passes when every clause that judges does. ``not_tested`` says what the gate could not judge:
+    its clauses that judge nothing (a clause whose value is :data:`NOT_TESTED` among them) do not
+    fail it, and are named here."""
     grouped = PER_PARAMETER.get(name, ())
     flags = [
         clause["pass"]
         for key, entry in clauses.items()
         for clause in (entry.values() if key in grouped else [entry])
+        if clause["value"] != NOT_TESTED
     ]
     return {"pass": all(flags), "not_tested": list(not_tested), "clauses": dict(clauses)}
 
@@ -1031,18 +1040,37 @@ def convergence_clause(convergence: Mapping[str, Any]) -> dict[str, Any]:
     return _clause(converged, True, converged)
 
 
-def agreement_clause(record: Mapping[str, Any]) -> dict[str, Any]:
-    """The convergence clause judged by the posterior agreement rule: its value the largest
-    quantile difference, its threshold the tolerance, its flag the rule's verdict, with the mode
-    and the whole record (:func:`mimic_bench.posterior_agreement.posterior_agreement`)."""
-    largest = record["largest_difference"]["value"]
-    return _clause(
-        largest,
-        record["tolerance"],
-        record["pass"],
+def agreement_clauses(record: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The recovery gate's convergence judged by a posterior agreement record
+    (:func:`mimic_bench.posterior_agreement.posterior_agreement`): the ``convergence`` clause, the
+    rules met by both posteriors (with each one's unmet conditions, the mode and the whole record),
+    and the ``agreement`` clauses, each searched coordinate's verdict against ``agree`` (with its
+    tolerance and its largest ``|delta|`` and resolution). A coordinate the record could not test
+    has the value :data:`NOT_TESTED`, so it judges nothing (:func:`_gate`)."""
+    rules = record["rules_met"] is True
+    convergence = _clause(
+        rules,
+        True,
+        rules,
+        unmet={role: side["unmet"] for role, side in record["posteriors"].items()},
         mode=record["mode"],
         posterior_agreement=record,
     )
+    coordinates = {}
+    for entry in record["coordinates"]:
+        rows = entry["quantiles"]
+        coordinates[entry["name"]] = _clause(
+            entry["verdict"],
+            AGREE_VERDICT,
+            entry["verdict"] == AGREE_VERDICT,
+            tolerance=entry["tolerance"],
+            largest_delta=max(abs(row["delta"]) for row in rows),
+            largest_resolution=max(
+                (row["resolution"] for row in rows if row["resolution"] is not None),
+                default=None,
+            ),
+        )
+    return convergence, coordinates
 
 
 def contained(truth: Mapping[str, Any], level: float) -> dict[str, Any]:
@@ -1090,9 +1118,10 @@ def recovery_gate(
     ``cut``), each identifiable parameter's 90% width is at most ``width_bound``, the truth of
     every searched parameter, constrained or not, is :data:`CONTAINED` in the central
     ``containment_level`` interval, the posterior converged (its recorded flag; with an
-    ``agreement`` record, that record's verdict, :func:`agreement_clause`), and the best run's
-    score per masked column is at most ``chi2_per_bin`` with no column's standardised residual
-    above ``sigma`` in magnitude.
+    ``agreement`` record, both posteriors meet the agreement rule's rules and every searched
+    coordinate agrees, :func:`agreement_clauses`, a coordinate it cannot resolve listed as not
+    tested), and the best run's score per masked column is at most ``chi2_per_bin`` with no
+    column's standardised residual above ``sigma`` in magnitude.
 
     Raises:
         PlantError: As :func:`check_recovery_rule` on the posterior's recorded levels, or if the
@@ -1129,23 +1158,26 @@ def recovery_gate(
         for i, c in enumerate(columns)
     )
     residual = _clause(magnitude, gates.sigma, magnitude <= gates.sigma, column=column)
-    return _gate(
-        "recovery",
-        {
-            "implausibility": _clause(second_largest, cut, second_largest < cut),
-            "width": widths,
-            "containment": held,
-            "convergence": (
-                convergence_clause(posterior["convergence"])
-                if agreement is None
-                else agreement_clause(agreement)
-            ),
-            "chi2_per_bin": _clause(
-                per_bin, gates.chi2_per_bin, per_bin <= gates.chi2_per_bin, columns=len(columns)
-            ),
-            "residual": residual,
-        },
+    clauses = {
+        "implausibility": _clause(second_largest, cut, second_largest < cut),
+        "width": widths,
+        "containment": held,
+    }
+    untested = []
+    if agreement is None:
+        clauses["convergence"] = convergence_clause(posterior["convergence"])
+    else:
+        clauses["convergence"], clauses["agreement"] = agreement_clauses(agreement)
+        untested = [
+            f"the posterior agreement cannot resolve {name}'s quantiles within its tolerance"
+            for name, clause in clauses["agreement"].items()
+            if clause["value"] == NOT_TESTED
+        ]
+    clauses["chi2_per_bin"] = _clause(
+        per_bin, gates.chi2_per_bin, per_bin <= gates.chi2_per_bin, columns=len(columns)
     )
+    clauses["residual"] = residual
+    return _gate("recovery", clauses, untested)
 
 
 def inert_gate(
@@ -1523,13 +1555,17 @@ def score_command(
 
 
 RUN_FORMAT_VERSION = 1
+REQUEST_FORMAT_VERSION = 2
+"""The format of ``plant-request.json``. Format 1 records no training options and reads as the
+defaults (:data:`TRAINING_DEFAULTS`)."""
+TRAINING_DEFAULTS = {"floor_empty": False, "min_finite_fraction": MIN_FINITE_FRACTION}
+"""The training options a request records, at their defaults."""
 RUN_JSON, SCORE_JSON, EMULATOR_TXT = "plant-run.json", "plant-score.json", "emulator.txt"
 REQUEST_JSON = "plant-request.json"
 """What ``plant run`` writes under ``--out`` beside each point's build ``P<N>/``: the verdict over
 the points, each point's score (``P<N>/plant-score.json``), the id of the emulator the points
 share and the request the directory belongs to (:func:`bind_request`)."""
 STEPS = ("emulate", "region", "posterior", "sensitivity", "benchmark")
-BENCHMARK_FILE = re.compile(r"(?:wrote|unchanged \(already written\)) (.+)")
 PROJECTED = re.compile(r"projected need about ([0-9]+) steps")
 """The posterior's progress line that projects the steps a chain needs (printed, not stored)."""
 
@@ -1549,6 +1585,8 @@ def run_command(
     workers: int = 8,
     timeout_s: float = RUN_TIMEOUT_S,
     allow_unvalidated: bool = False,
+    floor_empty: bool = False,
+    min_finite_fraction: float = MIN_FINITE_FRACTION,
     settings: Mapping[str, Mapping[str, Any]] | None = None,
     report: Callable[[str], None] = print,
 ) -> int:
@@ -1563,13 +1601,17 @@ def run_command(
     exists), the region with its posterior (``posterior.json`` in the directory its settings
     name), the sensitivity analysis (its file), the benchmark (rerun, it replays its stored runs
     and runs none) and the score (``P<N>/plant-score.json``). A posterior that did not converge
-    stops the control before its point's sensitivity analysis and benchmark: the score would fail
-    the point on it. ``settings`` maps a step of :data:`STEPS` to keyword settings its command
-    takes (``posterior``: of :class:`SamplerSettings`) in place of the defaults; the command line
-    gives the posterior's ``max_steps`` and the region's ``seed``, so a new seed names a new
-    region directory and its rerun samples a new posterior. A planted run that failed is run
-    again; ``out`` belongs to the request that first used it (:func:`bind_request`): the spec,
-    fit, rule and points files, ``train``, ``validate`` and the two stores, not the settings.
+    stops the control before its point's sensitivity analysis and benchmark: ``plant score`` fails
+    the point on it unless the point is judged against an independent posterior
+    (``--independent-region``), which this command does not make. The planted emulator is trained
+    as ``emulate`` trains the calibration's, with ``floor_empty`` and ``min_finite_fraction``
+    (:class:`~mimic_bench.training.TrainingOptions`; both change the training identity).
+    ``settings`` maps a step of :data:`STEPS` to keyword settings its command takes (``posterior``:
+    of :class:`SamplerSettings`) in place of the defaults; the command line gives the posterior's
+    ``max_steps`` and the region's ``seed``, so a new seed names a new region directory and its
+    rerun samples a new posterior. A planted run that failed is run again; ``out`` belongs to the
+    request that first used it (:func:`bind_request`): the spec, fit, rule and points files,
+    ``train``, ``validate``, the training options and the two stores, not the settings.
 
     Returns:
         0 when the verdict is written; 2 when a point's posterior did not converge; else the first
@@ -1583,8 +1625,15 @@ def run_command(
             ``allow_unvalidated``), a store placement :func:`check_outside_stores` refuses, and an
             ``out`` of another request; then as each step's command raises.
         PosteriorError: Before anything runs, for posterior settings the region would refuse.
+        TrainingError: Before anything runs, for a ``min_finite_fraction`` that is not a number in
+            (0, 1] or a ``floor_empty`` that is not a boolean; then as the training data's reader.
     """
+    training = TrainingOptions(min_finite_fraction=min_finite_fraction, floor_empty=floor_empty)
     steps = {step: dict((settings or {}).get(step, {})) for step in STEPS}
+    steps["emulate"] |= {
+        "min_finite_fraction": training.min_finite_fraction,
+        "floor_empty": training.floor_empty,
+    }
     spec = load_calibration_spec(spec_path, repo_root)
     rule, rule_bytes = load_rule(rule_path, spec)
     gates = parse_gates(rule.gates)
@@ -1610,7 +1659,8 @@ def run_command(
     request = {f"{name}_sha256": sha256_bytes(path.read_bytes()) for name, path in files.items()}
     stores = {"calibration_store": spec.store, "planted_store": planted_store}
     request |= {name: str(path.resolve()) for name, path in stores.items()}
-    bind_request(out, {**request, "train": list(train), "validate": validate})
+    request |= {"train": list(train), "validate": validate, **asdict(training)}
+    bind_request(out, request)
     swarm, polish = run_bound(len(spec.parameters.searched), **steps["benchmark"])
     report(
         f"plant run: {rule.count} point(s), at most {rule.count * (1 + swarm + polish)} Mimic runs "
@@ -1659,7 +1709,7 @@ def run_command(
                 **{**common, "report": _tee(report, sampled)}, **steps["region"],
             )  # fmt: skip
         convergence = json.loads((region / POSTERIOR_JSON).read_bytes())["convergence"]
-        if convergence["converged"] is not True:  # the score would fail it: run nothing more
+        if convergence["converged"] is not True:  # run nothing more
             need = [
                 f" (projected need about {m.group(1)} steps)"
                 for m in map(PROJECTED.search, sampled)
@@ -1667,8 +1717,10 @@ def run_command(
             ]
             print(
                 f"error: {label}: the posterior did not converge in {convergence['steps']} steps"
-                f"{need[-1] if need else ''}, so the point would fail; run again with a larger "
-                "--max-steps and another --region-seed",
+                f"{need[-1] if need else ''}; plant score fails a point whose posterior did not "
+                "converge unless it is judged against an independent posterior "
+                "(--independent-region): run again with a larger --max-steps and another "
+                "--region-seed, or score the point by hand with --independent-region",
                 file=sys.stderr,
             )
             return 2
@@ -1679,16 +1731,14 @@ def run_command(
                 planted_spec_path, repo_root, identity, substeps=substeps, report=report,
                 **steps["sensitivity"],
             )  # fmt: skip
-        lines: list[str] = []
-        status = benchmark_command(
+        status, benchmark = benchmark_command(
             planted_spec_path, repo_root, planted_fit_path, identity, region, workers=workers,
-            timeout_s=timeout_s, **{**common, "report": _tee(report, lines)}, **steps["benchmark"],
+            timeout_s=timeout_s, **common, **steps["benchmark"],
         )  # fmt: skip
         if status != 0:
             return status
-        [benchmark] = [m.group(1) for m in map(BENCHMARK_FILE.fullmatch, lines) if m]
         score_command(
-            planted_spec_path, repo_root, planted_fit_path, truth, region, Path(benchmark),
+            planted_spec_path, repo_root, planted_fit_path, truth, region, benchmark,
             sensitivity, rule_path, points_path, label, built / SCORE_JSON,
         )  # fmt: skip
     return _verdict(out, labels, report)
@@ -1700,10 +1750,11 @@ def bind_request(out: Path, request: Mapping[str, Any]) -> None:
     builds, emulator and scores are never taken for another's.
 
     Raises:
-        PlantError: Naming ``--out`` and each field that differs.
+        PlantError: Naming ``--out`` and each field that differs, or the format of a request
+            that is neither :data:`REQUEST_FORMAT_VERSION` nor 1.
     """
     path = out / REQUEST_JSON
-    document = {"format_version": RUN_FORMAT_VERSION, **request}
+    document = {"format_version": REQUEST_FORMAT_VERSION, **request}
     out.mkdir(parents=True, exist_ok=True)
     # Published whole and never replaced: written beside itself, then hard-linked into place,
     # which fails when a receipt is there (of two controls started together, one wins).
@@ -1717,6 +1768,16 @@ def bind_request(out: Path, request: Mapping[str, Any]) -> None:
     finally:
         draft.unlink()
     recorded, _ = read_json_object(path, "plant request", PlantError)
+    version = recorded.get("format_version")
+    if type(version) is not int:
+        version = repr(version)
+    if version == 1:
+        recorded = {**TRAINING_DEFAULTS, **recorded}
+    elif version != REQUEST_FORMAT_VERSION:
+        raise PlantError(
+            f"--out: {path} is format {version}, not {REQUEST_FORMAT_VERSION} (or 1); give "
+            "another --out"
+        )
     differ = [key for key in request if recorded.get(key) != request[key]]
     if differ:
         raise PlantError(
@@ -1758,10 +1819,9 @@ def _shared_emulator(
             return identity
         except (EmulatorError, RegionError, SensitivityError) as exc:
             report(f"plant run: emulator {identity} does not serve {spec.source}: {exc}; refitting")
-    lines: list[str] = []
-    if emulate_command(spec.source, repo_root, train, report=_tee(report, lines), **options):
+    status, identity = emulate_command(spec.source, repo_root, train, report=report, **options)
+    if status != 0:
         return None
-    [identity] = [m.group(1) for m in map(SAVED_EMULATOR.match, lines) if m]
     write_atomic(recorded, f"{identity}\n".encode("utf-8"))
     return identity
 
