@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/module_interface.h"
 #include "core/module_registry.h"
 #include "include/globals.h"
 #include "include/types.h"
@@ -143,6 +144,37 @@ static inline void set_sham_test_parameters(const char *override_name, const cha
     }
     sham_add_parameter(sham_parameter_names[k], sham_default_values[k]);
   }
+}
+
+/** Snapshots of sham_test_context() */
+#define SHAM_TEST_CONTEXT_SNAPSHOTS 8
+
+/**
+ * Test fixture: the context of one snapshot of a small run. The box is 10 Mpc/h at h = 0.5, a
+ * volume of 8000 Mpc^3, and the eight snapshots have the redshifts below, which are exact.
+ */
+static inline struct SnapshotContext sham_test_context(int snapshot) {
+  static const double redshifts[SHAM_TEST_CONTEXT_SNAPSHOTS] = {9.0, 7.0, 4.0,  3.0,
+                                                                1.5, 1.0, 0.25, 0.0};
+  reset_config();
+  MimicConfig.BoxSize = 10.0;
+  MimicConfig.Hubble_h = 0.5;
+  MimicConfig.Snaplistlen = SHAM_TEST_CONTEXT_SNAPSHOTS;
+  memcpy(MimicConfig.ZZ, redshifts, sizeof(redshifts));
+  const struct SnapshotContext ctx = {snapshot, redshifts[snapshot], 0.0, &MimicConfig};
+  return ctx;
+}
+
+/** Test fixture: one row of a snapshot, its galaxy as the core creates it but for ShamVpeak */
+static inline void sham_test_row(struct Halo *halo, struct GalaxyData *galaxy, int type,
+                                 long long id, float vpeak) {
+  memset(halo, 0, sizeof(*halo));
+  memset(galaxy, 0, sizeof(*galaxy));
+  init_galaxy_defaults(galaxy);
+  halo->Type = type;
+  halo->UniqueGalaxyID = id;
+  halo->galaxy = galaxy;
+  galaxy->ShamVpeak = vpeak;
 }
 
 #endif /* SHAM_TEST_FIXTURES_H */
