@@ -65,7 +65,7 @@ A negative answer is a result. Only rows marked **Stop** mean the instrument can
 | Validation `marginal` | An interval crosses a threshold | Caveat |
 | Validation `not judged` | The fit declares no criterion | A quoted result needs a `validation` block declared before validating, its thresholds adapted to your columns ([The validation verdict](../../../bench/mimic-bench/README.md#the-validation-verdict)) |
 | Empty region | No sampled emulator point passed; the region prints an upper bound on the volume | A result; run the benchmark before stating it. Its posterior covers the whole box, so a `predict` from it describes no consistent population. |
-| Posterior not converged | Intervals are not final | Caveat, or a new region with another `--seed` and larger `--max-steps`. One short only of chain length: `posterior-agree` judges it against an independent region at another `--seed`, passing the pair when their central quantiles agree |
+| Posterior not converged | Intervals are not final | Caveat, or a new region with another `--seed` and larger `--max-steps`. One short only of chain length: `posterior-agree` judges it against an independent region at another `--seed`, passing the pair when each posterior converged or misses only the chain length and their central quantiles agree |
 | Another wave? | Is the region still moving | Propose waves from the region of the fit you will benchmark. Declare `wave_stop_change` before the first region; stop at `met` with a passing validation on the wave's hold-out; at `undetermined`, recompute both regions with a larger `--n`. |
 | `searches disagree in ...` | The searches did not narrow to one answer | Read the tightening; new `--seeds` cost another bound. |
 | `vacuous` | No parameter is constrained | The best point is one of many: quote scores, not values |
@@ -95,7 +95,7 @@ The box and the snapshot union are in the run key, so pilot runs at another box 
 
 ## Adding things
 
-- **An observation table**: a CSV and sidecar under `observations/` ([the sidecar schema](../../../observations/README.md#the-sidecar-schema)), its values, h powers, IMF and error meanings checked against the paper before it enters a fit (a conversion copied from a figure placed one table 0.05 dex off in mass), then a `table` target with its conversion and witness ([Statistics and targets](../../../bench/mimic-bench/README.md#statistics-and-targets)). It is a spec edit: make it before the design.
+- **An observation table**: a CSV and sidecar under `observations/` ([the sidecar schema](../../../observations/README.md#the-sidecar-schema)), its values, h powers, IMF and error meanings checked against the paper before it enters a fit (check the mass conversion independently of the plotted values), then a `table` target with its conversion and witness ([Statistics and targets](../../../bench/mimic-bench/README.md#statistics-and-targets)). It is a spec edit: make it before the design.
 - **A statistic**: a built-in kind with `select` first; a fraction is the shipped `selection_fraction` extension; anything else is an extension file ([Extending the Calibration Instrument](../../../docs/DEVELOPER-GUIDE.md#extending-the-calibration-instrument)).
 - **A structure**: build it with `mimic-modules`; then its `parameter_ranges.yaml` with a reason per entry, its own spec, design, planted control and calibration ([A new model package](../../../docs/DEVELOPER-GUIDE.md#a-new-model-package)).
 

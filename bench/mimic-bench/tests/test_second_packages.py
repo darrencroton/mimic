@@ -275,7 +275,7 @@ class TestSage26Spec(unittest.TestCase):
         cls.spec = load_calibration_spec(SAGE26_SPEC, REPO_ROOT)
         cls.sage16 = load_calibration_spec(SAGE16_SPEC, REPO_ROOT)
 
-    def test_what_is_run(self):
+    def test_sage26_uses_the_full_mini_millennium_box_at_ten_substeps(self):
         spec = self.spec
         self.assertEqual((spec.model, spec.simulation), ("sage26", "mini-millennium"))
         self.assertEqual(
@@ -398,7 +398,7 @@ class TestShamSpec(unittest.TestCase):
     def setUpClass(cls):
         cls.spec = load_calibration_spec(SHAM_SPEC, REPO_ROOT)
 
-    def test_what_is_run(self):
+    def test_sham_uses_the_full_horizontal_box_and_double_schechter_extension(self):
         spec = self.spec
         self.assertEqual((spec.model, spec.simulation), ("sham", "micro-uchuu-horizontal"))
         self.assertEqual((spec.box.first_file, spec.box.last_file), (0, 3))
@@ -457,12 +457,14 @@ class TestShamSpec(unittest.TestCase):
         observed = fit.observed("smf_z0")
         self.assertEqual(len(observed), 14)
         centres = np.array([column.column.centre for column in observed])
-        module = load_extension_module()
-        expected = module.double_schechter(
-            centres,
-            (49,),
-            self.spec.statistics[0].redshifts,
-            **dict(self.spec.statistics[0].target.params)
+        p = dict(self.spec.statistics[0].target.params)
+        h = p["h_sim"] / p["h_obs"]
+        r = 10.0 ** (centres - p["log_mstar"] + 2 * math.log10(h))
+        expected = np.log10(
+            math.log(10.0)
+            * h**3
+            * np.exp(-r)
+            * (p["phi1"] * r ** (1 + p["alpha1"]) + p["phi2"] * r ** (1 + p["alpha2"]))
         )
         np.testing.assert_allclose([c.value for c in observed], expected, rtol=0, atol=1e-12)
         self.assertTrue(all(c.sigma == 0.1 for c in observed))

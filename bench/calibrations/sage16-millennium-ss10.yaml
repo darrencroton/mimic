@@ -9,7 +9,7 @@
 # agree; and the best run is labelled consistent at the fit definition's implausibility cut. The
 # file records where the values came from; it does not judge the statistics the spec holds back.
 #
-# `parameters` are the searched parameters in the spec's order, in physical units, copied from the
+# `parameters` are the searched parameters in the spec's order, dimensionless, copied from the
 # `best` block of the benchmark's `benchmark.json`. Each equals the value in the best run's stored
 # run file (`run.yaml`, under `best_run` below) and reads back as the same float. The run file's
 # other parameters (GlobalBaryonFraction, AGNrecipe and RecycleFraction) hold the template's
@@ -42,7 +42,7 @@ parameter_ranges:
   path: models/sage16/parameter_ranges.yaml
   sha256: 3c741447c6b0b80d2c8f0ca0234a3064a69dc72ffdc4b4f5bec8977e22937209
 
-# The 12 searched parameters, in physical units.
+# The 12 searched parameters, dimensionless run-file values.
 parameters:
   SfrEfficiency: 0.03712852318263306
   StarFormingDiskFactor: 3.8298828839731316
