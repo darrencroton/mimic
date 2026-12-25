@@ -377,6 +377,28 @@ def configure_plot_profile(params, param_file, verbose=False):
         print(f"Loaded plot profiles: {loaded}")
 
 
+def read_mimic_yaml(path):
+    """
+    A YAML file that Mimic reads too, with its whole numbers in decimal, as Mimic takes them.
+
+    PyYAML follows YAML 1.1, where a leading zero makes a number octal: 010 would be 8.
+    """
+    import yaml
+
+    class DecimalLoader(yaml.SafeLoader):
+        """SafeLoader, but for a whole number with leading zeros."""
+
+    def construct_int(loader, node):
+        digits = loader.construct_scalar(node).lstrip("+-")
+        if digits.startswith("0") and digits.isdecimal():
+            return int(node.value, 10)
+        return loader.construct_yaml_int(node)
+
+    DecimalLoader.add_constructor("tag:yaml.org,2002:int", construct_int)
+    with open(path, "r") as f:
+        return yaml.load(f, Loader=DecimalLoader) or {}  # a SafeLoader subclass
+
+
 class MimicParameters:
     """Class to parse and store Mimic parameter file settings."""
 
@@ -482,10 +504,7 @@ class MimicParameters:
 
     def parse_yaml_file(self):
         """Parse YAML format parameter file."""
-        import yaml
-
-        with open(self.param_file, "r") as f:
-            config = yaml.safe_load(f) or {}
+        config = read_mimic_yaml(self.param_file)
 
         model_config = config.get("model") or {}
         simulation_config_run = config.get("simulation") or {}
@@ -515,8 +534,7 @@ class MimicParameters:
         sim_config = {}
         if simulation_config_path:
             sim_config_path = resolve_relative_path(simulation_config_path, self.param_file)
-            with open(sim_config_path, "r") as f:
-                sim_config = yaml.safe_load(f) or {}
+            sim_config = read_mimic_yaml(sim_config_path)
 
         if model_config:
             self.params["ModelName"] = model_name

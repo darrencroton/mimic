@@ -511,8 +511,8 @@ help:
 	@echo "  make tests-integration  - Run integration tests only"
 	@echo "  make tests-scientific   - Run scientific tests only"
 	@echo "  make tests-horizontal-v3 - Run the version 3 reader, retention and identity battery and the mini-millennium-horizontal package tests on committed fixtures"
-	@echo "  make tests-snapshot-global - Run the post_snapshot phase, typed callback/schema, sham_rank_match and hod_populate batteries on the committed horizontal fixtures"
-	@echo "  make tests-snapshot-global-sham - Run the sham_rank_match unit and end-to-end tests under MODEL=sham on the micro-uchuu-ascii-horizontal fixture"
+	@echo "  make tests-snapshot-global - Run the post_snapshot phase, typed callback/schema, sham and hod_populate batteries on the committed horizontal fixtures"
+	@echo "  make tests-snapshot-global-sham - Run the unit and end-to-end tests of the sham package on the micro-uchuu-ascii-horizontal fixture, and its history test on that of mini-millennium-horizontal"
 	@echo "  make tests-snapshot-global-hod - Run the hod_populate unit and end-to-end tests under MODEL=hod on the micro-uchuu-ascii-horizontal fixture"
 	@echo "  make tests-snapshot-global-identity - Compare disabled-mode post_snapshot output with the pinned pre-feature reference commit (cached worktrees; about a minute; REFERENCE_COMMIT=<hash> overrides)"
 	@echo "  make tests-reference-identity REFERENCE_COMMIT=<hash> - Require byte-identical galaxy output between an ancestor commit and HEAD on real mini-Millennium (manual, 12 legs, or the 4 legs of each model REFERENCE_IDENTITY_MODELS names; the reference must carry each selected model with HEAD's run files; the byte gate for performance work; REFERENCE_IDENTITY_HEAD_EXTRA_CFLAGS/_LDFLAGS gate a candidate build)"
@@ -528,7 +528,7 @@ help:
 	@echo ""
 	@echo "Options:"
 	@echo "  Defaults: MODEL=sage16 SIMULATION=mini-millennium"
-	@echo "  make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal - Build the SHAM example (horizontal only)"
+	@echo "  make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal - Build the SHAM example"
 	@echo "  make SIM=mini-millennium                    - Shorthand for SIMULATION=<name>"
 	@echo "  make USE-HDF5=no                       - Disable HDF5 support"
 	@echo "  make USE-MPI=yes                       - Enable MPI support"
@@ -975,7 +975,7 @@ tests-horizontal-v3:
 
 # Snapshot-global fixture battery (tests/manual/run_snapshot_global_battery.py has the steps,
 # the marker policy and the restore of the caller's generated code; rebuild with `make` after).
-# The -sham and -hod targets run only the sham_rank_match and hod_populate groups. Needs no real
+# The -sham and -hod targets run only the sham and hod_populate groups. Needs no real
 # dataset.
 SG_RUNNER := MODEL='$(MODEL)' SIMULATION='$(SIMULATION)' $(PYTHON) tests/manual/run_snapshot_global_battery.py
 

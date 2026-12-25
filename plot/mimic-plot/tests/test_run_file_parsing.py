@@ -3,7 +3,8 @@
 Unit tests for how mimic-plot.py reads a YAML run file.
 
 Covers: the plotter reads every run file the sham package ships, each of which sets
-model.seed_all_subhalos, and refuses a model key it does not know. Needs no Mimic output.
+model.seed_all_subhalos, refuses a model key it does not know, and reads a whole number written
+with leading zeros in decimal, as Mimic does. Needs no Mimic output.
 """
 
 import runpy
@@ -55,12 +56,35 @@ def test_an_unknown_model_key_is_refused():
             raise AssertionError("an unknown model key was accepted")
 
 
+def test_leading_zeros_do_not_make_a_number_octal():
+    """010 is ten in the run file and in the simulation file it names, as strtol(,, 10) reads it."""
+    config = yaml.safe_load(SHAM_RUN_FILES[0].read_text())
+    package = REPO_ROOT / "simulations" / config["simulation"]["name"] / "simulation_info.yaml"
+    simulation = yaml.safe_load(package.read_text())
+    config["input"] = {"first_file": "FIRST", "last_file": "LAST"}
+    config["modules"]["parameters"]["ShamTargetRedshift"] = "REDSHIFT"
+    simulation["simulation"]["box_size"] = "BOX"
+    for text, number in (("010", 10), ("+0017", 17), ("-010", -10), ("0", 0), ("10", 10)):
+        with tempfile.TemporaryDirectory(prefix="mimic_run_file_") as directory:
+            path = Path(directory) / "run.yaml"
+            simulation_file = Path(directory) / "simulation.yaml"
+            simulation_file.write_text(yaml.safe_dump(simulation).replace("BOX", text))
+            config["simulation"]["config"] = str(simulation_file)
+            run_text = yaml.safe_dump(config).replace("REDSHIFT", text)
+            path.write_text(run_text.replace("FIRST", "0").replace("LAST", text))
+            params = read_run_file(path)
+        assert params["EnabledModules"]["parameters"]["ShamTargetRedshift"] == number, text
+        assert params["LastFile"] == number, text
+        assert params["BoxSize"] == number, text
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     return run_test_suite(
         [
             test_every_shipped_sham_run_file_is_read,
             test_an_unknown_model_key_is_refused,
+            test_leading_zeros_do_not_make_a_number_octal,
         ],
         "Run file parsing (test_run_file_parsing.py)",
     )
