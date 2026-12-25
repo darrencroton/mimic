@@ -1,0 +1,62 @@
+module:
+  name: sham_match_stellar_mass
+  description: >-
+    Gives the halos and subhalos of each output snapshot a stellar mass by matching their order in a
+    halo property to a target stellar mass function, with optional scatter, and records what became
+    of every row.
+
+  supported_processing_modes: [process_snapshot]
+
+  # Every whole-population quantity comes through src/core/snapshot_collectives.h, so the module may
+  # run across MPI tasks.
+  snapshot_distribution: collective
+
+  # sham_match_stellar_mass.c is implicit, and sham_halo_history lists the shared sources: the
+  # unit-test runner links every listed file, so a second entry would link one twice.
+  additional_files: []
+
+  dependencies:
+    properties:
+      - Type
+      - UniqueGalaxyID
+      - Mvir
+      - Vmax
+      - ShamVpeak
+      - ShamMpeak
+      - ShamMpeakHistory
+      - ShamSnapResolved
+      - ShamNpeak
+      - ShamMajorMergerMass
+      - ShamVmaxAtMpeak
+      - ShamVvirAtMpeak
+      - StellarMass
+      - StellarMassStatus
+      - ShamGhost
+    parameters:
+      - ShamSeed
+      - ShamPersistentScatter
+      - ShamMinVpeak
+      - ShamCompletenessFraction
+      - ShamMinParticles
+      - ShamStellarMassProperty
+      - ShamStellarMassAlpha
+      - ShamStellarMassEpoch
+      - ShamStellarMassScatter
+      - ShamStellarMassTargetTable
+      - ShamStellarMassTargetRedshift
+      - ShamTargetLogMstar
+      - ShamTargetPhi1
+      - ShamTargetAlpha1
+      - ShamTargetPhi2
+      - ShamTargetAlpha2
+      - ShamTargetHubble
+      - ShamTargetLogMassFloor
+      - ShamTargetRedshiftMax
+
+  tests:
+    unit: _tests/test_unit_sham_match_stellar_mass.c
+    integration: _tests/test_integration_sham_match_stellar_mass.py
+    scientific: []
+
+  docs:
+    physics: README.md

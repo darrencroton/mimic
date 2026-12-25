@@ -163,6 +163,12 @@ struct MimicConfig {
    * configuration. Not recorded in output metadata, as it changes no output. */
   int ForestChunks;
 
+  /* Whether every halo with no surviving progenitor galaxy gets a new galaxy
+   * (model.seed_all_subhalos): 0 (default) for FoF centrals only, 1 for satellite
+   * halos too. The rule is descendant_gets_new_galaxy() (src/core/inheritance.h).
+   * HDF5 output records it as RunProperties/SeedAllSubhalos only when it is 1. */
+  int SeedAllSubhalos;
+
   /* output parameters */
   int64_t TargetFileSize;
   int64_t ForestsPerFile;

@@ -1,0 +1,26 @@
+module:
+  name: sham_retire_orphans
+  description: >-
+    Survival module that keeps no lost subhalo: turns every Type 2 row to Type 3 once per snapshot,
+    after sham_halo_history has recorded its merger.
+
+  supported_processing_modes: [process_full_halo]
+
+  # sham_retire_orphans.c is implicit. It also uses ../../shared/sham_pipeline.c, which
+  # sham_halo_history lists: the unit-test runner links every listed file, so a second entry would
+  # link it twice.
+  additional_files: []
+
+  dependencies:
+    properties:
+      - Type
+    parameters: []
+
+  tests:
+    unit:
+      - _tests/test_unit_sham_retire_orphans.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

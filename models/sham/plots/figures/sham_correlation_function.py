@@ -17,13 +17,14 @@ default [10.0, 10.5]). Error bars are Poisson errors on the pair counts.
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figures import AXIS_LABEL_SIZE, SAMPLE_LABEL, setup_legend, setup_plot_fonts
+from figures import AXIS_LABEL_SIZE, SAMPLE_LABEL, setup_legend
 from output_utils import (
     check_required_fields,
     get_profile_axes,
     log_radial_edges,
     require_full_box,
     save_and_close_figure,
+    setup_figure,
     xi_series,
 )
 
@@ -32,6 +33,8 @@ PLOT_XLIM = (0.1, 20.0)  # comoving Mpc/h
 PLOT_YLIM = (1.0e-2, 1.0e4)
 BINS_PER_DEX = 5
 DEFAULT_THRESHOLDS = (10.0, 10.5)  # log10(M*/Msun)
+# Longest lower error bar, as a fraction of xi, so that its end stays positive on the log axis
+MAX_LOWER_ERROR_FRACTION = 0.999
 COLOURS = ("#0173b2", "#c44e52", "#029e73", "#de8f05", "#8172b3", "#937860")
 
 
@@ -104,12 +107,12 @@ def plot(
     with np.errstate(divide="ignore"):
         log_mstar = np.log10(galaxies.StellarMass.astype(np.float64) * 1.0e10 / h)
 
-    fig, ax = plt.subplots(figsize=(8, 6))
-    setup_plot_fonts(ax)
+    fig, ax = setup_figure()
     drawn = 0
     skipped = []
     hidden = []
-    for threshold, colour in zip(thresholds, COLOURS * (len(thresholds) // len(COLOURS) + 1)):
+    colours = COLOURS * (len(thresholds) // len(COLOURS) + 1)  # repeated, so never too few
+    for threshold, colour in zip(thresholds, colours, strict=False):
         sample = member & (log_mstar >= threshold)
         n_sample = int(sample.sum())
         if n_sample < 2:
@@ -130,10 +133,10 @@ def plot(
             continue
         if n_hidden:
             hidden.append(f"log M* >= {threshold:g}: {n_hidden}")
-        lower = np.minimum(xi_err[shown], 0.999 * xi[shown])
+        lower = np.minimum(xi_err[shown], MAX_LOWER_ERROR_FRACTION * xi[shown])
         if verbose:
             print(f"  log M* >= {threshold:g}: sample={n_sample}, bins={nbins}")
-            for r, x, e, d in zip(r_centre, xi, xi_err, dd):
+            for r, x, e, d in zip(r_centre, xi, xi_err, dd, strict=True):
                 print(f"  r={r:8.3f}  xi={x:12.4f} +- {e:.4f}  DD={d}")
         ax.errorbar(
             r_centre[shown],
@@ -144,7 +147,7 @@ def plot(
             ms=5,
             capsize=2,
             label=(
-                f"$\\log M_* \\geq {threshold:g}$,  "
+                rf"$M_* \geq 10^{{{threshold:g}}}\,M_\odot$,  "
                 f"$n$ = {n_sample / box_volume:.2e} (Mpc/h)$^{{-3}}$"
             ),
         )

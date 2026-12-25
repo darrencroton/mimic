@@ -94,6 +94,7 @@ Summary table; full per-key semantics, parse behavior, and the simulation_info-v
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `model.name` | string | required | Must match the compiled model (`MIMIC_COMPILED_MODEL`) or startup fails |
+| `model.seed_all_subhalos` | exactly `true` or `false` | `false` | `true` creates a galaxy on every halo that inherits none, satellites included (`false`: FoF centrals only). Run-file only; `MimicConfig.SeedAllSubhalos`. Recorded as `RunProperties/SeedAllSubhalos` = 1 only when on. Consequences: `docs/USER-GUIDE.md`, Run File Structure |
 | `simulation.name` | string | required | Selects `simulations/<name>/`; loads its `simulation_info.yaml` |
 | `simulation.config` | string | from sim pkg | Path to the simulation_info file (rarely overridden) |
 | `simulation.cosmology.omega_matter` | double | sim pkg | Ωm |
@@ -126,11 +127,11 @@ Summary table; full per-key semantics, parse behavior, and the simulation_info-v
 | `MaxDynamicSubsteps` | int (top-level) | 200 | 1 to 100000 (`MAX_SUBSTEPS_PER_SNAPSHOT`). Safety ceiling, NOT a resolution target: dynamic scheme computes `n = ceil(dt × SubSteps / t_dyn)` clamped to `[MinDynamicSubsteps, MaxDynamicSubsteps]`, with `t_dyn = Rvir/Vvir`, per FoF group (`src/core/timestep.c`) |
 | `plotting.profile` | string | none | Repo-relative path ONLY to a plot profile YAML; absolute paths rejected |
 | `modules.pre_timestep` | list | optional | Modules run once per snapshot before substepping |
-| `modules.phases` | ordered map | required for physics | User-named substep phases, executed in YAML order, max 32; each maps to module lists with modes `process_full_halo` / `process_per_event` / `process_by_galaxy`, or is the one rate phase, whose entries are all `process_rates` (refused mixed with another mode, in a second phase, or in any fixed phase) |
+| `modules.phases` | ordered map | optional | User-named substep phases, executed in YAML order, max 32; each maps to module lists with modes `process_full_halo` / `process_per_event` / `process_by_galaxy`, or is the one rate phase, whose entries are all `process_rates` (refused mixed with another mode, in a second phase, or in any fixed phase) |
 | `modules.post_timestep` | list | optional | Modules run once per snapshot after substepping |
-| `modules.post_snapshot` | list | optional (horizontal only) | `process_snapshot` modules run once per snapshot over the whole population, after the FoF sweep and before inheritance/output; absent/`null`/`[]` = none; a non-empty list is rejected under a vertical reader |
+| `modules.post_snapshot` | list | optional (horizontal only) | `process_snapshot` modules run once per snapshot, after the FoF sweep and before inheritance/output, each call on its own task's rows (with more than one task the module must declare `snapshot_distribution: collective` and use the snapshot collectives for whole-population quantities); absent/`null`/`[]` = none; a non-empty list is rejected under a vertical reader |
 | `modules.rate_integration` | map | optional; defaults below | Settings of the rate phase; refused when no phase under `modules.phases` runs `process_rates`, and on an unknown key. Six keys, each optional: `scheme`, `relative_tolerance`, `absolute_tolerance`, `max_steps_per_segment`, `max_rejections_per_step` (an integer of at least 20, `RATE_MIN_REJECTIONS_PER_STEP` in `src/core/rate_integrator.h`) and `check_purity`. Key table with ranges and refusals: `references/all-config-keys.md`; the user-facing meaning of each key (and how to choose the scheme): `docs/USER-GUIDE.md`, Run File Structure. Defaults are `RATE_DEFAULT_*` in `src/core/rate_integrator.h` (`check_purity` defaults to `false`); `rate_integration` is also a reserved phase name |
-| `modules.parameters` | map | per model | Flat `name: value` map read by `model_get_double/int/string`; no defaults — a missing parameter fails module init, and a key no configured module reads (misspelt, stale) is refused at startup by `module_system_refuse_unread_parameters()`, called from `main()` after every `init()`, naming each key and its value; a key given twice in any mapping of a run file is refused earlier, at load (`refuse_repeated_keys()`); `model_has_param` counts as a read. Parameters are model-local: `hod_populate` takes ten (`HODLogMmin`, `HODSigmaLogM`, `HODLogM0`, `HODLogM1`, `HODAlpha`, `HODSeed`, `HODConcA`, `HODConcLogMpivot`, `HODConcB`, `HODConcC`) and `sham_rank_match` nine (`ShamTargetLogMstar`, `ShamTargetPhi1`, `ShamTargetAlpha1`, `ShamTargetPhi2`, `ShamTargetAlpha2`, `ShamTargetHubble`, `ShamTargetLogMassFloor`, `ShamTargetRedshiftMax`, `ShamMinVpeak`), declared in the module's `module_info.yaml`, not framework keys; record creation itself adds no run-file key |
+| `modules.parameters` | map | per model | Flat `name: value` map read by `model_get_double/int/string`; the core supplies no defaults — a missing required parameter fails module init (a module may declare optional parameters or mutually exclusive alternatives and check which ones its configuration needs), and a key no configured module reads (misspelt, stale) is refused at startup by `module_system_refuse_unread_parameters()`, called from `main()` after every `init()`, naming each key and its value; a key given twice in any mapping of a run file is refused earlier, at load (`refuse_repeated_keys()`); `model_has_param` counts as a read. Parameters are model-local: `hod_populate` takes ten (`HODLogMmin`, `HODSigmaLogM`, `HODLogM0`, `HODLogM1`, `HODAlpha`, `HODSeed`, `HODConcA`, `HODConcLogMpivot`, `HODConcB`, `HODConcC`), `sham_halo_history` two (`ShamHistoryMinParticles`, `ShamMajorMergerRatio`), and the two `sham` matching modules share the seed, the scatter persistence and the floor and add `ShamStellarMass*` and `ShamTarget*`, or `ShamBlackHoleMass*` and `ShamBlackHoleTarget*` (some are text, such as `ShamStellarMassProperty`; each module's README has the table), declared in the module's `module_info.yaml`, not framework keys; record creation itself adds no run-file key |
 
 **Unit scalar form** (`box_size`, `particle_mass`): either a bare number — interpreted as already in Mimic's reference units (mass 1e10 Msun/h, length Mpc/h) — or a map `{value: <num>, units: <label>, h_convention: <carried|free|none>}` converted at load. Only `value`, `units`, `h_convention` are accepted in the map (unknown keys fatal).
 
@@ -142,8 +143,8 @@ Optional per-model file `models/<model>/parameter_units.yaml` declaring physical
 
 - Schema: a `parameters:` list of `{name, type, units, h_convention}`; `type` is `double` only.
 - Modules read converted values via the `*_INTERNAL` macro variants in `src/module_system/parameter_helpers.h` (they apply `mimic_parameter_unit_factor` at load).
-- Any parameter NOT listed is assumed to already be in reference units — no conversion.
-- The file is needed only when a module loads a parameter through an `*_INTERNAL` macro. Currently no shipped model has it: sage16's parameters are reference-unit or dimensionless, and neither `hod` nor `sham` uses an `*_INTERNAL` loader (`hod` reads nine ordinary doubles plus the integer seed `HODSeed`, `sham` nine ordinary doubles, in the units their READMEs state: masses in `Msun/h` or physical `Msun`, `ShamMinVpeak` in km/s), so a new package does not need one by default. Verify: `ls models/*/parameter_units.yaml` (no match means none).
+- A module parameter loaded through an `*_INTERNAL` macro uses `parameter_units.yaml`. An `*_INTERNAL` loader converts only a parameter that `parameter_units.yaml` declares and returns an unlisted one unchanged, without an error, so a dimensional parameter left out of the file keeps its supplied units. Ordinary loaders return the supplied value in the module's documented convention; `sham`, for example, converts a published mass function from its reference `h` to the simulation's `h` itself.
+- The file is needed only when a module loads a parameter through an `*_INTERNAL` macro. Currently no shipped model has it: sage16's parameters are reference-unit or dimensionless, and neither `hod` nor `sham` uses an `*_INTERNAL` loader (`hod` reads nine ordinary doubles plus the integer seed `HODSeed`, and the `sham` modules ordinary doubles, integers and strings, in the units their READMEs state: masses in `Msun/h` or physical `Msun`, `ShamMinVpeak` in km/s), so a new package does not need one by default. Verify: `ls models/*/parameter_units.yaml` (no match means none).
 
 Generated conversion code lands in `src/include/generated/parameter_unit_conversions.h` via `make generate` — never hand-edit it. See the `mimic-properties` skill for the unit registry and h-convention machinery.
 
@@ -180,7 +181,7 @@ For a new Make variable, mirror the existing patterns: default + lowercase typo 
 
 ## Provenance and maintenance
 
-All facts verified against the live repo on 2026-07-04, except the entries edited on 2026-12-10 (the unread-parameter message, the repeated-key refusal, `MinDynamicSubsteps` in `RunProperties`), which were checked against the code when edited. Re-verify before trusting any table that may have drifted:
+The original inventory was verified against the live repo on 2026-07-04. Later edits include the entries edited on 2026-12-10 (the unread-parameter message, the repeated-key refusal, `MinDynamicSubsteps` in `RunProperties`), checked against the code when edited, and those on `model.seed_all_subhalos` and the `sham` matching modules. Re-verify before trusting any table that may have drifted:
 
 ```bash
 # Run-file sections and their whitelists (THE source of truth)
@@ -197,6 +198,8 @@ ls models/*/parameter_units.yaml
 grep -rn "MIMIC_BASELINE_RTOL" tests/framework/harness.py; grep -n "NO_COLOR" scripts/console.py scripts/lib/colors.sh
 # Registered reader names (the valid input.tree_type values), both registries
 grep -n "\.name = " src/io/vertical/*.c src/io/horizontal/*.c
+# The galaxy-creation setting: whitelist entry, reset, parse, the rule, the HDF5 record
+grep -rn "seed_all_subhalos\|SeedAllSubhalos" src/core src/io/output src/include/types.h
 # The identity multiplier: whitelist entry, parse, default seeding, vertical rejection
 grep -n "unique_galaxy_id_multiplier\|UniqueGalaxyIDMultiplier" src/core/read_parameter_file.c src/include/types.h
 ```

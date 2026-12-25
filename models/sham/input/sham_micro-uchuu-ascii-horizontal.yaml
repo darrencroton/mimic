@@ -1,31 +1,25 @@
 # Mimic SHAM on the micro-Uchuu horizontal fixture Run Configuration
 #
-# A framework demonstration of the sham_rank_match module, not a science run. The
-# population is the committed synthetic fixture of three forests over six
-# snapshots (BoxSize 100 Mpc/h, h = 0.6774), which is not a complete cosmological
-# volume: its few halos take the top ranks of a 100 Mpc/h box, so their stellar
-# masses say nothing about the observed stellar mass function.
+# A demonstration of the stellar mass matching, not a science run. The population is the committed
+# synthetic fixture of three forests over six snapshots (BoxSize 100 Mpc/h, h = 0.6774), which is
+# not a complete cosmological volume: its few halos take the top ranks of a 100 Mpc/h box, so their
+# stellar masses say nothing about the observed stellar mass function.
 #
-# sham_rank_match runs once per FoF step in pre_timestep: it retires carried
-# Type 2 rows, ratchets the peak proxies ShamVpeak/ShamMpeak of every Type 0/1
-# row, and resets every row to a non-member (ShamGhost = 1, StellarMass = 0).
-# In post_snapshot it ranks the whole snapshot's Type 0/1 rows with
-# ShamVpeak >= ShamMinVpeak (descending ShamVpeak, ties by ascending
-# UniqueGalaxyID) and gives rank r the stellar mass at which the Baldry et al.
-# (2012) GAMA double Schechter function, converted from h = 0.7 to the
-# simulation's h, has n(>M) = (r + 0.5) / BoxSize^3 * h^3; ranks denser than
-# n(>10^8 Msun) are masked. It logs one "SHAM audit" line per output snapshot.
-# Sample members have ShamGhost == 0.
+# sham_halo_history measures ShamVpeak, the highest Vmax along each branch, and sham_retire_orphans
+# drops every galaxy whose subhalo is lost. At each output snapshot sham_match_stellar_mass then
+# orders the halos and subhalos with ShamVpeak >= ShamMinVpeak from the highest ShamVpeak down, and
+# gives rank r the mass above which the target holds (r + 1/2) objects in the volume of the box.
+# StellarMassStatus says what became of each row; the matched sample has ShamGhost == 0.
 #
-# Redshift window: the fixture's six scale factors 0.83728 to 0.99951 span
-# z = 0.1943 to 0.0005, so ShamTargetRedshiftMax 0.2 admits every snapshot and
-# every snapshot is assigned. This stretches the z < 0.06 target on purpose to
-# exercise the rank at every fixture snapshot; the real-data run file uses 0.1.
-# Run it from the repository root (simulation.config is repository-relative)
-# with a build of MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal.
+# Redshift window: the fixture's six scale factors 0.83728 to 0.99951 span z = 0.1943 to 0.0005, so
+# ShamTargetRedshiftMax 0.2 admits every snapshot. This stretches the z < 0.06 target on purpose, to
+# match every fixture snapshot; the real-data run files use 0.1. Run it from the repository root
+# (simulation.config is repository-relative) with a build of
+# MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal.
 
 model:
   name: sham
+  seed_all_subhalos: true          # The history and survival modules need a galaxy on every halo
 
 simulation:
   name: micro-uchuu-ascii-horizontal
@@ -41,22 +35,35 @@ SubSteps: 1
 
 modules:
 
-  # Retirement, peak tracking and the non-member reset, before any other module.
+  # The order is checked at startup: the history first, then exactly one survival module.
   pre_timestep:
-    - sham_rank_match: process_full_halo
+    - sham_halo_history: process_full_halo     # Peaks, peak-mass history and mergers of each branch
+    - sham_retire_orphans: process_full_halo   # Survival: no lost subhalo is kept
 
-  # The whole-snapshot rank match on each output snapshot.
+  # The matching needs the whole snapshot, so it follows every FoF group.
   post_snapshot:
-    - sham_rank_match: process_snapshot
+    - sham_match_stellar_mass: process_snapshot
 
   parameters:
-    # Baldry et al. (2012) GAMA z < 0.06 double Schechter (physical Msun, Mpc^-3 at h = 0.7)
-    ShamTargetLogMstar: 10.66      # log10 Ms [Msun]
-    ShamTargetPhi1: 3.96e-3        # phi1 [Mpc^-3]
-    ShamTargetAlpha1: -0.35        # alpha1 [dimensionless]
-    ShamTargetPhi2: 0.79e-3        # phi2 [Mpc^-3]
-    ShamTargetAlpha2: -1.47        # alpha2 [dimensionless]
-    ShamTargetHubble: 0.7          # h of the published fit
-    ShamTargetLogMassFloor: 8.0    # log10 lowest assignable mass [Msun at the simulation's h]
-    ShamTargetRedshiftMax: 0.2     # largest output redshift (fixture only; real data uses 0.1)
-    ShamMinVpeak: 80               # candidate completeness floor on ShamVpeak [km/s]
+    # The halo history
+    ShamHistoryMinParticles: 100     # particles at which a branch counts as resolved
+    ShamMajorMergerRatio: 0.25       # smallest smaller-over-larger mass ratio of a major merger
+
+    # The haloes that take part, and the random numbers
+    ShamMinVpeak: 80                 # completeness floor on ShamVpeak [km/s]
+    ShamSeed: 42                     # orders rows of equal ShamVpeak, its one effect at zero scatter
+    ShamPersistentScatter: 0         # 1 would keep a branch's scatter from snapshot to snapshot
+
+    # Stellar mass: the order in ShamVpeak, without scatter
+    ShamStellarMassProperty: vpeak
+    ShamStellarMassScatter: 0        # [dex]
+
+    # Target: Baldry et al. (2012) GAMA z < 0.06 double Schechter (Msun and Mpc^-3 at h = 0.7)
+    ShamTargetLogMstar: 10.66        # log10 M* [Msun]
+    ShamTargetPhi1: 3.96e-3          # phi1 [Mpc^-3]
+    ShamTargetAlpha1: -0.35          # alpha1 [dimensionless]
+    ShamTargetPhi2: 0.79e-3          # phi2 [Mpc^-3]
+    ShamTargetAlpha2: -1.47          # alpha2 [dimensionless]
+    ShamTargetHubble: 0.7            # h of the published fit
+    ShamTargetLogMassFloor: 8.0      # log10 lowest mass of the target [Msun at the simulation's h]
+    ShamTargetRedshiftMax: 0.2       # largest output redshift (fixture only; real data uses 0.1)

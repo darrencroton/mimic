@@ -1,0 +1,78 @@
+# Mimic SHAM stellar and black hole masses on the micro-Uchuu horizontal fixture Run Configuration
+#
+# A demonstration of both matching modules with scatter and a coupling, not a science run. BOTH
+# TARGETS ARE MADE UP: the stellar mass function below and the black hole mass function of
+# made_up_black_hole_mass_function.txt are round numbers with a plausible shape, not measurements.
+# The population is the committed synthetic fixture of three forests over six snapshots, whose few
+# halos take the top ranks of a 100 Mpc/h box. No mass of this run means anything.
+#
+# The run shows the two kinds of target: a double Schechter function for the stellar masses, and a
+# table, read at the redshift of each output snapshot, for the black hole masses. Both quantities
+# rank on ShamVpeak, so ShamBlackHoleMassRhoS is also the correlation sought between the black hole
+# order and the order the stellar masses are given in, before scatter in mass. In so few halos the
+# actual correlation can be far from it. modules/sham_match_stellar_mass/README.md and
+# modules/sham_match_black_hole_mass/README.md define every parameter.
+#
+# Run it from the repository root (simulation.config and the table's path are repository-relative)
+# with a build of MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal.
+
+model:
+  name: sham
+  seed_all_subhalos: true          # The history and survival modules need a galaxy on every halo
+
+simulation:
+  name: micro-uchuu-ascii-horizontal
+  config: simulations/micro-uchuu-ascii-horizontal/_tests/input/test_simulation.yaml
+
+output:
+  output_filename: sham
+  output_directory: output/sham-micro-uchuu-ascii-horizontal-black-holes
+  output_format: hdf5                               # Horizontal runs write HDF5 only
+  snapshot_list: []                                 # Every fixture snapshot
+
+SubSteps: 1
+
+modules:
+
+  # The order is checked at startup: the history first, then exactly one survival module.
+  pre_timestep:
+    - sham_halo_history: process_full_halo     # Peaks, peak-mass history and mergers of each branch
+    - sham_retire_orphans: process_full_halo   # Survival: no lost subhalo is kept
+
+  # The matching needs the whole snapshot. With both modules, the stellar masses come first.
+  post_snapshot:
+    - sham_match_stellar_mass: process_snapshot
+    - sham_match_black_hole_mass: process_snapshot
+
+  parameters:
+    # The halo history
+    ShamHistoryMinParticles: 100     # particles at which a branch counts as resolved
+    ShamMajorMergerRatio: 0.25       # smallest smaller-over-larger mass ratio of a major merger
+
+    # The haloes that take part, and the random numbers: shared by both matching modules
+    ShamMinVpeak: 80                 # completeness floor on ShamVpeak [km/s]
+    ShamSeed: 42                     # seed of every random number
+    ShamPersistentScatter: 1         # a branch keeps its two scatter deviates between snapshots
+
+    # Stellar mass
+    ShamStellarMassProperty: vpeak
+    ShamStellarMassScatter: 0.15     # [dex]
+
+    # Stellar mass target, MADE UP: a double Schechter function (Msun and Mpc^-3 at h = 0.7)
+    ShamTargetLogMstar: 10.7         # log10 M* [Msun]
+    ShamTargetPhi1: 3.0e-3           # phi1 [Mpc^-3]
+    ShamTargetAlpha1: -0.5           # alpha1 [dimensionless]
+    ShamTargetPhi2: 1.0e-3           # phi2 [Mpc^-3]
+    ShamTargetAlpha2: -1.4           # alpha2 [dimensionless]
+    ShamTargetHubble: 0.7            # h the numbers above are stated at
+    ShamTargetLogMassFloor: 8.0      # log10 lowest mass of the target [Msun at the simulation's h]
+    ShamTargetRedshiftMax: 0.2       # largest output redshift
+
+    # Black hole mass
+    ShamBlackHoleMassProperty: vpeak
+    ShamBlackHoleMassRhoS: 0.7       # rank correlation sought with ShamVpeak's order, before scatter
+    ShamBlackHoleMassScatter: 0.3    # [dex]
+
+    # Black hole mass target, MADE UP: a table
+    ShamBlackHoleMassTargetTable: models/sham/input/made_up_black_hole_mass_function.txt
+    ShamBlackHoleMassTargetRedshift: snapshot   # read at each output snapshot's own redshift

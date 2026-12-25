@@ -1,0 +1,23 @@
+# SHAM package test registry
+#
+# Registers the package's cross-module tests, which live in this directory. A module's own tests
+# live in models/sham/modules/<module>/_tests/ and are registered by that module.
+
+module:
+  name: _tests
+  display_name: "SHAM Package Tests"
+  description: "Cross-module tests of the sham package's pipeline."
+  is_utility: true
+
+  tests:
+    unit:
+      - test_unit_sham_pipeline_order.c
+      - test_unit_sham_random.c
+      - test_unit_sham_mass_function.c
+      - test_unit_sham_target_table.c
+      - test_unit_sham_scatter.c
+      - test_unit_sham_population.c
+      - test_unit_sham_ranking.c
+      - test_unit_sham_assignment.c
+    integration:
+      - test_integration_sham_history_pipeline.py

@@ -5,12 +5,17 @@ simulation: micro-uchuu-horizontal
 
 axes:
   halo_mass_function:
-    xmin: 9.0
+    xmin: 9.0           # log10(Mvir / Msun) at h_sim
     xmax: 15.0
   stellar_mass_function:
     xmin: 7.5           # log10(M* / Msun) at h_sim; below the shipped mass floor (8.0) so it shows
     xmax: 12.5
     ymin: -6.0          # log10 of phi [Mpc^-3 dex^-1]
+    ymax: -1.0
+  black_hole_mass_function:
+    xmin: 5.5           # log10(M_BH / Msun) at h_sim
+    xmax: 10.5
+    ymin: -8.0          # log10 of phi [Mpc^-3 dex^-1]
     ymax: -1.0
   sham_stellar_halo_mpeak:
     xmin: 10.0          # log10(Mpeak / Msun)
@@ -34,5 +39,5 @@ axes:
     ymax: 4.0
     mass_thresholds: [10.0, 10.5]   # log10(M* / Msun) lower limits of the samples
   spatial_distribution:
-    xlim: [0.0, 100.0]
-    ylim: [0.0, 100.0]
+    xlim: [0.0, 100.0]  # comoving Mpc/h
+    ylim: [0.0, 100.0]  # comoving Mpc/h

@@ -37,6 +37,10 @@ Every value is the horizontal dataset's own, copied without a unit, type or conv
 
 A change to `halo_properties.yaml` changes the record on disk: every converted dataset must then be rewritten, and the layout test below fails until its pinned offsets are updated.
 
+## Main branch, halo mass and `Len`
+
+The files copy the links, mass and `Len` of the horizontal dataset, so these are as [`shin-uchuu-ascii-horizontal`](../shin-uchuu-ascii-horizontal/README.md#main-branch-halo-mass-and-len) describes them: the main branch follows the most massive progenitor by the Consistent-Trees `mvir`; `M_Crit200` holds that `mvir`, not the M200c that `halo_properties.yaml` calls it; and `Len` is derived from it.
+
 ## Obtaining the data
 
 The dataset is converted from the `shin-uchuu-ascii-horizontal` package's version 3 dataset by `convert/mimic-convert/write_vertical_trees.py` (see the [converter README](../../convert/mimic-convert/README.md)), which derives the record from this package's `halo_properties.yaml`:
@@ -94,7 +98,7 @@ A `sage16` run on this dataset with the vertical driver (the committed `sage16` 
 
 Snapshot 69 is z = 0: 313,753,033 galaxies, the horizontal run's count. The 22 `mimic-plot` figures of the vertical run, drawn with the `sage16` `shin-uchuu-ascii-horizontal` plot profile (`plotting.profile: models/sage16/plots/profiles/shin-uchuu-ascii-horizontal_plot_profile.yaml`), are byte-identical to the horizontal run's.
 
-The identity is claimed for `sage16`. `halos-only` is gated at subset scale (see [Evidence](#evidence)) and ran at production scale on file 0 alone, without an identity comparison; `hod` and `sham` cannot run here (see [Created-record limit](#created-record-limit)).
+The identity is claimed for `sage16`. `halos-only` is gated at subset scale (see [Evidence](#evidence)) and ran at production scale on file 0 alone, without an identity comparison; `hod` cannot run here (see [Created-record limit](#created-record-limit)), and neither can the matching modules of `sham`, because the vertical driver has no `post_snapshot` phase; no run of `sham`'s history modules has been made on this package.
 
 ## Running this package
 

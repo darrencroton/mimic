@@ -1,11 +1,11 @@
 """Mimic SHAM figure modules.
 
-Registry of the figures for the sham model package: the stellar mass function against the
-configured target, the sample-filtered stellar-to-halo relations, the satellite fraction, the
-correlation function by stellar-mass threshold, and four halo diagnostics copied unchanged
-from the halo catalogue figures. Every SHAM-specific figure selects the sample with
-ShamGhost == 0. The shipped run writes one epoch, so the package registers no evolution
-figures.
+Registry of the figures for the sham model package: the stellar mass and black hole mass
+functions against their configured targets, the sample-filtered stellar-to-halo relations, the
+satellite fraction, the correlation function by stellar-mass threshold, and four halo diagnostics.
+The figures of stellar mass select the sample with ShamGhost == 0; the black hole mass function
+selects BlackHoleMassStatus == 1; the two mass functions share matched_mass_function.py. The
+package registers snapshot figures only.
 """
 
 # Standard figure settings for consistent appearance across all plots.
@@ -14,7 +14,7 @@ TICK_LABEL_SIZE = 12
 LEGEND_FONT_SIZE = 12
 IN_FIGURE_TEXT_SIZE = 12
 
-# Sample definition, repeated in every SHAM figure's labels.
+# Sample definition, repeated in the labels of every SHAM figure of stellar mass.
 SAMPLE_LABEL = r"sample: ShamGhost = 0"
 
 
@@ -60,6 +60,11 @@ def get_stellar_mass_label():
     return r"log$_{10}$ M$_{*}$ [M$_{\odot}$]"
 
 
+def get_black_hole_mass_label():
+    """Return consistent x-axis label for black hole mass plots."""
+    return r"log$_{10}$ M$_{\rm BH}$ [M$_{\odot}$]"
+
+
 def check_required_properties(galaxies, required_properties):
     """
     Check if galaxy data contains required properties.
@@ -77,6 +82,7 @@ def check_required_properties(galaxies, required_properties):
 
 
 from . import (  # noqa: E402  (the helpers above must exist before the figures import them)
+    black_hole_mass_function,
     halo_mass_function,
     sham_correlation_function,
     sham_satellite_fraction,
@@ -93,6 +99,7 @@ SNAPSHOT_PLOTS = [
     "velocity_distribution",
     "spatial_distribution",
     "stellar_mass_function",
+    "black_hole_mass_function",
     "sham_stellar_halo_relation",
     "sham_satellite_fraction",
     "sham_correlation_function",
@@ -106,6 +113,7 @@ PLOT_REQUIREMENTS = {
     "velocity_distribution": [],
     "spatial_distribution": [],
     "stellar_mass_function": ["StellarMass", "ShamGhost"],
+    "black_hole_mass_function": ["BlackHoleMass", "BlackHoleMassStatus"],
     "sham_stellar_halo_relation": [
         "StellarMass",
         "ShamMpeak",
@@ -123,6 +131,7 @@ PLOT_FUNCS = {
     "velocity_distribution": velocity_distribution.plot,
     "spatial_distribution": spatial_distribution.plot,
     "stellar_mass_function": stellar_mass_function.plot,
+    "black_hole_mass_function": black_hole_mass_function.plot,
     "sham_stellar_halo_relation": sham_stellar_halo_relation.plot,
     "sham_satellite_fraction": sham_satellite_fraction.plot,
     "sham_correlation_function": sham_correlation_function.plot,

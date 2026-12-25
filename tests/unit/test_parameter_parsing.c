@@ -263,7 +263,7 @@ static int add_post_snapshot_phase(const char *path) {
     fputs(line, dst);
     if (!injected && strncmp(line, "modules:", 8) == 0 &&
         (line[8] == '\n' || line[8] == '\r' || line[8] == '\0')) {
-      fputs("  post_snapshot:\n    - sham_rank_match: process_snapshot\n", dst);
+      fputs("  post_snapshot:\n    - sham_match_stellar_mass: process_snapshot\n", dst);
       injected = 1;
     }
   }
@@ -2300,8 +2300,9 @@ int test_forest_chunks_rejected_for_vertical_runs(void) {
   needle = "input.forest_chunks is 2,";
   count = count_occurrences(output, needle);
   TEST_ASSERT(count == 1, "The chunk count should be reported exactly once");
-  needle = "modules.post_snapshot lists 1 module (first: 'sham_rank_match'), but it runs only "
-           "under the horizontal driver";
+  needle =
+      "modules.post_snapshot lists 1 module (first: 'sham_match_stellar_mass'), but it runs only "
+      "under the horizontal driver";
   count = count_occurrences(output, needle);
   TEST_ASSERT(count == 1, "The existing phase rejection should be reported exactly once");
   TEST_ASSERT(strstr(output, "never holds a whole snapshot") == NULL,
@@ -2348,8 +2349,9 @@ int test_forest_chunks_accepted_for_horizontal_runs(void) {
   TEST_ASSERT(add_post_snapshot_phase(phase_two_path) == 0, "Should add the post_snapshot phase");
   TEST_ASSERT(read_parameter_file_capture_fatal(phase_two_path, output, sizeof(output)) == 1,
               "The chunked snapshot-scope fixture should be rejected");
-  TEST_ASSERT(strstr(output, "modules.post_snapshot lists 1 module (first: 'sham_rank_match') "
-                             "with input.forest_chunks 2") != NULL,
+  TEST_ASSERT(strstr(output,
+                     "modules.post_snapshot lists 1 module (first: 'sham_match_stellar_mass') "
+                     "with input.forest_chunks 2") != NULL,
               "The rejection should name the phase, the module, the count and the chunk count");
   TEST_ASSERT(strstr(output, "needs forest_chunks: 1") != NULL,
               "The rejection should say the snapshot scope needs forest_chunks: 1");
@@ -2411,6 +2413,83 @@ int test_forest_chunks_rejects_malformed_values(void) {
     TEST_ASSERT(result == 1, "A malformed input.forest_chunks should FATAL with a message "
                              "naming the key");
     printf("  %s -> rejected\n", cases[i].label);
+  }
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_seed_all_subhalos_is_parsed_and_reset
+ * @brief   model.seed_all_subhalos: true is 1; false and an absent key are 0, whatever the
+ *          previous parse in the same process set
+ */
+int test_seed_all_subhalos_is_parsed_and_reset(void) {
+  const struct {
+    const char *label;
+    const char *model_line; /* replacement for the model: line, or NULL for the shared file */
+    int expected;
+  } parses[] = {
+      {"seed_true", "model:\n  seed_all_subhalos: true\n", 1},
+      {"seed_absent", NULL, 0},
+      {"seed_true_again", "model:\n  seed_all_subhalos: true\n", 1},
+      {"seed_false", "model:\n  seed_all_subhalos: false\n", 0},
+  };
+  char fixture_path[MAX_STRING_LEN];
+
+  /* ===== SETUP ===== */
+  setup_test();
+
+  /* ===== EXECUTE / VALIDATE ===== */
+  for (size_t i = 0; i < sizeof(parses) / sizeof(parses[0]); i++) {
+    TEST_ASSERT(write_edited_run_fixture(
+                    fixture_path, sizeof(fixture_path), parses[i].label, NULL,
+                    parses[i].model_line == NULL ? NULL : "model:", parses[i].model_line) == 0,
+                parses[i].label);
+    read_parameter_file(fixture_path);
+    TEST_ASSERT(MimicConfig.SeedAllSubhalos == parses[i].expected, parses[i].label);
+  }
+
+  /* ===== CLEANUP ===== */
+  teardown_test();
+
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_seed_all_subhalos_rejects_other_values
+ * @brief   Any scalar but true or false is refused naming the key and the value, a non-scalar
+ *          naming the key, and a misspelt key as unknown
+ */
+int test_seed_all_subhalos_rejects_other_values(void) {
+  static const struct {
+    const char *label;
+    const char *model_line;
+    const char *message;
+  } cases[] = {
+      {"seed_one", "model:\n  seed_all_subhalos: 1\n",
+       "model.seed_all_subhalos must be true or false, got '1'"},
+      {"seed_yes", "model:\n  seed_all_subhalos: yes\n",
+       "model.seed_all_subhalos must be true or false, got 'yes'"},
+      {"seed_capital", "model:\n  seed_all_subhalos: True\n",
+       "model.seed_all_subhalos must be true or false, got 'True'"},
+      {"seed_empty", "model:\n  seed_all_subhalos:\n",
+       "model.seed_all_subhalos must be true or false, got ''"},
+      {"seed_sequence", "model:\n  seed_all_subhalos: [true]\n",
+       "model.seed_all_subhalos must be a scalar, true or false"},
+      {"seed_mapping", "model:\n  seed_all_subhalos: {on: true}\n",
+       "model.seed_all_subhalos must be a scalar, true or false"},
+      {"seed_misspelt", "model:\n  seed_all_subhalo: true\n",
+       "Unknown key 'model.seed_all_subhalo'"},
+  };
+  char fixture_path[MAX_STRING_LEN];
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    TEST_ASSERT(write_edited_run_fixture(fixture_path, sizeof(fixture_path), cases[i].label, NULL,
+                                         "model:", cases[i].model_line) == 0,
+                cases[i].label);
+    const int result = read_parameter_file_fatal_message_contains(fixture_path, cases[i].message);
+    TEST_ASSERT(result != -1, cases[i].label);
+    TEST_ASSERT(result == 1, cases[i].label);
   }
 
   return TEST_PASS;
@@ -2489,6 +2568,8 @@ int main(int argc, char **argv) {
   TEST_RUN(test_forest_chunks_rejected_for_vertical_runs);
   TEST_RUN(test_forest_chunks_accepted_for_horizontal_runs);
   TEST_RUN(test_forest_chunks_rejects_malformed_values);
+  TEST_RUN(test_seed_all_subhalos_is_parsed_and_reset);
+  TEST_RUN(test_seed_all_subhalos_rejects_other_values);
   TEST_RUN(test_yaml_line_declares_horizontal_forms);
 
   /* Print summary and return result */

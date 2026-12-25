@@ -3,13 +3,11 @@
 """
 Mimic SHAM Stellar Mass Function Plot
 
-The stellar mass function of the SHAM sample (ShamGhost == 0) against the configured double
-Schechter target, with the Baldry et al. (2008) z < 0.05 band for context. The target line is
-built from the sham_rank_match parameters in params["EnabledModules"]["parameters"] and
-converted to the simulation's h exactly as the module converts them (ShamTargetLogMstar by
-2 log10(h_obs / h), ShamTargetPhi1 and ShamTargetPhi2 by (h / h_obs)^3), so the ranked
-population should track the line wherever it is assigned. The dotted vertical line marks
-ShamTargetLogMassFloor, below which the module masks ranks.
+The stellar mass function of the SHAM sample (ShamGhost == 0) against the run's target, with
+the Baldry et al. (2008) z < 0.05 band for context. matched_mass_function.py evaluates the target
+as sham_match_stellar_mass does: a double Schechter function from ShamTargetLogMassFloor, marked
+by a dotted line, or the table of ShamStellarMassTargetTable over its own masses at the redshift
+the module reads it at. A table that cannot be read is named in the legend.
 Requires: StellarMass and ShamGhost.
 """
 
@@ -24,13 +22,18 @@ from figures import (
     get_stellar_mass_label,
     setup_legend,
 )
+from figures.matched_mass_function import (
+    BINWIDTH_DEX,
+    STELLAR_MASS,
+    draw_model,
+    draw_target,
+    read_target,
+)
 from matplotlib.ticker import MultipleLocator
 from output_utils import (
-    calculate_mass_function,
     check_field_has_values,
     check_required_fields,
     get_profile_axes,
-    read_module_parameters,
     save_and_close_figure,
     setup_figure,
     validate_filtered_data,
@@ -43,55 +46,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "observations"))
 
 from mimic_observations import convert_density, convert_log_mass, read_table  # noqa: E402
 
-# Physical limits for stellar mass functions
-STELLAR_MASS_MAX = 13.0  # log10(Msun) - maximum stellar mass
-BINWIDTH_DEX = 0.1  # Standard bin width in dex
-PLOT_XLIM = (8.0, 12.5)  # Plot x-axis limits
+PLOT_XLIM = (7.5, 12.5)  # Plot x-axis limits; below the shipped mass floor so it shows
 PLOT_YLIM = (1.0e-6, 1.0e-1)  # Plot y-axis limits
 BALDRY_TABLE_H = 0.7  # The h of the Baldry et al. (2008) table (H0 = 70)
-
-# The sham_rank_match parameters that define the target.
-TARGET_PARAMETER_NAMES = (
-    "ShamTargetLogMstar",
-    "ShamTargetPhi1",
-    "ShamTargetAlpha1",
-    "ShamTargetPhi2",
-    "ShamTargetAlpha2",
-    "ShamTargetHubble",
-    "ShamTargetLogMassFloor",
-)
-
-
-def target_mass_function(log_mass, target, hubble_sim):
-    """
-    Evaluate the double Schechter target per dex at the simulation's h.
-
-    The conversion is the one sham_rank_match_build_target() applies: the Schechter mass moves
-    to log10 Ms + 2 log10(h_obs / h_sim) (physical Msun at h_sim) and both normalisations
-    scale by (h_sim / h_obs)^3 (Mpc^-3 at h_sim), the units of calculate_mass_function().
-
-    Args:
-        log_mass: Array of log10(M*/Msun) at h_sim
-        target: Dict from read_module_parameters(params, TARGET_PARAMETER_NAMES)
-        hubble_sim: The simulation's h
-
-    Returns:
-        Number density per dex in Mpc^-3 dex^-1
-    """
-    h_obs = target["ShamTargetHubble"]
-    h_ratio = hubble_sim / h_obs
-    log_ms = target["ShamTargetLogMstar"] + 2.0 * np.log10(h_obs / hubble_sim)
-    x = 10.0 ** (np.asarray(log_mass, dtype=np.float64) - log_ms)
-    phi1 = target["ShamTargetPhi1"] * h_ratio**3
-    phi2 = target["ShamTargetPhi2"] * h_ratio**3
-    return (
-        np.log(10.0)
-        * np.exp(-x)
-        * (
-            phi1 * x ** (target["ShamTargetAlpha1"] + 1.0)
-            + phi2 * x ** (target["ShamTargetAlpha2"] + 1.0)
-        )
-    )
 
 
 def plot(
@@ -120,14 +77,13 @@ def plot(
             - plot_path (str or None): Path to saved plot file if successful
             - skip_message (str or None): Reason for skipping if validation failed
     """
-    # Extract necessary metadata
     hubble_h = metadata["hubble_h"]
 
     mass_min, mass_max, y_min, y_max = get_profile_axes(
         params, "stellar_mass_function", PLOT_XLIM, PLOT_YLIM, log_y=True
     )
 
-    target, missing = read_module_parameters(params, TARGET_PARAMETER_NAMES)
+    target, missing = read_target(params, STELLAR_MASS, hubble_h, metadata.get("redshift"))
     if missing:
         return None, f"Target parameters missing from modules.parameters: {', '.join(missing)}"
 
@@ -139,59 +95,32 @@ def plot(
     if not success:
         return None, f"Required fields missing: {msg}"
 
-    # Field-level validation: Check if StellarMass has any non-zero values
-    has_values, count, msg = check_field_has_values(
-        galaxies.StellarMass, "StellarMass", threshold=0.0
-    )
+    has_values, _, msg = check_field_has_values(galaxies.StellarMass, "StellarMass", threshold=0.0)
     if not has_values:
         return None, f"Field validation failed: {msg}"
 
     # The sample: ranked members only (ShamGhost == 0), which carry a positive stellar mass.
     w = np.where((galaxies.ShamGhost == 0) & (galaxies.StellarMass > 0.0))[0]
 
-    # Filter-level validation: Check if filtering produced results
     is_valid, skip_msg = validate_filtered_data(w, "SHAM Stellar Mass Function", verbose)
     if not is_valid:
         return None, skip_msg
 
-    # NOW create the figure (only if validation passed)
     fig, ax = setup_figure()
 
     mass = np.log10(galaxies.StellarMass[w] * 1.0e10 / hubble_h)
 
-    # Calculate mass function
-    xaxis, smf = calculate_mass_function(
-        mass, volume, hubble_h, BINWIDTH_DEX, mass_min, STELLAR_MASS_MAX
+    draw_target(ax, target)
+    draw_model(
+        ax,
+        mass,
+        volume,
+        hubble_h,
+        mass_min,
+        mass_max,
+        "Model (" + SAMPLE_LABEL + ")",
+        verbose,
     )
-
-    # Print debugging info
-    if verbose:
-        print(f"  mi={mass_min}, ma={STELLAR_MASS_MAX}")
-        print(f"  members={len(w)}, min mass={min(mass)}, max mass={max(mass)}")
-        print(f"  volume={volume}, hubble_h={hubble_h}")
-
-    # Target double Schechter on the same h conversion as the module.
-    log_grid = np.linspace(mass_min, STELLAR_MASS_MAX, 400)
-    ax.plot(
-        log_grid,
-        target_mass_function(log_grid, target, hubble_h),
-        "-",
-        color="#c44e52",
-        lw=2,
-        label="Target (double Schechter)",
-    )
-    ax.axvline(
-        target["ShamTargetLogMassFloor"],
-        color="0.5",
-        ls=":",
-        lw=1.5,
-        clip_on=False,
-        label="mass floor",
-    )
-
-    # Empty bins have nothing to show on the log axis: leave gaps rather than bridging them.
-    populated = smf > 0.0
-    ax.plot(xaxis, np.where(populated, smf, np.nan), "k-", label="Model (" + SAMPLE_LABEL + ")")
 
     # Baldry, Glazebrook & Driver (2008), MNRAS 388, 945: the field stellar mass function at
     # 0.0033 < z < 0.05, from the authors' data file. The band runs from phi_min to phi_max, the
@@ -204,29 +133,22 @@ def plot(
         baldry_table[name].astype(np.float32) for name in ("log10_mass", "phi_min", "phi_max")
     )
     baldry_xval = convert_log_mass(baldry_log_mass, -2, hubble_h, table_h=BALDRY_TABLE_H)
-    baldry_yvalU = convert_density(baldry_phi_max, 3, hubble_h, table_h=BALDRY_TABLE_H)
-    baldry_yvalL = convert_density(baldry_phi_min, 3, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_phi_upper = convert_density(baldry_phi_max, 3, hubble_h, table_h=BALDRY_TABLE_H)
+    baldry_phi_lower = convert_density(baldry_phi_min, 3, hubble_h, table_h=BALDRY_TABLE_H)
 
-    # Plot observational data with uncertainty band
-    ax.fill_between(baldry_xval, baldry_yvalU, baldry_yvalL, facecolor="purple", alpha=0.25)
-
-    # Add a legend entry for Baldry data
+    ax.fill_between(baldry_xval, baldry_phi_upper, baldry_phi_lower, facecolor="purple", alpha=0.25)
     ax.plot([], [], color="purple", alpha=0.3, lw=8, label="Baldry et al. 2008 (z<0.05)")
 
-    # Customize the plot
     ax.set_yscale("log")
     ax.set_xlim(mass_min, mass_max)
     ax.set_ylim(y_min, y_max)
     ax.xaxis.set_minor_locator(MultipleLocator(BINWIDTH_DEX))
 
-    # Set labels with larger font sizes
     ax.set_ylabel(get_mass_function_labels(), fontsize=AXIS_LABEL_SIZE)
     ax.set_xlabel(get_stellar_mass_label(), fontsize=AXIS_LABEL_SIZE)
 
-    # Add consistently styled legend
-    setup_legend(ax, loc="lower left")
+    setup_legend(ax, loc=(0.13, 0.02))  # right of the mass floor line at 8.0
 
-    # Save and close the figure
     plot_path = save_and_close_figure(
         fig, output_dir, "StellarMassFunction", output_format, verbose
     )

@@ -9,11 +9,11 @@ range, scale and searched, and the words of its range's ground in its reason; it
 ``RecycleFraction`` and ``Yield`` entries are ``models/sage16/parameter_ranges.yaml``'s.
 ``models/sham/parameter_ranges.yaml``'s searched ranges are checked against their stated centres
 and widths.
-The extension ``specs/extensions/double_schechter.py`` reproduces ``models/sham/README.md``'s
-micro-Uchuu conversion and hand-worked values, and a wrong ``h_sim`` changes its value. A partial
-box on a ``horizontal_hdf5`` simulation is refused, at load and through ``with_box`` (which
-``confirm`` uses), and a partial box on ``lhalo_binary`` is not. ``run`` takes the sage26 spec
-end to end against the fake Mimic of ``tests/common.py``.
+The extension ``specs/extensions/double_schechter.py`` reproduces the micro-Uchuu conversion of
+``models/sham/README.md`` and three densities worked by hand in this file, and a wrong ``h_sim``
+changes its value. A partial box on a ``horizontal_hdf5`` simulation is refused, at load and through
+``with_box`` (which ``confirm`` uses), and a partial box on ``lhalo_binary`` is not. ``run`` takes
+the sage26 spec end to end against the fake Mimic of ``tests/common.py``.
 """
 
 import contextlib
@@ -207,7 +207,15 @@ SHAM_HELD = (
     "ShamTargetLogMassFloor",
     "ShamTargetRedshiftMax",
     "ShamMinVpeak",
+    "ShamHistoryMinParticles",
+    "ShamMajorMergerRatio",
+    "ShamSeed",
+    "ShamPersistentScatter",
+    "ShamStellarMassScatter",
 )
+
+SHAM_SWITCH = ("ShamStellarMassProperty", "vpeak")
+"""The template parameter whose value is text, which the spec holds as a switch."""
 
 
 def template_parameters(path: Path) -> dict:
@@ -397,19 +405,24 @@ class TestShamRanges(unittest.TestCase):
                 self.assertAlmostEqual((low + high) / 2.0, centre, delta=1e-5)
                 self.assertAlmostEqual((high - low) / 2.0, half_width, delta=1e-5)
 
-    def test_the_other_four_are_held_with_a_reason(self):
+    def test_the_others_are_held_with_a_reason(self):
         self.assertEqual(sorted(self.records), sorted([*SHAM_SEARCHED, *SHAM_HELD]))
         for name in SHAM_HELD:
             with self.subTest(name=name):
                 record = self.records[name]
                 self.assertFalse(record.searched)
                 self.assertTrue(record.reason.strip())
-        self.assertLess(self.records["ShamTargetHubble"].range[1], 2.0)  # README domain (0, 2)
+        hubble = self.records["ShamTargetHubble"].range
+        self.assertGreater(hubble[0], 0.0)  # README domain: > 0
+        self.assertLess(hubble[1], 2.0)  # the range stays well inside what h can be
 
     def test_the_fixture_template_reads_too(self):
         """The ranges also hold the fixture template's values (ShamTargetRedshiftMax 0.2)."""
         fixture = REPO_ROOT / "models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml"
-        self.assertEqual(len(read_parameter_ranges(REPO_ROOT / "models/sham", fixture)), 9)
+        records = read_parameter_ranges(REPO_ROOT / "models/sham", fixture)
+        self.assertEqual(len(records), len(SHAM_SEARCHED) + len(SHAM_HELD))
+        defaults = {record.name: record.default for record in records}
+        self.assertEqual(defaults["ShamTargetRedshiftMax"], 0.2)
 
 
 class TestShamSpec(unittest.TestCase):
@@ -426,7 +439,10 @@ class TestShamSpec(unittest.TestCase):
         self.assertEqual(spec.box.n_files, spec.box.total_files)  # the whole box
         self.assertIsNone(spec.substeps)
         self.assertEqual(spec.held_fixed[0], HeldValue("SubSteps", 1, HELD_NO_SUBSTEPS))
-        self.assertEqual(spec.switches, ())
+        self.assertEqual([(s.name, s.value) for s in spec.switches], [SHAM_SWITCH])
+        self.assertEqual(
+            {*SHAM_SEARCHED, *SHAM_HELD, SHAM_SWITCH[0]}, set(template_parameters(SHAM_TEMPLATE))
+        )
         self.assertEqual(
             spec.extensions, ("bench/mimic-bench/specs/extensions/double_schechter.py",)
         )
@@ -436,7 +452,7 @@ class TestShamSpec(unittest.TestCase):
         self.assertEqual(
             [(s.name, s.size) for s in design.sets], [("design", 32), ("validation", 16)]
         )
-        self.assertEqual(spec.store.name, "sham-micro-uchuu-horizontal")
+        self.assertIsNone(spec.declared_store)
         for path in (SHAM_SPEC, SHAM_FIT):
             self.assertIn("NO RESULT IS QUOTED", path.read_text())
 

@@ -11,15 +11,18 @@ Usage::
 ``make tests-snapshot-global`` runs every group; ``make tests-snapshot-global-sham`` and
 ``make tests-snapshot-global-hod`` run only the ``sham`` and ``hod`` groups. ``--only`` accepts
 ``halos-only``, ``halos-only-v3``, ``sham`` and ``hod`` and may be repeated. Each group builds
-its model/simulation pair as a test build, then runs its declared tests by path:
+its model/simulation pair as a test build, then runs its declared tests by path (``sham`` names two
+groups, one per pair):
 
   halos-only     halos-only x micro-uchuu-ascii-horizontal (its version 3 worked_ascii fixture):
                  tests/integration/test_snapshot_phase.py, the C unit test
                  test_snapshot_module_contract and tests/integration/test_snapshot_module_schema.py
   halos-only-v3  halos-only x mini-millennium-horizontal:
                  tests/integration/test_snapshot_phase.py
-  sham           sham x micro-uchuu-ascii-horizontal: the sham_rank_match C unit test and the
-                 cases of its Python integration test
+  sham           sham x micro-uchuu-ascii-horizontal: the package's C unit tests and the cases of
+                 the sham_match_stellar_mass and sham_match_black_hole_mass Python integration
+                 tests; then sham x mini-millennium-horizontal: the integration test of the
+                 halo-history pipeline
   hod            hod x micro-uchuu-ascii-horizontal: the hod_populate C unit test and the fixture
                  cases of its Python integration test (the vertical mini-Millennium cases run in
                  the integration tier of a hod x mini-millennium build)
@@ -53,7 +56,9 @@ sys.path.insert(0, str(REPO_ROOT / "tests"))
 from framework.battery import Battery as BaseBattery  # noqa: E402
 
 UNIT_DIR = REPO_ROOT / "tests" / "unit"
-SHAM_TESTS = Path("models/sham/modules/sham_rank_match/_tests")
+SHAM_MODULES = Path("models/sham/modules")
+STELLAR_MASS_TESTS = SHAM_MODULES / "sham_match_stellar_mass" / "_tests"
+BLACK_HOLE_MASS_TESTS = SHAM_MODULES / "sham_match_black_hole_mass" / "_tests"
 HOD_TESTS = Path("models/hod/modules/hod_populate/_tests")
 MARKER_RE = re.compile(r"^MIMIC_RESULT: (PASS|WARN|FAIL|ERROR|SKIP|NA)\b.*$", re.MULTILINE)
 MAKE_STATE = ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")  # what a group's builds must not inherit
@@ -123,10 +128,76 @@ GROUPS = (
         "sham",
         "micro-uchuu-ascii-horizontal",
         (
-            Test("sham_rank_match unit tests", SHAM_TESTS / "test_unit_sham_rank_match.c"),
             Test(
-                "sham_rank_match integration tests",
-                SHAM_TESTS / "test_integration_sham_rank_match.py",
+                "sham_match_stellar_mass unit tests",
+                STELLAR_MASS_TESTS / "test_unit_sham_match_stellar_mass.c",
+            ),
+            Test(
+                "sham_match_stellar_mass integration tests",
+                STELLAR_MASS_TESTS / "test_integration_sham_match_stellar_mass.py",
+            ),
+            Test(
+                "sham_match_black_hole_mass unit tests",
+                BLACK_HOLE_MASS_TESTS / "test_unit_sham_match_black_hole_mass.c",
+            ),
+            Test(
+                "sham_match_black_hole_mass integration tests",
+                BLACK_HOLE_MASS_TESTS / "test_integration_sham_match_black_hole_mass.py",
+            ),
+            Test(
+                "sham_halo_history unit tests",
+                SHAM_MODULES / "sham_halo_history/_tests/test_unit_sham_halo_history.c",
+            ),
+            Test(
+                "sham history function unit tests",
+                SHAM_MODULES / "sham_halo_history/_tests/test_unit_sham_history.c",
+            ),
+            Test(
+                "sham_retire_orphans unit tests",
+                SHAM_MODULES / "sham_retire_orphans/_tests/test_unit_sham_retire_orphans.c",
+            ),
+            Test(
+                "sham pipeline order unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_pipeline_order.c",
+            ),
+            Test(
+                "sham random number unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_random.c",
+            ),
+            Test(
+                "sham mass function unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_mass_function.c",
+            ),
+            Test(
+                "sham target table unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_target_table.c",
+            ),
+            Test(
+                "sham scatter unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_scatter.c",
+            ),
+            Test(
+                "sham population unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_population.c",
+            ),
+            Test(
+                "sham ranking unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_ranking.c",
+            ),
+            Test(
+                "sham assignment unit tests",
+                SHAM_MODULES / "_tests/test_unit_sham_assignment.c",
+            ),
+        ),
+    ),
+    Group(
+        "sham",
+        "sham",
+        "mini-millennium-horizontal",
+        (
+            Test(
+                "sham history pipeline integration tests",
+                SHAM_MODULES / "_tests/test_integration_sham_history_pipeline.py",
             ),
         ),
     ),
@@ -194,7 +265,8 @@ class Battery(BaseBattery):
 
 def main(argv=None, groups=GROUPS) -> int:
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument("--only", choices=[group.name for group in groups], action="append")
+    names = list(dict.fromkeys(group.name for group in groups))  # a name may cover two groups
+    parser.add_argument("--only", choices=names, action="append")
     args = parser.parse_args(argv)
     selected = [group for group in groups if not args.only or group.name in args.only]
     only = args.only[0] if args.only and len(args.only) == 1 else None

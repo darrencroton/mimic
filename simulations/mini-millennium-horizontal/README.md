@@ -16,6 +16,10 @@ Cosmology, box size and particle mass match `simulations/mini-millennium/simulat
 
 Converted from all eight locally present `trees_063.<N>` files (the package's complete inventory, `first_file: 0`–`last_file: 7` in `simulations/mini-millennium/simulation_info.yaml`): 1,533,122 halos across 64 snapshots and 29,585 forests, with 29,291 gapped `Descendant` links (longest span 2, `links_adjacent = 0`). The producer validation battery (`convert/mimic-convert/convert_trees.py validate`) passed all 20 checks.
 
+## Main branch, halo mass and `Len`
+
+The conversion keeps the source's links, mass and `Len` as they are stored: it does not choose the main branch again or derive `Len` ([V3 Ordering Contracts](../../convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md#v3-ordering-contracts); `convert/mimic-convert/adapters/lhalo_binary.py`). What they are is in [`mini-millennium`](../mini-millennium/README.md#main-branch-halo-mass-and-len).
+
 ## Regenerating the dataset
 
 Run the converter phases in order against the vertical mini-Millennium package, emitting to a workdir outside the repository, then install the written snapshot files at the permanent destination:
@@ -50,7 +54,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_063.h5` and `forests.h5`
 
 ## Running this package
 
-Shipped run files pair this package with `halos-only`, `sage16` and `sage26`, and `make generate`/`make validate-modules` pass for all three:
+Shipped run files pair this package with `halos-only`, `sage16`, `sage26` and `sham` (halo histories only), and `make generate`/`make validate-modules` pass for all four:
 
 ```bash
 make MODEL=halos-only SIMULATION=mini-millennium-horizontal
@@ -61,13 +65,14 @@ make MODEL=halos-only SIMULATION=mini-millennium-horizontal
 
 ## Test fixtures
 
-Five committed version 3 fixtures live under `_tests/data/`, each converted by `convert/mimic-convert/convert_trees.py` from a synthetic L-Halo source written by `_tests/data/source/generate_sources.py` (with mini-Millennium's cosmology, box and particle mass) and rebuilt together by `_tests/data/regenerate.sh`:
+Six committed version 3 fixtures live under `_tests/data/`, each converted by `convert/mimic-convert/convert_trees.py` from a synthetic L-Halo source with mini-Millennium's cosmology, box and particle mass. The sources of the first five are written by `_tests/data/source/generate_sources.py`, and `_tests/data/regenerate.sh` rebuilds those five together; `sham_history/` has a generator and a `regenerate.sh` of its own:
 
 - `worked_graph/` — one forest of five halos over five snapshots with gapped links, a FoF satellite and an empty snapshot; the generic test tiers run on it (`_tests/input/test_simulation.yaml`).
 - `three_snapshot_chain/` — one progenitor chain spanning three snapshots.
 - `adjacent/` — an all-adjacent dataset (`links_adjacent = 1`).
-- `forest_blocks/` — six forests of unequal size (71 halos) over seven snapshots with snapshot 3 empty, gapped links, FoF satellites that merge and become orphans, and one forest holding 41% of the widest snapshot; the distributed identity gate (`make tests-distributed`) runs `halos-only`, `sage16`, `sage26`, `sham` and `hod` on it serially and under MPI through the `_tests/input/forest_blocks_<model>.yaml` run files, and its `array-fixture` leg (a `halos-only` test build) through `_tests/input/forest_blocks_array_fixture.yaml`, in which `test_fixture` writes the per-snapshot array `TestFixtureHistory` and creates records, whose arrays the gate compares across task and chunk counts and checks against the fixture's rules; and `_tests/integration/test_chunked_sweep.py` runs `halos-only` on it at several `forest_chunks` values.
+- `forest_blocks/` — six forests of unequal size (71 halos) over seven snapshots with snapshot 3 empty, gapped links, FoF satellites that merge and become orphans, and one forest holding 41% of the widest snapshot; the distributed identity gate (`make tests-distributed`) runs `halos-only`, `sage16`, `sage26`, `sham` and `hod` on it serially and under MPI through the `_tests/input/forest_blocks_<model>.yaml` run files (the made-up target mass functions of the `sham` one are in `_tests/data/sham_target/`), and its `array-fixture` leg (a `halos-only` test build) through `_tests/input/forest_blocks_array_fixture.yaml`, in which `test_fixture` writes the per-snapshot array `TestFixtureHistory` and creates records, whose arrays the gate compares across task and chunk counts and checks against the fixture's rules; and `_tests/integration/test_chunked_sweep.py` runs `halos-only` on it at several `forest_chunks` values.
 - `wide_slab/` — one forest over two snapshots whose snapshot 0 holds 8,600 halos (one FoF group and one progenitor chain), wider than the reader's 8,192-row block, so `tests/unit/test_horizontal_v3_reader.c` reads ranges and scans `ForestIndex` across a block boundary.
+- `sham_history/` — three small trees over six snapshots for the `sham` package's halo histories: major, minor and unmeasurable mergers, a skipped snapshot, a central with a negative catalogue mass, and a satellite that becomes a central again. It keeps both the L-Halo source (`source/`), which the vertical driver reads, and its conversion (`dataset/`), which the horizontal driver reads, so `models/sham/modules/_tests/test_integration_sham_history_pipeline.py` checks both against one table worked out by hand (`make tests-snapshot-global-sham` runs the horizontal case).
 
 The first three and `wide_slab` are used by `make tests-horizontal-v3`, as is `forest_blocks` (through `test_chunked_sweep.py`).
 

@@ -22,6 +22,10 @@ Converted: 22,580,924 halos across 50 snapshots (all populated) and 440,651 fore
 
 Cosmology, box size and particle mass match `simulations/micro-uchuu-ascii/simulation_info.yaml` exactly: Ωm 0.3089, ΩΛ 0.6911, h 0.6774, box 100 Mpc/h, particle mass 0.0327 × 10¹⁰ Msun/h.
 
+## Main branch, halo mass and `Len`
+
+The converter builds the links by the vertical ASCII reader's rule (`build_progenitor_links()` in `convert/mimic-convert/links.py`): `FirstProgenitor` is the progenitor with the largest `mvir`. It derives `Len` from the mass as that reader does (`derive_len()` in `convert/mimic-convert/fixups.py`). The full account is in [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `mvir`, not the M200c that `halo_properties.yaml` calls it, and `Len` is not a particle count from the halo finder.
+
 ## Regenerating the dataset
 
 Run the converter phases in order against the vertical package, emitting to a workdir outside the repository, then install the written snapshot files at the permanent destination:
@@ -82,7 +86,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_049.h5` and `forests.h5`
 
 ## Running this package
 
-The package is runnable end to end through the horizontal driver (`run_horizontal_driver()`), with shipped run files pairing it with `halos-only` and `sage16`:
+The package is runnable end to end through the horizontal driver (`run_horizontal_driver()`), with shipped run files pairing it with `halos-only`, `sage16`, `sage26`, `hod` and `sham`:
 
 ```bash
 make MODEL=halos-only SIMULATION=micro-uchuu-ascii-horizontal
@@ -91,7 +95,7 @@ make MODEL=halos-only SIMULATION=micro-uchuu-ascii-horizontal
 
 Horizontal runs are HDF5-only and do not support `--skip`; both are rejected at configuration time. The dataset is forest-blocked (every slab's rows are grouped by forest in ascending `ForestIndex`), so the horizontal driver accepts it distributed over several ranks (`NTask > 1`, a `USE-MPI=yes` build under `mpirun`) and swept in chunks (`input.forest_chunks` above 1), after checking the blocking of every slab at startup. On 2026-10-08 the shipped `halos-only` and `sage16` run files were run on this dataset serially, at `mpirun -np 4` (a `USE-MPI=yes` build) and serially at `input.forest_chunks: 4`, and each distributed and chunked output was bitwise identical per `UniqueGalaxyID` to the serial one (4,409,643 `halos-only` and 3,112,186 `sage16` galaxies over the eight output snapshots); no other rank or chunk count was measured on this dataset. See [`docs/USER-GUIDE.md`](../../docs/USER-GUIDE.md) → "Running Horizontal Input" and [`docs/DEVELOPER-GUIDE.md`](../../docs/DEVELOPER-GUIDE.md) → "The Horizontal Driver".
 
-`models/sham/input/sham_micro-uchuu-ascii-horizontal-realdata.yaml` runs `sham` on this dataset (the shipped `sham_micro-uchuu-ascii-horizontal.yaml` reads the committed fixture). On 2026-10-08 its output on this dataset was bitwise identical per `UniqueGalaxyID` to the same run on the version 2 conversion this dataset replaced (557,669 galaxies at snapshot 49, every field).
+`models/sham/input/sham_micro-uchuu-ascii-horizontal-realdata.yaml` runs `sham` on this dataset. The shipped `sham_micro-uchuu-ascii-horizontal.yaml` reads the committed fixture.
 
 ## The cross-format identity gate
 

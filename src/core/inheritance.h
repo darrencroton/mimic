@@ -28,6 +28,24 @@ struct InheritanceProgenitorGalaxy {
   int is_main_branch;
 };
 
+/**
+ * @brief   Whether a descendant halo with this many progenitor rows gets a new galaxy
+ *
+ * The one statement of the galaxy creation rule. A halo with no progenitor row
+ * gets one when it is its FoF group's central or, with model.seed_all_subhalos
+ * on, whatever its place in the group; a halo with a progenitor row never does.
+ *
+ * progenitor_rows is the number of rows the halo's progenitors give it. The
+ * drivers, which reserve workspace before inheritance runs, pass the number they
+ * gathered; inherit_descendant_halos() passes the number that survived, so rows
+ * it discarded (Type 3) do not count. The two differ only when a Type 3 row was
+ * gathered, and the reservation is still large enough then, because the discarded
+ * row leaves its place free.
+ *
+ * @return  1 when the rule gives a new galaxy for the number passed, 0 otherwise
+ */
+int descendant_gets_new_galaxy(int64_t progenitor_rows, int is_fof_central, int seed_all_subhalos);
+
 /*
  * Build the FoF workspace rows [start, return value) for one descendant
  * subhalo. The caller owns workspace capacity, progenitor lookup, and the
@@ -39,12 +57,16 @@ struct InheritanceProgenitorGalaxy {
  * "no galaxies allocated" signal here.
  *
  * Precondition: `capacity` must be large enough for every halo this call can
- * produce, i.e. capacity >= start + nprogenitors (+1 when a new central object
- * is created because no progenitor galaxy survives). The caller (the driver
+ * produce, i.e. capacity >= start + nprogenitors, +1 when
+ * descendant_gets_new_galaxy(nprogenitors, ...) is true. The caller (the driver
  * gather step) is responsible for pre-sizing the workspace; this function only
  * asserts the bound and never grows `workspace`. Bounds are enforced with
  * assert(), so callers must satisfy the precondition rather than rely on
  * runtime growth here.
+ *
+ * A new galaxy is Type 0 on the FoF central and Type 1 on any other halo. On
+ * either, its infall properties hold their unset value, -1: a galaxy created on a
+ * satellite was never a central, so it has no infall to record.
  *
  * Workspace offsets and counts are int64_t, like the halo indices the drivers
  * compute them from; the one int consumer, struct Halo.CentralHalo, is written
