@@ -84,8 +84,12 @@ static bool v_alpha_resolved(const struct SnapshotContext *ctx, const struct Hal
 static int identify_alpha(const struct SnapshotContext *ctx,
                           const struct ShamRankParameters *parameters, uint64_t *bits) {
   (void)ctx;
-  if (parameters == NULL || !isfinite(parameters->alpha)) {
-    ERROR_LOG("SHAM rank: valpha needs a finite exponent alpha");
+  if (parameters == NULL) {
+    ERROR_LOG("SHAM rank: valpha needs an exponent alpha");
+    return -1;
+  }
+  if (!isfinite(parameters->alpha)) {
+    ERROR_LOG("SHAM rank: valpha needs a finite exponent alpha, got %.17g", parameters->alpha);
     return -1;
   }
   *bits = sham_parameter_bits(parameters->alpha);

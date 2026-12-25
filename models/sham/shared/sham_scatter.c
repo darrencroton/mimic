@@ -209,7 +209,7 @@ int sham_scatter_build(const struct ShamMassFunction *target, double sigma, doub
     return -1;
   }
   if (!(volume > 0.0) || !isfinite(volume)) {
-    ERROR_LOG("SHAM scatter: volume %g Mpc^3 is not positive", volume);
+    ERROR_LOG("SHAM scatter: volume %g Mpc^3 must be finite and positive", volume);
     return -1;
   }
   if (sigma == 0.0) {

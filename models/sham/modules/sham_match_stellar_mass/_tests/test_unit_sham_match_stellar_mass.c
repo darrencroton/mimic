@@ -855,7 +855,7 @@ int test_found_floor(void) {
   TEST_ASSERT_EQUAL(rc, 0, "a snapshot without rows is matched");
   TEST_ASSERT_STRING_EQUAL(
       log,
-      "SHAM floor quantity=stellar_mass snapshot=7 vpeak=unavailable kind=found "
+      "SHAM floor quantity=stellar_mass snapshot=7 vpeak=unavailable kind=unavailable "
       "bin_total=unavailable bin_good=unavailable rows=0 candidates=0 density=0\n"
       "SHAM audit quantity=stellar_mass snapshot=7 z=0 candidates=0 resolved=0 assigned=0 "
       "unresolved=0 beyond=0 assignable_density=0 reconvolution_dex=unavailable "

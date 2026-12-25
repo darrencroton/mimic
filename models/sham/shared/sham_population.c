@@ -115,8 +115,8 @@ bool sham_population_repeats_id(const char *operation, const struct ShamPopulati
 bool sham_any_task_failed(const char *operation, const struct SnapshotContext *ctx, bool failed) {
   const bool any = module_snapshot_any(ctx, failed) != 0; /* a refusal counts as a failure */
   if (any && !failed) {
-    ERROR_LOG("SHAM %s: snapshot %d failed on another task or in a collective; nothing is written",
-              operation, ctx->snapshot_number);
+    ERROR_LOG("SHAM %s: snapshot %d failed on another task or in a collective", operation,
+              ctx->snapshot_number);
   }
   return any;
 }

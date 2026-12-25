@@ -251,10 +251,19 @@ int test_redshift(void) {
     TEST_ASSERT(rc == -1 && strstr(log, outside[i].message) != NULL && strstr(log, path) != NULL,
                 outside[i].message);
   }
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  const int rc = sham_target_table_mass_function(&table, 1.0, 0.0, &f);
-  sham_captured_log();
-  TEST_ASSERT(rc == -1, "a simulation's h of zero is refused");
+  static const struct {
+    double hubble;
+    const char *message;
+  } bad_h[] = {
+      {0.0, "the simulation's h = 0 must be finite and positive"},
+      {INFINITY, "the simulation's h = inf must be finite and positive"},
+  };
+  for (size_t i = 0; i < COUNT(bad_h); i++) {
+    TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+    const int rc = sham_target_table_mass_function(&table, 1.0, bad_h[i].hubble, &f);
+    const char *log = sham_captured_log();
+    TEST_ASSERT(rc == -1 && strstr(log, bad_h[i].message) != NULL, bad_h[i].message);
+  }
   sham_target_table_free(&table);
 
   /* a table from just above z = 1 to just above z = 4, which %g would print as 1 and 4 */

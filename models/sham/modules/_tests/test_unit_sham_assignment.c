@@ -589,7 +589,8 @@ int test_ranking_of_other_rows(void) {
 /**
  * @test   test_mass_that_cannot_be_stored
  * @brief  A mass beyond a float fails the snapshot, names its row and leaves what the assignment
- *         writes for each row as it was
+ *         writes for each row as it was: status, mass, final rank, the masses before and after
+ *         scatter and the deviate (the rank before coupling is the ranking's, not checked here)
  *
  * From 10^47 to 10^49 Msun, masses above 10^48.83 Msun = 3.4e38 x 1e10 / 0.5 are too large: rank 0
  * at 48.94 and rank 1 at 48.81 lie on the two sides.
@@ -607,6 +608,8 @@ int test_mass_that_cannot_be_stored(void) {
     result.mass[i] = -99.0f;
     result.final_rank[i] = -99;
     result.log_mass[i] = -99.0;
+    result.deviate[i] = -99.0;
+    result.scattered_log_mass[i] = -99.0;
   }
   TEST_ASSERT(sham_capture_log(), "a log file is needed");
   const int rc = match(2, 5, "vpeak", 1.0, &stars, true, &result);
@@ -616,8 +619,9 @@ int test_mass_that_cannot_be_stored(void) {
   TEST_ASSERT(strstr(log, "UniqueGalaxyID 31") == NULL, "the other can be stored");
   for (int i = 0; i < 2; i++) {
     TEST_ASSERT(result.status[i] == -99 && result.mass[i] == -99.0f &&
-                    result.final_rank[i] == -99 && result.log_mass[i] == -99.0,
-                "status, mass, final rank and mass before scatter are untouched");
+                    result.final_rank[i] == -99 && result.log_mass[i] == -99.0 &&
+                    result.deviate[i] == -99.0 && result.scattered_log_mass[i] == -99.0,
+                "status, mass, final rank, masses and deviate are untouched");
   }
   TEST_ASSERT_EQUAL(result.totals.num_assigned, 0, "nor counted");
   free_matched(&matched);
