@@ -1083,7 +1083,7 @@ for each substep:
 post_timestep
 ```
 
-Under the horizontal driver, once every FoF group of a snapshot has run that sequence, each `modules.post_snapshot` entry runs once over the whole snapshot population, in YAML order. `for_each_phase()` visits the phases in this order, and visits `post_snapshot` only when it has entries, so pipeline collection, validation, event-contract enumeration and the HDF5 `EnabledModules` rows of a run without snapshot modules exclude the empty snapshot phase.
+Under the horizontal driver, once every FoF group of a snapshot has run that sequence, each `modules.post_snapshot` entry runs once over the snapshot population (each task's own part under MPI), in YAML order. `for_each_phase()` visits the phases in this order, and visits `post_snapshot` only when it has entries, so pipeline collection, validation, event-contract enumeration and the HDF5 `EnabledModules` rows of a run without snapshot modules exclude the empty snapshot phase.
 
 Inside a discrete phase:
 
@@ -1408,7 +1408,7 @@ halo_properties:
 
 The reader converts `Msun → 1e10 Msun/h` (× 1e-10 × `Hubble_h`) and `Mpc → Mpc/h` (× `Hubble_h`) on copy-in. No core or module code changes — only the catalog metadata.
 
-**Parameters with units.** A model parameter loaded with the `*_INTERNAL` parameter macros is declared in `models/<MODEL>/parameter_units.yaml`, and the macros convert it into the reference basis on load. Ordinary loaders return the supplied value in the module's documented convention; `sham`, for example, converts a published mass function from its reference `h` to the simulation's `h` itself.
+**Parameters with units.** A model parameter loaded with the `*_INTERNAL` parameter macros is declared in `models/<MODEL>/parameter_units.yaml`, and the macros convert it into the reference basis on load. An `*_INTERNAL` loader converts only a parameter that `parameter_units.yaml` declares and returns an unlisted one unchanged, without an error, so a dimensional parameter left out of the file keeps its supplied units. Ordinary loaders return the supplied value in the module's documented convention; `sham`, for example, converts a published mass function from its reference `h` to the simulation's `h` itself.
 
 ```yaml
 # models/<MODEL>/parameter_units.yaml

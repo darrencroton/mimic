@@ -105,7 +105,7 @@ A third failure mode: an exception inside a figure is caught and reported as `Er
 
 ## 7. Plot tests
 
-`plot/mimic-plot/tests/test_plotting.sh` (needs venv + real run output; uses the Makefile defaults via `scripts/lib/defaults.sh`; `$PARAM_FILE` overridable) runs five CLI cases and ten Python test programs. Its `PARAM_FILE` must support the figures requested by those cases, including `hmf_evolution`. Run the `sham` target helper tests directly with `python3 plot/mimic-plot/tests/test_figure_helpers.py`.
+`plot/mimic-plot/tests/test_plotting.sh` (needs venv + real run output; uses the Makefile defaults via `scripts/lib/defaults.sh`; `$PARAM_FILE` overridable) runs five CLI cases and ten Python test programs. Its `PARAM_FILE` must support the figures requested by those cases, including `hmf_evolution`. Each program is runnable directly with `python3 plot/mimic-plot/tests/test_<name>.py`; the `sham` target helper tests are in `test_figure_helpers.py`.
 
 A model package's figures have their own tests under `models/<model>/plots/tests/` (`sage16` and `sage26` ship them), registered in the scientific tier through `models/<model>/modules/_tests/module_info.yaml` and needing no Mimic run: they bind the package's figure registry and a synthetic catalogue to the model-neutral harness in `tests/framework/plot_checks.py` and `plot_derivations.py`. Every registered figure must render, and its `PLOT_REQUIREMENTS` entry must name every field it reads unconditionally, so a new figure fails there until its entry is complete. A figure whose plotted quantity is derived (a normalisation, a selection, a unit conversion) gets a derivation row in `<model>_plot_derivations.py`: a hand-built catalogue and the points the figure must plot from it.
 
