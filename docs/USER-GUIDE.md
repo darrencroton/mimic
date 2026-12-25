@@ -415,7 +415,7 @@ make MODEL=halos-only SIMULATION=mini-millennium
 ./mimic models/halos-only/input/halos-only_mini-millennium.yaml
 ```
 
-An empty module pipeline runs core halo tracking inside any model package. For the same population as the shipped `halos-only` configuration, use the same input and seeding settings:
+An empty module pipeline runs core halo tracking inside any model package. The population is that of the shipped `halos-only` configuration only with the same input and the same `model.seed_all_subhalos`, which the `sham` run files set to `true` and the `halos-only` ones leave at its default, `false`. Replace the run file's `modules` section with:
 
 ```yaml
 modules:
@@ -441,7 +441,7 @@ make MODEL=sham SIMULATION=micro-uchuu-horizontal
 
 It writes one output epoch (snapshot 49) while accumulating peak history over every processed snapshot, and the matching runs under the horizontal driver only. Select the sample with `ShamGhost == 0`. The result is a recovery of the target by construction, within the four limits under Scientific Status of the [sham README](../models/sham/README.md), not an observational parity claim.
 
-**Disable a module** by removing or commenting its line, and remove from `modules.parameters` the keys that only it read: Mimic refuses a parameter that no configured module reads ([Troubleshooting](#runtime-issues)). Check the surrounding modules before doing this: many SAGE modules pass transport properties to later modules in the same phase (e.g. `sage_calculate_supernova_feedback` computes masses that `sage_apply_star_formation_supernova` commits). The core carries orphans forward until a module retires them: a galaxy inherited from a halo that is not its descendant's main progenitor becomes an orphan (`Type` 2), while a branch without a descendant simply ends. Only a module can remove an orphan, by marking it merged or disrupted (`Type` 3). A SAGE pipeline without the merger-resolution module (`sage_resolve_mergers_and_disruption` in `sage16`, `sage26_resolve_mergers_and_disruption` in `sage26`) and without the `process_per_event` entries that consume its events therefore keeps its orphans, so galaxy counts and any statistic taken over all galaxies include them. Other packages can have their own retirement rules.
+**Disable a module** by removing or commenting its line, and remove from `modules.parameters` the keys that only it read: Mimic refuses a parameter that no configured module reads ([Troubleshooting](#runtime-issues)). Check the surrounding modules before doing this: many SAGE modules pass transport properties to later modules in the same phase (e.g. `sage_calculate_supernova_feedback` computes masses that `sage_apply_star_formation_supernova` commits). The core carries orphans forward until a module retires them: a galaxy inherited from a halo that is not its descendant's main progenitor becomes an orphan (`Type` 2), while a branch without a descendant simply ends. Only a module can remove an orphan, by setting its `Type` to 3 (merged, disrupted or retired). A SAGE pipeline without the merger-resolution module (`sage_resolve_mergers_and_disruption` in `sage16`, `sage26_resolve_mergers_and_disruption` in `sage26`) and without the `process_per_event` entries that consume its events therefore keeps its orphans, so galaxy counts and any statistic taken over all galaxies include them. Other packages can have their own retirement rules.
 
 ```yaml
 modules:

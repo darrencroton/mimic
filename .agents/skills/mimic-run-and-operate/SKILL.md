@@ -93,7 +93,7 @@ Unknown keys inside fixed-schema sections are rejected at startup (`model:`, `si
 
 ### Empty pipeline and halos-only
 
-To run halo tracking with zero galaxy physics you have two routes. Both run core halo tracking; for the same population as the shipped `halos-only` configuration, use the same input and seeding settings:
+Both routes below give the population of the shipped `halos-only` configuration only with the same input and the same `model.seed_all_subhalos` (`true` in the `sham` run files, default `false` in the `halos-only` ones). To run halo tracking with zero galaxy physics you have two routes:
 
 1. In any run file, empty the pipeline:
 
