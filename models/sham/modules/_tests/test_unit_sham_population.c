@@ -108,32 +108,43 @@ int test_bins(void) {
 int test_found_floor(void) {
   static const struct {
     const char *name;
+    double fraction;
     struct Group groups[3];
     double floor; /* 0: none, and the snapshot fails */
     int64_t num_catalogue;
   } cases[] = {
       {"all qualify",
+       0.9,
        {{200.0f, 100, 100}, {100.0f, 100, 95}, {50.0f, 120, 120}},
        47.86300923226383,
        320},
-      {"exactly the fraction", {{100.0f, 100, 90}, {50.0f, 100, 89}}, 100.0, 100},
+      {"exactly the fraction", 0.9, {{100.0f, 100, 90}, {50.0f, 100, 89}}, 100.0, 100},
       {"a failing bin above a qualifying one",
+       0.9,
        {{200.0f, 100, 100}, {100.0f, 100, 50}, {50.0f, 120, 120}},
        199.52623149688796,
        100},
       {"sparse bins neither fail nor qualify",
+       0.9,
        {{200.0f, 99, 0}, {100.0f, 100, 90}, {50.0f, 99, 99}},
        100.0,
        199},
-      {"the highest full bin fails", {{200.0f, 100, 89}, {100.0f, 100, 100}}, 0.0, 0},
-      {"sparse bins alone", {{200.0f, 99, 99}, {100.0f, 99, 99}}, 0.0, 0},
+      {"the highest full bin fails", 0.9, {{200.0f, 100, 89}, {100.0f, 100, 100}}, 0.0, 0},
+      {"sparse bins alone", 0.9, {{200.0f, 99, 99}, {100.0f, 99, 99}}, 0.0, 0},
+      /* 0.55 * 100 and 0.55 * 180 both round to just above the whole number */
+      {"54 of 100 at 0.55", 0.55, {{100.0f, 100, 54}}, 0.0, 0},
+      {"55 of 100 at 0.55", 0.55, {{100.0f, 100, 55}}, 100.0, 100},
+      {"56 of 100 at 0.55", 0.55, {{100.0f, 100, 56}}, 100.0, 100},
+      {"99 of 180 at 0.55", 0.55, {{100.0f, 180, 99}}, 100.0, 180},
   };
   for (size_t c = 0; c < COUNT(cases); c++) {
     const int64_t num_rows = fill_groups(cases[c].groups);
+    const struct ShamFloorRule rule = {
+        .fixed = false, .completeness_fraction = cases[c].fraction, .min_particles = MIN_PARTICLES};
     struct ShamPopulation catalogue;
     struct ShamSelection selection;
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
-    const int rc = select_rows(num_rows, &found_floor, &catalogue, &selection);
+    const int rc = select_rows(num_rows, &rule, &catalogue, &selection);
     const char *log = sham_captured_log();
     if (cases[c].floor == 0.0) {
       TEST_ASSERT(rc != 0 && strstr(log, "no bin of ShamVpeak") != NULL, cases[c].name);

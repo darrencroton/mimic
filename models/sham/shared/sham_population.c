@@ -225,7 +225,9 @@ static int find_floor_bin(const struct ShamSelection *selection, double fraction
     if (selection->bin_rows[bin] < SHAM_VPEAK_BIN_MIN_ROWS) {
       continue;
     }
-    if (!((double)selection->bin_complete[bin] >= fraction * (double)selection->bin_rows[bin])) {
+    /* As a quotient, because fraction * rows can round to above a count that meets the fraction
+     * exactly: 0.55 * 100 > 55 */
+    if (!((double)selection->bin_complete[bin] / (double)selection->bin_rows[bin] >= fraction)) {
       break;
     }
     lowest = bin;

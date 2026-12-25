@@ -3,7 +3,7 @@ module:
   description: >-
     Measures each branch's halo history once per snapshot: its peak velocity and mass, the peak mass
     as it stood at every snapshot, when it was first resolved, its state at the mass peak, whether it
-    was ever a satellite, and the mass its major mergers brought in.
+    was ever a satellite, and the sum of the smaller of the two peak masses in each major merger.
 
   supported_processing_modes: [process_full_halo]
 
