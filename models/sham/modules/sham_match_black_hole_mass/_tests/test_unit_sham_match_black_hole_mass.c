@@ -47,14 +47,17 @@ extern int sham_match_stellar_mass_cleanup(void);
 #define UNMATCHED 4
 
 #define HUBBLE 0.5
+
+/** Most rows of any case but the found floor's, which needs two full bins of ShamVpeak */
 #define MAX_ROWS 100
+#define FOUND_FLOOR_ROWS 220
 
 /** Most parameters one case changes, and most matching modules one lists */
 #define MAX_CHANGES 9
 #define MAX_LISTED 3
 
-static struct Halo halos[MAX_ROWS];
-static struct GalaxyData galaxies[MAX_ROWS];
+static struct Halo halos[FOUND_FLOOR_ROWS];
+static struct GalaxyData galaxies[FOUND_FLOOR_ROWS];
 
 /** File of the target table */
 static char table_path[256];
@@ -703,6 +706,10 @@ int test_reset(void) {
  * Rows 0 to 17 are in the catalogue and row 18 is below the floor. The property is V_alpha with an
  * exponent of 1, which falls with the row; row 3 has none, so it comes last. The 16 objects of the
  * target reach ranks 0 to 15, and rank 16, row 17, is beyond them.
+ *
+ * A second snapshot finds its floor, from the rows of test_found_floor() in the stellar module's
+ * unit test, and must find the same one: 100 rows at 150 km/s, of which 95 reached 50 particles,
+ * and 120 at 120 km/s, of which 60 did. The bin of 150 km/s starts at 10^2.16 = 144.54 km/s.
  */
 int test_matched_snapshot(void) {
   static const struct Setting changes[MAX_CHANGES] = {{"ShamBlackHoleMassProperty", "valpha"},
@@ -754,6 +761,30 @@ int test_matched_snapshot(void) {
     galaxies[i].BlackHoleMassStatus = before[i].BlackHoleMassStatus;
   }
   TEST_ASSERT(memcmp(before, galaxies, sizeof(before)) == 0, "no other property is written");
+  sham_match_black_hole_mass_cleanup();
+
+  static const struct Setting found_floor[MAX_CHANGES] = {
+      {"ShamMinVpeak", NULL}, {"ShamCompletenessFraction", "0.95"}, {"ShamMinParticles", "50"}};
+  TEST_ASSERT_EQUAL(start(found_floor), 0, "the module starts without a fixed floor");
+  fill_rows(FOUND_FLOOR_ROWS);
+  for (int i = 0; i < FOUND_FLOOR_ROWS; i++) {
+    galaxies[i].ShamVpeak = (i < 100) ? 150.0f : 120.0f;
+    galaxies[i].ShamNpeak = (i < 95 || (i >= 100 && i < 160)) ? 50 : 49;
+  }
+  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
+  const int found_rc = match(LAST, FOUND_FLOOR_ROWS);
+  log = captured_lines();
+  double edge = 0.0;
+  TEST_ASSERT(found_rc == 0 &&
+                  sscanf(log, "SHAM floor quantity=black_hole_mass snapshot=7 vpeak=%lf", &edge) ==
+                      1,
+              "the snapshot with a found floor is matched");
+  TEST_ASSERT_DOUBLE_EQUAL(edge, 144.54397707459273, 1.0e-10, "the lower edge of the higher bin");
+  TEST_ASSERT(strstr(log, " kind=found bin_total=100 bin_good=95 rows=220 candidates=100 "
+                          "density=0.012500000000000001\n") != NULL,
+              "the counts of that bin");
+  TEST_ASSERT(holds(100, SHAM_STATUS_NOT_IN_CATALOGUE, 0),
+              "a row of 50 particles below the found floor");
   sham_match_black_hole_mass_cleanup();
   check_memory_leaks();
   return TEST_PASS;

@@ -139,10 +139,30 @@ static const struct {
     {"formation_redshift", {3.3911769934150753, 3, NAN, NAN, 4, NAN}, {1, 2, 4, 5, 0, 3}, 3},
 };
 
+/** Rows at the edge of being resolved, each tested alone; an unresolved value is NAN */
+static const struct {
+  const char *name;
+  const char *property;
+  struct ShamRankParameters parameters;
+  int snap_resolved;
+  float first_mass; /* of the history, at snapshot 0 */
+  double merger_mass;
+  float vmax_at_peak;
+  double vvir_at_peak;
+  double value;
+} edge_rows[] = {
+    /* snapshot 0 is a snapshot like another: a branch that never was resolved has -1 */
+    {"mass at snapshot 0", "mass_at_epoch", {.epoch = 0}, 0, 10.0f, 0.0, 0.0f, 0.0, 10.0},
+    {"merger mass, resolved at 0", "major_merger_mass", {0}, 0, 10.0f, 5.0, 0.0f, 0.0, 5.0},
+    /* V_alpha needs two positive velocities, not two that differ from zero */
+    {"negative Vmax", "valpha", {.alpha = 0.5}, 0, 10.0f, 0.0, -200.0f, 100.0, NAN},
+    {"negative Vvir", "valpha", {.alpha = 0.5}, 0, 10.0f, 0.0, 200.0f, -100.0, NAN},
+};
+
 /**
  * @test   test_property_table
  * @brief  The table holds the eight properties, which give the expected values and the ranks that
- *         were calculated separately
+ *         were calculated separately; rows at the edge of being resolved fall on the right side
  */
 int test_property_table(void) {
   size_t in_table = 0;
@@ -174,6 +194,25 @@ int test_property_table(void) {
                       name);
     TEST_ASSERT(memcmp(ranks, expectations[p].rank, sizeof(ranks)) == 0, name);
     TEST_ASSERT_EQUAL(num_resolved, expectations[p].num_resolved, name);
+  }
+
+  for (size_t i = 0; i < COUNT(edge_rows); i++) {
+    const char *name = edge_rows[i].name;
+    const struct ShamRankProperty *property = sham_find_rank_property(edge_rows[i].property);
+    struct Halo halo;
+    struct GalaxyData galaxy;
+    sham_test_row(&halo, &galaxy, 0, 1, 200.0f);
+    galaxy.ShamSnapResolved = edge_rows[i].snap_resolved;
+    galaxy.ShamMpeakHistory[0] = edge_rows[i].first_mass;
+    galaxy.ShamMajorMergerMass = edge_rows[i].merger_mass;
+    galaxy.ShamVmaxAtMpeak = edge_rows[i].vmax_at_peak;
+    galaxy.ShamVvirAtMpeak = edge_rows[i].vvir_at_peak;
+    const double expected = edge_rows[i].value;
+    const bool resolved = property->resolved(&ctx, &halo, &edge_rows[i].parameters);
+    TEST_ASSERT_EQUAL(resolved, !isnan(expected), name);
+    if (resolved) {
+      TEST_ASSERT(property->value(&ctx, &halo, &edge_rows[i].parameters) == expected, name);
+    }
   }
   check_memory_leaks();
   return TEST_PASS;
