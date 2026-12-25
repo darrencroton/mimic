@@ -53,7 +53,7 @@ A branch is lost when its halo has a descendant but is not that halo's main prog
 - **Unmeasured.** If the main branch was not yet observed at the snapshot of the lost branch's peak, or one of the two masses is zero, the merger adds nothing to the mass and one to `ShamUnmeasuredMergers`.
 - **No particle cut** applies to a merger. `ShamHistoryMinParticles` only sets `ShamSnapResolved`.
 
-The mergers of one snapshot are totalled before they are added to a branch's sum, so the order of the rows can change only the last bits of the total, and only when three or more major mergers reach one branch in one snapshot.
+The masses that one snapshot's major mergers add to a branch are totalled in ascending order, and the total is then added to the branch's sum once, so the order of the rows does not change any bit of `ShamMajorMergerMass`.
 
 ## Reading the History
 

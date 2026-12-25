@@ -554,19 +554,43 @@ static int permuted_step(int snapshot, const int *order, struct Halo *logical) {
   return rc;
 }
 
+/** @brief Five new branches with these masses: row 0 the FoF central, the others satellites */
+static void start_group(const double *mass, struct Halo *logical) {
+  for (int i = 0; i < GROUP_ROWS; i++) {
+    start_branch(i, i == 0 ? 0 : 1, 100 + i);
+    set_halo(i, i == 0 ? 0 : 1, mass[i], 100.0f + (float)i, 90.0, 30);
+    logical[i] = rows[i];
+  }
+}
+
+/** @brief Make one row of the group a lost branch whose main branch is main_row */
+static void lose_from_group(struct Halo *logical, int i, int main_row) {
+  logical[i].Type = 2;
+  logical[i].Mvir = 0.0;
+  logical[i].Len = 0;
+  logical[i].CentralHalo = main_row;
+}
+
 /**
  * @test   test_row_order_does_not_matter
- * @brief  All 120 orders of a group with two main branches and three mergers give the same bytes
+ * @brief  All 120 orders of the rows give every branch of two groups the same bytes
  *
- * Central A (100000) gains 100000 and 32000, satellite B (8) gains 2.5; both main branches also
- * grow at the snapshot of the mergers, which must not enter any ratio. A inherits a sum of 1e-5f,
- * so small that 1e-5f + 32000 + 100000 and 1e-5f + 100000 + 32000 differ in their last bit when
- * added from the left: only the two new masses added first give one answer for both orders.
+ * The first group has two main branches and three mergers. Central A (100000) gains 100000 and
+ * 32000, satellite B (8) gains 2.5; both main branches also grow at the snapshot of the mergers,
+ * which must not enter any ratio. A inherits a sum of 1e-5f, so small that 1e-5f + 32000 + 100000
+ * and 1e-5f + 100000 + 32000 differ in their last bit when added from the left: only the two new
+ * masses added first give one answer for both orders.
+ *
+ * In the second group four branches merge into the central in one step. Each peaked at the snapshot
+ * at which the central had the same mass, so every ratio is 1 and the masses added are 524288,
+ * 31/1024 and twice 2^-11 + 2^-34. Added in ascending order they give their exact sum. Added to
+ * 524288 one by one they lose each 2^-34, and the sum, 524288 + 2^-5, rounds to another float.
  */
 int test_row_order_does_not_matter(void) {
   configure("20", "0.25");
   TEST_ASSERT_EQUAL(sham_halo_history_init(), 0, "init succeeds");
   static struct GalaxyData reference[GROUP_ROWS];
+  static struct GalaxyData four_reference[GROUP_ROWS];
   int orders = 0;
   for (int code = 0; code < 5 * 5 * 5 * 5 * 5; code++) {
     int order[GROUP_ROWS];
@@ -582,20 +606,13 @@ int test_row_order_does_not_matter(void) {
     }
     static const double mass[GROUP_ROWS] = {100000.0, 8.0, 100000.0, 32000.0, 2.5};
     struct Halo logical[GROUP_ROWS];
-    for (int i = 0; i < GROUP_ROWS; i++) {
-      start_branch(i, i == 0 ? 0 : 1, 100 + i);
-      set_halo(i, i == 0 ? 0 : 1, mass[i], 100.0f + (float)i, 90.0, 30);
-      logical[i] = rows[i];
-    }
+    start_group(mass, logical);
     TEST_ASSERT_EQUAL(permuted_step(0, order, logical), 0, "five branches observed");
     galaxies[0].ShamMajorMergerMass = 1.0e-5f;
     logical[0].Mvir = 1.0e6;
     logical[1].Mvir = 1.0e6;
     for (int i = 2; i < GROUP_ROWS; i++) {
-      logical[i].Type = 2;
-      logical[i].Mvir = 0.0;
-      logical[i].Len = 0;
-      logical[i].CentralHalo = (i == 4) ? 1 : 0;
+      lose_from_group(logical, i, (i == 4) ? 1 : 0);
     }
     TEST_ASSERT_EQUAL(permuted_step(1, order, logical), 0, "three of them merge");
     if (orders == 0) {
@@ -607,6 +624,35 @@ int test_row_order_does_not_matter(void) {
     }
     TEST_ASSERT(memcmp(reference, galaxies, sizeof(reference)) == 0,
                 "every order gives every branch the same bytes");
+
+    const double tiny = 0x1p-11 + 0x1p-34;
+    const double small = 31.0 / 1024.0;
+    const double large = 524288.0;
+    const double masses[3][GROUP_ROWS] = {
+        {tiny, tiny, tiny, 0.0, 0.0},
+        {small, 0.0, 0.0, small, 0.0},
+        {large, 0.0, 0.0, 0.0, large},
+    };
+    start_group(masses[0], logical);
+    for (int s = 0; s < 3; s++) {
+      for (int i = 0; i < GROUP_ROWS; i++) {
+        logical[i].Mvir = masses[s][i];
+      }
+      TEST_ASSERT_EQUAL(permuted_step(s, order, logical), 0, "five branches observed");
+    }
+    for (int i = 1; i < GROUP_ROWS; i++) {
+      lose_from_group(logical, i, 0);
+    }
+    TEST_ASSERT_EQUAL(permuted_step(3, order, logical), 0, "four of them merge into one");
+    if (orders == 0) {
+      memcpy(four_reference, galaxies, sizeof(four_reference));
+    }
+    TEST_ASSERT(memcmp(four_reference, galaxies, sizeof(four_reference)) == 0,
+                "every order of four mergers gives every branch the same bytes");
+    TEST_ASSERT(galaxies[0].ShamMajorMergerMass == 524288.0 + 0x1p-5 + 0x1p-33,
+                "four mergers add up to their exact sum");
+    TEST_ASSERT((float)galaxies[0].ShamMajorMergerMass == 524288.0625f,
+                "the exact sum rounds up to the next float, which is what a ranking compares");
     orders++;
   }
   TEST_ASSERT_EQUAL(orders, 120, "all 5! orders were tried");

@@ -21,6 +21,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #include "error.h"
 #include "globals.h"
@@ -131,10 +132,10 @@ static int validate_row(const struct Halo *halos, int ngal, int i) {
  * earlier than this one, so it does not matter whether the main branch's row has
  * been updated yet.
  *
- * A major merger's mass goes into step_mass, the main branch's total for this step.
+ * @return Whether the merger is a major one; only then is the mass it adds written to mass
  */
-static void record_merger(const struct GalaxyData *lost, struct GalaxyData *main_branch,
-                          double *step_mass) {
+static bool record_merger(const struct GalaxyData *lost, struct GalaxyData *main_branch,
+                          double *mass) {
   int peak_snapshot = 0;
   float main_peak = 0.0f;
   const bool measured =
@@ -145,39 +146,62 @@ static void record_merger(const struct GalaxyData *lost, struct GalaxyData *main
       lost->ShamMpeak > 0.0f && main_peak > 0.0f;
   if (!measured) {
     main_branch->ShamUnmeasuredMergers++;
-    return;
+    return false;
   }
   const double smaller = fmin((double)lost->ShamMpeak, (double)main_peak);
   const double larger = fmax((double)lost->ShamMpeak, (double)main_peak);
-  if (smaller / larger >= major_merger_ratio - SHAM_MERGER_RATIO_ALLOWANCE) {
-    *step_mass += smaller;
+  if (smaller / larger < major_merger_ratio - SHAM_MERGER_RATIO_ALLOWANCE) {
+    return false;
   }
+  *mass = smaller;
+  return true;
+}
+
+/** One major merger of this step */
+struct MajorMerger {
+  int main_row; /* workspace row of the branch it is credited to */
+  double mass;  /* mass it adds, 1e10 Msun/h */
+};
+
+/** @brief qsort order of major mergers: main branch's row, then mass, both ascending */
+static int compare_major_mergers(const void *a, const void *b) {
+  const struct MajorMerger *x = a;
+  const struct MajorMerger *y = b;
+  if (x->main_row != y->main_row) {
+    return (x->main_row < y->main_row) ? -1 : 1;
+  }
+  return (x->mass > y->mass) - (x->mass < y->mass);
 }
 
 /**
  * @brief Record every merger of this step on the branch it merged into
  *
- * Each branch's mergers are totalled apart from the sum it inherited and added to it
- * once. Added one at a time, two mergers and that sum would be a sum of three terms,
- * whose last bits depend on the order of the rows.
+ * The last bits of a sum of three or more terms depend on the order in which they are added, and
+ * the order of the rows has no meaning. Each branch's masses of the step are therefore added in
+ * ascending order, apart from the sum it inherited, and their total is added to that sum once.
  */
 static void record_mergers(struct Halo *halos, int ngal) {
-  double *step_mass = mymalloc_cat((size_t)ngal * sizeof(*step_mass), MEM_UTILITY);
-  for (int i = 0; i < ngal; i++) {
-    step_mass[i] = 0.0;
-  }
+  struct MajorMerger *mergers = mymalloc_cat((size_t)ngal * sizeof(*mergers), MEM_UTILITY);
+  int count = 0;
   for (int i = 0; i < ngal; i++) {
     if (newly_lost(&halos[i])) {
       const int main_row = halos[i].CentralHalo;
-      record_merger(halos[i].galaxy, halos[main_row].galaxy, &step_mass[main_row]);
+      if (record_merger(halos[i].galaxy, halos[main_row].galaxy, &mergers[count].mass)) {
+        mergers[count].main_row = main_row;
+        count++;
+      }
     }
   }
-  for (int i = 0; i < ngal; i++) {
-    if (step_mass[i] > 0.0) {
-      halos[i].galaxy->ShamMajorMergerMass += step_mass[i];
+  qsort(mergers, (size_t)count, sizeof(*mergers), compare_major_mergers);
+  for (int k = 0; k < count;) {
+    const int main_row = mergers[k].main_row;
+    double step_mass = 0.0;
+    for (; k < count && mergers[k].main_row == main_row; k++) {
+      step_mass += mergers[k].mass;
     }
+    halos[main_row].galaxy->ShamMajorMergerMass += step_mass;
   }
-  myfree(step_mass);
+  myfree(mergers);
 }
 
 /** @brief Bring one observed branch's history up to this snapshot */
