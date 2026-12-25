@@ -450,7 +450,7 @@ class TestShamSpec(unittest.TestCase):
         self.assertEqual(
             [(s.name, s.size) for s in design.sets], [("design", 32), ("validation", 16)]
         )
-        self.assertEqual(spec.store.name, "sham-micro-uchuu-horizontal")
+        self.assertIsNone(spec.declared_store)
         for path in (SHAM_SPEC, SHAM_FIT):
             self.assertIn("NO RESULT IS QUOTED", path.read_text())
 

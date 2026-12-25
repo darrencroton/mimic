@@ -85,5 +85,5 @@ design:
     - {name: design, size: 32}
     - {name: validation, size: 16}
 
-# Declared here; populated by the run command.
-store: /Volumes/Scratch/calibration-campaign/workspace/store/sham-micro-uchuu-horizontal
+# No default store: give one with --store or MIMIC_BENCH_STORE.
+store: ~
