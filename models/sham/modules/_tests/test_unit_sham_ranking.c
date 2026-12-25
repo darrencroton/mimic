@@ -250,13 +250,20 @@ int test_refused_parameters(void) {
     const char *property;
     struct ShamRankParameters parameters;
     bool accepted;
+    const char *message; /* what the refusal says, where more than the property's name */
+    bool no_parameters;  /* pass NULL in place of parameters */
   } cases[] = {
-      {"mass_at_epoch", {.epoch = SNAPSHOT}, true},
-      {"mass_at_epoch", {.epoch = SNAPSHOT + 1}, false},
-      {"mass_at_epoch", {.epoch = -1}, false},
-      {"valpha", {.alpha = -1.0}, true},
-      {"valpha", {.alpha = NAN}, false},
-      {"valpha", {.alpha = INFINITY}, false},
+      {"mass_at_epoch", {.epoch = SNAPSHOT}, true, NULL, false},
+      {"mass_at_epoch", {.epoch = SNAPSHOT + 1}, false, NULL, false},
+      {"mass_at_epoch", {.epoch = -1}, false, NULL, false},
+      {"valpha", {.alpha = -1.0}, true, NULL, false},
+      {"valpha", {.alpha = NAN}, false, "valpha needs a finite exponent alpha, got nan", false},
+      {"valpha",
+       {.alpha = INFINITY},
+       false,
+       "valpha needs a finite exponent alpha, got inf",
+       false},
+      {"valpha", {0}, false, "valpha needs an exponent alpha\n", true},
   };
   fill_haloes();
   int64_t ranks[NUM_HALOES];
@@ -268,8 +275,13 @@ int test_refused_parameters(void) {
     }
     TEST_ASSERT(sham_capture_log(), "a log file is needed");
     const int rc =
-        rank_rows(NUM_HALOES, cases[i].property, &cases[i].parameters, SEED, ranks, NULL);
-    const bool named = strstr(sham_captured_log(), cases[i].property) != NULL;
+        rank_rows(NUM_HALOES, cases[i].property,
+                  cases[i].no_parameters ? NULL : &cases[i].parameters, SEED, ranks, NULL);
+    const char *log = sham_captured_log();
+    const bool named = strstr(log, cases[i].property) != NULL;
+    if (cases[i].message != NULL) {
+      TEST_ASSERT(strstr(log, cases[i].message) != NULL, label);
+    }
     int written = 0;
     for (int row = 0; row < NUM_HALOES; row++) {
       written += ranks[row] != -9;

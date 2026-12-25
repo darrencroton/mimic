@@ -162,7 +162,7 @@ int test_init_refusals(void) {
     const char *ratio;
     int seed;
     int snapshots;
-    const char *refused_key; /* NULL when init() must succeed */
+    const char *refused_key; /* text naming the key in the refusal; NULL when init() succeeds */
   } cases[] = {
       {"20", "0.3333333", 1, length, NULL},
       {"1", "1.0", 1, length, NULL},
@@ -170,16 +170,19 @@ int test_init_refusals(void) {
       {"20", "0.25", 0, length, "model.seed_all_subhalos"},
       {"20", "0.25", 1, length + 1, "input.snapshot_list_file"},
       {NULL, "0.25", 1, length, "ShamHistoryMinParticles"},
-      {"0", "0.25", 1, length, "ShamHistoryMinParticles"},
-      {"-5", "0.25", 1, length, "ShamHistoryMinParticles"},
+      {"0", "0.25", 1, length, "sham_halo_history: ShamHistoryMinParticles = 0 must be"},
+      {"-5", "0.25", 1, length, "sham_halo_history: ShamHistoryMinParticles = -5 must be"},
       {"nan", "0.25", 1, length, "ShamHistoryMinParticles"},
       {"inf", "0.25", 1, length, "ShamHistoryMinParticles"},
       {"20.5", "0.25", 1, length, "ShamHistoryMinParticles"},
       {"99999999999", "0.25", 1, length, "ShamHistoryMinParticles"},
       {"20", NULL, 1, length, "ShamMajorMergerRatio"},
-      {"20", "0", 1, length, "ShamMajorMergerRatio"},
-      {"20", "-0.25", 1, length, "ShamMajorMergerRatio"},
-      {"20", "1.0001", 1, length, "ShamMajorMergerRatio"},
+      {"20", "0", 1, length,
+       "ShamMajorMergerRatio = 0 out of valid range (0, 1] - sham_halo_history: smaller"},
+      {"20", "-0.25", 1, length,
+       "ShamMajorMergerRatio = -0.25 out of valid range (0, 1] - sham_halo_history: smaller"},
+      {"20", "1.0001", 1, length,
+       "ShamMajorMergerRatio = 1 out of valid range (0, 1] - sham_halo_history: smaller"},
       {"20", "nan", 1, length, "ShamMajorMergerRatio"},
       {"20", "inf", 1, length, "ShamMajorMergerRatio"},
   };

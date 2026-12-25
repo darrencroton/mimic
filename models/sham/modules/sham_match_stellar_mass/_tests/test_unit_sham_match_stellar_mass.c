@@ -212,6 +212,7 @@ struct StartupCase {
 static bool check_startup(const struct Setting *settings, size_t num_settings,
                           const struct StartupCase *cases, size_t num_cases) {
   const size_t before = memory_category_bytes(MEM_UTILITY);
+  const size_t before_io = memory_category_bytes(MEM_IO);
   bool right = true;
   for (size_t i = 0; i < num_cases; i++) {
     configure(settings, num_settings, cases[i].changes);
@@ -219,7 +220,8 @@ static bool check_startup(const struct Setting *settings, size_t num_settings,
       return false;
     }
     const int rc = sham_match_stellar_mass_init();
-    const bool held = memory_category_bytes(MEM_UTILITY) != before;
+    const bool held =
+        memory_category_bytes(MEM_UTILITY) != before || memory_category_bytes(MEM_IO) != before_io;
     const char *log = sham_captured_log();
     const bool as_expected =
         (cases[i].message == NULL)
@@ -233,7 +235,8 @@ static bool check_startup(const struct Setting *settings, size_t num_settings,
     }
     sham_match_stellar_mass_cleanup();
   }
-  return right && memory_category_bytes(MEM_UTILITY) == before;
+  return right && memory_category_bytes(MEM_UTILITY) == before &&
+         memory_category_bytes(MEM_IO) == before_io;
 }
 
 /**
@@ -855,7 +858,7 @@ int test_found_floor(void) {
   TEST_ASSERT_EQUAL(rc, 0, "a snapshot without rows is matched");
   TEST_ASSERT_STRING_EQUAL(
       log,
-      "SHAM floor quantity=stellar_mass snapshot=7 vpeak=unavailable kind=found "
+      "SHAM floor quantity=stellar_mass snapshot=7 vpeak=unavailable kind=unavailable "
       "bin_total=unavailable bin_good=unavailable rows=0 candidates=0 density=0\n"
       "SHAM audit quantity=stellar_mass snapshot=7 z=0 candidates=0 resolved=0 assigned=0 "
       "unresolved=0 beyond=0 assignable_density=0 reconvolution_dex=unavailable "

@@ -454,7 +454,9 @@ static void log_snapshot(const struct ShamMatching *matching, const struct Snaps
            "rows=%" PRId64 " candidates=%" PRId64 " density=%.17g",
            quantity, ctx->snapshot_number,
            real_value(floor, selection->has_floor, selection->floor),
-           matching->floor.fixed ? "fixed" : "found",
+           matching->floor.fixed  ? "fixed"
+           : selection->has_floor ? "found"
+                                  : "unavailable",
            count_value(total, bin >= 0, (bin >= 0) ? selection->bin_rows[bin] : 0),
            count_value(good, bin >= 0, (bin >= 0) ? selection->bin_complete[bin] : 0),
            selection->num_rows, selection->num_catalogue, selection->catalogue_density);

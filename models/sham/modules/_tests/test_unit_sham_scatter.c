@@ -330,7 +330,7 @@ int test_offsets_leave_the_range(void) {
 
 /**
  * @test   test_refusals
- * @brief  Widths outside 0 and 1e-3 to 1 dex, and volumes that are not positive
+ * @brief  Widths outside 0 and 1e-3 to 1 dex, and volumes that are not finite and positive
  */
 int test_refusals(void) {
   static const struct {
@@ -347,6 +347,7 @@ int test_refusals(void) {
       {"not a number", NAN, VOLUME, -1},
       {"no volume", 0.1, 0.0, -1},
       {"no volume, no scatter", 0.0, -1.0, -1},
+      {"an infinite volume", 0.1, INFINITY, -1},
   };
   const size_t before = memory_category_bytes(MEM_UTILITY);
   for (size_t i = 0; i < COUNT(cases); i++) {
@@ -354,8 +355,11 @@ int test_refusals(void) {
     struct ShamScatter scatter;
     TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
     const int rc = build_curved(cases[i].sigma, cases[i].volume, &target, &scatter);
-    sham_captured_log();
+    const char *log = sham_captured_log();
     TEST_ASSERT(rc == cases[i].status, cases[i].name);
+    if (rc != 0 && (cases[i].volume <= 0.0 || isinf(cases[i].volume))) {
+      TEST_ASSERT(strstr(log, "Mpc^3 must be finite and positive") != NULL, cases[i].name);
+    }
     sham_scatter_free(&scatter);
     sham_mass_function_free(&target);
     TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == before, cases[i].name);

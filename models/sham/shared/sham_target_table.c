@@ -68,13 +68,13 @@ static char *read_text(const char *path) {
   }
   size_t capacity = READ_BUFFER_START;
   size_t length = 0;
-  char *text = mymalloc_cat(capacity, MEM_UTILITY);
+  char *text = mymalloc_cat(capacity, MEM_IO);
   size_t count;
   while ((count = fread(text + length, 1, capacity - 1 - length, file)) > 0) {
     length += count;
     if (length == capacity - 1) {
       capacity *= 2;
-      text = myrealloc_cat(text, capacity, MEM_UTILITY);
+      text = myrealloc_cat(text, capacity, MEM_IO);
     }
   }
   const bool failed = ferror(file) != 0;
@@ -323,7 +323,8 @@ int sham_target_table_mass_function(const struct ShamTargetTable *table, double 
     return -1;
   }
   if (!(hubble > 0.0) || !isfinite(hubble)) {
-    ERROR_LOG("SHAM target table %s: the simulation's h = %g is not positive", table->path, hubble);
+    ERROR_LOG("SHAM target table %s: the simulation's h = %g must be finite and positive",
+              table->path, hubble);
     return -1;
   }
 

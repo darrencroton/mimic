@@ -345,6 +345,12 @@ def test_every_row_follows_the_definitions():
     assert {(rho_s, 1) for rho_s in (1, -1, 0.6)} <= seen, f"not every coupling: {seen}"
     assert {(1, -1), (0.6, -2), (0.6, 0)} <= seen, f"not every status: {seen}"
     unmoved = {name for name in RUNS if _parameters(name)["ShamBlackHoleMassRhoS"] == 1}
+    # The two runs at -1 move whatever the draws. The four at 0.6 draw their noise from two seeds
+    # (7, and 42 in three runs, which therefore are not independent). Independent noise leaves an
+    # order of 6 rows as it is with probability 0.022, of 5 with 0.071, of 4 with 0.196 and of 3
+    # with 0.441, so a run stays unmoved at both of its snapshots of more than one row with
+    # probability 0.0043 (6 and 4 rows) or 0.031 (5 and 3, few_black_holes). Summing over the four,
+    # which holds however they share draws, the check passes with probability at least 0.955.
     assert moved == set(RUNS) - unmoved, f"the coupling changed the order only in {moved}"
 
 
@@ -397,6 +403,9 @@ def test_log_lines():
                     f"SHAM audit pairs snapshot={snapshot} black_holes_without_stellar_mass={count}"
                 ), f"{where}: {block[-1]!r}, expected {count}"
                 pairs.setdefault(name, []).append(count)
+    # No draw decides this one: at snapshot 4 of few_stars the black hole target reaches all 6 rows
+    # and the stellar target, without scatter, 3, so 3 rows have a black hole and no stars whatever
+    # the noise: it passes with probability 1.
     assert max(pairs["few_stars"]) >= 2, f"few_stars: {pairs}"
     assert max(beyond["few_black_holes"]) >= 1, f"few_black_holes: {beyond}"
     assert set(pairs["both"]) == {0}, f"both targets reach every row of this run: {pairs}"

@@ -8,12 +8,15 @@
  */
 
 #include "framework/test_framework.h"
+#include "framework/test_phase_config.h"
 #include "util/error.h"
 #include "util/memory.h"
 
 #include <math.h>
 #include <stdbool.h>
 #include <string.h>
+
+#include "module_registry.h"
 
 /* Shared SHAM test fixture boilerplate (counters, log capture, rows) */
 #include "modules/_tests/sham_test_fixtures.h"
@@ -210,9 +213,56 @@ int test_nothing_to_select(void) {
   return TEST_PASS;
 }
 
+/** What sham_any_task_failed() returned to the probe's init() */
+static bool probe_any_failed = false;
+
+/** @brief Ask from init(), where the collective is refused, about a task that did not fail */
+static int probe_init(void) {
+  const struct SnapshotContext ctx = {.snapshot_number = SNAPSHOT, .params = &MimicConfig};
+  probe_any_failed = sham_any_task_failed("select", &ctx, false);
+  return 0;
+}
+
+static int probe_process(struct ModuleContext *ctx, struct Halo *rows, int ngal) {
+  (void)ctx;
+  (void)rows;
+  (void)ngal;
+  return 0;
+}
+
+static int probe_cleanup(void) { return 0; }
+
+/** @brief A refused collective counts as a failure, and the message says only that */
+static int check_refused_collective(void) {
+  static const enum ProcessingMode modes[] = {PROCESSING_MODE_FULL_HALO};
+  static struct Module probe = {.name = "sham_refused_probe",
+                                .init = probe_init,
+                                .process = probe_process,
+                                .cleanup = probe_cleanup,
+                                .supported_processing_modes = modes,
+                                .num_supported_modes = 1};
+  module_registry_add(&probe);
+  reset_config();
+  MimicConfig.SubSteps = 1;
+  test_pre_timestep_add("sham_refused_probe", PROCESSING_MODE_FULL_HALO);
+  TEST_ASSERT(sham_capture_log(), "a log file is needed");
+  const int rc = module_system_init();
+  const char *log = sham_captured_log();
+  const int cleanup_rc = module_system_cleanup(); /* before any assertion that can fail */
+  TEST_ASSERT_EQUAL(rc, 0, "the probe initialises");
+  TEST_ASSERT(probe_any_failed, "a refusal counts as a failure");
+  TEST_ASSERT(strstr(log, "SHAM select: snapshot 5 failed on another task or in a collective\n") !=
+                  NULL,
+              "the message says no more than that");
+  TEST_ASSERT_EQUAL(cleanup_rc, 0, "the probe cleans up");
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 /**
  * @test   test_refused_rows
- * @brief  Each malformed row fails the snapshot with a message that names it
+ * @brief  Each malformed row fails the snapshot with a message that names it; so does a refused
+ *         collective, with a message that names the snapshot
  */
 int test_refused_rows(void) {
   static const struct {
@@ -263,6 +313,8 @@ int test_refused_rows(void) {
                       NULL &&
                   rc != 0,
               "IDs are checked on rows outside the catalogue too");
+  const int refused = check_refused_collective(); /* once: it registers a module */
+  TEST_ASSERT_EQUAL(refused, TEST_PASS, "a refused collective");
   check_memory_leaks();
   return TEST_PASS;
 }

@@ -237,11 +237,13 @@ int sham_halo_history_init(void) {
 
   LOAD_PARAM_INT("ShamHistoryMinParticles", min_particles);
   if (min_particles < 1) {
-    ERROR_LOG("ShamHistoryMinParticles = %d must be at least 1 particle", min_particles);
+    ERROR_LOG("%s: ShamHistoryMinParticles = %d must be at least 1 particle",
+              SHAM_HISTORY_MODULE_NAME, min_particles);
     return -1;
   }
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("ShamMajorMergerRatio", major_merger_ratio, 0.0, 1.0,
-                                    "smaller over larger mass of a major merger");
+                                    SHAM_HISTORY_MODULE_NAME
+                                    ": smaller over larger mass of a major merger");
 
   history_ready = true;
   INFO_LOG("SHAM halo history initialized: resolved at %d particles, major mergers at mass ratio "
