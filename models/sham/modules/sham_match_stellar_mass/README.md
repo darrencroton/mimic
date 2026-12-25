@@ -49,7 +49,7 @@ A parameter is refused at startup if it is outside its domain, missing where it 
 | `ShamSeed` | integer, 0 to 2147483647; required | Seed of the scatter and of the order of equal values |
 | `ShamPersistentScatter` | 0 or 1; required | 1 gives a branch the same scatter deviate at every snapshot, 0 a new one at each |
 | `ShamMinVpeak` | from 1 to below 10000 km/s | A fixed floor in `ShamVpeak` |
-| `ShamCompletenessFraction` | above 0, at most 1 | With `ShamMinParticles`: the floor is found at each output snapshot, so that in every bin of `ShamVpeak` above it with 100 rows or more, at least this fraction of the rows reached that many particles |
+| `ShamCompletenessFraction` | above 0, at most 1 | With `ShamMinParticles`: the floor is found at each output snapshot, so that in every bin of `ShamVpeak` above it with 100 rows or more, at least this fraction of the rows reached that many particles. A bin's fraction is the quotient of the two counts in double precision, compared with the setting as the run file's number is read, so 55 rows of 100 meet 0.55 |
 | `ShamMinParticles` | integer, at least 1 | See above |
 
 Give `ShamMinVpeak`, or the other two together. `../../shared/sham_population.h` defines how the floor is found. A run stops at an output snapshot that has rows but no bin to set the floor.
