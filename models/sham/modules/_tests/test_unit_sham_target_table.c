@@ -30,6 +30,9 @@
 /** log10 4: the shift of h^-2 masses between h = 0.5 and h = 1 */
 #define LOG10_4 0.60205999132796239
 
+/** log10 2: the shift of masses that go as h between the same two */
+#define LOG10_2 0.30102999566398120
+
 static char path[256];
 
 /** Write a file and read it as a table; -2 if the file cannot be written */
@@ -195,6 +198,9 @@ int test_refusals(void) {
  *
  * phi = 10^-2 from 9 to 10 becomes 0.08 from 9 - log10 4, so half the objects, 0.04, lie above the
  * middle of the range.
+ *
+ * The powers are the header's own: with 1 and -4 the masses double and the densities fall by 16, so
+ * phi = 10^-2 becomes 6.25 10^-4 from 9 + log10 2, and half the objects are 3.125 10^-4.
  */
 int test_hubble(void) {
   struct ShamTargetTable table;
@@ -206,6 +212,18 @@ int test_hubble(void) {
   TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&f), 0.08, 1.0e-15, "the total");
   TEST_ASSERT(sham_mass_function_inverse(&f, 0.04, &log_mass), "half the total is reached");
   TEST_ASSERT_DOUBLE_EQUAL(log_mass, 9.5 - LOG10_4, 1.0e-12, "the middle of the range");
+  sham_mass_function_free(&f);
+
+  static const char other_powers[] = "# source: made up for this test\n# h: 0.5\n"
+                                     "# mass_h_power: 1\n# phi_h_power: -4\n0 9 -2\n0 10 -2\n";
+  TEST_ASSERT(read_table(other_powers, &table) == 0, "the table of other powers is read");
+  TEST_ASSERT(sham_target_table_mass_function(&table, 0.0, 1.0, &f) == 0, "its function is built");
+  sham_target_table_free(&table);
+  TEST_ASSERT_DOUBLE_EQUAL(sham_mass_function_total(&f), 6.25e-4, 1.0e-17,
+                           "the total by the header's density power");
+  TEST_ASSERT(sham_mass_function_inverse(&f, 3.125e-4, &log_mass), "half that total is reached");
+  TEST_ASSERT_DOUBLE_EQUAL(log_mass, 9.5 + LOG10_2, 1.0e-12,
+                           "the middle of the range by the header's mass power");
   sham_mass_function_free(&f);
   check_memory_leaks();
   return TEST_PASS;
