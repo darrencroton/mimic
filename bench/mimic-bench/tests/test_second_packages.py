@@ -412,7 +412,9 @@ class TestShamRanges(unittest.TestCase):
                 record = self.records[name]
                 self.assertFalse(record.searched)
                 self.assertTrue(record.reason.strip())
-        self.assertGreater(self.records["ShamTargetHubble"].range[0], 0.0)  # README domain: > 0
+        hubble = self.records["ShamTargetHubble"].range
+        self.assertGreater(hubble[0], 0.0)  # README domain: > 0
+        self.assertLess(hubble[1], 2.0)  # the range stays well inside what h can be
 
     def test_the_fixture_template_reads_too(self):
         """The ranges also hold the fixture template's values (ShamTargetRedshiftMax 0.2)."""

@@ -111,11 +111,12 @@ class Row(NamedTuple):
     was_satellite: int
 
 
-#: Every row of the run. A central's mass is its catalogue mass and a satellite's is Len x
-#: 0.0860657. The virial velocity of a mass M is that of 200 times the critical density,
-#: V^3 = 10 G H(z) M, with G = 43.0070779 and H(z) = 100.0000664 sqrt(0.25 / a^3 + 0.75) in units
-#: of 1e10 Msun/h, Mpc/h and km/s. ShamMpeakHistory follows from the mpeak column: at each snapshot
-#: up to the row's own, the branch's mpeak there, and -1 where the branch has no row.
+#: Every row of the run. A central's mass is its catalogue mass, unless that is negative; then, as
+#: for a satellite, it is Len x 0.0860657. The virial velocity of a mass M is that of 200 times the
+#: critical density, V^3 = 10 G H(z) M, with G = 43.0070779 and H(z) = 100.0000664
+#: sqrt(0.25 / a^3 + 0.75) in units of 1e10 Msun/h, Mpc/h and km/s. ShamMpeakHistory follows from
+#: the mpeak column: at each snapshot up to the row's own, the branch's mpeak there, and -1 where
+#: the branch has no row.
 EXPECTED = {
     # The central of the merger tree. A (60 of 120 at A's peak) is counted at snapshot 3, B (8.2 of
     # 120) at 4 is minor, and C (50 of 160 at C's peak) at 5, two snapshots after C was last seen.
@@ -146,11 +147,12 @@ EXPECTED = {
         Row(2, 0, 170.0, 44.0, 511, 1, 0.0, 0, 170.0, 124.729662, 0),
         Row(3, 0, 175.0, 50.0, 581, 1, 0.0, 0, 175.0, 129.760239, 0),
     ],
-    # Begins at snapshot 2, after L peaked, so L's merger at 3 cannot be measured.
+    # Begins at snapshot 2, after L peaked, so L's merger at 3 cannot be measured. Its catalogue mass
+    # at 4 is negative, so its mass there is 1046 x 0.0860657.
     "K": [
         Row(2, 0, 250.0, 80.0, 930, 2, 0.0, 0, 250.0, 152.235352, 0),
         Row(3, 0, 255.0, 85.0, 988, 2, 0.0, 1, 255.0, 154.866664, 0),
-        Row(4, 0, 260.0, 90.0, 1046, 2, 0.0, 1, 260.0, 157.406634, 0),
+        Row(4, 0, 260.0, 90.0247222, 1046, 2, 0.0, 1, 260.0, 157.421046, 0),
         Row(5, 0, 265.0, 95.0, 1104, 2, 0.0, 1, 265.0, 159.865448, 0),
     ],
     "L": [

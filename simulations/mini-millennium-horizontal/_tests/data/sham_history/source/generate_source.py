@@ -22,7 +22,8 @@ hand, for a major merger at a mass ratio of 0.25 or more. A branch is a letter, 
   B is a minor merger, a satellite from its first snapshot and never above 95 particles.
   C is a major merger, 50 against 160, whose Descendant link skips snapshot 4.
 - ``late_main_branch`` -- L peaks at snapshot 1 and merges into K, which begins at snapshot 2, so
-  the ratio cannot be measured.
+  the ratio cannot be measured. K4 is a central whose catalogue mass is negative, so its mass comes
+  from its particles, as a satellite's does.
 - ``returning_satellite`` -- R is a central, then a satellite of G at snapshots 1 and 2, then a
   central again that outgrows its old peak at snapshot 4 and equals it at 5. P merges into R while
   R is a satellite, a major merger, 15 against 40. T is a satellite at its first snapshot and is
@@ -30,8 +31,9 @@ hand, for a major merger at a mass ratio of 0.25 or more. A branch is a letter, 
 
 ``check_cases`` asserts which halo each of A, B, C, L and P merges into, the snapshots at which A,
 C, L, P and R peak, on which side of 0.25 the ratios of A, B, C and P to their host's peak so far
-lie, the first snapshot of K, the snapshots at which R and T are satellites, that B starts as one,
-and B's largest particle count. It does not assert the masses quoted above.
+lie, the first snapshot of K, that K4's catalogue mass is negative and its mass between those of K3
+and K5, the snapshots at which R and T are satellites, that B starts as one, and B's largest
+particle count. It does not assert the masses quoted above.
 """
 
 import os
@@ -53,7 +55,8 @@ A_LIST_PATH = SOURCE_DIR / "sham_history.a_list"
 #: The last six mini-Millennium scale factors, renumbered as snapshots 0-5.
 SCALE_FACTORS = ("0.896151", "0.918031", "0.939414", "0.960243", "0.980457", "1.000000")
 
-#: mini-Millennium's particle mass [1e10 Msun/h]: a satellite's mass is this times its Len.
+#: mini-Millennium's particle mass [1e10 Msun/h]: the mass of a satellite, and of a central whose
+#: catalogue mass is negative, is this times its Len.
 PARTICLE_MASS = 0.0860657
 
 
@@ -70,7 +73,9 @@ class Halo(NamedTuple):
     descendant: Optional[str]
     central: str
     len: int
-    m_crit200: float  # [1e10 Msun/h]; 0 for a satellite, whose virial mass comes from len
+    # [1e10 Msun/h]; 0 for a satellite, whose virial mass comes from len, as does that of a central
+    # with a negative value
+    m_crit200: float
     vmax: float  # [km/s]
 
 
@@ -96,7 +101,7 @@ TREES = {
     ],
     "late_main_branch": [
         Halo("K5", 5, None, "K5", 1104, 95.0, 265.0),
-        Halo("K4", 4, "K5", "K4", 1046, 90.0, 260.0),
+        Halo("K4", 4, "K5", "K4", 1046, -1.0, 260.0),
         Halo("K3", 3, "K4", "K3", 988, 85.0, 255.0),
         Halo("K2", 2, "K3", "K2", 930, 80.0, 250.0),
         Halo("L2", 2, "K3", "K2", 200, 0.0, 130.0),
@@ -128,9 +133,9 @@ TREES = {
 
 def _mass(halo):
     """A halo's virial mass as sham_halo_history compares it, in float32: the catalogue mass of a
-    central, else from Len."""
-    mass = halo.m_crit200 if halo.central == halo.name else halo.len * PARTICLE_MASS
-    return float(np.float32(mass))
+    central unless that is negative, else from Len."""
+    from_catalogue = halo.central == halo.name and halo.m_crit200 >= 0.0
+    return float(np.float32(halo.m_crit200 if from_catalogue else halo.len * PARTICLE_MASS))
 
 
 def _successors(chains):
@@ -216,6 +221,8 @@ def check_cases():
 
     assert progenitors("K3") == ["K2", "L2"] and types("K")[0][0] == 2
     assert peak("L").snap == 1, "L peaks at 1"
+    assert halos["K4"].m_crit200 < 0.0, "K4's catalogue mass is negative"
+    assert _mass(halos["K3"]) < _mass(halos["K4"]) < _mass(halos["K5"]), "K grows through K4"
 
     assert types("R") == [(0, True), (1, False), (2, False), (3, True), (4, True), (5, True)]
     assert peak("R", last=3).snap == 0, "R peaks at 0 before it outgrows that"
