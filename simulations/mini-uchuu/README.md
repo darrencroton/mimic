@@ -31,7 +31,7 @@ Earlier copies carry the flyby-demotion signature and are superseded; `convert_t
 
 ## Main branch, halo mass and `Len`
 
-`convert/mimic-convert/ctrees_to_lhalo.py` chose the main branch when it made the files (`_assign_mergertree_indices()`), by sage-model's rule. A halo's `FirstProgenitor` is its progenitor with the largest `mvir`. Ties go to the first progenitor in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The other progenitors follow in `NextProgenitor`, not sorted by mass. The Consistent-Trees main-progenitor flag, `mmp?`, is not used.
+`convert/mimic-convert/ctrees_to_lhalo.py` chose the main branch when it made the files (`_assign_mergertree_indices()`), by sage-model's rule. A halo's `FirstProgenitor` is its progenitor with the largest `mvir`. Ties go to the progenitor of the later snapshot and, within a snapshot, to the first in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The other progenitors follow in `NextProgenitor`, not sorted by mass. The Consistent-Trees main-progenitor flag, `mmp?`, is not used.
 
 The field named `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, in 1e10 Msun/h (`_convert_conventions()` in the same file; the record calls the field `Mvir`). `halo_properties.yaml` describes the field as M200c; that is wrong for this package, because the converter puts the catalogue's M200c in `M_TopHat`, which Mimic reads only to keep the record's layout, and its M200b in `M_Mean200`. The overdensity that defines `mvir` is not recorded in this repository.
 
