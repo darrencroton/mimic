@@ -71,6 +71,16 @@ jobs:
       run: |
         make tests-ladder
 
+    # The plotter's own unit tests; they build their inputs and need no Mimic output. Every file
+    # runs, and any failure fails the step.
+    - name: Run plotter unit tests
+      run: |
+        status=0
+        for test in plot/mimic-plot/tests/test_*.py; do
+          python "$test" || status=1
+        done
+        exit $status
+
     - name: Run unit tests
       run: |
         make tests-unit
@@ -144,8 +154,8 @@ jobs:
     # The generic integration tier on a horizontal package, over the committed
     # worked_graph fixture (simulations/mini-millennium-horizontal/_tests/input/
     # test_simulation.yaml): HDF5-only run files, vertical-only tests reported NA.
-    # The tier tolerates skips and NAs, so the four horizontal-run cases that must
-    # execute here are required by name: a stale guard would otherwise turn them into
+    # The tier tolerates skips and NAs, so the horizontal-run and galaxy-seeding cases that
+    # must execute here are required by name: a stale guard would otherwise turn them into
     # a quiet SKIP or NA. Needs no real dataset; the tier runs in seconds after the build.
     - name: Run integration tests on a horizontal package
       run: |
@@ -158,7 +168,14 @@ jobs:
           test_horizontal_run_completes_and_writes_output_over_the_fixture \
           test_horizontal_failure_keeps_partition_files_that_already_closed \
           test_horizontal_failure_removes_the_in_flight_partition_file \
-          test_horizontal_unwritable_output_directory_fails_before_the_dataset_opens; do
+          test_horizontal_unwritable_output_directory_fails_before_the_dataset_opens \
+          test_seeded_run_has_one_galaxy_per_halo \
+          test_unseeded_run_misses_satellite_branches \
+          test_run_properties_record_the_setting \
+          test_false_is_the_same_as_absent \
+          test_worked_trees_give_the_expected_rows \
+          test_every_halo_holds_its_branch_galaxy \
+          test_seeding_grows_the_workspace; do
           if ! grep -qx "MIMIC_RESULT: PASS $name" build/horizontal_integration.log; then
             echo "::error::required case did not PASS: $name"
             missing=1
@@ -175,7 +192,7 @@ jobs:
         make tests-snapshot-global
 
     # The distributed-snapshot gate: builds the MPI binaries and runs the fixture
-    # identity checks across rank counts and the MPI control test. --oversubscribe
+    # identity checks across rank counts, the MPI control test and sham's floor test. --oversubscribe
     # lets the 8-rank case run on the runner's few cores.
     - name: Run distributed snapshot gate
       env:

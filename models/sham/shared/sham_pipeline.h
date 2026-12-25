@@ -13,7 +13,7 @@
  *
  * A matching module gives the haloes of a whole snapshot a mass from the histories the others
  * leave. A run that lists one also needs the modules above, and lists the matching module at most
- * once, in modules.post_snapshot and no other phase. Two matching modules run in the order of
+ * once, in modules.post_snapshot and no other phase. Matching modules run in the order of
  * sham_matching_modules.
  */
 

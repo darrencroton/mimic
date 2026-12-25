@@ -65,22 +65,9 @@ struct ShamSelection {
   double floor;             /**< km/s */
   int64_t num_rows;         /**< Rows of Type 0 or 1 */
   int64_t num_catalogue;    /**< Those in the catalogue: N */
-  double row_density;       /**< num_rows per Mpc^3 */
   double catalogue_density; /**< num_catalogue per Mpc^3 */
   int64_t bin_rows[SHAM_VPEAK_BINS];     /**< Rows in each bin */
   int64_t bin_complete[SHAM_VPEAK_BINS]; /**< Those with ShamNpeak >= min_particles */
-};
-
-/**
- * Values of each row that an operation writes on request: arrays of the caller, one entry per row
- * of the snapshot (num_halos). An array that is not wanted is NULL.
- */
-struct ShamRowRecord {
-  int64_t *rank;              /**< From sham_rank_rows(); -1 outside the population */
-  int64_t *final_rank;        /**< From sham_couple_ranks() and sham_assign_masses(); -1 as above */
-  double *log_mass;           /**< log10 M [Msun] before scatter; NAN unless the status is 1 */
-  double *deviate;            /**< Gaussian deviate of the scatter; NAN unless the status is 1 */
-  double *scattered_log_mass; /**< log10 M [Msun] after scatter; NAN unless the status is 1 */
 };
 
 /** @brief Lower edge of a bin of ShamVpeak, km/s; the edge of bin SHAM_VPEAK_BINS is the last */

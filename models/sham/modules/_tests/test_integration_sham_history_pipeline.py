@@ -17,8 +17,8 @@ hand from the trees, never taken from a Mimic run. Every test is not applicable 
 other package.
 
 Test cases:
-  - test_every_property_matches_the_table: every row of every snapshot, joined on UniqueGalaxyID
-  - test_lost_branches_leave_the_output: no Type 2 row, and no row of a branch after it is lost
+  - test_every_property_matches_the_table: every row of every snapshot, joined on UniqueGalaxyID,
+    so also that no lost subhalo is kept: the table has no Type 2 row and ends each lost branch
   - test_unmatched_rows_say_so: the masses, statuses and flag of a run without a matching module
   - test_broken_pipelines_are_refused_at_startup: the executable refuses a missing survival
     module, the wrong order and the setting off, and writes no output
@@ -284,6 +284,8 @@ def test_every_property_matches_the_table():
     Validates: every property of sham_halo_history on trees with a major and a minor merger, one
                that cannot be measured, one onto a satellite, skipped snapshots, a satellite that
                becomes a central again and a branch that starts as a satellite.
+               And that sham_retire_orphans keeps no lost subhalo: the Type 2 row the core leaves
+               for each of the five lost branches is neither written nor inherited.
     """
     found = _history_rows()
     expected = {
@@ -312,22 +314,6 @@ def test_every_property_matches_the_table():
         assert np.array_equal(
             history, want
         ), f"{where}: ShamMpeakHistory starts {history[:NUM_SNAPSHOTS]}, expected {want[:NUM_SNAPSHOTS]}"
-
-
-def test_lost_branches_leave_the_output():
-    """
-    Test that sham_retire_orphans keeps no lost subhalo.
-
-    Expected: no Type 2 row at any snapshot, and no row of A, B, C, L or P after the last snapshot
-              at which its halo was in the catalogue.
-    Validates: the Type 2 row the core leaves for each of the five is neither written nor inherited.
-    """
-    rows = _history_rows()
-    types = sorted({int(record["Type"]) for record in rows.values()})
-    assert types == [0, 1], f"Types written: {types}"
-    for branch, last in (("A", 2), ("B", 3), ("C", 3), ("L", 2), ("P", 1)):
-        snapshots = [snap for snap, unique_id in rows if unique_id == BRANCH_IDS[branch]]
-        assert max(snapshots) == last, f"branch {branch} has rows at snapshots {snapshots}"
 
 
 def test_unmatched_rows_say_so():
@@ -393,7 +379,6 @@ def main():
         return run_test_suite(
             [
                 test_every_property_matches_the_table,
-                test_lost_branches_leave_the_output,
                 test_unmatched_rows_say_so,
                 test_broken_pipelines_are_refused_at_startup,
             ],

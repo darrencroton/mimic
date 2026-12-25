@@ -182,10 +182,13 @@ def _write_table(name):
     return str(path)
 
 
-def _execute(name, parameters, snapshots=None, pre_timestep=None):
-    """Run this pipeline on the fixture; return (returncode, log, output directory).
+def _execute(
+    name, parameters, snapshots=None, pre_timestep=None, post_snapshot=("sham_match_stellar_mass",)
+):
+    """Run a pipeline on the fixture; return (returncode, log, output directory).
 
     ``parameters`` None runs the shipped file with only its output directory changed.
+    ``post_snapshot`` names the matching modules, in their order; it may be empty.
     """
     if compiled_model() != "sham":
         raise TestSkipped(f"selected model is {compiled_model()!r}, not sham")
@@ -202,19 +205,19 @@ def _execute(name, parameters, snapshots=None, pre_timestep=None):
     config["output"]["output_directory"] = str(output_dir)
     if parameters is not None:
         parameters = dict(parameters)
-        if parameters.get("ShamStellarMassTargetTable") in TABLES:
-            parameters["ShamStellarMassTargetTable"] = _write_table(
-                parameters["ShamStellarMassTargetTable"]
-            )
+        for key, value in list(parameters.items()):
+            if key.endswith("TargetTable") and value in TABLES:
+                parameters[key] = _write_table(value)
         if pre_timestep is None:
             pre_timestep = ["sham_halo_history", "sham_retire_orphans"]
         config["model"]["seed_all_subhalos"] = True
         config["output"]["snapshot_list"] = snapshots or list(range(len(REDSHIFTS)))
         config["modules"] = {
             "pre_timestep": [{module: "process_full_halo"} for module in pre_timestep],
-            "post_snapshot": [{"sham_match_stellar_mass": "process_snapshot"}],
             "parameters": parameters,
         }
+        if post_snapshot:
+            config["modules"]["post_snapshot"] = [{m: "process_snapshot"} for m in post_snapshot]
     run_file = TEMP_DIR / f"{name}.yaml"
     run_file.write_text(yaml.safe_dump(config, sort_keys=False))
     returncode, stdout, stderr = run_mimic(run_file)

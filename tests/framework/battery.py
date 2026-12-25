@@ -172,6 +172,7 @@ class Battery:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                errors="replace",  # tasks' lines may interleave inside a multi-byte character
                 start_new_session=True,
             )
         except OSError as error:

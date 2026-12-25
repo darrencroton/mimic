@@ -557,7 +557,7 @@ static int assign_and_store(const struct ShamMatching *matching, const struct Sn
   int *status = mymalloc_cat((size_t)count * sizeof(*status), MEM_UTILITY);
   float *mass = mymalloc_cat((size_t)count * sizeof(*mass), MEM_UTILITY);
   const int rc = sham_assign_masses(ctx, catalogue, ranking, &quantity, matching->seed, status,
-                                    mass, NULL, assignment);
+                                    mass, assignment);
   if (rc == 0) {
     for (int64_t row = 0; row < count; row++) {
       def->store(catalogue->halos[row].galaxy, status[row], mass[row]);
@@ -591,12 +591,12 @@ int sham_matching_process(const struct ShamMatching *matching, const struct Snap
   int rc = sham_select_catalogue(ctx, halos, count, &matching->floor, &catalogue, &selection);
   if (rc == 0) {
     rc = sham_rank_rows(ctx, &catalogue, matching->property, &matching->rank_parameters,
-                        matching->seed, &ranking, NULL);
+                        matching->seed, &ranking);
   }
   if (rc == 0 && coupling_stream != NULL) {
     /* if this fails, the ranking is still released below */
     rc = sham_couple_ranks(ctx, &catalogue, matching->rho_s, coupling_stream, matching->seed,
-                           &ranking, NULL);
+                           &ranking);
   }
   if (rc == 0) {
     rc = assign_and_store(matching, ctx, &catalogue, &ranking, &assignment);

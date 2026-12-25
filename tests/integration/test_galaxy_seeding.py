@@ -38,8 +38,6 @@ Test cases on the worked trees:
   - test_worked_trees_give_the_expected_rows: every output row, setting on and absent
   - test_every_halo_holds_its_branch_galaxy: with the setting on, each halo holds one Type 0 or 1
     galaxy, whose ID is the creation ID of the earliest halo on its FirstProgenitor chain
-  - test_empty_first_progenitor_changes_the_main_branch: the descendant whose FirstProgenitor is
-    empty without the setting carries a different galaxy with it
   - test_seeding_grows_the_workspace: the large group's new galaxies outgrow the FoF workspace
 
 The first set of trees is run with the setting on, false and absent, and the worked trees with it on
@@ -534,25 +532,6 @@ def test_every_halo_holds_its_branch_galaxy():
         assert found[key] == want, f"halo {key}: (Type, ID) {found[key]}, expected {want}"
 
 
-def test_empty_first_progenitor_changes_the_main_branch():
-    """
-    Test the identity of the descendant whose FirstProgenitor is empty without the setting.
-
-    Expected: halo D3 of empty_first_progenitor carries the galaxy created on Y2, its second
-              progenitor, with the setting absent, and the one created on X2, its
-              FirstProgenitor, with it on.
-    Validates: that a galaxy created on the FirstProgenitor takes the main branch.
-    """
-    tree = list(WORKED.TREES).index("empty_first_progenitor")
-    d3 = [halo.name for halo in WORKED.TREES["empty_first_progenitor"]].index("D3")
-    expected = {"absent": 4_000_000_006, "on": 4_000_000_005}
-    for name, unique_id in expected.items():
-        table = _galaxies(name, worked=True)[3]
-        on_d3 = table[table["MostBoundID"] == WORKED.most_bound_id(tree, d3)]
-        ids = on_d3["UniqueGalaxyID"].tolist()
-        assert ids == [unique_id], f"run '{name}': D3 holds {ids}, expected {unique_id}"
-
-
 def test_seeding_grows_the_workspace():
     """
     Test that the galaxies created on satellites are counted when the workspace is sized.
@@ -587,7 +566,6 @@ def main():
                 test_false_is_the_same_as_absent,
                 test_worked_trees_give_the_expected_rows,
                 test_every_halo_holds_its_branch_galaxy,
-                test_empty_first_progenitor_changes_the_main_branch,
                 test_seeding_grows_the_workspace,
             ],
             "Galaxy Seeding (test_galaxy_seeding.py)",

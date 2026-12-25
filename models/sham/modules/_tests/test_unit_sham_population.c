@@ -168,7 +168,6 @@ int test_found_floor(void) {
   TEST_ASSERT(selection.bin_rows[84] == 120 && selection.bin_complete[84] == 120, "bin 84");
   TEST_ASSERT(selection.bin_rows[100] == 100 && selection.bin_complete[100] == 50, "bin 100");
   TEST_ASSERT(selection.bin_rows[115] == 100 && selection.bin_complete[115] == 100, "bin 115");
-  TEST_ASSERT_DOUBLE_EQUAL(selection.row_density, 0.04, 1.0e-16, "320 / 8000");
   TEST_ASSERT_DOUBLE_EQUAL(selection.catalogue_density, 0.0125, 1.0e-16, "100 / 8000");
   sham_population_free(&catalogue);
   check_memory_leaks();

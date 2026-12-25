@@ -25,7 +25,9 @@ Two sampling modes are available:
   processing modes, then closed over known hard model-specific dependency
   contracts. This produces random larger pipelines that should pass structural
   ordering validation. "Valid" here means structurally executable under the
-  encoded ordering contracts, not scientifically complete or recommended.
+  encoded ordering contracts, not scientifically complete or recommended. Use it
+  for sham, whose pipeline order is fixed: random sampling of sham mostly tests
+  refusals.
 
 Horizontal packages (simulation_info.yaml declares input.processing_order: horizontal)
 also get the fixed snapshot-wide phase: random runs may list each module that supports
@@ -56,6 +58,7 @@ Usage:
     python3 scripts/fuzz_pipeline.py --strict               # treat all errors as failures
     python3 scripts/fuzz_pipeline.py --model sage16 --simulation mini-millennium
     python3 scripts/fuzz_pipeline.py --model hod --simulation micro-uchuu-ascii-horizontal
+    python3 scripts/fuzz_pipeline.py --model sham --sampling valid-subset
     python3 scripts/fuzz_pipeline.py --help
 
 Failures are saved to archive/fuzz-logs/failures/<seed>/:
@@ -143,7 +146,8 @@ _UNREAD_PARAMETER_PATTERN = re.compile(
 # The HOD phase-placement rules, the order of the SHAM pipeline, its need for
 # model.seed_all_subhalos and the startup refusals of the SHAM matching modules, which begin with the
 # module's name, are such refusals. So is a missing required parameter of the black hole module: the
-# base run file does not list that module, so random sampling can add it without its parameters. The
+# base run file does not list that module, so random sampling can add it without its parameters; a
+# missing ShamSeed is one too, for a history-only base file that matches nothing. The
 # two messages of the matching modules left out are failures while a snapshot is matched.
 # A refused target is logged first by the shared code that builds it, in the four "SHAM ..." forms
 # below: only init() calls that code. A target table that cannot be opened or read is a failure
@@ -158,6 +162,7 @@ _VALIDATION_PATTERN = re.compile(
     r"|ERROR: SHAM (?:Schechter function|mass function|scatter): "
     r"|ERROR: SHAM target table (?:.* line \d+: |(?!.*: (?:cannot open: |read error$)))"
     r"|ERROR: Required model parameter 'ShamBlackHole"
+    r"|ERROR: Required model parameter 'ShamSeed'"
     r"|ERROR: sham_(?:halo_history|retire_orphans) needs model\.seed_all_subhalos: true"
     r"|ERROR: hod_populate (?:is configured in |must be configured exactly once )"
     r"|ERROR: hod_populate: modules\.post_snapshot is configured but does not contain",
@@ -984,7 +989,8 @@ def main() -> None:
     print(f"  simulation   : {args.simulation}")
     module_names = ", ".join(m["name"] for m in all_modules)
     print(f"  modules      : {len(all_modules)} fuzzable ({module_names})")
-    print(f"  snapshot     : {FUZZ_SNAPSHOT_LIST}  substeps: {FUZZ_SUBSTEPS}")
+    snapshots = _output_block(base_config, Path())["snapshot_list"] or "all"
+    print(f"  snapshots    : {snapshots}  substeps: {FUZZ_SUBSTEPS}")
     print(f"  timeout      : {args.timeout}s per run")
     print(f"  sampling     : {args.sampling}")
 
@@ -1075,7 +1081,12 @@ def main() -> None:
     print(f"\nDone. {runs_done} runs: {passes} passed{val_tag}, {fails} failed.")
     if fails:
         print(f"Failures saved to: {log_dir / 'failures'}")
-        print(f"Replay a failure:  python3 scripts/fuzz_pipeline.py --seed <seed>")
+        replay = (
+            f"python3 scripts/fuzz_pipeline.py --model {args.model} "
+            f"--simulation {args.simulation} --sampling {args.sampling} "
+            f"--timeout {args.timeout}" + (" --strict" if args.strict else "")
+        )
+        print(f"Replay a failure:  {replay} --seed <seed>")
     sys.exit(1 if fails > 0 else 0)
 
 

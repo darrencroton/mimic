@@ -44,7 +44,7 @@ Test cases:
     plot/mimic-plot/hdf5_reader.py, gives TestFixtureHistory the shape (ngal, N) with N the
     compiled MIMIC_SNAPSHOT_ARRAY_LENGTH; every row, tree and created, obeys the rule above at
     its snapshot, and a row present at two output snapshots holds at the later one, unchanged,
-    every element it held at the earlier one
+    every element it held at the earlier one.
   - test_binary_round_trip: on a vertical package, the same run written as binary and read
     through plot/mimic-plot/output_schema.py's binary dtype gives every snapshot's array the
     shape (ngal, N), equal to the HDF5 one row for row by UniqueGalaxyID (not applicable on
@@ -689,9 +689,9 @@ def test_round_trip():
     assert not problems, "; ".join(problems)
 
     # Each control corrupts a copy of the least data that shows it: one snapshot's rows for
-    # the shifted column, the latest snapshot's beside the (unaltered) earliest one's for the
+    # the shifted column, the latest snapshot's beside the (unaltered) one before it for the
     # dropped element.
-    earliest, latest = min(hdf5), max(hdf5)
+    previous, latest = sorted(hdf5)[-2:]
     shifted = hdf5[latest].copy()
     shifted[FIELD] = np.roll(shifted[FIELD], 1, axis=1)
     assert rule_violations({latest: shifted}), "the rule accepts a shifted column"
@@ -699,17 +699,17 @@ def test_round_trip():
     print(f"  ✓ known-bad: snapshot {latest}'s column shifted by one snapshot is rejected")
 
     later = hdf5[latest].copy()
-    present = np.isin(later["UniqueGalaxyID"], hdf5[earliest]["UniqueGalaxyID"])
-    held = present & (later[FIELD][:, : earliest + 1] != 0).any(axis=1)
-    assert held.any(), f"some row at {latest} carries an element written by {earliest}"
+    present = np.isin(later["UniqueGalaxyID"], hdf5[previous]["UniqueGalaxyID"])
+    held = present & (later[FIELD][:, : previous + 1] != 0).any(axis=1)
+    assert held.any(), f"some row at {latest} carries an element written by {previous}"
     row = int(np.flatnonzero(held)[0])
-    k = int(np.flatnonzero(later[FIELD][row, : earliest + 1])[0])
+    k = int(np.flatnonzero(later[FIELD][row, : previous + 1])[0])
     later[FIELD][row, k] = 0
-    dropped = carried_history_violations({earliest: hdf5[earliest], latest: later})
+    dropped = carried_history_violations({previous: hdf5[previous], latest: later})
     del later
     assert dropped, "a dropped earlier element is accepted"
     print(
-        f"  ✓ known-bad: element {k} of one row zeroed at snapshot {latest} (held at {earliest}) "
+        f"  ✓ known-bad: element {k} of one row zeroed at snapshot {latest} (held at {previous}) "
         f"is rejected"
     )
 

@@ -1,6 +1,6 @@
 # `sham_match_stellar_mass`
 
-Gives the haloes and subhaloes of each output snapshot a stellar mass by abundance matching. The rows at or above a floor in peak velocity are the candidates. Resolved candidates are ordered by a halo property. In comoving volume `V`, the intrinsic mass function holds `(K + 1/2) / V` objects per unit volume above the pre-scatter mass of zero-based rank `K`, if that density is available. At zero scatter the intrinsic function is the target. With scatter the module deconvolves the target first and adds Gaussian noise in log mass, giving an approximate match.
+Gives the haloes and subhaloes of each output snapshot a stellar mass by abundance matching. The rows at or above a floor in peak velocity are the candidates. Resolved candidates are ordered by a halo property, and each takes the mass that its rank's number density has in the intrinsic mass function: the target at zero scatter, otherwise the deconvolved target, with Gaussian noise then added in log mass, giving an approximate match. [Target and Conventions](../../README.md#target-and-conventions) defines the target, the rank density, the `h` conversion and the units.
 
 ## Processing Contract
 
@@ -60,7 +60,7 @@ Give `ShamMinVpeak`, or the other two together. `../../shared/sham_population.h`
 |---|---|---|
 | `ShamStellarMassProperty` | a name of the table below; required | The property, highest first |
 | `ShamStellarMassAlpha` | finite; with `valpha` alone | The exponent `alpha` |
-| `ShamStellarMassEpoch` | redshift, 0 or more; with `mass_at_epoch` alone | The epoch. The snapshot nearest in redshift is used, the earlier of two equally near. It may not come after an output snapshot |
+| `ShamStellarMassEpoch` | redshift, 0 or more; with `mass_at_epoch` alone | The epoch. The snapshot nearest in redshift is used, the earlier of two equally near, and the `SHAM setup` line names it. It may not come after an output snapshot |
 
 | Name | Property | Unresolved when |
 |---|---|---|
@@ -99,7 +99,7 @@ A table file holds four header lines, each once: `# source: <words>`, `# h: <num
 | `ShamTargetLogMassFloor` | below `log10(120 M*)` | Lowest mass of the function, `log10 M [Msun]` at the simulation's `h` |
 | `ShamTargetRedshiftMax` | not below the redshift of any output snapshot | Highest redshift the fit is used at |
 
-The function is `phi(M) dM = exp(-M/M*) [phi1 (M/M*)^alpha1 + phi2 (M/M*)^alpha2] dM/M*`, cut at 120 `M*`. These are the domains the engine can integrate (`../../shared/sham_mass_function.h`). A slope is refused if `alpha + 1` is within 0.001 of 0 without being exactly 0, or within 0.001 of a negative integer.
+The double Schechter function is cut at 120 `M*`. These are the domains the engine can integrate (`../../shared/sham_mass_function.h`). A slope is refused if `alpha + 1` is within 0.001 of 0 without being exactly 0, or within 0.001 of a negative integer.
 
 ## Log
 

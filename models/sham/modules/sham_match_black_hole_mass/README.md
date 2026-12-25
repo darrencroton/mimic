@@ -39,7 +39,7 @@ A parameter is refused at startup if it is outside its domain, missing where it 
 |---|---|---|
 | `ShamBlackHoleMassProperty` | a name of the rank property table; required | The property ranked on, highest first |
 | `ShamBlackHoleMassAlpha` | finite; with `valpha` alone | The exponent `alpha` |
-| `ShamBlackHoleMassEpoch` | redshift, 0 or more; with `mass_at_epoch` alone | The epoch; it may not come after an output snapshot |
+| `ShamBlackHoleMassEpoch` | redshift, 0 or more; with `mass_at_epoch` alone | The epoch. The snapshot nearest in redshift is used, the earlier of two equally near, and the `SHAM setup` line names it. It may not come after an output snapshot |
 | `ShamBlackHoleMassRhoS` | from -1 to 1; required | Rank correlation of the black hole order with the order of the property, below |
 | `ShamBlackHoleMassScatter` | 0, or from 0.001 to 1; required | Width in dex of a Gaussian in log mass at a fixed rank |
 | `ShamBlackHoleMassTargetTable` | path, from the directory Mimic runs in | A table of the black hole mass function |

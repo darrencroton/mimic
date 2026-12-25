@@ -49,6 +49,11 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    the non-MPI one is built with ``USE-MPI=`` given explicitly and any ``USE-MPI`` in the
    environment removed, so the serial reference is non-MPI whatever the caller exported (the
    Makefile enables MPI for any non-empty value).
+   After the ``sham`` leg's MPI build, in that build's generated code, the C test
+   ``models/sham/modules/_tests/test_mpi_sham_population.c`` is compiled as in step 1, with the
+   package's catalogue selection, and run at ``-np 3``: the completeness floor must be found from
+   the rows of all tasks, which the fixture run file, with its fixed floor, cannot show
+   (``sham_floor_mpi_test``).
 3. Chunked legs (``input.forest_chunks``, set by editing the parsed run file) for ``halos-only``,
    ``sage16``, ``sage26`` and ``hod``: with the non-MPI binary, serial runs at ``forest_chunks`` 2,
    3 and 8 (run directories ``chunks<G>``), and with the MPI binary, ``-np 2`` at
@@ -190,6 +195,11 @@ CONTROL_TASKS = 3
 # reports whatever ran): a case dropped from the test then fails the gate instead of passing it.
 CONTROL_CASES = 9
 GIT_VERSION_H = REPO_ROOT / "build" / "generated" / "git_version.h"
+# The sham package's MPI test of the found completeness floor, and what it links beyond the control
+# test's sources. It needs the sham build's generated code, so the sham leg runs it.
+FLOOR_SOURCE = Path("models/sham/modules/_tests/test_mpi_sham_population.c")
+FLOOR_BINARY = REPO_ROOT / "build" / "test_mpi_sham_population"
+FLOOR_CASES = 1
 # The house warning set (AGENTS.md: compile clean under these on Clang and GCC).
 HOUSE_WARNINGS = ["-Wall", "-Wextra", "-Wshadow", "-Wformat-security", "-Wundef"]
 
@@ -225,6 +235,13 @@ CONTROL_INCLUDES = [
     "tests",
     "build/generated",
 ]
+
+FLOOR_SOURCES = [
+    REPO_ROOT / "src" / "core" / "allvars.c",
+    REPO_ROOT / "models" / "sham" / "shared" / "sham_population.c",
+    REPO_ROOT / "models" / "sham" / "shared" / "sham_mass_function.c",
+]
+FLOOR_INCLUDES = [*CONTROL_INCLUDES, "models", "models/sham"]
 
 CHUNK_REFUSAL_MESSAGES = ("never holds a whole snapshot", "needs forest_chunks: 1")
 OPENED_LINE = "Opened horizontal run"
@@ -285,26 +302,36 @@ class Gate(Battery):
         if status != 0:
             self.marker(False, "mpi_control_test_build", f"generate_git_version.sh exited {status}")
             return
+        self.mpi_c_test(
+            "mpi_control_test",
+            [CONTROL_SOURCE, *CONTROL_SOURCES],
+            CONTROL_INCLUDES,
+            CONTROL_BINARY,
+            CONTROL_CASES,
+        )
+
+    def mpi_c_test(self, name, sources, includes, binary, cases) -> None:
+        """Compile one MPI C test with mpicc and require all of its cases to pass at -np 3."""
         cmd = ["mpicc", "-DMPI", "-O2", *HOUSE_WARNINGS]
-        cmd += [f"-I{path}" for path in CONTROL_INCLUDES]
-        cmd += [str(REPO_ROOT / CONTROL_SOURCE), *map(str, CONTROL_SOURCES)]
-        cmd += [*libyaml_flags(), "-lm", "-o", str(CONTROL_BINARY)]
-        status, _ = self.run(cmd, "compile the MPI control test", timeout=BUILD_TIMEOUT)
-        if not self.marker(status == 0, "mpi_control_test_build", f"mpicc exited {status}"):
+        cmd += [f"-I{path}" for path in includes]
+        cmd += [str(REPO_ROOT / source) for source in sources]
+        cmd += [*libyaml_flags(), "-lm", "-o", str(binary)]
+        status, _ = self.run(cmd, f"compile {name}", timeout=BUILD_TIMEOUT)
+        if not self.marker(status == 0, f"{name}_build", f"mpicc exited {status}"):
             if status == TIMEOUT_STATUS:
-                raise BatteryStopped("the MPI control test compile timed out")
+                raise BatteryStopped(f"the {name} compile timed out")
             return
         status, output = self.run(
-            [*self.mpirun, "-np", str(CONTROL_TASKS), str(CONTROL_BINARY)],
-            f"MPI control test at -np {CONTROL_TASKS}",
+            [*self.mpirun, "-np", str(CONTROL_TASKS), str(binary)],
+            f"{name} at -np {CONTROL_TASKS}",
         )
         markers = [m.group(1) for m in MARKER_RE.finditer(output)]
         passed = markers.count("PASS")
         bad = len(markers) - passed
         self.marker(
-            status == 0 and bad == 0 and passed == CONTROL_CASES,
-            "mpi_control_test",
-            f"exit {status}, {passed}/{CONTROL_CASES} cases passed, "
+            status == 0 and bad == 0 and passed == cases,
+            name,
+            f"exit {status}, {passed}/{cases} cases passed, "
             f"{bad} FAIL/ERROR/SKIP/NA/WARN markers",
         )
 
@@ -353,6 +380,14 @@ class Gate(Battery):
 
         if not self.build_pair(spec, mpi=True):
             return
+        if model == "sham":
+            self.mpi_c_test(
+                "sham_floor_mpi_test",
+                [FLOOR_SOURCE, *CONTROL_SOURCES, *FLOOR_SOURCES],
+                FLOOR_INCLUDES,
+                FLOOR_BINARY,
+                FLOOR_CASES,
+            )
         for ntask in NP_COUNTS:
             run_dir = WORK_ROOT / model / f"np{ntask}"
             run_file = write_run_file(config, run_dir)
@@ -617,7 +652,7 @@ def main(argv=None) -> int:
         return 3
     pairs = ", ".join(f"-np {ntask} x {nchunk}" for ntask, nchunk in NP_CHUNK_PAIRS)
     gate.say(
-        f"PASS: tests-distributed ({gate.passes} checks: MPI control test, "
+        f"PASS: tests-distributed ({gate.passes} checks: MPI control test, sham floor MPI test, "
         f"{len(models)} model(s) and the {ARRAY_LEG} leg ({ARRAY_LEG_MODEL} test build, "
         f"{ARRAY_FIELD} and created rows) at -np {', '.join(map(str, NP_COUNTS))}, "
         f"chunked legs ({', '.join(CHUNKED_MODELS)}, {ARRAY_LEG}) at forest_chunks "

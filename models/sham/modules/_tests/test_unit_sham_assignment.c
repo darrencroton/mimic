@@ -9,8 +9,8 @@
  * With 0.1 dex of scatter the masses before it come from a separate Python program: 200 cells of
  * 0.01 dex, the kernel as a full matrix of second differences of G(x) = x Phi(x) + phi(x), 200
  * updates written as matrix products, and the inverse of the sum of the cells above. The deviates
- * and the coupled ranks are from Python too, written from the definitions in sham_random.h and
- * sham_ranking.h.
+ * are from Python too, written from the definitions in sham_random.h. The masses of a coupled order
+ * are tested by test_unit_sham_match_black_hole_mass.c.
  */
 
 #include "framework/test_framework.h"
@@ -70,22 +70,25 @@ static void free_matched(struct Matched *matched) {
 struct Result {
   int status[MAX_ROWS];
   float mass[MAX_ROWS];
-  int64_t rank[MAX_ROWS];
-  int64_t final_rank[MAX_ROWS];
-  double log_mass[MAX_ROWS];
-  double deviate[MAX_ROWS];
-  double scattered_log_mass[MAX_ROWS];
+  int64_t rank[MAX_ROWS];       /**< Of the ranking; -1 outside the catalogue */
+  int64_t final_rank[MAX_ROWS]; /**< After the coupling; -1 as above */
   struct ShamAssignment totals;
 };
 
-/**
- * @brief   Select, rank, couple and assign as a module would
- *
- * The coupling is given no record, so that the final ranks are those the assignment writes.
- */
-static int match_into(int64_t count, int snapshot, const char *property, double rho_s,
-                      const struct ShamMatchedQuantity *quantity,
-                      const struct ShamRowRecord *record, struct Result *result) {
+/** @brief Write a ranking's ranks by row, -1 outside its population */
+static void ranks_by_row(const struct ShamPopulation *population, const struct ShamRanking *ranking,
+                         int64_t *by_row) {
+  for (int64_t row = 0; row < population->num_halos; row++) {
+    by_row[row] = -1;
+  }
+  for (int64_t i = 0; i < ranking->count; i++) {
+    by_row[population->rows[i]] = ranking->rank[i];
+  }
+}
+
+/** @brief Select, rank, couple and assign as a module would */
+static int match(int64_t count, int snapshot, const char *property, double rho_s,
+                 const struct ShamMatchedQuantity *quantity, struct Result *result) {
   const struct SnapshotContext ctx = sham_test_context(snapshot);
   struct ShamPopulation catalogue;
   struct ShamSelection selection;
@@ -93,33 +96,26 @@ static int match_into(int64_t count, int snapshot, const char *property, double 
   int rc = sham_select_catalogue(&ctx, (count > 0) ? halos : NULL, count, &floor_80, &catalogue,
                                  &selection);
   if (rc == 0) {
-    rc = sham_rank_rows(&ctx, &catalogue, sham_find_rank_property(property), NULL, SEED, &ranking,
-                        record);
+    rc = sham_rank_rows(&ctx, &catalogue, sham_find_rank_property(property), NULL, SEED, &ranking);
   }
   if (rc == 0) {
+    ranks_by_row(&catalogue, &ranking, result->rank);
     rc = sham_couple_ranks(&ctx, &catalogue, rho_s, SHAM_STREAM_BLACK_HOLE_MASS_COUPLING, SEED,
-                           &ranking, NULL);
+                           &ranking);
   }
   if (rc == 0) {
+    ranks_by_row(&catalogue, &ranking, result->final_rank);
     rc = sham_assign_masses(&ctx, &catalogue, &ranking, quantity, SEED, result->status,
-                            result->mass, record, &result->totals);
+                            result->mass, &result->totals);
   }
   sham_ranking_free(&ranking);
   sham_population_free(&catalogue);
   return rc;
 }
 
-/** @brief match_into() with every array of the record, or with no record */
-static int match(int64_t count, int snapshot, const char *property, double rho_s,
-                 const struct ShamMatchedQuantity *quantity, bool recorded, struct Result *result) {
-  const struct ShamRowRecord record = {result->rank, result->final_rank, result->log_mass,
-                                       result->deviate, result->scattered_log_mass};
-  return match_into(count, snapshot, property, rho_s, quantity, recorded ? &record : NULL, result);
-}
-
-/** @brief Whether a mass is M h / 1e10 of a recorded log10 M as a float, or a float next to it */
-static bool stores(float mass, double scattered_log_mass) {
-  const float expected = (float)(pow(10.0, scattered_log_mass) * HUBBLE / 1.0e10);
+/** @brief Whether a mass is M h / 1e10 of a log10 M as a float, or a float next to it */
+static bool stores(float mass, double log_mass) {
+  const float expected = (float)(pow(10.0, log_mass) * HUBBLE / 1.0e10);
   return mass == expected || mass == nextafterf(expected, INFINITY) ||
          mass == nextafterf(expected, 0.0f);
 }
@@ -161,7 +157,7 @@ int test_masses_without_scatter(void) {
                                             &matched.scatter};
   struct Result result;
   memset(&result, 0x55, sizeof(result));
-  TEST_ASSERT_EQUAL(match(22, 5, "vpeak", 1.0, &stars, true, &result), 0, "matched");
+  TEST_ASSERT_EQUAL(match(22, 5, "vpeak", 1.0, &stars, &result), 0, "matched");
   char label[256];
   for (int i = 0; i < 22; i++) {
     snprintf(label, sizeof(label), "row %d, ID %d", i, i + 1);
@@ -171,19 +167,14 @@ int test_masses_without_scatter(void) {
     TEST_ASSERT_EQUAL(result.final_rank[i], (i < 20) ? i : -1, label);
     if (assigned) {
       TEST_ASSERT_DOUBLE_EQUAL(result.mass[i] / expected[i], 1.0, 1.0e-6, label);
-      TEST_ASSERT_DOUBLE_EQUAL(result.log_mass[i], 12.0 - (i + 0.5) / 8.0, 1.0e-12, "its log");
-      TEST_ASSERT(result.scattered_log_mass[i] == result.log_mass[i], "nothing is added");
-      TEST_ASSERT(stores(result.mass[i], result.scattered_log_mass[i]), "stored to a float");
+      TEST_ASSERT(stores(result.mass[i], 12.0 - (i + 0.5) / 8.0), "nothing is added");
     } else {
       TEST_ASSERT(result.mass[i] == 0.0f, "no mass");
-      TEST_ASSERT(isnan(result.log_mass[i]) && isnan(result.deviate[i]) &&
-                      isnan(result.scattered_log_mass[i]),
-                  "nor anything recorded of one");
     }
   }
   const struct ShamAssignment *totals = &result.totals;
-  TEST_ASSERT(totals->num_assigned == 16 && totals->num_not_in_catalogue == 2 &&
-                  totals->num_unresolved == 0 && totals->num_beyond_target == 4,
+  TEST_ASSERT(totals->num_assigned == 16 && totals->num_unresolved == 0 &&
+                  totals->num_beyond_target == 4,
               "the numbers in each status");
   /* the rows would fill 20 / 8000, more than the target holds */
   TEST_ASSERT_DOUBLE_EQUAL(totals->leakage.assignable_density, 2.0e-3, 1.0e-16, "all of it");
@@ -214,14 +205,12 @@ int test_unresolved_rows(void) {
   const struct ShamMatchedQuantity holes = {"black hole mass", SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
                                             false, &matched.scatter};
   struct Result result;
-  TEST_ASSERT_EQUAL(match(5, 5, "major_merger_mass", 1.0, &holes, true, &result), 0, "matched");
+  TEST_ASSERT_EQUAL(match(5, 5, "major_merger_mass", 1.0, &holes, &result), 0, "matched");
   for (int i = 0; i < 5; i++) {
     TEST_ASSERT_EQUAL(result.rank[i], rank[i], "a rank");
     TEST_ASSERT_EQUAL(result.status[i], resolved[i] ? 1 : -1, "a status");
     if (resolved[i]) {
-      TEST_ASSERT_DOUBLE_EQUAL(result.log_mass[i], 12.0 - ((double)rank[i] + 0.5) / 8.0, 1.0e-12,
-                               "a mass");
-      TEST_ASSERT(stores(result.mass[i], result.scattered_log_mass[i]), "stored to a float");
+      TEST_ASSERT(stores(result.mass[i], 12.0 - ((double)rank[i] + 0.5) / 8.0), "a mass");
     } else {
       TEST_ASSERT(result.mass[i] == 0.0f, "no mass");
     }
@@ -234,8 +223,7 @@ int test_unresolved_rows(void) {
   for (int i = 0; i < 5; i++) {
     galaxies[i].ShamSnapResolved = -1;
   }
-  TEST_ASSERT_EQUAL(match(5, 5, "major_merger_mass", 1.0, &holes, false, &result), 0,
-                    "none resolved");
+  TEST_ASSERT_EQUAL(match(5, 5, "major_merger_mass", 1.0, &holes, &result), 0, "none resolved");
   for (int i = 0; i < 5; i++) {
     TEST_ASSERT(result.status[i] == -1 && result.mass[i] == 0.0f, "no row has a mass");
   }
@@ -267,7 +255,7 @@ int test_unresolved_beyond_target(void) {
                                             false, &matched.scatter};
   struct Result result;
   memset(&result, 0x55, sizeof(result));
-  TEST_ASSERT_EQUAL(match(20, 5, "major_merger_mass", 1.0, &holes, true, &result), 0, "matched");
+  TEST_ASSERT_EQUAL(match(20, 5, "major_merger_mass", 1.0, &holes, &result), 0, "matched");
   for (int i = 0; i < 20; i++) {
     TEST_ASSERT_EQUAL(result.status[i], status[i], "a status");
     if (status[i] == -1) {
@@ -276,16 +264,14 @@ int test_unresolved_beyond_target(void) {
       TEST_ASSERT_EQUAL(result.final_rank[i], rank[i], "a rank");
     }
     if (status[i] == 1) {
-      TEST_ASSERT_DOUBLE_EQUAL(result.log_mass[i], 12.0 - ((double)rank[i] + 0.5) / 8.0, 1.0e-12,
-                               "a mass");
-      TEST_ASSERT(stores(result.mass[i], result.scattered_log_mass[i]), "stored to a float");
+      TEST_ASSERT(stores(result.mass[i], 12.0 - ((double)rank[i] + 0.5) / 8.0), "a mass");
     } else {
-      TEST_ASSERT(result.mass[i] == 0.0f && isnan(result.log_mass[i]), "no mass");
+      TEST_ASSERT(result.mass[i] == 0.0f, "no mass");
     }
   }
   const struct ShamAssignment *totals = &result.totals;
-  TEST_ASSERT(totals->num_assigned == 16 && totals->num_not_in_catalogue == 0 &&
-                  totals->num_unresolved == 3 && totals->num_beyond_target == 1,
+  TEST_ASSERT(totals->num_assigned == 16 && totals->num_unresolved == 3 &&
+                  totals->num_beyond_target == 1,
               "the numbers in each status");
   /* 17 resolved rows in 8000 Mpc^3 are more than the target holds */
   TEST_ASSERT_DOUBLE_EQUAL(totals->leakage.assignable_density, 2.0e-3, 1.0e-16, "all of it");
@@ -297,7 +283,7 @@ int test_unresolved_beyond_target(void) {
 
 /**
  * @test   test_scattered_masses
- * @brief  The masses, deviates and totals of twelve rows with 0.1 dex of scatter
+ * @brief  The masses and totals of twelve rows with 0.1 dex of scatter
  */
 int test_scattered_masses(void) {
   static const float expected[NUM_SCATTERED] = {48.0337412f, 35.991065f,  35.5497627f, 17.8228012f,
@@ -313,15 +299,12 @@ int test_scattered_masses(void) {
                                             &matched.scatter};
   fill_scattered(in_order);
   struct Result result;
-  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 1.0, &stars, true, &result), 0, "matched");
+  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 1.0, &stars, &result), 0, "matched");
   for (int i = 0; i < NUM_SCATTERED; i++) {
     TEST_ASSERT_EQUAL(result.status[i], 1, "assigned");
-    TEST_ASSERT_DOUBLE_EQUAL(result.log_mass[i], intrinsic_mass[i], 1.0e-9, "before scatter");
-    TEST_ASSERT_DOUBLE_EQUAL(result.deviate[i], deviate[i], 1.0e-13, "the deviate");
-    TEST_ASSERT_DOUBLE_EQUAL(result.scattered_log_mass[i], intrinsic_mass[i] + 0.1 * deviate[i],
-                             1.0e-9, "after scatter");
     TEST_ASSERT_DOUBLE_EQUAL(result.mass[i] / expected[i], 1.0, 1.0e-6, "the stored mass");
-    TEST_ASSERT(stores(result.mass[i], result.scattered_log_mass[i]), "stored to a float");
+    TEST_ASSERT(stores(result.mass[i], intrinsic_mass[i] + 0.1 * deviate[i]),
+                "the mass before scatter and the deviate");
   }
   const struct ShamAssignment *totals = &result.totals;
   TEST_ASSERT(totals->has_reconvolution_error, "the error is available");
@@ -335,48 +318,9 @@ int test_scattered_masses(void) {
 }
 
 /**
- * @test   test_coupled_masses
- * @brief  The coupled order sets the masses; the scatter then has its own draws and moves no rank
- */
-int test_coupled_masses(void) {
-  static const int64_t coupled[NUM_SCATTERED] = {0, 1, 4, 6, 10, 2, 9, 5, 3, 8, 11, 7};
-  static const double deviate[NUM_SCATTERED] = {
-      0.858902609034033,  -0.49642806833018,  -0.294081140695554, -0.0548463849119065,
-      -0.909327007647097, -0.829939526310736, -0.462688648010196, -1.49829889170552,
-      -0.203842260706292, -0.886927646173091, -0.825777187108041, -1.17429976806641};
-  struct Matched matched;
-  TEST_ASSERT_EQUAL(build_matched(10.0, 0.1, &matched), 0, "the target is built");
-  struct ShamMatchedQuantity holes = {"black hole mass", SHAM_STREAM_BLACK_HOLE_MASS_SCATTER, false,
-                                      &matched.scatter};
-  fill_scattered(in_order);
-  struct Result result;
-  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 0.6, &holes, true, &result), 0, "matched");
-  for (int i = 0; i < NUM_SCATTERED; i++) {
-    TEST_ASSERT_EQUAL(result.rank[i], i, "the rank before coupling");
-    TEST_ASSERT_EQUAL(result.final_rank[i], coupled[i], "the rank after it");
-    TEST_ASSERT_DOUBLE_EQUAL(result.log_mass[i], intrinsic_mass[coupled[i]], 1.0e-9,
-                             "the mass of that rank");
-    TEST_ASSERT_DOUBLE_EQUAL(result.deviate[i], deviate[i], 1.0e-13, "the deviate");
-    TEST_ASSERT_DOUBLE_EQUAL(result.scattered_log_mass[i],
-                             intrinsic_mass[coupled[i]] + 0.1 * deviate[i], 1.0e-9,
-                             "the scatter comes last");
-    TEST_ASSERT(stores(result.mass[i], result.scattered_log_mass[i]), "stored to a float");
-  }
-
-  /* a persistent scatter leaves the coupling as it is */
-  holes.persistent_scatter = true;
-  TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 0.6, &holes, true, &result), 0, "matched");
-  for (int i = 0; i < NUM_SCATTERED; i++) {
-    TEST_ASSERT_EQUAL(result.final_rank[i], coupled[i], "the coupling is never persistent");
-  }
-  free_matched(&matched);
-  check_memory_leaks();
-  return TEST_PASS;
-}
-
-/**
  * @test   test_scatter_streams
- * @brief  The deviates of IDs 1 to 3 for both quantities, persistent and not, at two snapshots
+ * @brief  The deviates of IDs 1 to 3 for both quantities, persistent and not, at two snapshots,
+ *         as the masses show them
  */
 int test_scatter_streams(void) {
   static const struct {
@@ -425,14 +369,13 @@ int test_scatter_streams(void) {
     const struct ShamMatchedQuantity quantity = {"mass", cases[c].stream, cases[c].persistent,
                                                  &matched.scatter};
     struct Result result;
-    TEST_ASSERT_EQUAL(
-        match(NUM_SCATTERED, cases[c].snapshot, "vpeak", 1.0, &quantity, true, &result), 0,
-        "matched");
+    TEST_ASSERT_EQUAL(match(NUM_SCATTERED, cases[c].snapshot, "vpeak", 1.0, &quantity, &result), 0,
+                      "matched");
     for (int i = 0; i < 3; i++) {
       char label[256];
       snprintf(label, sizeof(label), "%s persistent=%d snapshot=%d ID=%d", cases[c].stream,
                cases[c].persistent, cases[c].snapshot, i + 1);
-      TEST_ASSERT_DOUBLE_EQUAL(result.deviate[i], cases[c].deviate[i], 1.0e-13, label);
+      TEST_ASSERT(stores(result.mass[i], intrinsic_mass[i] + 0.1 * cases[c].deviate[i]), label);
     }
   }
   free_matched(&matched);
@@ -441,103 +384,41 @@ int test_scatter_streams(void) {
 }
 
 /**
- * @test   test_order_and_record
- * @brief  A record leaves the masses and statuses as they are, and shuffled rows keep their masses,
- *         statuses, ranks and scattered masses by ID
+ * @test   test_row_order
+ * @brief  Shuffled rows keep their masses, statuses and ranks by ID
  *
  * A row below the floor stands last in the first order and in the middle of the other.
  */
-int test_order_and_record(void) {
+int test_row_order(void) {
   enum { NUM_ROWS = NUM_SCATTERED + 1, SLOW = NUM_ROWS };
   static const int shuffled[NUM_ROWS] = {6, 11, 4, 9, 2, 7, SLOW, 12, 5, 10, 3, 8, 1};
   struct Matched matched;
   TEST_ASSERT_EQUAL(build_matched(10.0, 0.1, &matched), 0, "the target is built");
   const struct ShamMatchedQuantity holes = {"black hole mass", SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
                                             false, &matched.scatter};
-  struct Result plain, recorded, moved;
+  struct Result plain, moved;
   fill_scattered(in_order);
   sham_test_row(&halos[NUM_SCATTERED], &galaxies[NUM_SCATTERED], 0, SLOW, 79.0f);
-  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, false, &plain), 0, "plain");
-  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, true, &recorded), 0, "recorded");
+  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, &plain), 0, "in order");
   for (int i = 0; i < NUM_ROWS; i++) {
     const int id = shuffled[i];
     const float vpeak = (id == SLOW) ? 79.0f : 400.0f - 10.0f * (float)id;
     sham_test_row(&halos[i], &galaxies[i], i % 2, id, vpeak);
   }
-  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, true, &moved), 0, "shuffled");
+  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, &moved), 0, "shuffled");
   TEST_ASSERT(plain.mass[0] > 0.0f && plain.status[SLOW - 1] == 0,
               "there are masses to compare, and a row without one");
-  TEST_ASSERT(memcmp(plain.mass, recorded.mass, NUM_ROWS * sizeof(float)) == 0, "masses");
-  TEST_ASSERT(memcmp(plain.status, recorded.status, NUM_ROWS * sizeof(int)) == 0, "statuses");
   for (int i = 0; i < NUM_ROWS; i++) {
     const int original = shuffled[i] - 1;
-    TEST_ASSERT(moved.mass[i] == recorded.mass[original] &&
-                    moved.status[i] == recorded.status[original] &&
-                    moved.rank[i] == recorded.rank[original] &&
-                    moved.final_rank[i] == recorded.final_rank[original] &&
-                    memcmp(&moved.scattered_log_mass[i], &recorded.scattered_log_mass[original],
-                           sizeof(double)) == 0,
+    TEST_ASSERT(moved.mass[i] == plain.mass[original] &&
+                    moved.status[i] == plain.status[original] &&
+                    moved.rank[i] == plain.rank[original] &&
+                    moved.final_rank[i] == plain.final_rank[original],
                 "a row's results go with its ID");
   }
   TEST_ASSERT(plain.totals.num_assigned == moved.totals.num_assigned &&
                   plain.totals.leakage.log_mass == moved.totals.leakage.log_mass,
               "the totals");
-  free_matched(&matched);
-  check_memory_leaks();
-  return TEST_PASS;
-}
-
-/**
- * @test   test_partial_record
- * @brief  Each array of the record can be left out, and the others are filled as in a whole one
- */
-int test_partial_record(void) {
-  enum { NUM_ROWS = NUM_SCATTERED + 1 };
-  struct Matched matched;
-  TEST_ASSERT_EQUAL(build_matched(10.0, 0.1, &matched), 0, "the target is built");
-  const struct ShamMatchedQuantity holes = {"black hole mass", SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
-                                            false, &matched.scatter};
-  fill_scattered(in_order);
-  sham_test_row(&halos[NUM_SCATTERED], &galaxies[NUM_SCATTERED], 0, NUM_ROWS, 79.0f);
-  struct Result whole;
-  TEST_ASSERT_EQUAL(match(NUM_ROWS, 5, "vpeak", 0.6, &holes, true, &whole), 0, "a whole record");
-  /* bit b of a case: array b of the record is wanted */
-  for (unsigned int wanted = 0; wanted < 32; wanted++) {
-    char label[256];
-    snprintf(label, sizeof(label), "record mask %#x", wanted);
-    struct Result part, untouched;
-    memset(&part, 0x55, sizeof(part));
-    memset(&untouched, 0x55, sizeof(untouched));
-    const struct ShamRowRecord record = {
-        .rank = (wanted & 1u) ? part.rank : NULL,
-        .final_rank = (wanted & 2u) ? part.final_rank : NULL,
-        .log_mass = (wanted & 4u) ? part.log_mass : NULL,
-        .deviate = (wanted & 8u) ? part.deviate : NULL,
-        .scattered_log_mass = (wanted & 16u) ? part.scattered_log_mass : NULL,
-    };
-    TEST_ASSERT_EQUAL(match_into(NUM_ROWS, 5, "vpeak", 0.6, &holes, &record, &part), 0, label);
-    const struct {
-      const char *name;
-      const void *found, *whole, *untouched;
-      size_t size;
-    } arrays[] = {
-        {"rank", part.rank, whole.rank, untouched.rank, sizeof(part.rank[0])},
-        {"final_rank", part.final_rank, whole.final_rank, untouched.final_rank,
-         sizeof(part.final_rank[0])},
-        {"log_mass", part.log_mass, whole.log_mass, untouched.log_mass, sizeof(part.log_mass[0])},
-        {"deviate", part.deviate, whole.deviate, untouched.deviate, sizeof(part.deviate[0])},
-        {"scattered_log_mass", part.scattered_log_mass, whole.scattered_log_mass,
-         untouched.scattered_log_mass, sizeof(part.scattered_log_mass[0])},
-    };
-    for (size_t b = 0; b < COUNT(arrays); b++) {
-      const void *expected = ((wanted >> b) & 1u) ? arrays[b].whole : arrays[b].untouched;
-      char array_label[256];
-      snprintf(array_label, sizeof(array_label), "record mask %#x, %s", wanted, arrays[b].name);
-      TEST_ASSERT(memcmp(arrays[b].found, expected, NUM_ROWS * arrays[b].size) == 0, array_label);
-    }
-    TEST_ASSERT(memcmp(part.mass, whole.mass, NUM_ROWS * sizeof(float)) == 0, label);
-    TEST_ASSERT(memcmp(part.status, whole.status, NUM_ROWS * sizeof(int)) == 0, label);
-  }
   free_matched(&matched);
   check_memory_leaks();
   return TEST_PASS;
@@ -561,19 +442,17 @@ int test_ranking_of_other_rows(void) {
   TEST_ASSERT_EQUAL(
       sham_select_catalogue(&ctx, halos, NUM_SCATTERED, &floor_80, &catalogue, &selection), 0,
       "selected");
-  TEST_ASSERT_EQUAL(sham_rank_rows(&ctx, &catalogue, sham_find_rank_property("vpeak"), NULL, SEED,
-                                   &ranking, NULL),
-                    0, "ranked");
+  TEST_ASSERT_EQUAL(
+      sham_rank_rows(&ctx, &catalogue, sham_find_rank_property("vpeak"), NULL, SEED, &ranking), 0,
+      "ranked");
   catalogue.count = NUM_SCATTERED - 1;
   struct Result result, untouched;
   memset(&result, 0x55, sizeof(result));
   memset(&untouched, 0x55, sizeof(untouched));
   memset(&untouched.totals, 0, sizeof(untouched.totals));
-  const struct ShamRowRecord record = {result.rank, result.final_rank, result.log_mass,
-                                       result.deviate, result.scattered_log_mass};
   TEST_ASSERT(sham_capture_log(), "a log file is needed");
   const int rc = sham_assign_masses(&ctx, &catalogue, &ranking, &stars, SEED, result.status,
-                                    result.mass, &record, &result.totals);
+                                    result.mass, &result.totals);
   const char *log = sham_captured_log();
   TEST_ASSERT(rc != 0, "refused");
   TEST_ASSERT(strstr(log, "SHAM assign: 12 ranks for a population of 11 rows") != NULL, "and why");
@@ -588,9 +467,8 @@ int test_ranking_of_other_rows(void) {
 
 /**
  * @test   test_mass_that_cannot_be_stored
- * @brief  A mass beyond a float fails the snapshot, names its row and leaves what the assignment
- *         writes for each row as it was: status, mass, final rank, the masses before and after
- *         scatter and the deviate (the rank before coupling is the ranking's, not checked here)
+ * @brief  A mass beyond a float fails the snapshot, names its row and leaves the status and mass of
+ *         every row as they were
  *
  * From 10^47 to 10^49 Msun, masses above 10^48.83 Msun = 3.4e38 x 1e10 / 0.5 are too large: rank 0
  * at 48.94 and rank 1 at 48.81 lie on the two sides.
@@ -606,22 +484,16 @@ int test_mass_that_cannot_be_stored(void) {
   for (int i = 0; i < 2; i++) {
     result.status[i] = -99;
     result.mass[i] = -99.0f;
-    result.final_rank[i] = -99;
-    result.log_mass[i] = -99.0;
-    result.deviate[i] = -99.0;
-    result.scattered_log_mass[i] = -99.0;
   }
   TEST_ASSERT(sham_capture_log(), "a log file is needed");
-  const int rc = match(2, 5, "vpeak", 1.0, &stars, true, &result);
+  const int rc = match(2, 5, "vpeak", 1.0, &stars, &result);
   const char *log = sham_captured_log();
   TEST_ASSERT(rc != 0, "the snapshot fails");
   TEST_ASSERT(strstr(log, "row 1 (UniqueGalaxyID 32)") != NULL, "the row is named");
   TEST_ASSERT(strstr(log, "UniqueGalaxyID 31") == NULL, "the other can be stored");
   for (int i = 0; i < 2; i++) {
-    TEST_ASSERT(result.status[i] == -99 && result.mass[i] == -99.0f &&
-                    result.final_rank[i] == -99 && result.log_mass[i] == -99.0 &&
-                    result.deviate[i] == -99.0 && result.scattered_log_mass[i] == -99.0,
-                "status, mass, final rank, masses and deviate are untouched");
+    TEST_ASSERT(result.status[i] == -99 && result.mass[i] == -99.0f,
+                "status and mass are untouched");
   }
   TEST_ASSERT_EQUAL(result.totals.num_assigned, 0, "nor counted");
   free_matched(&matched);
@@ -639,17 +511,18 @@ int test_empty_catalogue(void) {
   const struct ShamMatchedQuantity holes = {"black hole mass", SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
                                             false, &matched.scatter};
   struct Result result;
-  TEST_ASSERT_EQUAL(match(0, 5, "vpeak", 0.6, &holes, true, &result), 0, "no rows");
-  TEST_ASSERT(result.totals.num_assigned == 0 && result.totals.num_not_in_catalogue == 0 &&
-                  !result.totals.leakage.has_mass,
+  TEST_ASSERT_EQUAL(match(0, 5, "vpeak", 0.6, &holes, &result), 0, "no rows");
+  TEST_ASSERT(result.totals.num_assigned == 0 && !result.totals.leakage.has_mass,
               "nothing to count");
 
   sham_test_row(&halos[0], &galaxies[0], 0, 1, 79.0f);
   result.status[0] = -99;
   result.mass[0] = -99.0f;
-  TEST_ASSERT_EQUAL(match(1, 5, "vpeak", 0.6, &holes, true, &result), 0, "none above the floor");
+  TEST_ASSERT_EQUAL(match(1, 5, "vpeak", 0.6, &holes, &result), 0, "none above the floor");
   TEST_ASSERT(result.status[0] == 0 && result.mass[0] == 0.0f, "it is not in the catalogue");
-  TEST_ASSERT_EQUAL(result.totals.num_not_in_catalogue, 1, "and is counted there");
+  TEST_ASSERT(result.totals.num_assigned == 0 && result.totals.num_unresolved == 0 &&
+                  result.totals.num_beyond_target == 0,
+              "and is counted nowhere else");
   free_matched(&matched);
   check_memory_leaks();
   return TEST_PASS;
@@ -669,10 +542,8 @@ int main(void) {
   TEST_RUN(test_unresolved_rows);
   TEST_RUN(test_unresolved_beyond_target);
   TEST_RUN(test_scattered_masses);
-  TEST_RUN(test_coupled_masses);
   TEST_RUN(test_scatter_streams);
-  TEST_RUN(test_order_and_record);
-  TEST_RUN(test_partial_record);
+  TEST_RUN(test_row_order);
   TEST_RUN(test_ranking_of_other_rows);
   TEST_RUN(test_mass_that_cannot_be_stored);
   TEST_RUN(test_empty_catalogue);

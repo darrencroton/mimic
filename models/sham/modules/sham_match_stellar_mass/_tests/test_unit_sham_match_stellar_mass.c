@@ -19,7 +19,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
 
 /* Shared SHAM test fixture boilerplate (counters, log capture, parameters, rows) */
 #include "modules/_tests/sham_test_fixtures.h"
@@ -33,40 +32,18 @@ extern int sham_match_stellar_mass_cleanup(void);
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 
-/** Output snapshots, and one that is not */
-#define FIRST_OUTPUT 5
-#define MIDDLE_OUTPUT 6
-#define LAST 7
-#define UNMATCHED 4
-
 #define HUBBLE 0.5
 
 /** Most rows of any case: two full bins of ShamVpeak for a floor that is found */
 #define MAX_ROWS 256
 
-/** Most parameters one case changes */
-#define MAX_CHANGES 9
-
 static struct Halo halos[MAX_ROWS];
 static struct GalaxyData galaxies[MAX_ROWS];
 
-/** File of the target table; the source line holds spaces and an equals sign */
-static char table_path[256];
-#define TABLE_HEADER                                                                               \
-  "# source: made up for this test, phi = const\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
 static const char table_text[] = TABLE_HEADER "0 10 -3\n0 12 -3\n1 10 -2\n1 12 -2\n";
 
-/** One parameter of a run file; a NULL value takes it out */
-struct Setting {
-  const char *name;
-  const char *value;
-};
-
-/** In place of the path of the table, which is not known before the test runs */
-#define TABLE "<table>"
-
 /** The Schechter target of the package's run files, its redshift window widened to z = 1 */
-static const struct Setting schechter_settings[] = {
+static const struct ShamSetting schechter_settings[] = {
     {"ShamSeed", "42"},
     {"ShamPersistentScatter", "0"},
     {"ShamMinVpeak", "80"},
@@ -83,7 +60,7 @@ static const struct Setting schechter_settings[] = {
 };
 
 /** The table, read at each snapshot's redshift */
-static const struct Setting table_settings[] = {
+static const struct ShamSetting table_settings[] = {
     {"ShamSeed", "42"},
     {"ShamPersistentScatter", "0"},
     {"ShamMinVpeak", "80"},
@@ -97,54 +74,18 @@ static const struct Setting table_settings[] = {
  * FIXTURES
  * ============================================================================ */
 
-/** @brief Replace the text of the target table */
-static bool rewrite_table(const char *text) {
-  FILE *file = fopen(table_path, "w");
-  if (file == NULL) {
-    return false;
-  }
-  const bool written = fputs(text, file) >= 0;
-  return fclose(file) == 0 && written;
-}
+#define STELLAR_MASS "sham_match_stellar_mass"
 
-static void add_setting(const struct Setting *setting) {
-  sham_add_parameter(setting->name,
-                     (strcmp(setting->value, TABLE) == 0) ? table_path : setting->value);
-}
+static const struct ShamMatchingModule stellar_mass = {STELLAR_MASS, sham_match_stellar_mass_init,
+                                                       sham_match_stellar_mass_cleanup};
 
-/** @brief Configure the run and the settings, with up to MAX_CHANGES of them changed */
-static void configure(const struct Setting *settings, size_t num_settings,
-                      const struct Setting *changes) {
-  static struct PhaseModuleConfig matching[] = {
-      {.module_name = "sham_match_stellar_mass", .processing_mode = PROCESSING_MODE_SNAPSHOT},
-  };
-  (void)sham_test_context(LAST); /* resets the configuration */
-  sham_list_history_pipeline();
-  MimicConfig.post_snapshot = matching;
-  MimicConfig.num_post_snapshot = 1;
-  MimicConfig.NOUT = 3;
-  MimicConfig.ListOutputSnaps[0] = FIRST_OUTPUT;
-  MimicConfig.ListOutputSnaps[1] = MIDDLE_OUTPUT;
-  MimicConfig.ListOutputSnaps[2] = LAST;
-
-  for (size_t i = 0; i < num_settings; i++) {
-    bool changed = false;
-    for (int c = 0; changes != NULL && c < MAX_CHANGES && changes[c].name != NULL; c++) {
-      changed = changed || strcmp(changes[c].name, settings[i].name) == 0;
-    }
-    if (!changed) {
-      add_setting(&settings[i]);
-    }
-  }
-  for (int c = 0; changes != NULL && c < MAX_CHANGES && changes[c].name != NULL; c++) {
-    if (changes[c].value != NULL) {
-      add_setting(&changes[c]);
-    }
-  }
+static void configure(const struct ShamSetting *settings, size_t num_settings,
+                      const struct ShamSetting *changes) {
+  sham_configure_matching(STELLAR_MASS, settings, num_settings, changes);
 }
 
 /** @brief Start the module with the table target; the configuration stays for process() */
-static int start_with_table(const struct Setting *changes) {
+static int start_with_table(const struct ShamSetting *changes) {
   configure(table_settings, COUNT(table_settings), changes);
   return sham_match_stellar_mass_init();
 }
@@ -200,51 +141,12 @@ static bool all_reset(int count) {
  * STARTUP
  * ============================================================================ */
 
-/** One run file and the words its refusal must hold, if it is refused */
-struct StartupCase {
-  const char *name;
-  struct Setting changes[MAX_CHANGES];
-  const char *message;
-  const char *second_message;
-};
-
-/** @brief Start the module on each case; whether each was refused as it says, or accepted */
-static bool check_startup(const struct Setting *settings, size_t num_settings,
-                          const struct StartupCase *cases, size_t num_cases) {
-  const size_t before = memory_category_bytes(MEM_UTILITY);
-  const size_t before_io = memory_category_bytes(MEM_IO);
-  bool right = true;
-  for (size_t i = 0; i < num_cases; i++) {
-    configure(settings, num_settings, cases[i].changes);
-    if (!sham_capture_log()) {
-      return false;
-    }
-    const int rc = sham_match_stellar_mass_init();
-    const bool held =
-        memory_category_bytes(MEM_UTILITY) != before || memory_category_bytes(MEM_IO) != before_io;
-    const char *log = sham_captured_log();
-    const bool as_expected =
-        (cases[i].message == NULL)
-            ? rc == 0 && strstr(log, "SHAM setup") != NULL
-            : rc == -1 && !held && strstr(log, "SHAM setup") == NULL &&
-                  strstr(log, cases[i].message) != NULL &&
-                  (cases[i].second_message == NULL || strstr(log, cases[i].second_message) != NULL);
-    if (!as_expected) {
-      fprintf(stderr, "%s: init returned %d, log: %s\n", cases[i].name, rc, log);
-      right = false;
-    }
-    sham_match_stellar_mass_cleanup();
-  }
-  return right && memory_category_bytes(MEM_UTILITY) == before &&
-         memory_category_bytes(MEM_IO) == before_io;
-}
-
 /**
  * @test   test_population_and_property_refusals
  * @brief  The shared parameters, the rank property and the scatter: every refusal, and the limits
  */
 int test_population_and_property_refusals(void) {
-  static const struct StartupCase cases[] = {
+  static const struct ShamStartupCase cases[] = {
       {.name = "no seed", .changes = {{"ShamSeed", NULL}}, .message = "'ShamSeed' not found"},
       {.name = "a negative seed", .changes = {{"ShamSeed", "-1"}}, .message = "ShamSeed = -1"},
       {.name = "a seed of zero", .changes = {{"ShamSeed", "0"}}},
@@ -367,11 +269,12 @@ int test_population_and_property_refusals(void) {
        .changes = {{"ShamStellarMassScatter", "-0.2"}},
        .message = "ShamStellarMassScatter = -0.2"},
   };
-  TEST_ASSERT(check_startup(table_settings, COUNT(table_settings), cases, COUNT(cases)),
-              "each case is refused with its words, or accepted, and leaves nothing allocated");
+  TEST_ASSERT(
+      sham_check_startup(&stellar_mass, table_settings, COUNT(table_settings), cases, COUNT(cases)),
+      "each case is refused with its words, or accepted, and leaves nothing allocated");
 
   /* a target as narrow as this needs few cells of the smallest width */
-  static const struct Setting smallest[] = {
+  static const struct ShamSetting smallest[] = {
       {"ShamStellarMassScatter", "0.001"}, {"ShamTargetLogMassFloor", "12"}, {NULL, NULL}};
   configure(schechter_settings, COUNT(schechter_settings), smallest);
   TEST_ASSERT_EQUAL(sham_match_stellar_mass_init(), 0, "the smallest scatter is accepted");
@@ -386,18 +289,18 @@ int test_population_and_property_refusals(void) {
  *         number, and is named
  */
 int test_malformed_numbers(void) {
-  static const char *const malformed[] = {"nan",   "inf", "infinity", "-inf",
-                                          "1e400", "1,0", "abc",      ""};
+  /* one for each of sham_parameter_names, so that each text is tried on some parameter */
+  static const char *const malformed[SHAM_NUM_PARAMETERS] = {
+      "nan", "inf", "infinity", "-inf", "1e400", "1,0", "abc", "", "nan"};
   for (size_t p = 0; p < SHAM_NUM_PARAMETERS; p++) {
     char message[128];
     snprintf(message, sizeof(message), "Parameter '%s': ", sham_parameter_names[p]);
-    for (size_t m = 0; m < COUNT(malformed); m++) {
-      char label[256];
-      snprintf(label, sizeof(label), "%s='%s'", sham_parameter_names[p], malformed[m]);
-      const struct StartupCase bad = {
-          .name = label, .changes = {{sham_parameter_names[p], malformed[m]}}, .message = message};
-      TEST_ASSERT(check_startup(schechter_settings, COUNT(schechter_settings), &bad, 1), label);
-    }
+    const struct ShamStartupCase bad = {.name = sham_parameter_names[p],
+                                        .changes = {{sham_parameter_names[p], malformed[p]}},
+                                        .message = message};
+    TEST_ASSERT(
+        sham_check_startup(&stellar_mass, schechter_settings, COUNT(schechter_settings), &bad, 1),
+        sham_parameter_names[p]);
   }
   check_memory_leaks();
   return TEST_PASS;
@@ -408,7 +311,7 @@ int test_malformed_numbers(void) {
  * @brief  A table or the eight Schechter parameters: every other choice, and every bad value
  */
 int test_target_refusals(void) {
-  static const struct StartupCase with_table[] = {
+  static const struct ShamStartupCase with_table[] = {
       {.name = "the table at the snapshot's redshift"},
       {.name = "the table at a fixed redshift",
        .changes = {{"ShamStellarMassTargetRedshift", "0.5"}}},
@@ -439,21 +342,22 @@ int test_target_refusals(void) {
        .message = "the target needs ShamStellarMassTargetTable, or the 8 parameters "
                   "ShamTargetLogMstar to ShamTargetRedshiftMax; none is given"},
   };
-  TEST_ASSERT(check_startup(table_settings, COUNT(table_settings), with_table, COUNT(with_table)),
+  TEST_ASSERT(sham_check_startup(&stellar_mass, table_settings, COUNT(table_settings), with_table,
+                                 COUNT(with_table)),
               "each table is refused with its words, or accepted");
 
   /* a table 1001 dex wide needs more cells at the smallest scatter than a target may have */
   static const char wide_table[] = TABLE_HEADER "0 10 -3\n0 1011 -3\n1 10 -3\n1 1011 -3\n";
-  static const struct StartupCase with_wide_table[] = {
+  static const struct ShamStartupCase with_wide_table[] = {
       {.name = "a scatter too small for the target",
        .changes = {{"ShamStellarMassScatter", "0.001"}},
        .message = "ShamStellarMassScatter = 0.001 cannot be used with this target",
        .second_message = "a target 1001 dex wide needs 1.001e+07 cells"},
   };
-  TEST_ASSERT(rewrite_table(wide_table), "a wide table is written");
-  const bool refused =
-      check_startup(table_settings, COUNT(table_settings), with_wide_table, COUNT(with_wide_table));
-  TEST_ASSERT(rewrite_table(table_text) && refused,
+  TEST_ASSERT(sham_write_table(wide_table), "a wide table is written");
+  const bool refused = sham_check_startup(&stellar_mass, table_settings, COUNT(table_settings),
+                                          with_wide_table, COUNT(with_wide_table));
+  TEST_ASSERT(sham_write_table(table_text) && refused,
               "it is refused with its words, and leaves nothing allocated");
 
   /* an output snapshot outside the table: z = 4 at snapshot 2 */
@@ -478,7 +382,7 @@ int test_target_refusals(void) {
     TEST_ASSERT(rc == -1 && strstr(log, no_redshift[with]) != NULL, no_redshift[with]);
   }
 
-  static const struct StartupCase with_schechter[] = {
+  static const struct ShamStartupCase with_schechter[] = {
       {.name = "the Schechter target"},
       {.name = "a table as well",
        .changes = {{"ShamStellarMassTargetTable", TABLE},
@@ -556,8 +460,8 @@ int test_target_refusals(void) {
        .changes = {{"ShamTargetLogMassFloor", "14"}},
        .message = "ShamTargetLogMassFloor = 14"},
   };
-  TEST_ASSERT(check_startup(schechter_settings, COUNT(schechter_settings), with_schechter,
-                            COUNT(with_schechter)),
+  TEST_ASSERT(sham_check_startup(&stellar_mass, schechter_settings, COUNT(schechter_settings),
+                                 with_schechter, COUNT(with_schechter)),
               "each Schechter target is refused with its words, or accepted");
 
   check_memory_leaks();
@@ -615,7 +519,7 @@ int test_box_refusals(void) {
  */
 int test_setup_line(void) {
   static const struct {
-    struct Setting changes[MAX_CHANGES];
+    struct ShamSetting changes[MAX_CHANGES];
     bool table;
     const char *line;
   } cases[] = {
@@ -709,9 +613,9 @@ int test_reset(void) {
  * The 16 objects of the target reach ranks 0 to 15, and rank 16, row 17, is beyond them.
  */
 int test_matched_snapshot(void) {
-  static const struct Setting changes[MAX_CHANGES] = {{"ShamStellarMassProperty", "valpha"},
-                                                      {"ShamStellarMassAlpha", "1"},
-                                                      {"ShamMinVpeak", "183"}};
+  static const struct ShamSetting changes[MAX_CHANGES] = {{"ShamStellarMassProperty", "valpha"},
+                                                          {"ShamStellarMassAlpha", "1"},
+                                                          {"ShamMinVpeak", "183"}};
   TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
   fill_rows(19, 200.0f);
   for (int i = 0; i < 19; i++) {
@@ -790,7 +694,7 @@ int test_table_redshift(void) {
   static const int snapshots[] = {FIRST_OUTPUT, MIDDLE_OUTPUT, LAST};
   static const char *const own_redshift[] = {" z=1 ", " z=0.25 ", " z=0 "};
   for (size_t i = 0; i < COUNT(cases); i++) {
-    const struct Setting changes[MAX_CHANGES] = {
+    const struct ShamSetting changes[MAX_CHANGES] = {
         {"ShamStellarMassTargetRedshift", cases[i].target_redshift}};
     TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
     for (int s = 0; s < 3; s++) {
@@ -820,7 +724,7 @@ int test_table_redshift(void) {
  * edges of their bins are 10^2.16 = 144.54 and 10^2.06 = 114.8 km/s.
  */
 int test_found_floor(void) {
-  static const struct Setting changes[MAX_CHANGES] = {
+  static const struct ShamSetting changes[MAX_CHANGES] = {
       {"ShamMinVpeak", NULL}, {"ShamCompletenessFraction", "0.95"}, {"ShamMinParticles", "50"}};
   TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
   fill_rows(220, 1000.0f);
@@ -913,7 +817,7 @@ int test_no_allocation_growth(void) {
   static const char *const scatters[] = {"0", "0.2"};
   static const int outputs[] = {FIRST_OUTPUT, MIDDLE_OUTPUT, LAST};
   for (size_t s = 0; s < COUNT(scatters); s++) {
-    const struct Setting changes[MAX_CHANGES] = {{"ShamStellarMassScatter", scatters[s]}};
+    const struct ShamSetting changes[MAX_CHANGES] = {{"ShamStellarMassScatter", scatters[s]}};
     TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
     const size_t after_init = memory_category_bytes(MEM_UTILITY);
     TEST_ASSERT(after_init > 0, "the module holds its targets");
@@ -956,9 +860,9 @@ int test_failure_leaves_rows_whole(void) {
   };
   static const char tall_table[] = TABLE_HEADER "0 10 -3\n0 48.94 -3\n1 10 -3\n1 48.94 -3\n";
   for (size_t i = 0; i < COUNT(cases); i++) {
-    const struct Setting changes[MAX_CHANGES] = {{"ShamStellarMassProperty", "mpeak"}};
+    const struct ShamSetting changes[MAX_CHANGES] = {{"ShamStellarMassProperty", "mpeak"}};
     if (cases[i].fault == MASS_TOO_LARGE) {
-      TEST_ASSERT(rewrite_table(tall_table), "another table is written");
+      TEST_ASSERT(sham_write_table(tall_table), "another table is written");
     }
     TEST_ASSERT_EQUAL(start_with_table(changes), 0, "the module starts");
     const size_t before = memory_category_bytes(MEM_UTILITY);
@@ -1033,7 +937,7 @@ int test_registered_dispatch(void) {
   sham_add_parameter("ShamHistoryMinParticles", "20");
   sham_add_parameter("ShamMajorMergerRatio", "0.25");
   for (size_t i = 0; i < COUNT(schechter_settings); i++) {
-    add_setting(&schechter_settings[i]);
+    sham_add_setting(&schechter_settings[i]);
   }
   ensure_modules_registered();
   test_pre_timestep_add("sham_halo_history", PROCESSING_MODE_FULL_HALO);
@@ -1060,13 +964,6 @@ int test_registered_dispatch(void) {
  * MAIN
  * ============================================================================ */
 
-/** @brief Write the target table to a file of its own */
-static bool write_table(void) {
-  test_temp_template(table_path, sizeof(table_path), "mimic_sham_match_XXXXXX");
-  const int fd = mkstemp(table_path);
-  return fd >= 0 && close(fd) == 0 && rewrite_table(table_text);
-}
-
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -1076,7 +973,7 @@ int main(void) {
 
   init_memory_system(0);
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
-  if (!write_table()) {
+  if (!sham_create_table(table_text)) {
     fprintf(stderr, "cannot write the target table %s\n", table_path);
     unlink(table_path);
     return 1;

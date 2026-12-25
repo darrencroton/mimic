@@ -29,7 +29,7 @@ None.
 
 ## Adding Another Survival Module
 
-Another survival rule is a module of its own, listed after `sham_halo_history` in place of this one. The package has one recipe for it: [Change the Population](../../README.md#recipe-3-change-the-population). It also says why a survival module alone does not change which rows are matched.
+Another survival rule is a module of its own, listed after `sham_halo_history` in place of this one. The package has one recipe for it: [Change the Population](../../ADAPTING.md#recipe-3-change-the-population). It also says why a survival module alone does not change which rows are matched.
 
 ## Notes
 

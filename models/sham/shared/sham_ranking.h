@@ -57,13 +57,12 @@ struct ShamRanking {
  * @param   parameters  Its parameters; may be NULL for a property that has none
  * @param   seed        Run seed
  * @param   ranking     Receives the ranks; release it with sham_ranking_free()
- * @param   record      Receives each row's rank; NULL if not wanted
  * @return  0 on success, -1 on failure
  */
 int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
                    const struct ShamRankProperty *property,
                    const struct ShamRankParameters *parameters, int64_t seed,
-                   struct ShamRanking *ranking, const struct ShamRowRecord *record);
+                   struct ShamRanking *ranking);
 
 /**
  * @brief   Replace the ranks of a population by a second order, correlated with the first
@@ -83,12 +82,10 @@ int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulatio
  * @param   stream      Name of the random stream, such as SHAM_STREAM_BLACK_HOLE_MASS_COUPLING
  * @param   seed        Run seed
  * @param   ranking     In: the ranks k of sham_rank_rows(). Out: the coupled ranks
- * @param   record      Receives each row's final rank; NULL if not wanted
  * @return  0 on success, -1 on failure
  */
 int sham_couple_ranks(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
-                      double rho_s, const char *stream, int64_t seed, struct ShamRanking *ranking,
-                      const struct ShamRowRecord *record);
+                      double rho_s, const char *stream, int64_t seed, struct ShamRanking *ranking);
 
 /** @brief Release a ranking and leave it empty */
 void sham_ranking_free(struct ShamRanking *ranking);

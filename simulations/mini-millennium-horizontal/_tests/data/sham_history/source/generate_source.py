@@ -7,9 +7,8 @@ Run from the repository root:
         simulations/mini-millennium-horizontal/_tests/data/sham_history/source/generate_source.py
 
 Deterministic and idempotent: re-running reproduces byte-identical ``trees_sham_history.0``
-and ``sham_history.a_list``. The record layout is that of
-``convert/mimic-convert/adapters/source_inventory.lhalo_record_dtype`` (the shipped 104-byte
-L-Halo record). ``../regenerate.sh`` runs this script and converts the result into ``../dataset``.
+and ``sham_history.a_list``, which ``tests/framework/lhalo_fixture.py`` writes.
+``../regenerate.sh`` runs this script and converts the result into ``../dataset``.
 
 ``TREES`` is the one description of the fixture: three trees over snapshots 0-5. The table of
 ``models/sham/modules/_tests/test_integration_sham_history_pipeline.py`` is worked out from it by
@@ -36,17 +35,14 @@ and K5, the snapshots at which R and T are satellites, that B starts as one, and
 particle count. It does not assert the masses quoted above.
 """
 
-import os
-import struct
 import sys
 from pathlib import Path
-from typing import NamedTuple, Optional
 
 import numpy as np
 
 _REPO = Path(__file__).resolve().parents[6]
-sys.path.insert(0, str(_REPO / "convert" / "mimic-convert"))
-from adapters.source_inventory import lhalo_record_dtype  # noqa: E402
+sys.path.insert(0, str(_REPO / "tests"))
+from framework.lhalo_fixture import Halo, check_trees, write_source  # noqa: E402
 
 SOURCE_DIR = Path(__file__).resolve().parent
 TREES_PATH = SOURCE_DIR / "trees_sham_history.0"
@@ -58,25 +54,6 @@ SCALE_FACTORS = ("0.896151", "0.918031", "0.939414", "0.960243", "0.980457", "1.
 #: mini-Millennium's particle mass [1e10 Msun/h]: the mass of a satellite, and of a central whose
 #: catalogue mass is negative, is this times its Len.
 PARTICLE_MASS = 0.0860657
-
-
-class Halo(NamedTuple):
-    """One halo: ``name`` is its branch's letter followed by its snapshot.
-
-    ``central`` names the FoF central (itself for a central). The progenitors of a halo are
-    chained in the order the tree lists them, so the first listed is its FirstProgenitor, and
-    the members of a FoF group likewise after the central.
-    """
-
-    name: str
-    snap: int
-    descendant: Optional[str]
-    central: str
-    len: int
-    # [1e10 Msun/h]; 0 for a satellite, whose virial mass comes from len, as does that of a central
-    # with a negative value
-    m_crit200: float
-    vmax: float  # [km/s]
 
 
 # Every value is exact in float32, so the expected table can state it as a literal.
@@ -138,51 +115,12 @@ def _mass(halo):
     return float(np.float32(halo.m_crit200 if from_catalogue else halo.len * PARTICLE_MASS))
 
 
-def _successors(chains):
-    """{name: the next name on its chain} over the given chains of names."""
-    return {name: after for chain in chains for name, after in zip(chain, chain[1:], strict=False)}
-
-
-def _links(halos):
-    """{name: (Descendant, FirstProgenitor, NextProgenitor, FirstHaloInFOFgroup,
-    NextHaloInFOFgroup)} of a tree, as within-tree indices, -1 for none."""
-    index = {halo.name: i for i, halo in enumerate(halos)}
-    progenitors = {halo.name: [] for halo in halos}
-    groups = {halo.central: [] for halo in halos}
-    for halo in halos:
-        if halo.descendant is not None:
-            progenitors[halo.descendant].append(halo.name)
-        groups[halo.central].append(halo.name)
-    next_progenitor = _successors(progenitors.values())
-    next_in_group = _successors(groups.values())
-    return {
-        halo.name: (
-            index.get(halo.descendant, -1),
-            index[progenitors[halo.name][0]] if progenitors[halo.name] else -1,
-            index.get(next_progenitor.get(halo.name), -1),
-            index[halo.central],
-            index.get(next_in_group.get(halo.name), -1),
-        )
-        for halo in halos
-    }
-
-
 def check_cases():
     """Assert that the trees are well formed and hold what the module docstring lists."""
+    check_trees(TREES, len(SCALE_FACTORS))
     for tree, halos in TREES.items():
-        named = {halo.name: halo for halo in halos}
-        assert len(named) == len(halos), f"{tree}: two halos share a name"
-        listed = set()
         for halo in halos:
-            listed.add(halo.name)
             assert halo.name == f"{halo.name[0]}{halo.snap}", f"{tree} {halo.name}: snapshot"
-            assert 0 <= halo.snap < len(SCALE_FACTORS), f"{tree} {halo.name}: snapshot"
-            if halo.descendant is not None:
-                assert named[halo.descendant].snap > halo.snap, f"{tree} {halo.name}: descendant"
-            central = named[halo.central]
-            assert central.central == central.name, f"{tree} {halo.name}: central"
-            assert central.snap == halo.snap, f"{tree} {halo.name}: central's snapshot"
-            assert halo.central in listed, f"{tree} {halo.name}: listed before its central"
 
     every_halo = [halo for halos in TREES.values() for halo in halos]
     halos = {halo.name: halo for halo in every_halo}
@@ -233,53 +171,9 @@ def check_cases():
     assert types("T") == [(1, False), (2, False), (4, False), (5, False)], "T skips snapshot 3"
 
 
-_RECORD_DTYPE = lhalo_record_dtype("<")
-
-
-def _record(tree, index, halo, links):
-    """One little-endian L-Halo record; what the test does not read is a plain valid value.
-
-    Pos is in Mpc/h, Vel, VelDisp and Vmax in km/s, Spin in (Mpc/h)(km/s) and masses in 1e10 Msun/h.
-    """
-    values = {
-        "Descendant": links[0],
-        "FirstProgenitor": links[1],
-        "NextProgenitor": links[2],
-        "FirstHaloInFOFgroup": links[3],
-        "NextHaloInFOFgroup": links[4],
-        "Len": halo.len,
-        "M_Mean200": halo.m_crit200,
-        "M_Crit200": halo.m_crit200,
-        "M_TopHat": halo.m_crit200,
-        "Pos": (10.0 * (tree + 1), 20.0, 30.0),
-        "Vel": (100.0, -50.0, 25.0),
-        "VelDisp": 0.5 * halo.vmax,
-        "Vmax": halo.vmax,
-        "Spin": (1.0, -1.0, 0.5),
-        "MostBoundID": 10000 * (tree + 1) + index,
-        "SnapNum": halo.snap,
-        "FileNr": 0,
-        "SubhaloIndex": index,
-        "SubHalfMass": 0.0,
-    }
-    record = np.zeros((), dtype=_RECORD_DTYPE)
-    for name in _RECORD_DTYPE.names:
-        record[name] = values[name]
-    return record.tobytes()
-
-
 def main() -> int:
     check_cases()
-    sizes = [len(halos) for halos in TREES.values()]
-    with open(TREES_PATH, "wb") as handle:
-        handle.write(struct.pack(f"<{2 + len(sizes)}i", len(sizes), sum(sizes), *sizes))
-        for tree, halos in enumerate(TREES.values()):
-            links = _links(halos)
-            for index, halo in enumerate(halos):
-                handle.write(_record(tree, index, halo, links[halo.name]))
-    A_LIST_PATH.write_text("".join(f"{factor}\n" for factor in SCALE_FACTORS))
-    for path in (TREES_PATH, A_LIST_PATH):
-        print(f"wrote {os.path.relpath(path, _REPO)}")
+    write_source(TREES, SCALE_FACTORS, TREES_PATH, A_LIST_PATH)
     return 0
 
 

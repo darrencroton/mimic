@@ -76,24 +76,10 @@ static bool build_property_keys(const struct SnapshotContext *ctx,
   return true;
 }
 
-/** @brief Write ranks by row of the snapshot, -1 outside the population, unless not wanted */
-static void write_ranks(const struct ShamPopulation *population, const int64_t *ranks,
-                        int64_t *by_row) {
-  if (by_row == NULL) {
-    return;
-  }
-  for (int64_t row = 0; row < population->num_halos; row++) {
-    by_row[row] = -1;
-  }
-  for (int64_t i = 0; i < population->count; i++) {
-    by_row[population->rows[i]] = ranks[i];
-  }
-}
-
 int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
                    const struct ShamRankProperty *property,
                    const struct ShamRankParameters *parameters, int64_t seed,
-                   struct ShamRanking *ranking, const struct ShamRowRecord *record) {
+                   struct ShamRanking *ranking) {
   memset(ranking, 0, sizeof(*ranking));
   if (property == NULL) {
     ERROR_LOG("SHAM rank: called without a property to rank on");
@@ -133,9 +119,6 @@ int sham_rank_rows(const struct SnapshotContext *ctx, const struct ShamPopulatio
   ranking->rank = ranks;
   ranking->num_ranked = totals[0];
   ranking->num_resolved = totals[1];
-  if (record != NULL) {
-    write_ranks(population, ranks, record->rank);
-  }
   return 0;
 }
 
@@ -249,8 +232,7 @@ static void build_coupling_keys(const struct SnapshotContext *ctx,
 }
 
 int sham_couple_ranks(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
-                      double rho_s, const char *stream, int64_t seed, struct ShamRanking *ranking,
-                      const struct ShamRowRecord *record) {
+                      double rho_s, const char *stream, int64_t seed, struct ShamRanking *ranking) {
   if (!sham_context_valid("couple", ctx) || !correlation_valid(rho_s, ranking->property)) {
     return -1;
   }
@@ -278,9 +260,6 @@ int sham_couple_ranks(const struct SnapshotContext *ctx, const struct ShamPopula
     }
     myfree(ranking->rank);
     ranking->rank = coupled;
-  }
-  if (record != NULL) {
-    write_ranks(population, ranking->rank, record->final_rank);
   }
   return 0;
 }

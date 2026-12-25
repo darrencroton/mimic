@@ -306,7 +306,6 @@ int sham_select_catalogue(const struct SnapshotContext *ctx, const struct Halo *
   if (module_snapshot_sum_i64(ctx, &found.num_catalogue, 1) != 0) {
     return -1;
   }
-  found.row_density = (double)found.num_rows / volume;
   found.catalogue_density = (double)found.num_catalogue / volume;
 
   catalogue->halos = halos;

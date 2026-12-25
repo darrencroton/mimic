@@ -44,8 +44,7 @@ struct ShamMatchedQuantity {
 
 /** What an assignment did, over all tasks */
 struct ShamAssignment {
-  int64_t num_assigned; /**< Rows of each status; together, every row of the snapshot */
-  int64_t num_not_in_catalogue;
+  int64_t num_assigned; /**< Rows of the population with each status */
   int64_t num_unresolved;
   int64_t num_beyond_target;
   struct ShamLeakage leakage;   /**< The assignable density and the leakage mass */
@@ -60,8 +59,8 @@ struct ShamAssignment {
  * finite positive float, or the ranking has another number of rows than the population, and then
  * writes neither.
  *
- * Scratch: 8 bytes per row of the population, and 24 more if @p record is given; with scatter, up
- * to 16 bytes per cell of the target as well (sham_scatter.h).
+ * Scratch: 8 bytes per row of the population; with scatter, up to 16 bytes per cell of the target
+ * as well (sham_scatter.h).
  *
  * @param   ctx         Snapshot context
  * @param   population  The population that was ranked
@@ -70,14 +69,12 @@ struct ShamAssignment {
  * @param   seed        Run seed
  * @param   status      Receives an enum ShamStatus for every row of the snapshot
  * @param   mass        Receives M h / 1e10, 1e10 Msun/h, for every row of the snapshot
- * @param   record      Receives each row's final rank, masses and deviate; NULL if not wanted
  * @param   assignment  Receives the totals
  * @return  0 on success, -1 on failure
  */
 int sham_assign_masses(const struct SnapshotContext *ctx, const struct ShamPopulation *population,
                        const struct ShamRanking *ranking,
                        const struct ShamMatchedQuantity *quantity, int64_t seed, int *status,
-                       float *mass, const struct ShamRowRecord *record,
-                       struct ShamAssignment *assignment);
+                       float *mass, struct ShamAssignment *assignment);
 
 #endif /* SHAM_ASSIGNMENT_H */

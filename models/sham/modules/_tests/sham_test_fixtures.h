@@ -20,12 +20,16 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+
+#include "framework/test_framework.h"
 
 #include "core/module_interface.h"
 #include "core/module_registry.h"
 #include "include/globals.h"
 #include "include/types.h"
 #include "util/error.h"
+#include "util/memory.h"
 
 /* Test statistics (required for TEST_RUN macro) */
 static int passed = 0;
@@ -147,6 +151,141 @@ static inline void sham_test_row(struct Halo *halo, struct GalaxyData *galaxy, i
   halo->UniqueGalaxyID = id;
   halo->galaxy = galaxy;
   galaxy->ShamVpeak = vpeak;
+}
+
+/* ----------------------------------------------------------------------------
+ * The run of a matching module's unit test, on sham_test_context()'s box and snapshots
+ * ------------------------------------------------------------------------- */
+
+/** Its output snapshots (z = 1, 0.25 and 0), and one that is not output */
+#define FIRST_OUTPUT 5
+#define MIDDLE_OUTPUT 6
+#define LAST 7
+#define UNMATCHED 4
+
+/** Most parameters one case changes */
+#define MAX_CHANGES 9
+
+/** One parameter of a run file; a NULL value takes it out */
+struct ShamSetting {
+  const char *name;
+  const char *value;
+};
+
+/** In place of the path of the target table, which is not known before the test runs */
+#define TABLE "<table>"
+
+/** File of the target table */
+static char table_path[256];
+
+/** The lines before the rows of a target table */
+#define TABLE_HEADER                                                                               \
+  "# source: made up for this test, phi = const\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
+
+/** @brief Replace the text of the target table */
+static inline bool sham_write_table(const char *text) {
+  FILE *file = fopen(table_path, "w");
+  if (file == NULL) {
+    return false;
+  }
+  const bool written = fputs(text, file) >= 0;
+  return fclose(file) == 0 && written;
+}
+
+/** @brief Write the target table to a file of its own */
+static inline bool sham_create_table(const char *text) {
+  test_temp_template(table_path, sizeof(table_path), "mimic_sham_match_XXXXXX");
+  const int fd = mkstemp(table_path);
+  return fd >= 0 && close(fd) == 0 && sham_write_table(text);
+}
+
+static inline void sham_add_setting(const struct ShamSetting *setting) {
+  sham_add_parameter(setting->name,
+                     (strcmp(setting->value, TABLE) == 0) ? table_path : setting->value);
+}
+
+/**
+ * @brief Configure a run that lists one matching module, with up to MAX_CHANGES of its settings
+ *        changed
+ */
+static inline void sham_configure_matching(const char *module, const struct ShamSetting *settings,
+                                           size_t num_settings, const struct ShamSetting *changes) {
+  static struct PhaseModuleConfig matching[1];
+  matching[0] = (struct PhaseModuleConfig){.module_name = (char *)module,
+                                           .processing_mode = PROCESSING_MODE_SNAPSHOT};
+  (void)sham_test_context(LAST); /* resets the configuration */
+  sham_list_history_pipeline();
+  MimicConfig.post_snapshot = matching;
+  MimicConfig.num_post_snapshot = 1;
+  MimicConfig.NOUT = 3;
+  MimicConfig.ListOutputSnaps[0] = FIRST_OUTPUT;
+  MimicConfig.ListOutputSnaps[1] = MIDDLE_OUTPUT;
+  MimicConfig.ListOutputSnaps[2] = LAST;
+
+  for (size_t i = 0; i < num_settings; i++) {
+    bool changed = false;
+    for (int c = 0; changes != NULL && c < MAX_CHANGES && changes[c].name != NULL; c++) {
+      changed = changed || strcmp(changes[c].name, settings[i].name) == 0;
+    }
+    if (!changed) {
+      sham_add_setting(&settings[i]);
+    }
+  }
+  for (int c = 0; changes != NULL && c < MAX_CHANGES && changes[c].name != NULL; c++) {
+    if (changes[c].value != NULL) {
+      sham_add_setting(&changes[c]);
+    }
+  }
+}
+
+/** One run file and the words its refusal must hold, if it is refused */
+struct ShamStartupCase {
+  const char *name;
+  struct ShamSetting changes[MAX_CHANGES];
+  const char *message;
+  const char *second_message;
+};
+
+/** A matching module's init() and cleanup() */
+struct ShamMatchingModule {
+  const char *name;
+  int (*init)(void);
+  int (*cleanup)(void);
+};
+
+/**
+ * @brief Start a module on each case; false, after printing the log, if one was not refused as it
+ *        says, or not accepted, or left something allocated
+ */
+static inline bool sham_check_startup(const struct ShamMatchingModule *module,
+                                      const struct ShamSetting *settings, size_t num_settings,
+                                      const struct ShamStartupCase *cases, size_t num_cases) {
+  const size_t before = memory_category_bytes(MEM_UTILITY);
+  const size_t before_io = memory_category_bytes(MEM_IO);
+  bool right = true;
+  for (size_t i = 0; i < num_cases; i++) {
+    sham_configure_matching(module->name, settings, num_settings, cases[i].changes);
+    if (!sham_capture_log()) {
+      return false;
+    }
+    const int rc = module->init();
+    const bool held =
+        memory_category_bytes(MEM_UTILITY) != before || memory_category_bytes(MEM_IO) != before_io;
+    const char *log = sham_captured_log();
+    const bool as_expected =
+        (cases[i].message == NULL)
+            ? rc == 0 && strstr(log, "SHAM setup") != NULL
+            : rc == -1 && !held && strstr(log, "SHAM setup") == NULL &&
+                  strstr(log, cases[i].message) != NULL &&
+                  (cases[i].second_message == NULL || strstr(log, cases[i].second_message) != NULL);
+    if (!as_expected) {
+      fprintf(stderr, "%s: init returned %d, log: %s\n", cases[i].name, rc, log);
+      right = false;
+    }
+    module->cleanup();
+  }
+  return right && memory_category_bytes(MEM_UTILITY) == before &&
+         memory_category_bytes(MEM_IO) == before_io;
 }
 
 #endif /* SHAM_TEST_FIXTURES_H */

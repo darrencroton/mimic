@@ -7,8 +7,10 @@
  * z = 0, where it is constant at 10^-3 per Mpc^3 and dex from 10^6 to 10^8 Msun. It therefore holds
  * 16 objects, and rank K has log10 M = 8 - (K + 1/2) / 8.
  *
- * The code that this module shares with sham_match_stellar_mass is tested in depth by that module's
- * unit test; here every startup refusal is tested by this module's parameter names.
+ * The code that this module shares with sham_match_stellar_mass is tested by that module's unit
+ * test. Here are what is this module's own: that each of its parameters is read, by name, into the
+ * setting it names; the coupling; the properties it writes; and the count of black holes in rows
+ * without a stellar mass.
  */
 
 #include "framework/test_framework.h"
@@ -40,41 +42,18 @@ extern int sham_match_stellar_mass_cleanup(void);
 #define STARS "sham_match_stellar_mass"
 #define BLACK_HOLES "sham_match_black_hole_mass"
 
-/** Output snapshots, and one that is not */
-#define FIRST_OUTPUT 5
-#define MIDDLE_OUTPUT 6
-#define LAST 7
-#define UNMATCHED 4
-
 #define HUBBLE 0.5
 
-/** Most rows of any case but the found floor's, which needs two full bins of ShamVpeak */
-#define MAX_ROWS 100
-#define FOUND_FLOOR_ROWS 220
+/** Most rows of any case, and most matching modules one lists */
+#define MAX_ROWS 24
+#define MAX_LISTED 2
 
-/** Most parameters one case changes, and most matching modules one lists */
-#define MAX_CHANGES 9
-#define MAX_LISTED 3
+static struct Halo halos[MAX_ROWS];
+static struct GalaxyData galaxies[MAX_ROWS];
 
-static struct Halo halos[FOUND_FLOOR_ROWS];
-static struct GalaxyData galaxies[FOUND_FLOOR_ROWS];
-
-/** File of the target table */
-static char table_path[256];
-#define TABLE_HEADER                                                                               \
-  "# source: made up for this test, phi = const\n# h: 0.5\n# mass_h_power: -2\n# phi_h_power: 3\n"
 static const char table_text[] = TABLE_HEADER "0 6 -3\n0 8 -3\n1 6 -2\n1 8 -2\n";
 
-/** One parameter of a run file; a NULL value takes it out */
-struct Setting {
-  const char *name;
-  const char *value;
-};
-
-/** In place of the path of the table, which is not known before the test runs */
-#define TABLE "<table>"
-
-static const struct Setting table_settings[] = {
+static const struct ShamSetting table_settings[] = {
     {"ShamSeed", "42"},
     {"ShamPersistentScatter", "0"},
     {"ShamMinVpeak", "80"},
@@ -86,7 +65,7 @@ static const struct Setting table_settings[] = {
 };
 
 /** A made-up double Schechter target, which holds up to z = 1 */
-static const struct Setting schechter_settings[] = {
+static const struct ShamSetting schechter_settings[] = {
     {"ShamSeed", "42"},
     {"ShamPersistentScatter", "0"},
     {"ShamMinVpeak", "80"},
@@ -107,14 +86,19 @@ static const struct Setting schechter_settings[] = {
  * FIXTURES
  * ============================================================================ */
 
-/** @brief Write the text of the target table */
-static bool write_table(const char *text) {
-  FILE *file = fopen(table_path, "w");
-  if (file == NULL) {
-    return false;
-  }
-  const bool written = fputs(text, file) >= 0;
-  return fclose(file) == 0 && written;
+static const struct ShamMatchingModule black_hole_mass = {
+    BLACK_HOLES, sham_match_black_hole_mass_init, sham_match_black_hole_mass_cleanup};
+
+/** @brief Configure a run of this module alone, with up to MAX_CHANGES settings changed */
+static void configure(const struct ShamSetting *settings, size_t num_settings,
+                      const struct ShamSetting *changes) {
+  sham_configure_matching(BLACK_HOLES, settings, num_settings, changes);
+}
+
+/** @brief Start the module on the table */
+static int start(const struct ShamSetting *changes) {
+  configure(table_settings, COUNT(table_settings), changes);
+  return sham_match_black_hole_mass_init();
 }
 
 /** @brief List matching modules in post_snapshot, in this order; the first NULL ends them */
@@ -127,39 +111,6 @@ static void list_matching_modules(const char *const names[MAX_LISTED]) {
   }
   MimicConfig.post_snapshot = phase;
   MimicConfig.num_post_snapshot = n;
-}
-
-static void add_setting(const struct Setting *setting) {
-  sham_add_parameter(setting->name,
-                     (strcmp(setting->value, TABLE) == 0) ? table_path : setting->value);
-}
-
-/** @brief Configure a run of this module alone, with up to MAX_CHANGES settings changed */
-static void configure(const struct Setting *settings, size_t num_settings,
-                      const struct Setting *changes) {
-  static const char *const alone[MAX_LISTED] = {BLACK_HOLES};
-  (void)sham_test_context(LAST); /* resets the configuration */
-  sham_list_history_pipeline();
-  list_matching_modules(alone);
-  MimicConfig.NOUT = 3;
-  MimicConfig.ListOutputSnaps[0] = FIRST_OUTPUT;
-  MimicConfig.ListOutputSnaps[1] = MIDDLE_OUTPUT;
-  MimicConfig.ListOutputSnaps[2] = LAST;
-
-  for (size_t i = 0; i < num_settings; i++) {
-    bool changed = false;
-    for (int c = 0; changes != NULL && c < MAX_CHANGES && changes[c].name != NULL; c++) {
-      changed = changed || strcmp(changes[c].name, settings[i].name) == 0;
-    }
-    if (!changed) {
-      add_setting(&settings[i]);
-    }
-  }
-  for (int c = 0; changes != NULL && c < MAX_CHANGES && changes[c].name != NULL; c++) {
-    if (changes[c].value != NULL) {
-      add_setting(&changes[c]);
-    }
-  }
 }
 
 /** @brief The captured log from the first line of the sham modules on */
@@ -221,40 +172,90 @@ static bool all_reset(int count) {
  * STARTUP
  * ============================================================================ */
 
-/** One run file and the words its refusal must hold, if it is refused */
-struct StartupCase {
-  const char *name;
-  struct Setting changes[MAX_CHANGES];
-  const char *message;
-};
+/**
+ * @test   test_parameter_names
+ * @brief  A row for each parameter the module reads, which fails if the module does not read it, or
+ *         reads it as another; ShamBlackHoleMassRhoS has its rows in test_coupling_refusals
+ */
+int test_parameter_names(void) {
+  static const struct ShamStartupCase with_table[] = {
+      {.name = "the table target"},
+      {.name = "a found floor",
+       .changes = {{"ShamMinVpeak", NULL},
+                   {"ShamCompletenessFraction", "0.9"},
+                   {"ShamMinParticles", "100"}}},
+      {.name = "ShamSeed", .changes = {{"ShamSeed", "-1"}}, .message = "ShamSeed = -1"},
+      {.name = "ShamPersistentScatter",
+       .changes = {{"ShamPersistentScatter", "2"}},
+       .message = "ShamPersistentScatter = 2 must be 0 or 1"},
+      {.name = "ShamMinVpeak",
+       .changes = {{"ShamMinVpeak", "0.999"}},
+       .message = "ShamMinVpeak = 0.999 must be at least 1"},
+      {.name = "ShamCompletenessFraction",
+       .changes = {{"ShamMinVpeak", NULL},
+                   {"ShamCompletenessFraction", "1.5"},
+                   {"ShamMinParticles", "100"}},
+       .message = "ShamCompletenessFraction = 1.5"},
+      {.name = "ShamMinParticles",
+       .changes = {{"ShamMinParticles", "100"}},
+       .message = "ShamMinVpeak = 80 fixes the floor, so ShamMinParticles"},
+      {.name = "ShamBlackHoleMassProperty",
+       .changes = {{"ShamBlackHoleMassProperty", "Vpeak"}},
+       .message = "ShamBlackHoleMassProperty = 'Vpeak' is not one of vpeak, mpeak"},
+      {.name = "ShamBlackHoleMassAlpha",
+       .changes = {{"ShamBlackHoleMassAlpha", "0.5"}},
+       .message =
+           "ShamBlackHoleMassAlpha = 0.5 is read only with ShamBlackHoleMassProperty = valpha"},
+      {.name = "ShamBlackHoleMassEpoch",
+       .changes = {{"ShamBlackHoleMassEpoch", "4"}},
+       .message = "ShamBlackHoleMassEpoch = 4 is read only with "
+                  "ShamBlackHoleMassProperty = mass_at_epoch"},
+      {.name = "ShamBlackHoleMassScatter",
+       .changes = {{"ShamBlackHoleMassScatter", "1.5"}},
+       .message = "ShamBlackHoleMassScatter = 1.5"},
+      {.name = "ShamBlackHoleMassTargetTable",
+       .changes = {{"ShamBlackHoleMassTargetTable", "/nonexistent/table.txt"}},
+       .message = "ShamBlackHoleMassTargetTable = /nonexistent/table.txt cannot be used"},
+      {.name = "ShamBlackHoleMassTargetRedshift",
+       .changes = {{"ShamBlackHoleMassTargetRedshift", "1.5"}},
+       .message = "ShamBlackHoleMassTargetRedshift = 1.5, but ShamBlackHoleMassTargetTable = "},
+  };
+  TEST_ASSERT(sham_check_startup(&black_hole_mass, table_settings, COUNT(table_settings),
+                                 with_table, COUNT(with_table)),
+              "each case is refused with its words, or accepted");
 
-/** @brief Start the module on each case; whether each was refused as it says, or accepted */
-static bool check_startup(const struct Setting *settings, size_t num_settings,
-                          const struct StartupCase *cases, size_t num_cases) {
-  const size_t before = memory_category_bytes(MEM_UTILITY);
-  const size_t before_io = memory_category_bytes(MEM_IO);
-  bool right = true;
-  for (size_t i = 0; i < num_cases; i++) {
-    configure(settings, num_settings, cases[i].changes);
-    if (!sham_capture_log()) {
-      return false;
-    }
-    const int rc = sham_match_black_hole_mass_init();
-    const bool held =
-        memory_category_bytes(MEM_UTILITY) != before || memory_category_bytes(MEM_IO) != before_io;
-    const char *log = sham_captured_log();
-    const bool as_expected = (cases[i].message == NULL)
-                                 ? rc == 0 && strstr(log, "SHAM setup") != NULL
-                                 : rc == -1 && !held && strstr(log, "SHAM setup") == NULL &&
-                                       strstr(log, cases[i].message) != NULL;
-    if (!as_expected) {
-      fprintf(stderr, "%s: init returned %d, log: %s\n", cases[i].name, rc, log);
-      right = false;
-    }
-    sham_match_black_hole_mass_cleanup();
-  }
-  return right && memory_category_bytes(MEM_UTILITY) == before &&
-         memory_category_bytes(MEM_IO) == before_io;
+  static const struct ShamStartupCase with_schechter[] = {
+      {.name = "the Schechter target"},
+      {.name = "ShamBlackHoleTargetLogMstar",
+       .changes = {{"ShamBlackHoleTargetLogMstar", NULL}},
+       .message = "ShamBlackHoleTargetLogMstar is missing"},
+      {.name = "ShamBlackHoleTargetPhi1",
+       .changes = {{"ShamBlackHoleTargetPhi1", NULL}},
+       .message = "ShamBlackHoleTargetPhi1 is missing"},
+      {.name = "ShamBlackHoleTargetAlpha1",
+       .changes = {{"ShamBlackHoleTargetAlpha1", NULL}},
+       .message = "ShamBlackHoleTargetAlpha1 is missing"},
+      {.name = "ShamBlackHoleTargetPhi2",
+       .changes = {{"ShamBlackHoleTargetPhi2", NULL}},
+       .message = "ShamBlackHoleTargetPhi2 is missing"},
+      {.name = "ShamBlackHoleTargetAlpha2",
+       .changes = {{"ShamBlackHoleTargetAlpha2", NULL}},
+       .message = "ShamBlackHoleTargetAlpha2 is missing"},
+      {.name = "ShamBlackHoleTargetHubble",
+       .changes = {{"ShamBlackHoleTargetHubble", NULL}},
+       .message = "ShamBlackHoleTargetHubble is missing"},
+      {.name = "ShamBlackHoleTargetLogMassFloor",
+       .changes = {{"ShamBlackHoleTargetLogMassFloor", NULL}},
+       .message = "ShamBlackHoleTargetLogMassFloor is missing"},
+      {.name = "ShamBlackHoleTargetRedshiftMax",
+       .changes = {{"ShamBlackHoleTargetRedshiftMax", NULL}},
+       .message = "ShamBlackHoleTargetRedshiftMax is missing"},
+  };
+  TEST_ASSERT(sham_check_startup(&black_hole_mass, schechter_settings, COUNT(schechter_settings),
+                                 with_schechter, COUNT(with_schechter)),
+              "each case is refused with its words, or accepted");
+  check_memory_leaks();
+  return TEST_PASS;
 }
 
 /**
@@ -262,7 +263,7 @@ static bool check_startup(const struct Setting *settings, size_t num_settings,
  * @brief  The correlation: its range, and any but 1 with each property that can be unresolved
  */
 int test_coupling_refusals(void) {
-  static const struct StartupCase cases[] = {
+  static const struct ShamStartupCase cases[] = {
       {.name = "no correlation",
        .changes = {{"ShamBlackHoleMassRhoS", NULL}},
        .message = "'ShamBlackHoleMassRhoS' not found"},
@@ -274,16 +275,9 @@ int test_coupling_refusals(void) {
       {.name = "below -1",
        .changes = {{"ShamBlackHoleMassRhoS", "-1.5"}},
        .message = "ShamBlackHoleMassRhoS = -1.5 must be from -1 to 1"},
-      {.name = "not a number",
-       .changes = {{"ShamBlackHoleMassRhoS", "nan"}},
-       .message = "'ShamBlackHoleMassRhoS': non-finite double value 'nan'"},
 
       {.name = "coupled mpeak",
        .changes = {{"ShamBlackHoleMassProperty", "mpeak"}, {"ShamBlackHoleMassRhoS", "0.6"}}},
-      {.name = "coupled vmax",
-       .changes = {{"ShamBlackHoleMassProperty", "vmax"}, {"ShamBlackHoleMassRhoS", "0.6"}}},
-      {.name = "coupled mvir",
-       .changes = {{"ShamBlackHoleMassProperty", "mvir"}, {"ShamBlackHoleMassRhoS", "0.6"}}},
       {.name = "coupled valpha",
        .changes = {{"ShamBlackHoleMassProperty", "valpha"},
                    {"ShamBlackHoleMassAlpha", "0.5"},
@@ -308,305 +302,43 @@ int test_coupling_refusals(void) {
                   "ShamBlackHoleMassProperty = formation_redshift"},
       {.name = "major_merger_mass in its own order",
        .changes = {{"ShamBlackHoleMassProperty", "major_merger_mass"}}},
-      {.name = "formation_redshift in its own order",
-       .changes = {{"ShamBlackHoleMassProperty", "formation_redshift"}}},
   };
-  TEST_ASSERT(check_startup(table_settings, COUNT(table_settings), cases, COUNT(cases)),
+  TEST_ASSERT(sham_check_startup(&black_hole_mass, table_settings, COUNT(table_settings), cases,
+                                 COUNT(cases)),
               "each case is refused with its words, or accepted, and leaves nothing allocated");
-  check_memory_leaks();
-  return TEST_PASS;
-}
-
-/**
- * @test   test_population_and_property_refusals
- * @brief  The shared parameters, the rank property and the scatter
- */
-int test_population_and_property_refusals(void) {
-  static const struct StartupCase cases[] = {
-      {.name = "no seed", .changes = {{"ShamSeed", NULL}}, .message = "'ShamSeed' not found"},
-      {.name = "a negative seed", .changes = {{"ShamSeed", "-1"}}, .message = "ShamSeed = -1"},
-      {.name = "a seed too large",
-       .changes = {{"ShamSeed", "2147483648"}},
-       .message = "'ShamSeed': value 2147483648"},
-      {.name = "no switch",
-       .changes = {{"ShamPersistentScatter", NULL}},
-       .message = "'ShamPersistentScatter' not found"},
-      {.name = "a switch of 2",
-       .changes = {{"ShamPersistentScatter", "2"}},
-       .message = "ShamPersistentScatter = 2 must be 0 or 1"},
-      {.name = "a floor too low",
-       .changes = {{"ShamMinVpeak", "0.999"}},
-       .message = "ShamMinVpeak = 0.999 must be at least 1"},
-      {.name = "a floor too high",
-       .changes = {{"ShamMinVpeak", "10000"}},
-       .message = "ShamMinVpeak = 10000 must be at least 1 and below 10000"},
-      {.name = "no floor",
-       .changes = {{"ShamMinVpeak", NULL}},
-       .message = "the floor needs ShamMinVpeak, or ShamCompletenessFraction with "
-                  "ShamMinParticles; none is given"},
-      {.name = "a found floor",
-       .changes = {{"ShamMinVpeak", NULL},
-                   {"ShamCompletenessFraction", "0.9"},
-                   {"ShamMinParticles", "100"}}},
-      {.name = "both kinds of floor",
-       .changes = {{"ShamCompletenessFraction", "0.9"}, {"ShamMinParticles", "100"}},
-       .message = "ShamMinVpeak = 80 fixes the floor"},
-      {.name = "a fixed floor and a particle count",
-       .changes = {{"ShamMinParticles", "100"}},
-       .message = "ShamMinVpeak = 80 fixes the floor, so ShamMinParticles"},
-      {.name = "a fraction alone",
-       .changes = {{"ShamMinVpeak", NULL}, {"ShamCompletenessFraction", "0.9"}},
-       .message = "ShamMinParticles is missing"},
-      {.name = "a particle count alone",
-       .changes = {{"ShamMinVpeak", NULL}, {"ShamMinParticles", "100"}},
-       .message = "ShamCompletenessFraction is missing"},
-      {.name = "a fraction of zero",
-       .changes = {{"ShamMinVpeak", NULL},
-                   {"ShamCompletenessFraction", "0"},
-                   {"ShamMinParticles", "100"}},
-       .message = "ShamCompletenessFraction = 0 must be above 0"},
-      {.name = "a fraction above one",
-       .changes = {{"ShamMinVpeak", NULL},
-                   {"ShamCompletenessFraction", "1.5"},
-                   {"ShamMinParticles", "100"}},
-       .message = "ShamCompletenessFraction = 1.5"},
-      {.name = "no particles",
-       .changes = {{"ShamMinVpeak", NULL},
-                   {"ShamCompletenessFraction", "0.9"},
-                   {"ShamMinParticles", "0"}},
-       .message = "ShamMinParticles = 0 must be at least 1"},
-
-      {.name = "no property",
-       .changes = {{"ShamBlackHoleMassProperty", NULL}},
-       .message = "'ShamBlackHoleMassProperty' not found"},
-      {.name = "an unknown property",
-       .changes = {{"ShamBlackHoleMassProperty", "Vpeak"}},
-       .message = "ShamBlackHoleMassProperty = 'Vpeak' is not one of vpeak, mpeak"},
-      {.name = "valpha with its exponent",
-       .changes = {{"ShamBlackHoleMassProperty", "valpha"}, {"ShamBlackHoleMassAlpha", "-0.5"}}},
-      {.name = "valpha without its exponent",
-       .changes = {{"ShamBlackHoleMassProperty", "valpha"}},
-       .message = "ShamBlackHoleMassProperty = valpha needs ShamBlackHoleMassAlpha"},
-      {.name = "an exponent with another property",
-       .changes = {{"ShamBlackHoleMassAlpha", "0.5"}},
-       .message =
-           "ShamBlackHoleMassAlpha = 0.5 is read only with ShamBlackHoleMassProperty = valpha"},
-      {.name = "an epoch",
-       .changes = {{"ShamBlackHoleMassProperty", "mass_at_epoch"},
-                   {"ShamBlackHoleMassEpoch", "7"}}},
-      {.name = "an epoch after the first output snapshot",
-       .changes = {{"ShamBlackHoleMassProperty", "mass_at_epoch"},
-                   {"ShamBlackHoleMassEpoch", "0.25"}},
-       .message = "ShamBlackHoleMassEpoch = 0.25 is snapshot 6"},
-      {.name = "a negative epoch",
-       .changes = {{"ShamBlackHoleMassProperty", "mass_at_epoch"},
-                   {"ShamBlackHoleMassEpoch", "-1"}},
-       .message = "ShamBlackHoleMassEpoch = -1"},
-      {.name = "mass_at_epoch without an epoch",
-       .changes = {{"ShamBlackHoleMassProperty", "mass_at_epoch"}},
-       .message = "ShamBlackHoleMassProperty = mass_at_epoch needs ShamBlackHoleMassEpoch"},
-      {.name = "an epoch with another property",
-       .changes = {{"ShamBlackHoleMassEpoch", "4"}},
-       .message = "ShamBlackHoleMassEpoch = 4 is read only with "
-                  "ShamBlackHoleMassProperty = mass_at_epoch"},
-
-      {.name = "no scatter",
-       .changes = {{"ShamBlackHoleMassScatter", NULL}},
-       .message = "'ShamBlackHoleMassScatter' not found"},
-      {.name = "the largest scatter", .changes = {{"ShamBlackHoleMassScatter", "1"}}},
-      {.name = "a scatter too small",
-       .changes = {{"ShamBlackHoleMassScatter", "0.0005"}},
-       .message = "ShamBlackHoleMassScatter = 0.00050000000000000001 must be 0, or from 0.001"},
-      {.name = "a scatter too large",
-       .changes = {{"ShamBlackHoleMassScatter", "1.5"}},
-       .message = "ShamBlackHoleMassScatter = 1.5"},
-      {.name = "a negative scatter",
-       .changes = {{"ShamBlackHoleMassScatter", "-0.2"}},
-       .message = "ShamBlackHoleMassScatter = -0.2"},
-  };
-  TEST_ASSERT(check_startup(table_settings, COUNT(table_settings), cases, COUNT(cases)),
-              "each case is refused with its words, or accepted, and leaves nothing allocated");
-  check_memory_leaks();
-  return TEST_PASS;
-}
-
-/**
- * @test   test_target_refusals
- * @brief  A table or the eight Schechter parameters: every other choice, and bad values
- */
-int test_target_refusals(void) {
-  static const struct StartupCase with_table[] = {
-      {.name = "the table at the snapshot's redshift",
-       .changes = {{"ShamBlackHoleMassTargetRedshift", "snapshot"}}},
-      {.name = "a table without a redshift",
-       .changes = {{"ShamBlackHoleMassTargetRedshift", NULL}},
-       .message = "needs ShamBlackHoleMassTargetRedshift"},
-      {.name = "a word for the redshift",
-       .changes = {{"ShamBlackHoleMassTargetRedshift", "nearest"}},
-       .message = "ShamBlackHoleMassTargetRedshift = 'nearest' is neither"},
-      {.name = "a fixed redshift outside the table",
-       .changes = {{"ShamBlackHoleMassTargetRedshift", "1.5"}},
-       .message = "ShamBlackHoleMassTargetRedshift = 1.5, but ShamBlackHoleMassTargetTable = "},
-      {.name = "no such file",
-       .changes = {{"ShamBlackHoleMassTargetTable", "/nonexistent/table.txt"}},
-       .message = "ShamBlackHoleMassTargetTable = /nonexistent/table.txt cannot be used"},
-      {.name = "a table and a Schechter parameter",
-       .changes = {{"ShamBlackHoleTargetAlpha2", "-1.2"}},
-       .message = "ShamBlackHoleTargetAlpha2 = -1.2 are both given"},
-      {.name = "no target",
-       .changes = {{"ShamBlackHoleMassTargetTable", NULL},
-                   {"ShamBlackHoleMassTargetRedshift", NULL}},
-       .message = "the target needs ShamBlackHoleMassTargetTable, or the 8 parameters "
-                  "ShamBlackHoleTargetLogMstar to ShamBlackHoleTargetRedshiftMax; none is given"},
-  };
-  TEST_ASSERT(check_startup(table_settings, COUNT(table_settings), with_table, COUNT(with_table)),
-              "each table is refused with its words, or accepted");
-
-  /* a table 1001 dex wide needs more cells at the smallest scatter than a target may have */
-  static const struct StartupCase with_wide_table[] = {
-      {.name = "a scatter too small for the target",
-       .changes = {{"ShamBlackHoleMassScatter", "0.001"}},
-       .message = "ShamBlackHoleMassScatter = 0.001 cannot be used with this target"},
-  };
-  TEST_ASSERT(write_table(TABLE_HEADER "0 6 -3\n0 1007 -3\n1 6 -3\n1 1007 -3\n"),
-              "a wide table is written");
-  const bool refused =
-      check_startup(table_settings, COUNT(table_settings), with_wide_table, COUNT(with_wide_table));
-  TEST_ASSERT(write_table(table_text) && refused, "it is refused with its words");
-
-  /* an output snapshot outside the table: z = 4 at snapshot 2 */
-  static const struct Setting at_snapshot[MAX_CHANGES] = {
-      {"ShamBlackHoleMassTargetRedshift", "snapshot"}};
-  configure(table_settings, COUNT(table_settings), at_snapshot);
-  MimicConfig.ListOutputSnaps[1] = 2;
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  int rc = sham_match_black_hole_mass_init();
-  TEST_ASSERT(rc == -1 && strstr(sham_captured_log(),
-                                 "gives no mass function at output snapshot 2") != NULL,
-              "an output snapshot outside the table is refused at startup");
-
-  static const struct StartupCase with_schechter[] = {
-      {.name = "the Schechter target"},
-      {.name = "a table as well",
-       .changes = {{"ShamBlackHoleMassTargetTable", TABLE},
-                   {"ShamBlackHoleMassTargetRedshift", "0"}},
-       .message = "ShamBlackHoleTargetLogMstar = 8.1999999999999993 are both given"},
-      {.name = "a target redshift",
-       .changes = {{"ShamBlackHoleMassTargetRedshift", "0.1"}},
-       .message = "ShamBlackHoleMassTargetRedshift = 0.1 is read only with "
-                  "ShamBlackHoleMassTargetTable"},
-      {.name = "no Ms",
-       .changes = {{"ShamBlackHoleTargetLogMstar", NULL}},
-       .message = "ShamBlackHoleTargetLogMstar is missing"},
-      {.name = "no phi1",
-       .changes = {{"ShamBlackHoleTargetPhi1", NULL}},
-       .message = "ShamBlackHoleTargetPhi1 is missing"},
-      {.name = "no alpha1",
-       .changes = {{"ShamBlackHoleTargetAlpha1", NULL}},
-       .message = "ShamBlackHoleTargetAlpha1 is missing"},
-      {.name = "no phi2",
-       .changes = {{"ShamBlackHoleTargetPhi2", NULL}},
-       .message = "ShamBlackHoleTargetPhi2 is missing"},
-      {.name = "no alpha2",
-       .changes = {{"ShamBlackHoleTargetAlpha2", NULL}},
-       .message = "ShamBlackHoleTargetAlpha2 is missing"},
-      {.name = "no h",
-       .changes = {{"ShamBlackHoleTargetHubble", NULL}},
-       .message = "ShamBlackHoleTargetHubble is missing"},
-      {.name = "no lowest mass",
-       .changes = {{"ShamBlackHoleTargetLogMassFloor", NULL}},
-       .message = "ShamBlackHoleTargetLogMassFloor is missing"},
-      {.name = "no highest redshift",
-       .changes = {{"ShamBlackHoleTargetRedshiftMax", NULL}},
-       .message = "ShamBlackHoleTargetRedshiftMax is missing"},
-      {.name = "an output snapshot above the highest redshift",
-       .changes = {{"ShamBlackHoleTargetRedshiftMax", "0.5"}},
-       .message = "output snapshot 5 has z = 1, above ShamBlackHoleTargetRedshiftMax = 0.5"},
-      {.name = "a negative density",
-       .changes = {{"ShamBlackHoleTargetPhi1", "-1"}},
-       .message = "ShamBlackHoleTargetPhi1 = -1"},
-      {.name = "a slope of -2",
-       .changes = {{"ShamBlackHoleTargetAlpha2", "-2"}},
-       .message = "ShamBlackHoleTargetAlpha2 = -2"},
-      {.name = "h of zero",
-       .changes = {{"ShamBlackHoleTargetHubble", "0"}},
-       .message = "ShamBlackHoleTargetHubble = 0"},
-      {.name = "a lowest mass above the highest",
-       .changes = {{"ShamBlackHoleTargetLogMassFloor", "14"}},
-       .message = "ShamBlackHoleTargetLogMassFloor = 14"},
-  };
-  TEST_ASSERT(check_startup(schechter_settings, COUNT(schechter_settings), with_schechter,
-                            COUNT(with_schechter)),
-              "each Schechter target is refused with its words, or accepted");
-
-  configure(schechter_settings, COUNT(schechter_settings), NULL);
-  MimicConfig.BoxSize = 0.0;
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  rc = sham_match_black_hole_mass_init();
-  TEST_ASSERT(rc == -1 && strstr(sham_captured_log(), "a box of 0 Mpc/h") != NULL,
-              "a box without a volume");
   check_memory_leaks();
   return TEST_PASS;
 }
 
 /**
  * @test   test_order
- * @brief  Where the module may be listed: after the stellar module, once, in post_snapshot alone
- *
- * The stellar module refuses the wrong order of the two as well, whichever starts first.
+ * @brief  The module starts after the stellar module in post_snapshot, and each of the two refuses
+ *         the other order, whichever starts first
  */
 int test_order(void) {
+  static const char *const in_order[MAX_LISTED] = {STARS, BLACK_HOLES};
+  static const char *const reversed[MAX_LISTED] = {BLACK_HOLES, STARS};
+  static const char refusal[] = "SHAM pipeline order: matching module " BLACK_HOLES
+                                " must come after " STARS " in modules.post_snapshot";
   static const struct {
-    const char *name;
-    const char *matching[MAX_LISTED];
-    const char *message;
+    const char *const *listed;
+    int (*init)(void);
+    int (*cleanup)(void);
+    bool accepted;
   } cases[] = {
-      {"both in order", {STARS, BLACK_HOLES}, NULL},
-      {"the black holes first",
-       {BLACK_HOLES, STARS},
-       "SHAM pipeline order: matching module " BLACK_HOLES " must come after " STARS
-       " in modules.post_snapshot"},
-      {"twice",
-       {BLACK_HOLES, BLACK_HOLES},
-       BLACK_HOLES " must be listed at most once in modules.post_snapshot (found 2"},
+      {in_order, sham_match_black_hole_mass_init, sham_match_black_hole_mass_cleanup, true},
+      {reversed, sham_match_black_hole_mass_init, sham_match_black_hole_mass_cleanup, false},
+      {reversed, sham_match_stellar_mass_init, sham_match_stellar_mass_cleanup, false},
   };
   for (size_t i = 0; i < COUNT(cases); i++) {
     configure(table_settings, COUNT(table_settings), NULL);
-    list_matching_modules(cases[i].matching);
+    list_matching_modules(cases[i].listed);
     TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-    const int rc = sham_match_black_hole_mass_init();
+    const int rc = cases[i].init();
     const char *log = sham_captured_log();
-    TEST_ASSERT(cases[i].message == NULL ? rc == 0
-                                         : rc == -1 && strstr(log, cases[i].message) != NULL,
-                cases[i].name);
-    sham_match_black_hole_mass_cleanup();
+    TEST_ASSERT(cases[i].accepted ? rc == 0 : rc == -1 && strstr(log, refusal) != NULL, refusal);
+    cases[i].cleanup();
   }
-
-  configure(table_settings, COUNT(table_settings), NULL);
-  list_matching_modules(cases[1].matching);
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  int rc = sham_match_stellar_mass_init();
-  TEST_ASSERT(rc == -1 && strstr(sham_captured_log(), cases[1].message) != NULL,
-              "the stellar module refuses the order too");
-  sham_match_stellar_mass_cleanup();
-
-  static struct PhaseModuleConfig post_timestep[] = {
-      {.module_name = BLACK_HOLES, .processing_mode = PROCESSING_MODE_FULL_HALO}};
-  configure(table_settings, COUNT(table_settings), NULL);
-  MimicConfig.post_timestep = post_timestep;
-  MimicConfig.num_post_timestep = 1;
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  rc = sham_match_black_hole_mass_init();
-  TEST_ASSERT(rc == -1 && strstr(sham_captured_log(),
-                                 BLACK_HOLES " is listed in phase 'post_timestep'") != NULL,
-              "another phase");
-
-  configure(table_settings, COUNT(table_settings), NULL);
-  MimicConfig.num_pre_timestep = 0;
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  rc = sham_match_black_hole_mass_init();
-  TEST_ASSERT(rc == -1 && strstr(sham_captured_log(), "sham_halo_history must be listed") != NULL,
-              "no history module");
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -617,7 +349,7 @@ int test_order(void) {
  */
 int test_setup_line(void) {
   static const struct {
-    struct Setting changes[MAX_CHANGES];
+    struct ShamSetting changes[MAX_CHANGES];
     bool table;
     const char *line;
   } cases[] = {
@@ -627,14 +359,6 @@ int test_setup_line(void) {
                "epoch_snapshot=unavailable epoch_redshift=unavailable "
                "scatter=0.29999999999999999 rho_s=0.59999999999999998 target=table "
                "source=made up for this test, phi = const\n"},
-      {.changes = {{"ShamBlackHoleMassProperty", "mass_at_epoch"}, {"ShamBlackHoleMassEpoch", "5"}},
-       .line = "SHAM setup quantity=black_hole_mass property=mass_at_epoch alpha=unavailable "
-               "epoch_snapshot=2 epoch_redshift=4 scatter=0 rho_s=1 target=schechter "
-               "source=unavailable\n"},
-      {.changes = {{"ShamBlackHoleMassProperty", "valpha"}, {"ShamBlackHoleMassAlpha", "0.5"}},
-       .line = "SHAM setup quantity=black_hole_mass property=valpha alpha=0.5 "
-               "epoch_snapshot=unavailable epoch_redshift=unavailable scatter=0 rho_s=1 "
-               "target=schechter source=unavailable\n"},
       {.changes = {{"ShamBlackHoleMassRhoS", "-0.0"}},
        .line = "SHAM setup quantity=black_hole_mass property=vpeak alpha=unavailable "
                "epoch_snapshot=unavailable epoch_redshift=unavailable scatter=0 rho_s=0 "
@@ -661,44 +385,6 @@ int test_setup_line(void) {
  * MATCHING
  * ============================================================================ */
 
-/** @brief Start the module on the table */
-static int start(const struct Setting *changes) {
-  configure(table_settings, COUNT(table_settings), changes);
-  return sham_match_black_hole_mass_init();
-}
-
-/**
- * @test   test_reset
- * @brief  A snapshot that is not matched leaves every row, of any Type, at the defaults, and
- *         changes nothing else; the defaults are those a new galaxy has
- */
-int test_reset(void) {
-  struct GalaxyData fresh;
-  memset(&fresh, 0, sizeof(fresh));
-  init_galaxy_defaults(&fresh);
-  TEST_ASSERT(fresh.BlackHoleMassStatus == -3 && fresh.BlackHoleMass == 0.0f,
-              "the defaults of the two properties");
-
-  TEST_ASSERT_EQUAL(start(NULL), 0, "the module starts");
-  fill_rows(6);
-  halos[4].Type = 2; /* a row another survival module kept */
-  struct GalaxyData expected[6];
-  memcpy(expected, galaxies, sizeof(expected));
-  for (int i = 0; i < 6; i++) {
-    expected[i].BlackHoleMass = 0.0f;
-    expected[i].BlackHoleMassStatus = -3;
-  }
-  TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  const int rc = match(UNMATCHED, 6);
-  const char *log = captured_lines();
-  TEST_ASSERT_EQUAL(rc, 0, "a snapshot that is not output");
-  TEST_ASSERT(memcmp(expected, galaxies, sizeof(expected)) == 0, "only the two are changed");
-  TEST_ASSERT(log[0] == '\0', "it logs nothing");
-  sham_match_black_hole_mass_cleanup();
-  check_memory_leaks();
-  return TEST_PASS;
-}
-
 /**
  * @test   test_matched_snapshot
  * @brief  Every status, masses solved by hand, no other property written, and the log lines whole
@@ -707,14 +393,13 @@ int test_reset(void) {
  * exponent of 1, which falls with the row; row 3 has none, so it comes last. The 16 objects of the
  * target reach ranks 0 to 15, and rank 16, row 17, is beyond them.
  *
- * A second snapshot finds its floor, from the rows of test_found_floor() in the stellar module's
- * unit test, and must find the same one: 100 rows at 150 km/s, of which 95 reached 50 particles,
- * and 120 at 120 km/s, of which 60 did. The bin of 150 km/s starts at 10^2.16 = 144.54 km/s.
+ * A snapshot that is not matched then leaves every row, of any Type, at the defaults, which are
+ * those a new galaxy has, and logs nothing.
  */
 int test_matched_snapshot(void) {
-  static const struct Setting changes[MAX_CHANGES] = {{"ShamBlackHoleMassProperty", "valpha"},
-                                                      {"ShamBlackHoleMassAlpha", "1"},
-                                                      {"ShamMinVpeak", "183"}};
+  static const struct ShamSetting changes[MAX_CHANGES] = {{"ShamBlackHoleMassProperty", "valpha"},
+                                                          {"ShamBlackHoleMassAlpha", "1"},
+                                                          {"ShamMinVpeak", "183"}};
   TEST_ASSERT_EQUAL(start(changes), 0, "the module starts");
   fill_rows(19);
   for (int i = 0; i < 19; i++) {
@@ -763,28 +448,24 @@ int test_matched_snapshot(void) {
   TEST_ASSERT(memcmp(before, galaxies, sizeof(before)) == 0, "no other property is written");
   sham_match_black_hole_mass_cleanup();
 
-  static const struct Setting found_floor[MAX_CHANGES] = {
-      {"ShamMinVpeak", NULL}, {"ShamCompletenessFraction", "0.95"}, {"ShamMinParticles", "50"}};
-  TEST_ASSERT_EQUAL(start(found_floor), 0, "the module starts without a fixed floor");
-  fill_rows(FOUND_FLOOR_ROWS);
-  for (int i = 0; i < FOUND_FLOOR_ROWS; i++) {
-    galaxies[i].ShamVpeak = (i < 100) ? 150.0f : 120.0f;
-    galaxies[i].ShamNpeak = (i < 95 || (i >= 100 && i < 160)) ? 50 : 49;
+  struct GalaxyData fresh;
+  memset(&fresh, 0, sizeof(fresh));
+  init_galaxy_defaults(&fresh);
+  TEST_ASSERT(fresh.BlackHoleMassStatus == -3 && fresh.BlackHoleMass == 0.0f,
+              "the defaults of the two properties");
+  TEST_ASSERT_EQUAL(start(changes), 0, "the module starts again");
+  halos[4].Type = 2; /* a row another survival module kept */
+  for (int i = 0; i < 19; i++) {
+    galaxies[i] = before[i];
+    before[i].BlackHoleMass = 0.0f;
+    before[i].BlackHoleMassStatus = -3;
   }
   TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
-  const int found_rc = match(LAST, FOUND_FLOOR_ROWS);
+  const int reset_rc = match(UNMATCHED, 19);
   log = captured_lines();
-  double edge = 0.0;
-  TEST_ASSERT(found_rc == 0 &&
-                  sscanf(log, "SHAM floor quantity=black_hole_mass snapshot=7 vpeak=%lf", &edge) ==
-                      1,
-              "the snapshot with a found floor is matched");
-  TEST_ASSERT_DOUBLE_EQUAL(edge, 144.54397707459273, 1.0e-10, "the lower edge of the higher bin");
-  TEST_ASSERT(strstr(log, " kind=found bin_total=100 bin_good=95 rows=220 candidates=100 "
-                          "density=0.012500000000000001\n") != NULL,
-              "the counts of that bin");
-  TEST_ASSERT(holds(100, SHAM_STATUS_NOT_IN_CATALOGUE, 0),
-              "a row of 50 particles below the found floor");
+  TEST_ASSERT_EQUAL(reset_rc, 0, "a snapshot that is not output");
+  TEST_ASSERT(memcmp(before, galaxies, sizeof(before)) == 0, "only the two are changed");
+  TEST_ASSERT(log[0] == '\0', "it logs nothing");
   sham_match_black_hole_mass_cleanup();
   check_memory_leaks();
   return TEST_PASS;
@@ -797,7 +478,7 @@ int test_matched_snapshot(void) {
  * The rank before the coupling is the row's number. The ranks at 0.6 were calculated outside the
  * package, with SciPy's normal quantile, from the formula in shared/sham_ranking.h and the hashes
  * in shared/sham_random.h. They are new at every snapshot and the same with ShamPersistentScatter
- * on.
+ * on. A matched snapshot keeps no memory.
  */
 int test_coupled_order(void) {
   static const struct {
@@ -814,11 +495,13 @@ int test_coupled_order(void) {
   static const char *const persistent[] = {"0", "1"};
   for (size_t i = 0; i < COUNT(cases); i++) {
     for (size_t p = 0; p < COUNT(persistent); p++) {
-      const struct Setting changes[MAX_CHANGES] = {{"ShamBlackHoleMassRhoS", cases[i].rho_s},
-                                                   {"ShamPersistentScatter", persistent[p]}};
+      const struct ShamSetting changes[MAX_CHANGES] = {{"ShamBlackHoleMassRhoS", cases[i].rho_s},
+                                                       {"ShamPersistentScatter", persistent[p]}};
       TEST_ASSERT_EQUAL(start(changes), 0, "the module starts");
       fill_rows(16);
+      const size_t after_init = memory_category_bytes(MEM_UTILITY);
       TEST_ASSERT_EQUAL(match(cases[i].snapshot, 16), 0, "the snapshot is matched");
+      TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, "and nothing is kept");
       for (int row = 0; row < 16; row++) {
         TEST_ASSERT(holds(row, SHAM_STATUS_ASSIGNED, cases[i].rank[row]), "a coupled rank");
       }
@@ -939,56 +622,9 @@ int test_pairs(void) {
   return TEST_PASS;
 }
 
-/**
- * @test   test_no_allocation_growth
- * @brief  One start and 64 matched snapshots with coupled ranks: each leaves the memory in use as
- *         init() left it
- *
- * Without and with scatter, in a run that also lists the stellar module, so that the pairs are
- * counted too. Every fourth snapshot is empty; the others hold 1 to MAX_ROWS rows.
- */
-int test_no_allocation_growth(void) {
-  static const char *const both[MAX_LISTED] = {STARS, BLACK_HOLES};
-  static const char *const scatters[] = {"0", "0.2"};
-  static const int outputs[] = {FIRST_OUTPUT, MIDDLE_OUTPUT, LAST};
-  for (size_t s = 0; s < COUNT(scatters); s++) {
-    const struct Setting changes[MAX_CHANGES] = {{"ShamBlackHoleMassRhoS", "0.6"},
-                                                 {"ShamBlackHoleMassScatter", scatters[s]}};
-    configure(table_settings, COUNT(table_settings), changes);
-    list_matching_modules(both);
-    TEST_ASSERT_EQUAL(sham_match_black_hole_mass_init(), 0, "the module starts");
-    const size_t after_init = memory_category_bytes(MEM_UTILITY);
-    TEST_ASSERT(after_init > 0, "the module holds its target");
-    for (int n = 0; n < 64; n++) {
-      const int count = (n % 4 == 0) ? 0 : 1 + (n * 37) % MAX_ROWS;
-      char label[256];
-      snprintf(label, sizeof(label), "scatter=%s iteration=%d rows=%d", scatters[s], n, count);
-      fill_rows(count);
-      TEST_ASSERT_EQUAL(match(outputs[n % 3], count), 0, label);
-      int assigned = 0;
-      for (int row = 0; row < count; row++) {
-        assigned += galaxies[row].BlackHoleMassStatus == SHAM_STATUS_ASSIGNED;
-      }
-      /* with scatter the deconvolved function holds more objects than the target's 16 */
-      TEST_ASSERT(assigned >= ((count < 16) ? count : 16), label);
-      TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == after_init, label);
-    }
-    sham_match_black_hole_mass_cleanup();
-  }
-  check_memory_leaks();
-  return TEST_PASS;
-}
-
 /* ============================================================================
  * MAIN
  * ============================================================================ */
-
-/** @brief Create the file of the target table */
-static bool create_table(void) {
-  test_temp_template(table_path, sizeof(table_path), "mimic_sham_match_XXXXXX");
-  const int fd = mkstemp(table_path);
-  return fd >= 0 && close(fd) == 0 && write_table(table_text);
-}
 
 int main(void) {
   printf("%s", BLUE);
@@ -999,23 +635,20 @@ int main(void) {
 
   init_memory_system(0);
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
-  if (!create_table()) {
+  if (!sham_create_table(table_text)) {
     fprintf(stderr, "cannot write the target table %s\n", table_path);
     unlink(table_path);
     return 1;
   }
 
+  TEST_RUN(test_parameter_names);
   TEST_RUN(test_coupling_refusals);
-  TEST_RUN(test_population_and_property_refusals);
-  TEST_RUN(test_target_refusals);
   TEST_RUN(test_order);
   TEST_RUN(test_setup_line);
-  TEST_RUN(test_reset);
   TEST_RUN(test_matched_snapshot);
   TEST_RUN(test_coupled_order);
   TEST_RUN(test_failed_coupling);
   TEST_RUN(test_pairs);
-  TEST_RUN(test_no_allocation_growth);
 
   unlink(table_path);
   TEST_SUMMARY();

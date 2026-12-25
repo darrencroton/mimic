@@ -30,9 +30,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-import h5py
 import numpy as np
-import yaml
 from scipy.special import ndtri
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
@@ -40,16 +38,7 @@ sys.path.insert(0, str(REPO_ROOT / "tests"))
 sys.path.insert(0, str(REPO_ROOT / "models/sham/modules/sham_match_stellar_mass/_tests"))
 
 import test_integration_sham_match_stellar_mass as reference  # noqa: E402
-from framework import (  # noqa: E402
-    MIMIC_EXE,
-    TestNotApplicable,
-    TestSkipped,
-    check_no_memory_leaks,
-    compiled_model,
-    compiled_simulation,
-    run_mimic,
-    run_test_suite,
-)
+from framework import run_test_suite  # noqa: E402
 
 STARS = "sham_match_stellar_mass"
 BLACK_HOLES = "sham_match_black_hole_mass"
@@ -132,67 +121,17 @@ OUTPUT_SNAPSHOTS = {"unresolved": [3, 5]}
 
 
 def _execute(name, parameters, snapshots=ALL_SNAPSHOTS, modules=None):
-    """Run a pipeline on the fixture; return (returncode, log, output directory).
-
-    The matching modules are those whose parameters are given, or ``modules`` in that order.
-    """
-    if compiled_model() != "sham":
-        raise TestSkipped(f"selected model is {compiled_model()!r}, not sham")
-    if compiled_simulation() != reference.PACKAGE_SIMULATION:
-        raise TestNotApplicable(
-            f"selected package is {compiled_simulation()}; the fixture is "
-            f"{reference.PACKAGE_SIMULATION}'s"
-        )
-    if not MIMIC_EXE.exists():
-        raise TestSkipped("Mimic not built")
-
+    """reference._execute() with the matching modules whose parameters are given, or ``modules``
+    in that order."""
     if modules is None:
         prefixes = {STARS: "ShamStellarMass", BLACK_HOLES: "ShamBlackHoleMass"}
         modules = [m for m, prefix in prefixes.items() if f"{prefix}Property" in parameters]
-    parameters = dict(parameters)
-    for key in ("ShamStellarMassTargetTable", "ShamBlackHoleMassTargetTable"):
-        if key in parameters:
-            parameters[key] = reference._write_table(parameters[key])
-
-    config = yaml.safe_load(reference.RUN_FILE.read_text())
-    output_dir = TEMP_DIR / name
-    output_dir.mkdir()
-    config["model"]["seed_all_subhalos"] = True
-    config["output"]["output_directory"] = str(output_dir)
-    config["output"]["snapshot_list"] = snapshots
-    config["modules"] = {
-        "pre_timestep": [
-            {"sham_halo_history": "process_full_halo"},
-            {"sham_retire_orphans": "process_full_halo"},
-        ],
-        "parameters": parameters,
-    }
-    if modules:
-        config["modules"]["post_snapshot"] = [{m: "process_snapshot"} for m in modules]
-    run_file = TEMP_DIR / f"{name}.yaml"
-    run_file.write_text(yaml.safe_dump(config, sort_keys=False))
-    returncode, stdout, stderr = run_mimic(run_file)
-    return returncode, stdout + stderr, output_dir
-
-
-def _read(name, execution, snapshots=ALL_SNAPSHOTS):
-    """Check that a run completed; return ({snapshot: Galaxies rows}, log lines of the modules)."""
-    returncode, log, output_dir = execution
-    assert returncode == 0, f"{name}: the run failed (rc={returncode}):\n{log}"
-    assert check_no_memory_leaks(log), f"{name}: the run leaked memory"
-    rows = {}
-    for path in sorted(output_dir.glob("sham_*.hdf5")):
-        with h5py.File(path, "r") as handle:
-            for group in (key for key in handle if key.startswith("Snap")):
-                rows[int(group[4:])] = handle[group]["Galaxies"][()]
-    assert sorted(rows) == snapshots, f"{name}: {sorted(rows)}"
-    prefixes = ("SHAM setup ", "SHAM floor ", "SHAM audit ")
-    return rows, [line for line in log.splitlines() if line.startswith(prefixes)]
+    return reference._execute(name, parameters, snapshots, post_snapshot=modules)
 
 
 def _run(name, parameters, snapshots=ALL_SNAPSHOTS):
-    """Run to completion; return what _read() does."""
-    return _read(name, _execute(name, parameters, snapshots), snapshots)
+    """Run to completion; return what reference._read() does."""
+    return reference._read(name, _execute(name, parameters, snapshots), snapshots)
 
 
 def _parameters(name):
@@ -209,8 +148,8 @@ def _shared_execution(name):
 
 @functools.lru_cache(maxsize=None)
 def _shared_run(name):
-    """What _read() gives for one run of RUNS, used by every test that reads it."""
-    return _read(name, _shared_execution(name), OUTPUT_SNAPSHOTS.get(name, ALL_SNAPSHOTS))
+    """What reference._read() gives for one run of RUNS, used by every test that reads it."""
+    return reference._read(name, _shared_execution(name), OUTPUT_SNAPSHOTS.get(name, ALL_SNAPSHOTS))
 
 
 # ---------------------------------------------------------------------------

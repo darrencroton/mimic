@@ -21,8 +21,9 @@ groups, one per pair):
                  tests/integration/test_snapshot_phase.py
   sham           sham x micro-uchuu-ascii-horizontal: the package's C unit tests and the cases of
                  the sham_match_stellar_mass and sham_match_black_hole_mass Python integration
-                 tests; then sham x mini-millennium-horizontal: the integration test of the
-                 halo-history pipeline
+                 tests; then sham x mini-millennium-horizontal and sham x mini-millennium (the
+                 horizontal and vertical drivers on the same committed trees): the integration
+                 test of the halo-history pipeline
   hod            hod x micro-uchuu-ascii-horizontal: the hod_populate C unit test and the fixture
                  cases of its Python integration test (the vertical mini-Millennium cases run in
                  the integration tier of a hod x mini-millennium build)
@@ -60,6 +61,7 @@ SHAM_MODULES = Path("models/sham/modules")
 STELLAR_MASS_TESTS = SHAM_MODULES / "sham_match_stellar_mass" / "_tests"
 BLACK_HOLE_MASS_TESTS = SHAM_MODULES / "sham_match_black_hole_mass" / "_tests"
 HOD_TESTS = Path("models/hod/modules/hod_populate/_tests")
+HISTORY_PIPELINE_TEST = SHAM_MODULES / "_tests/test_integration_sham_history_pipeline.py"
 MARKER_RE = re.compile(r"^MIMIC_RESULT: (PASS|WARN|FAIL|ERROR|SKIP|NA)\b.*$", re.MULTILINE)
 MAKE_STATE = ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")  # what a group's builds must not inherit
 
@@ -194,12 +196,13 @@ GROUPS = (
         "sham",
         "sham",
         "mini-millennium-horizontal",
-        (
-            Test(
-                "sham history pipeline integration tests",
-                SHAM_MODULES / "_tests/test_integration_sham_history_pipeline.py",
-            ),
-        ),
+        (Test("sham history pipeline integration tests", HISTORY_PIPELINE_TEST),),
+    ),
+    Group(
+        "sham",
+        "sham",
+        "mini-millennium",
+        (Test("sham history pipeline integration tests, vertical", HISTORY_PIPELINE_TEST),),
     ),
     Group(
         "hod",
@@ -265,12 +268,13 @@ class Battery(BaseBattery):
 
 def main(argv=None, groups=GROUPS) -> int:
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    names = list(dict.fromkeys(group.name for group in groups))  # a name may cover two groups
+    names = list(dict.fromkeys(group.name for group in groups))  # a name may cover several groups
     parser.add_argument("--only", choices=names, action="append")
     args = parser.parse_args(argv)
     selected = [group for group in groups if not args.only or group.name in args.only]
-    only = args.only[0] if args.only and len(args.only) == 1 else None
-    target = "tests-snapshot-global" + (f"-{only}" if only in ("sham", "hod") else "")
+    # A partial selection is named for its groups, so it never reads as the full battery.
+    chosen = list(dict.fromkeys(group.name for group in selected))
+    target = "tests-snapshot-global" + ("" if chosen == names else f"-{'-'.join(chosen)}")
     log_path = REPO_ROOT / "build" / f"{target.replace('tests-', '').replace('-', '_')}_tests.log"
     battery = Battery(log_path)
 

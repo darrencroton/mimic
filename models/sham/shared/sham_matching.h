@@ -7,8 +7,8 @@
  * makes it different, as a struct ShamMatchDefinition: its names, its random streams and how it
  * stores a result. Its init() reads its parameters into a struct ShamMatchParameters, each by its
  * literal name because scripts/lint_parameter_usage.py looks for the names there, and passes them
- * to sham_matching_init(). The parameters are checked here, so two modules refuse the same values
- * with the same words and always use the same floor.
+ * to sham_matching_init(). The parameters are checked here, so the matching modules refuse the same
+ * values with the same words and always use the same floor.
  *
  * Startup checks the parameters and builds every target the run needs, one for each output snapshot
  * if the target table is read at the snapshot's redshift and one in all otherwise, so no output
