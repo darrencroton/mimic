@@ -1,6 +1,6 @@
 # `sham_match_stellar_mass`
 
-Gives the haloes and subhaloes of each output snapshot a stellar mass by abundance matching. The rows above a floor in peak velocity are ordered by a halo property, and the row of rank `K` gets the mass above which the target stellar mass function holds `(K + 1/2) / V` objects per unit volume. Scatter in mass at a fixed rank is optional, and the scattered masses still follow the target.
+Gives the haloes and subhaloes of each output snapshot a stellar mass by abundance matching. The rows at or above a floor in peak velocity are the candidates. Resolved candidates are ordered by a halo property. In comoving volume `V`, the intrinsic mass function holds `(K + 1/2) / V` objects per unit volume above the pre-scatter mass of zero-based rank `K`, if that density is available. At zero scatter the intrinsic function is the target. With scatter the module deconvolves the target first and adds Gaussian noise in log mass, giving an approximate match.
 
 ## Processing Contract
 
@@ -33,14 +33,14 @@ Gives the haloes and subhaloes of each output snapshot a stellar mass by abundan
 | 1 | A mass was assigned |
 | 0 | Not in the catalogue: below the floor, or not a halo or subhalo of this snapshot |
 | -1 | In the catalogue, but the property ranked on is not resolved for this row |
-| -2 | In the catalogue and resolved, but the target function holds too few objects to reach its rank |
+| -2 | Resolved, but the intrinsic mass function holds too few objects to reach this rank |
 | -3 | The snapshot was not matched |
 
 Unresolved rows rank after every resolved one, so they take no mass from a resolved row.
 
 ## Parameters
 
-A parameter is refused at startup if it is outside its domain, missing where it is needed, or given where it is not read. The message names the module, the parameter and the value.
+A parameter is refused at startup if it is outside its domain, missing where it is needed, or given where it is not read.
 
 ### The population and the random numbers
 
@@ -77,7 +77,7 @@ Give `ShamMinVpeak`, or the other two together. `../../shared/sham_population.h`
 
 ### The scatter
 
-`ShamStellarMassScatter` (required) is the width in dex of a Gaussian in log mass at a fixed rank: 0, or from 0.001 to 1. The target is first deconvolved with it, so that the scattered masses follow the target itself. A steep target with wide scatter cannot be deconvolved exactly; `reconvolution_dex` in the log says how far off it is.
+`ShamStellarMassScatter` (required) is the width in dex of a Gaussian in log mass at a fixed rank: 0, or from 0.001 to 1. For non-zero scatter the target is deconvolved before assignment. A steep target with wide scatter cannot be deconvolved exactly; `reconvolution_dex` in the log says how far off it is.
 
 ### The target
 
@@ -103,15 +103,15 @@ The function is `phi(M) dM = exp(-M/M*) [phi1 (M/M*)^alpha1 + phi2 (M/M*)^alpha2
 
 ## Log
 
-One line at startup and two at each output snapshot, from the root task. Numbers have 17 significant digits, and `unavailable` stands for what does not exist.
+One line at startup and two at each output snapshot, from the root task. Floating-point values use up to 17 significant digits, and `unavailable` stands for what does not exist.
 
 - `SHAM setup`: the property with its exponent or epoch, the scatter and the target. `epoch_snapshot` is the snapshot chosen and `epoch_redshift` is that snapshot's redshift, not the run file's number.
-- `SHAM floor`: the floor `vpeak` [km/s], fixed or found; the rows and those of them in the bin above a found floor that have enough particles (`bin_total`, `bin_good`); the rows and candidates of the snapshot; and the candidates per Mpc^3.
-- `SHAM audit`: how many candidates have each status; `assignable_density`, the density the assignment reaches; `reconvolution_dex`, the largest error of the deconvolution; and `leakage_log_mass`, the mass above which haloes too low in rank to be given a mass would have added less than 5% through scatter. `z` is the snapshot's own redshift, also when the table is read at a fixed one.
+- `SHAM floor`: the floor `vpeak` [km/s] and its `kind` (`fixed`, `found`, or `unavailable` when the floor had to be found and no row gave one); the rows and those of them in the bin above a found floor that have enough particles (`bin_total`, `bin_good`); the rows and candidates of the snapshot; and the candidates per Mpc^3.
+- `SHAM audit` gives the candidate counts by outcome. `assignable_density` is the smaller of the resolved candidate density and the total intrinsic density, in comoving `Mpc^-3`. `reconvolution_dex` and `leakage_log_mass` measure the deconvolution error and the effect of missing ranks respectively, as defined under [Scientific Status](../../README.md#scientific-status). At zero scatter the latter is the logarithm of the limiting assignable mass. `z` is the snapshot redshift even when the table is read at a fixed redshift.
 
 ## Failure Rules
 
-The run stops, with every row of the snapshot left at its reset values, if a row has no galaxy or a value that cannot be ranked, if a `UniqueGalaxyID` is repeated, if no floor is found, or if a mass is too large to store. A failure on one task stops all of them.
+A missing galaxy, an invalid `ShamVpeak` or resolved rank value, a floor that cannot be found in a snapshot with `Type` 0 or 1 rows, or a mass that cannot be stored as a finite positive `float` stops the run on every task. Existing galaxies retain their reset values. `UniqueGalaxyID` must be unique across the snapshot. A duplicate on one task is refused, but a duplicate across tasks can go undetected.
 
 ## Notes
 

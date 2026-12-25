@@ -86,7 +86,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_049.h5` and `forests.h5`
 
 ## Running this package
 
-The package is runnable end to end through the horizontal driver (`run_horizontal_driver()`), with shipped run files pairing it with `halos-only` and `sage16`:
+The package is runnable end to end through the horizontal driver (`run_horizontal_driver()`), with shipped run files pairing it with `halos-only`, `sage16`, `sage26`, `hod` and `sham`:
 
 ```bash
 make MODEL=halos-only SIMULATION=micro-uchuu-ascii-horizontal
@@ -95,7 +95,7 @@ make MODEL=halos-only SIMULATION=micro-uchuu-ascii-horizontal
 
 Horizontal runs are HDF5-only and do not support `--skip`; both are rejected at configuration time. The dataset is forest-blocked (every slab's rows are grouped by forest in ascending `ForestIndex`), so the horizontal driver accepts it distributed over several ranks (`NTask > 1`, a `USE-MPI=yes` build under `mpirun`) and swept in chunks (`input.forest_chunks` above 1), after checking the blocking of every slab at startup. On 2026-10-08 the shipped `halos-only` and `sage16` run files were run on this dataset serially, at `mpirun -np 4` (a `USE-MPI=yes` build) and serially at `input.forest_chunks: 4`, and each distributed and chunked output was bitwise identical per `UniqueGalaxyID` to the serial one (4,409,643 `halos-only` and 3,112,186 `sage16` galaxies over the eight output snapshots); no other rank or chunk count was measured on this dataset. See [`docs/USER-GUIDE.md`](../../docs/USER-GUIDE.md) → "Running Horizontal Input" and [`docs/DEVELOPER-GUIDE.md`](../../docs/DEVELOPER-GUIDE.md) → "The Horizontal Driver".
 
-`models/sham/input/sham_micro-uchuu-ascii-horizontal-realdata.yaml` runs `sham` on this dataset (the shipped `sham_micro-uchuu-ascii-horizontal.yaml` reads the committed fixture). On 2026-10-08 its output on this dataset was bitwise identical per `UniqueGalaxyID` to the same run on the version 2 conversion this dataset replaced (557,669 galaxies at snapshot 49, every field). That run was made by the package's earlier matching module, without `model.seed_all_subhalos`, and the package no longer makes it.
+`models/sham/input/sham_micro-uchuu-ascii-horizontal-realdata.yaml` runs `sham` on this dataset. The shipped `sham_micro-uchuu-ascii-horizontal.yaml` reads the committed fixture.
 
 ## The cross-format identity gate
 

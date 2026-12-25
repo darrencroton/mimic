@@ -45,6 +45,11 @@ TARGET_POINTS = 1000
 # The value of <quantity>TargetRedshift that reads a table at each output's own redshift
 REDSHIFT_OF_SNAPSHOT = "snapshot"
 
+# Allowed table log10 phi [Mpc^-3 dex^-1], both ends included, before h conversion
+# (SHAM_TABLE_MIN_LOG_PHI and SHAM_TABLE_MAX_LOG_PHI)
+MIN_LOG_PHI = -12.0
+MAX_LOG_PHI = 2.0
+
 SCHECHTER_NAMES = ("LogMstar", "Phi1", "Alpha1", "Phi2", "Alpha2", "Hubble", "LogMassFloor")
 
 TARGET_COLOUR = "#c44e52"
@@ -154,6 +159,8 @@ def read_table(path):
     numbers = [header[key] for key in keys[1:]]
     if not (np.all(np.isfinite(numbers)) and np.all(np.isfinite(rows)) and header["h"] > 0.0):
         raise ValueError(f"{path}: a value is not finite, or h is not positive")
+    if not all(MIN_LOG_PHI <= row[2] <= MAX_LOG_PHI for row in rows):
+        raise ValueError(f"{path}: a log10 phi is outside [{MIN_LOG_PHI}, {MAX_LOG_PHI}]")
     rows.sort()
     redshifts = np.unique([row[0] for row in rows])
     log_masses = np.unique([row[1] for row in rows])

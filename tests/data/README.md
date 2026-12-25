@@ -71,7 +71,7 @@ The whole `dataset/` directory is about 116 KB on disk: the converter sizes each
 
 It is read by `tests/integration/test_galaxy_seeding.py`: the L-Halo source under `SIMULATION=mini-millennium`, the dataset under `SIMULATION=mini-millennium-horizontal`. The test also imports the generator for the trees' description, so its derived expectations come from there and never from a Mimic run; its literal rows were worked out by hand, so an edit to the trees needs them worked out again.
 
-`regenerate.sh` runs the generator, which asserts that every case is still present, and converts the source with `convert/mimic-convert/convert_trees.py` under the mini-Millennium profile and `simulation_info.yaml`. It rebuilds the committed files byte for byte.
+`regenerate.sh` runs the generator, which asserts that the trees are well formed and checks selected links and input conditions that the cases need (what becomes of their galaxies is for the test to check), and converts the source with `convert/mimic-convert/convert_trees.py` under the mini-Millennium profile and `simulation_info.yaml`. It rebuilds the committed files byte for byte.
 
 ## Regenerating a baseline
 

@@ -23,4 +23,4 @@ Mimic did not make these files, and it takes their `FirstProgenitor`, mass and `
 - **Halo mass.** `halo_properties.yaml` declares the field `M_Crit200` (named `Mvir` in the record) as M200c in 1e10 Msun/h. Nothing in this repository contradicts that, and nothing here derives it independently.
 - **`Len`** is the particle count stored in the files. Mimic does not derive it from the mass.
 
-Mimic takes a FoF central's mass from this field and a satellite's from `Len` times the particle mass, so the two are different measures of mass here.
+Mimic uses `M_Crit200` for a FoF central when it is non-negative and `Len` times the particle mass for satellites and centrals with a negative catalogue mass, so the two are different measures of mass here.

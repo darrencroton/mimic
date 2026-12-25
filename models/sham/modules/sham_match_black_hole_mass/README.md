@@ -27,13 +27,13 @@ This page describes what is the black hole mass's own. The population, the floor
 | Property | Type, units | Meaning | Reset value |
 |---|---|---|---|
 | `BlackHoleMass` | float, 1e10 Msun/h | The assigned mass | 0 |
-| `BlackHoleMassStatus` | int | 1 assigned, 0 not in the catalogue, -1 rank property unresolved, -2 beyond the target, -3 not matched | -3 |
+| `BlackHoleMassStatus` | int | 1 assigned, 0 not in the catalogue, -1 rank property unresolved, -2 resolved, but the intrinsic mass function holds too few objects to reach this rank, -3 not matched | -3 |
 
 ## Parameters
 
 `ShamSeed`, `ShamPersistentScatter` and the floor (`ShamMinVpeak`, or `ShamCompletenessFraction` with `ShamMinParticles`) are shared: a run file gives them once, for both modules.
 
-A parameter is refused at startup if it is outside its domain, missing where it is needed, or given where it is not read. The message names the module, the parameter and the value.
+A parameter is refused at startup if it is outside its domain, missing where it is needed, or given where it is not read.
 
 | Parameter | Domain | Meaning |
 |---|---|---|

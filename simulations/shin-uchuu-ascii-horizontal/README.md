@@ -90,7 +90,7 @@ The first production dataset was made by the legacy version 2 converter (`conver
 | Intracluster stars | 102,497.79 | 102,383.33 | −0.11% |
 | Black holes | 102.910 | 105.223 | +2.25% |
 
-The mean baryon fraction by halo mass differs in all 42 bins, by at most 0.091% (relative), with the same halo count in every bin. No identity of `sham` or `hod` is claimed on the cut dataset: the matching modules of `sham`, and `hod` with its audit, need `forest_chunks: 1`, and no production run of either was made on it. At subset scale the output of `hod` and of the `sham` package's earlier matching module differed inside split forests, measured and reported, not gated; the present matching modules have not been run on this package.
+The mean baryon fraction by halo mass differs in all 42 bins, by at most 0.091% (relative), with the same halo count in every bin. No identity of `sham` or `hod` is claimed on the cut dataset: the matching modules of `sham`, and `hod` with its audit, need `forest_chunks: 1`, and no production run of either was made on it. At subset scale `hod` differed inside split forests. The difference was measured and reported without a pass criterion. The current `sham` matching modules have not been run on this package.
 
 ### Running it chunked, and the laptop-class proxy
 
@@ -104,7 +104,7 @@ The subset gate compared the vertical `shin-uchuu-ascii` reader over the 2,744-f
 
 ## Main branch, halo mass and `Len`
 
-The main branch follows the rule of the Consistent-Trees ASCII reader: `FirstProgenitor` is the progenitor with the largest `mvir`, and on a tie the one met first by `upid`, then `pid`, then `id`. The cut recomputed every chain by that rule after it changed the hosts of the halos it promoted (`chain_positions()` in `convert/mimic-convert/census/cut.py`). The mass and `Len` follow the same reader's conventions; [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len) gives them in full. In short, `M_Crit200` holds the Consistent-Trees `mvir`, in Msun/h, not the M200c that `halo_properties.yaml` calls it, and `Len` is `round(mvir / particle mass)`, not a particle count from the halo finder.
+The main branch follows the rule of the Consistent-Trees ASCII reader: `FirstProgenitor` is the progenitor with the largest `mvir`. Ties go to the first progenitor in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The cut recomputed every chain by that rule after it changed the hosts of the halos it promoted (`chain_positions()` in `convert/mimic-convert/census/cut.py`). The mass and `Len` follow the same reader's conventions; [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len) gives them in full. In short, `M_Crit200` holds the Consistent-Trees `mvir`, in Msun/h, not the M200c that `halo_properties.yaml` calls it, and `Len` is `round(mvir / particle mass)`, not a particle count from the halo finder.
 
 ## Related packages
 
