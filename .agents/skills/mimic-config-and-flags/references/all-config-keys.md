@@ -11,7 +11,11 @@ Exhaustive per-key reference for Mimic's YAML configuration, transcribed from `s
 3. Run-file sections then parse in order: `output`, `input`, `model`, `simulation`, `plotting`, top-level `SubSteps`/`TimestepScheme`/`MinDynamicSubsteps`/`MaxDynamicSubsteps`, `modules`. Any key present in both files takes the run-file value.
 4. `validate_and_postprocess()` enforces required keys, model/simulation-vs-binary match, reader/processing-order compatibility, then reads the snapshot list and expands `output.snapshot_list`.
 
-**Unknown-key rejection** (`reject_unknown_keys`): each fixed-schema section is checked against its `valid_keys[]` whitelist; violation is `FATAL_ERROR("Unknown key '%s.%s'", section_name, key)` — e.g. `Unknown key 'output.snapshotlist'`. **TRAP: there is NO whitelist at the top level.** An unknown top-level key — including case typos like `substeps:` instead of `SubSteps:`, or a whole misnamed section — is silently ignored. Only keys INSIDE recognized sections are typo-safe.
+**Unknown-key rejection** (`first_unknown_key()` and `reject_unknown_keys()`): the top level of each file and each fixed-schema section are checked against a `valid_keys[]` whitelist, case-sensitively. A stray top-level key is `FATAL_ERROR` `<parameter file|simulation config file> '<file>': unknown top-level key '<key>'` (run file: `simulation`, `output`, `input`, `model`, `plotting`, `modules`, `SubSteps`, `TimestepScheme`, `MinDynamicSubsteps`, `MaxDynamicSubsteps`; simulation config: `input`, `output`, `simulation`); inside a section it is `Unknown key '<section>.<key>'`, e.g. `Unknown key 'output.snapshotlist'`. A key that is not a scalar is fatal (`<mapping or file> has a key that is not a scalar`).
+
+**Sections** (`get_section()`): `model`, `simulation`, `simulation.cosmology`, `input`, `output`, `plotting` and `modules` may be absent or null, which mean the same; any other non-mapping value is fatal (`<section> must be a mapping of keys and values`). `modules.parameters` is read the same way. A list or mapping under a text key is fatal too (`get_text_value()`: `<key> must be a scalar, not a list or mapping`).
+
+**Strings** (`copy_config_string()`): a value that does not fit its field (more than 1023 bytes) is fatal, naming the key and the limit; it is never cut.
 
 **Repeated keys** (`refuse_repeated_keys()`, called by `yaml_file_open()` as each YAML file loads, so for the run file and for the simulation config): a key that appears twice in one mapping, at any depth and at the top level, is `FATAL_ERROR` before any value is read, naming the key, the mapping's path and the file: `<parameter file|simulation config file> '<file>': key '<key>' appears more than once in mapping '<path>' (Mimic would read the first and the Python tools the last)` (`... at the top level` for a top-level key). Two scalar keys are equal when they are equal as C strings.
 
@@ -69,9 +73,9 @@ These are not separate `input:` keys — they are additional config-time checks 
 |---|---|---|
 | `output_filename` | string | Required. Output base name |
 | `output_directory` | string | Required. Destination for output files and the run-local `metadata/` |
-| `output_format` | string | `binary` or `hdf5` (case-insensitive). `hdf5` in a non-HDF5 build is fatal with "Recompile with HDF5 enabled (default) or remove USE-HDF5=no". **Quirk (verified):** any OTHER string is silently ignored — no else-branch — leaving the zero-initialized default `output_binary`. Do not rely on this; spell it correctly |
+| `output_format` | string | `binary` (default) or `hdf5`, case-insensitive; any other value, or a non-scalar, is fatal. `hdf5` in a non-HDF5 build is fatal with "Recompile with HDF5 enabled (default) or remove USE-HDF5=no" |
 | `snapshot_list` | int sequence | Which snapshots to output. Empty or omitted → ALL snapshots (`validate_output_snapshots` fills 0..MAXSNAPS-1 and logs "All N snapshots selected"). Max `ABSOLUTEMAXSNAPS` (1000) entries; each must be in `[0, LastSnapshotNr]`; duplicates fatal |
-| `target_file_size_mb` | int64 > 0 | Stored as bytes in `TargetFileSize`; drives forest chunking into output files |
+| `target_file_size_mb` | int64 > 0 | Stored as bytes in `TargetFileSize`; a value whose byte count overflows int64 is fatal; drives forest chunking into output files |
 | `forests_per_file` | int64 ≥ 0 | Alternative chunking control |
 
 ## Simulation-owned `output:` defaults (inside simulation_info.yaml) — valid keys: `target_file_size_mb`, `forests_per_file` ONLY

@@ -52,8 +52,8 @@ What Mimic adds over legacy SAMs (e.g. original SAGE): a **physics-agnostic core
 - **The five tree links** (core roles in `core_properties.yaml` `required_inputs`): `Descendant` (the descendant at a later snapshot), `FirstProgenitor` (the start of the catalogue's ordered progenitor chain at an earlier snapshot; the rule for choosing it depends on the catalogue), `NextProgenitor` (sibling chain of additional parents), `FirstHaloInFOFgroup` (the FoF central), `NextHaloInFOFgroup` (sibling chain within the FoF group).
 - **Snapshots and `a_list`**: each simulation package ships `<name>.a_list`, one scale factor `a` per line, earliest to latest; line count defines the snapshot count. Convert to **redshift** with `z = 1/a − 1` (a=1 is today, z=0; a=0.5 is z=1, when the universe was half its current size).
 - **Halo structural properties** (one-liners; YAML descriptions are authoritative):
-  - `Mvir` — virial mass: total mass inside the radius where mean density is 200× the critical density (units 1e10 Msun/h).
-  - `Rvir` — virial radius: that radius (Mpc/h).
+  - `Mvir` — virial mass (units 1e10 Msun/h): for a FoF central, the catalogue's halo mass where non-negative, in the definition the simulation package supplies (M200c for Millennium, the Rockstar virial mass for Uchuu); otherwise particle count times particle mass.
+  - `Rvir` — virial radius: the radius within which `Mvir` would have a mean density of 200× the critical density (Mpc/h).
   - `Vvir` — virial velocity: circular orbit speed at `Rvir`, `Vvir = sqrt(G·Mvir/Rvir)` (km/s).
   - `Vmax` — the maximum of the circular-velocity curve; more robust than `Mvir` for stripped subhalos.
 - **SAGE quirk**: sage16 updates `Rvir`/`Vvir` only when `Mvir` grows, mirroring legacy SAGE — halos never "shrink" structurally. Marked with `// SAGE parity:` comments; never "fix" in sage16 (see the `mimic-failure-archaeology` skill).

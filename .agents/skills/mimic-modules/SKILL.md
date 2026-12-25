@@ -173,7 +173,7 @@ A record a module creates is a full struct copy of its host (through `make_orpha
 
 ## 10. Checklists
 
-A further matched quantity, rank property or survival module of the `sham` package has its own recipe: [Adapting This Package](../../../models/sham/README.md#adapting-this-package).
+A further matched quantity, rank property or survival module of the `sham` package has its own recipe: [Adapting This Package](../../../models/sham/ADAPTING.md).
 
 **Add a module** (default selectors shown; substitute your pair uniformly):
 

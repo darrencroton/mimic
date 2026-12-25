@@ -145,14 +145,15 @@ Job `test` (Build and Test), default selectors, steps in order after setup:
 6. `make tests-converter` (not part of `make tests`)
 7. `make tests-bench` (not part of `make tests`)
 8. `make tests-ladder` (not part of `make tests`)
-9. `make tests-unit`
-10. `make tests-integration`
-11. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (on Linux (Ubuntu 26.04, x86-64, gcc) the sage26 baseline differs by at most 3.3e-4 relative apart from `tcool`, `CoolingRate`, `CGMgas` and `MetalsCGMgas`, which differ by up to 1.43e-3 in one or two galaxies at snapshot 63 and which its baseline test holds to 1e-2 under the relaxed gate, every other field to 1e-3; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
+9. every `plot/mimic-plot/tests/test_*.py` (the plotter's unit tests, not part of `make tests`)
+10. `make tests-unit`
+11. `make tests-integration`
+12. `make tests-scientific` with `MIMIC_BASELINE_RTOL=1e-3` — the physics baselines are generated on macOS and Linux libm/compiler reproduces them only approximately (on Linux (Ubuntu 26.04, x86-64, gcc) the sage26 baseline differs by at most 3.3e-4 relative apart from `tcool`, `CoolingRate`, `CGMgas` and `MetalsCGMgas`, which differ by up to 1.43e-3 in one or two galaxies at snapshot 63 and which its baseline test holds to 1e-2 under the relaxed gate, every other field to 1e-3; the regenerated sage16 baseline reproduced exactly in an Ubuntu 24.04 gcc 13.3 container), so CI relaxes the gate above the measured noise floor; the strict 1e-6 default still applies locally, and diffs in (1e-6, 1e-3] surface as warnings.
 
 Job `horizontal-v3` (45 min timeout), needs no real dataset:
 
 1. `make tests-horizontal-v3`
-2. `make MODEL=halos-only SIMULATION=mini-millennium-horizontal tests-integration`, requiring four named horizontal-run cases to PASS
+2. `make MODEL=halos-only SIMULATION=mini-millennium-horizontal tests-integration`, requiring the four named horizontal-run cases and the seven galaxy-seeding cases to PASS
 3. `make tests-snapshot-global`
 4. `make tests-distributed` with `MPIRUN="mpirun --oversubscribe"`
 5. `make tests-rate` with the same `MPIRUN` (the whole rate battery)

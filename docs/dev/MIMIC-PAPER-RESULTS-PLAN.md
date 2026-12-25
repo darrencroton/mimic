@@ -282,7 +282,6 @@ Done when:
 **Practical:**
 - A benchmark is about 1,750 runs and a posterior takes hours.
 - The Scratch disk was I/O-bound in phase G: the top-level `--store` (or `MIMIC_BENCH_STORE`, now required where a spec's `store:` is null, as `sage26`'s is) can point the store at a faster disk.
-- The sham campaign runs separately on `origin/integration/sham-rebuild`; its merge will overlap `CHANGELOG.md`, `docs/DEVELOPER-GUIDE.md`, `.agents/skills/mimic-validation-and-qa/SKILL.md` and the bench (`bench/mimic-bench/tests/test_second_packages.py`, and more now the bench has changed).
 
 Done when:
 - the five prerequisites above are met, each with its record, before the brief is frozen;

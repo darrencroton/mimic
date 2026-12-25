@@ -96,11 +96,13 @@ All of these except the mid-run rows (the callback-failure row and the `module_c
 
 ### YAML config failures
 
-`src/core/read_parameter_file.c` validates fixed-schema sections and rejects unknown keys there with a fatal `Unknown key '<section>.<key>'` (the `modules` section variant adds `; supported keys are pre_timestep, ...`). Top-level timestep keys have no whitelist, so typos like `substeps:` can be silently ignored; route top-level key questions through the `mimic-config-and-flags` no-whitelist trap.
+`src/core/read_parameter_file.c` validates the top level of the run file and of the simulation config and each fixed-schema section, and rejects what it does not know before any module starts. The `modules` section's unknown-key message adds `; supported keys are pre_timestep, ...`.
 
 | Symptom | Likely cause | First command |
 |---|---|---|
-| `Unknown key '<section>.<key>'` | Typo, or key belongs to a different section | check the key against a shipped run file, e.g. `models/sage16/input/sage16_mini-millennium.yaml` |
+| `Unknown key '<section>.<key>'` or `unknown top-level key '<key>'` | Typo (keys are case-sensitive), or key belongs to a different section | check the key against a shipped run file, e.g. `models/sage16/input/sage16_mini-millennium.yaml` |
+| `<section> must be a mapping of keys and values`, `... has a key that is not a scalar` | Indentation put a value where a block belongs, or a key is a list or mapping | look at the named section in the YAML |
+| `Unknown output.output_format`, `... is N bytes long; the limit is 1023` | Misspelt format; over-long path or name | correct the named value |
 | Startup rejection: run file model/simulation vs compiled binary | Binary compiled with one `MODEL`/`SIMULATION`, run YAML declares another (`model.name`, `simulation.name`) | rebuild with the matching pair, or fix the run file |
 
 ### Rate phase failures

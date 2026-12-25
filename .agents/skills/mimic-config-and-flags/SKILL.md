@@ -37,7 +37,7 @@ Configuration flows through four layers, applied in this order (later layers win
 3. **Run-file YAML** (run-time): overrides the simulation defaults for `input:`/`output:` keys and supplies everything simulation_info cannot know (model parameters, module pipeline, snapshot selection, timestepping).
 4. **CLI flags** (invocation-time): `--build-info` (print the build identity and exit), logging verbosity, `--skip`, `--compress` — never stored in YAML; there is deliberately no YAML compression key.
 
-The safety net at the YAML layers is unknown-key rejection: each fixed-schema section is checked against a `valid_keys[]` whitelist and any stray key is fatal with the exact message `Unknown key '<section>.<key>'` (from `reject_unknown_keys` in `src/core/read_parameter_file.c`) — e.g. `Unknown key 'output.snapshotlist'`. **TRAP: the top level of the run file has NO whitelist.** A misspelled top-level key (`substeps:` instead of `SubSteps:`, or a whole misnamed section) is silently ignored; only keys inside recognized sections are typo-safe, and `modules.parameters` keys, whose names are free, are typo-safe through a different check: one that no configured module reads is refused after module `init()`. Required-key validation at startup (`validate_and_postprocess`) is the backstop — it accumulates ALL missing/invalid required keys and reports them together before one fatal "Parameter validation failed".
+The safety net at the YAML layers is unknown-key rejection: the top level of the run file, the top level of a simulation config and each fixed-schema section are checked against a `valid_keys[]` whitelist, and a stray key is fatal: `unknown top-level key '<key>'` after the file's name, or `Unknown key '<section>.<key>'` (e.g. `Unknown key 'output.snapshotlist'`; `src/core/read_parameter_file.c`). Keys are case-sensitive. A section that is present and not null must be a mapping, and a key that is not a scalar is refused. `modules.parameters` keys, whose names are free, are typo-safe through a different check: one that no configured module reads is refused after module `init()`. Required-key validation at startup (`validate_and_postprocess`) is the backstop — it accumulates ALL missing/invalid required keys and reports them together before one fatal "Parameter validation failed".
 
 ## Make variables (compile-time)
 
@@ -117,7 +117,7 @@ Summary table; full per-key semantics, parse behavior, and the simulation_info-v
 | `input.exponent_forest_dist_scheme` | double | 0.7 | Exponent for the power-law schemes |
 | `output.output_filename` | string | required | Output file base name |
 | `output.output_directory` | string | required | Where outputs + `metadata/` go |
-| `output.output_format` | string | required | `binary` or `hdf5` |
+| `output.output_format` | string | `binary` | `binary` or `hdf5`, any case; anything else is fatal |
 | `output.snapshot_list` | int list | all snapshots | Which snapshots to write; empty/omitted = all |
 | `output.target_file_size_mb` | number | sim pkg | Sim-legal; drives forest chunking into output files |
 | `output.forests_per_file` | int | sim pkg | Sim-legal; alternative chunking control |
@@ -135,7 +135,7 @@ Summary table; full per-key semantics, parse behavior, and the simulation_info-v
 
 **Unit scalar form** (`box_size`, `particle_mass`): either a bare number — interpreted as already in Mimic's reference units (mass 1e10 Msun/h, length Mpc/h) — or a map `{value: <num>, units: <label>, h_convention: <carried|free|none>}` converted at load. Only `value`, `units`, `h_convention` are accepted in the map (unknown keys fatal).
 
-Unknown keys in `model:`, `simulation:`, `simulation.cosmology:`, `input:`, `output:`, `plotting:`, and simulation_info's output-defaults section are all fatal. The `modules:` section rejects anything other than `pre_timestep`, `post_timestep`, `post_snapshot`, `rate_integration`, `parameters`, `phases` with its own message listing the supported keys; `modules.rate_integration` rejects any key but its six.
+Unknown keys at the top level (of a run file: `simulation`, `output`, `input`, `model`, `plotting`, `modules`, `SubSteps`, `TimestepScheme`, `MinDynamicSubsteps`, `MaxDynamicSubsteps`; of a simulation config: `input`, `output`, `simulation`) and in `model:`, `simulation:`, `simulation.cosmology:`, `input:`, `output:`, `plotting:` and simulation_info's output-defaults section are all fatal. The `modules:` section rejects anything other than `pre_timestep`, `post_timestep`, `post_snapshot`, `rate_integration`, `parameters`, `phases` with its own message listing the supported keys; `modules.rate_integration` rejects any key but its six. A string longer than 1023 bytes is fatal, naming the key.
 
 ## parameter_units.yaml (model packages)
 

@@ -37,6 +37,8 @@ python plot/mimic-plot/mimic-plot.py \
 
 `--input-format=sage-hdf5` reads native sage-model HDF5 output for side-by-side comparison: it maps SAGE names to Mimic's (`EjectedMass→EjectedGas`, `IntraClusterStars→ICS`, etc.), rebuilds Pos/Vel/Spin vectors, sums `SfrDisk+SfrBulge→StarFormationRate`, and zero-fills Mimic-only fields (which then trigger normal skip logic). A two-dimensional SAGE dataset whose width differs from the Mimic per-snapshot array field's is refused with `SageNativeWidthError`; `mimic-plot` prints its message (the field and both widths) and exits 1, at the snapshot stage and at the evolution stage, rather than skipping the plots as having no data.
 
+**Run settings.** `MimicParameters` takes box size, particle mass, cosmology and the `input:` keys from the simulation package (or the `simulation.config` file) and then the run file, key by key, as `src/core/read_parameter_file.c` does; a new run-file key that changes what a figure computes must be read there too. `simulation.box_size` with units other than `Mpc/h` is refused.
+
 ## 2. The model-local figure registry
 
 `models/<model>/plots/figures/__init__.py` exports four structures the engine imports (plus shared styling helpers `setup_plot_fonts`, `setup_legend`, label getters, and `check_required_properties`):
@@ -94,7 +96,7 @@ Two distinct skip paths (both summarized at the end of a run; per-plot reasons o
 1. **Missing-property skip** (pre-call): a figure whose `PLOT_REQUIREMENTS` fields are absent from the data is skipped with a printed field list and the hint to enable physics modules. Expected for physics-free/halos-only runs.
 2. **Validation skip** (in-call): the figure returned `(None, reason)` — e.g. "No data found after filtering", "All values in 'X' are <= 0". Expected when a run is tiny or a field is legitimately all-zero.
 
-A third failure mode: an exception inside a figure is caught and reported as `Error generating <name>: ...` without killing the run. And one trap: stale `__pycache__/*.pyc` under `figures/` can shadow reality after a figure is removed — clean pycache when the registry and disk disagree.
+A third failure mode: an exception inside a figure is reported on stderr as `Error generating <name>: ...` (also with `--quiet`), the other figures are still drawn, the summary's `Failed plots` line names it and the exit status is 1. A binary partition that is empty, cut short or unreadable is not a skip: the run stops with exit status 1. And one trap: stale `__pycache__/*.pyc` under `figures/` can shadow reality after a figure is removed — clean pycache when the registry and disk disagree.
 
 ## 6. Adding a figure
 
@@ -105,7 +107,7 @@ A third failure mode: an exception inside a figure is caught and reported as `Er
 
 ## 7. Plot tests
 
-`plot/mimic-plot/tests/test_plotting.sh` (needs venv + real run output; uses the Makefile defaults via `scripts/lib/defaults.sh`; `$PARAM_FILE` overridable) runs five CLI cases and ten Python test programs. Its `PARAM_FILE` must support the figures requested by those cases, including `hmf_evolution`. Each program is runnable directly with `python3 plot/mimic-plot/tests/test_<name>.py`; the `sham` target helper tests are in `test_figure_helpers.py`.
+`plot/mimic-plot/tests/test_plotting.sh` (needs venv + real run output; uses the Makefile defaults via `scripts/lib/defaults.sh`; `$PARAM_FILE` overridable) runs five CLI cases and ten Python test programs; CI runs every `plot/mimic-plot/tests/test_*.py` but not the CLI cases, which need run output. Its `PARAM_FILE` must support the figures requested by those cases, including `hmf_evolution`. Each program is runnable directly with `python3 plot/mimic-plot/tests/test_<name>.py`; the `sham` target helper tests are in `test_figure_helpers.py`.
 
 A model package's figures have their own tests under `models/<model>/plots/tests/` (`sage16` and `sage26` ship them), registered in the scientific tier through `models/<model>/modules/_tests/module_info.yaml` and needing no Mimic run: they bind the package's figure registry and a synthetic catalogue to the model-neutral harness in `tests/framework/plot_checks.py` and `plot_derivations.py`. Every registered figure must render, and its `PLOT_REQUIREMENTS` entry must name every field it reads unconditionally, so a new figure fails there until its entry is complete. A figure whose plotted quantity is derived (a normalisation, a selection, a unit conversion) gets a derivation row in `<model>_plot_derivations.py`: a hand-built catalogue and the points the figure must plot from it.
 
