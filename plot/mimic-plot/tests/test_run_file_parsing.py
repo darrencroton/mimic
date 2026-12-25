@@ -56,15 +56,15 @@ def test_an_unknown_model_key_is_refused():
             raise AssertionError("an unknown model key was accepted")
 
 
-def test_leading_zeros_do_not_make_a_number_octal():
-    """010 is ten in the run file and in the simulation file it names, as strtol(,, 10) reads it."""
+def test_leading_zeros_do_not_change_a_number():
+    """010 is ten and 08 eight, in the run file and the simulation file, as Mimic reads them."""
     config = yaml.safe_load(SHAM_RUN_FILES[0].read_text())
     package = REPO_ROOT / "simulations" / config["simulation"]["name"] / "simulation_info.yaml"
     simulation = yaml.safe_load(package.read_text())
     config["input"] = {"first_file": "FIRST", "last_file": "LAST"}
     config["modules"]["parameters"]["ShamTargetRedshift"] = "REDSHIFT"
     simulation["simulation"]["box_size"] = "BOX"
-    for text, number in (("010", 10), ("+0017", 17), ("-010", -10), ("0", 0), ("10", 10)):
+    for text, number in (("010", 10), ("08", 8), ("+009", 9), ("-010", -10), ("0", 0)):
         with tempfile.TemporaryDirectory(prefix="mimic_run_file_") as directory:
             path = Path(directory) / "run.yaml"
             simulation_file = Path(directory) / "simulation.yaml"
@@ -84,7 +84,7 @@ def main():
         [
             test_every_shipped_sham_run_file_is_read,
             test_an_unknown_model_key_is_refused,
-            test_leading_zeros_do_not_make_a_number_octal,
+            test_leading_zeros_do_not_change_a_number,
         ],
         "Run file parsing (test_run_file_parsing.py)",
     )

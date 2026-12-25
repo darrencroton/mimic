@@ -31,6 +31,7 @@ import argparse
 import glob
 import importlib
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -379,9 +380,9 @@ def configure_plot_profile(params, param_file, verbose=False):
 
 def read_mimic_yaml(path):
     """
-    A YAML file that Mimic reads too, with its whole numbers in decimal, as Mimic takes them.
+    A YAML file that Mimic reads too, with leading zeros ignored in a whole number, as Mimic does.
 
-    PyYAML follows YAML 1.1, where a leading zero makes a number octal: 010 would be 8.
+    PyYAML follows YAML 1.1, where a leading zero means octal: 010 would be 8, and 08 text.
     """
     import yaml
 
@@ -394,7 +395,9 @@ def read_mimic_yaml(path):
             return int(node.value, 10)
         return loader.construct_yaml_int(node)
 
-    DecimalLoader.add_constructor("tag:yaml.org,2002:int", construct_int)
+    int_tag = "tag:yaml.org,2002:int"
+    DecimalLoader.add_implicit_resolver(int_tag, re.compile(r"[-+]?0[0-9]+$"), list("-+0"))
+    DecimalLoader.add_constructor(int_tag, construct_int)
     with open(path, "r") as f:
         return yaml.load(f, Loader=DecimalLoader) or {}  # a SafeLoader subclass
 
