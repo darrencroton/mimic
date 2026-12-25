@@ -63,7 +63,7 @@ python -c "import numpy, matplotlib, tqdm, h5py, yaml, scipy; print('All plottin
 
 ### Basic Usage
 
-Build Mimic with the same model set as the parameter file before plotting. The available plot registry is model-specific, so a SHAM run should be built with `make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal` (or `micro-uchuu-horizontal`), the shipped SAGE run with `make MODEL=sage16`, a `sage26` run with `make MODEL=sage26 SIMULATION=mini-millennium` (or `mini-millennium-horizontal`, matching its run file), and halo-catalogue-only runs with `make MODEL=halos-only`. Binary outputs must be kept with their run `metadata/` directory because `mimic-plot` reads `metadata/output_schema.json`.
+When generating output, build Mimic with the `MODEL` and `SIMULATION` named by the run file. Plotting existing output needs no build: the figure registry is loaded from the run file's model. Binary outputs must be kept with their run `metadata/` directory because `mimic-plot` reads `metadata/output_schema.json`.
 
 ```bash
 # Activate virtual environment (if using one)
@@ -95,10 +95,11 @@ deactivate
 
 ```text
 --param-file=<file>    Mimic parameter file (required)
---first-file=<num>     First file to read [default: 0]
+--first-file=<num>     First file to read [default: the configured first file]
 --last-file=<num>      Last file to read [default: use LastFile from param file]
---snapshot=<num>       Process only this snapshot number
---all-snapshots        Process all available snapshots
+--snapshot=<num>       Snapshot to plot; also the only evolution snapshot unless
+                       --all-snapshots is given
+--all-snapshots        Use all available snapshots for evolution plots
 --evolution-plots      Generate evolution plots only
 --snapshot-plots       Generate snapshot plots only
 --output-dir=<dir>     Output directory for plots [default: <OutputDir>/plots]
@@ -108,7 +109,7 @@ deactivate
                        (both options reject names the model does not register)
 --use-tex              Use LaTeX for text rendering (not recommended)
 --verbose, -v          Show detailed output including skipped plots
---quiet, -q            Show minimal output (only summary)
+--quiet, -q            Show minimal output
 --input-format=<fmt>   Input data format: 'mimic' (default) or 'sage-hdf5'.
                        See "Plotting native SAGE output" below.
 --help                 Show this help message
@@ -127,7 +128,11 @@ python mimic-plot.py --param-file=sage.yaml --input-format=sage-hdf5
 
 The SAGE-native reader (`sage_native_hdf5.py`) is an isolated add-on. It maps SAGE field names to Mimic field names (e.g. `IntraClusterStars` → `ICS`, `EjectedMass` → `EjectedGas`), reconstructs `Pos`/`Vel`/`Spin` from the per-component datasets SAGE writes, and combines `SfrDisk + SfrBulge` into Mimic's `StarFormationRate`. SAGE's two-dimensional per-snapshot datasets are read into the Mimic field of the same name when their width matches the field's and refused with `SageNativeWidthError` otherwise; `mimic-plot` prints that error's message (it names the field and both widths) and exits with status 1, at both the snapshot and the evolution stage, rather than reporting no data. The reader needs the Mimic `metadata/output_schema.json` beside the SAGE output (it loads the schema from `output_directory`), and checks each history-array width against that schema. Mimic-only fields that SAGE does not export remain zero-filled and the standard validation helpers automatically skip plots that need them. To remove SAGE-native support, delete `sage_native_hdf5.py` and the `>>> SAGE-NATIVE-HDF5 >>>` ... `<<< SAGE-NATIVE-HDF5 <<<` blocks in `mimic-plot.py`.
 
-**Note:** By default, both snapshot and evolution plots are generated if neither `--evolution-plots` nor `--snapshot-plots` is specified. The evolution stage returns at once, reading no snapshots, when no registered evolution figure is selected (a model registry with no evolution figures, or `--plots` naming only snapshot figures). Snapshot figures receive `metadata["redshift"]`, the redshift of the plotted snapshot from the package's `a_list`, as evolution figures do.
+**Note:** By default, both snapshot and evolution plots are generated if neither `--evolution-plots` nor `--snapshot-plots` is specified. The evolution stage returns at once, reading no snapshots, when no registered evolution figure is selected (a model registry with no evolution figures, or `--plots` naming only snapshot figures). Snapshot figures receive `metadata["redshift"]`, the redshift of the plotted snapshot from the run's `a_list`, as evolution figures do.
+
+**Run settings:** The box size, particle mass, cosmology and `input:` keys (`simulation_dir`, `snapshot_list_file`, the file range) come from the simulation package, or the file `simulation.config` names, and then from the run file, key by key, as in Mimic. `simulation.box_size` is read in `Mpc/h` with `h_convention: carried` (the default) only. A relative input path or `output_directory` is taken from the working directory when it exists there, otherwise from the repository root.
+
+**Failures:** A figure that raises an error is reported on stderr, even with `--quiet`, and named on the summary's `Failed plots` line; the other figures are still drawn and the exit status is 1. A binary output partition that is empty, cut short or unreadable ends the run with exit status 1.
 
 ### Output Verbosity
 
@@ -135,7 +140,7 @@ The tool supports three verbosity levels:
 
 - **Normal** (default): Shows standard progress messages and created plots
 - **Verbose** (`--verbose` or `-v`): Shows detailed information including data loading progress, validation details, and a SKIPPED PLOTS section with reasons for any skipped plots
-- **Quiet** (`--quiet` or `-q`): Shows only the final summary with plot counts and output location
+- **Quiet** (`--quiet` or `-q`): Suppresses progress detail; the title, parameter file, a progress line and the final summary are still shown
 
 ### Rendering Backend
 
@@ -171,7 +176,7 @@ The plot registry is model-specific: it lives in the active model package at `mo
 
 ### Evolution Plots (Multiple Redshifts)
 
-**Halo Property Evolution** (always available):
+**Halo Property Evolution**:
 - `hmf_evolution`: Evolution of halo mass function across cosmic time
 
 **Galaxy Physics Evolution** (require physics modules):
@@ -250,7 +255,7 @@ Mimic uses a fixed internal reference unit basis and writes output unit labels f
 - **Velocity**: `km/s` (kilometers per second)
 - **Time**: `Myr/h` or `Gyr/h` (megayears or gigayears for output)
 
-The `/h` notation means the value includes the Hubble parameter (h = H0 / 100 km/s/Mpc). To convert to physical units, divide by `h`. For example:
+The `/h` notation means the value includes the Hubble parameter (h = H0 / 100 km/s/Mpc). Divide by `h` to remove that factor. A length in comoving `Mpc/h` then becomes comoving `Mpc`; multiply by the scale factor for proper `Mpc`. For example:
 ```python
 h = 0.73  # From parameter file
 mass_physical_msun = halos['Mvir'] * 1e10 / h  # Convert to physical solar masses
@@ -268,6 +273,7 @@ To add a new plot type, follow these steps:
 
    For snapshot plots:
    ```python
+   import numpy as np
    from output_utils import (
        check_field_has_values,
        check_required_fields,
@@ -331,8 +337,9 @@ To add a new plot type, follow these steps:
 
    For evolution plots:
    ```python
+   import numpy as np
    from output_utils import (
-       check_field_has_values,
+       check_field_has_values_any_snapshot,
        check_required_fields,
        save_and_close_figure,
        setup_figure,
@@ -372,10 +379,8 @@ To add a new plot type, follow these steps:
        if not success:
            return None, f"Required fields missing: {msg}"
 
-       # 3. Field-level validation
-       has_values, count, msg = check_field_has_values(
-           galaxies_sample.SomeField, 'SomeField', threshold=0.0
-       )
+       # 3. Field-level validation: the field may be empty at some epochs, not all
+       has_values, msg = check_field_has_values_any_snapshot(snapshots, 'SomeField')
        if not has_values:
            return None, f"Field validation failed: {msg}"
 
@@ -426,6 +431,8 @@ To add a new plot type, follow these steps:
    # Add to the mapping
    PLOT_FUNCS['new_plot_type'] = new_plot_type.plot
    ```
+
+If the active plot profile lists `plots.snapshot` or `plots.evolution`, add `new_plot_type` to that list too, or the figure is not run.
 
 6. **Test your plot** with the central script:
    ```bash
@@ -507,9 +514,9 @@ def plot(galaxies, volume, metadata, params, output_dir="plots", output_format="
     setup_plot_fonts(ax)
 
     # Your plotting code here...
-    mass = np.log10(galaxies.Mvir[w] * 1.0e10)
+    mass = np.log10(galaxies.Mvir[w] * 1.0e10 / metadata["hubble_h"])
     ax.hist(mass, bins=50)
-    ax.set_xlabel("log$_{10}$(M$_{vir}$ / M$_{\odot}$)", fontsize=AXIS_LABEL_SIZE)
+    ax.set_xlabel(r"log$_{10}$(M$_{vir}$ / M$_{\odot}$)", fontsize=AXIS_LABEL_SIZE)
     ax.set_ylabel("Count", fontsize=AXIS_LABEL_SIZE)
 
     # Save and return tuple
@@ -535,7 +542,7 @@ python3 test_validation_helpers.py
 ./test_plotting.sh
 
 # Both from mimic root
-cd ../..
+cd ../../..
 python3 plot/mimic-plot/tests/test_validation_helpers.py
 plot/mimic-plot/tests/test_plotting.sh
 ```
@@ -544,9 +551,9 @@ plot/mimic-plot/tests/test_plotting.sh
 
 - **`test_validation_helpers.py`**: Unit tests for plot validation functions (16 tests covering edge cases, thresholds, and error handling)
 - **`test_correlation_function.py`**: Unit tests for the real-space correlation-function helpers in `output_utils.py` (grid counts against a brute-force count on uniform, coarse-grid and capped-grid clustered samples, the tile memory bound, uniform-sample `xi`, periodic boundary, small-N guard, input domain) and the figure-support helpers listed under Shared Helpers
-- **`test_engine_stages.py`**: Unit tests for the engine's snapshot and evolution stages against a stub registry: an empty or unselected evolution registry returns without reading snapshots or exiting, and snapshot figures receive `metadata["redshift"]`; the snapshot stage likewise returns without reading when no snapshot figure is selected; and `--exclude` / `--plots` selection (composition, rejection of unknown plot names)
+- **`test_engine_stages.py`**: Unit tests for the engine's snapshot and evolution stages against a stub registry: an empty or unselected evolution registry returns without reading snapshots or exiting, and snapshot figures receive `metadata["redshift"]`; the snapshot stage likewise returns without reading when no snapshot figure is selected; `--exclude` / `--plots` selection (composition, rejection of unknown plot names), a figure that raises, `--snapshot 0` and a partition that cannot be read
 - **`test_figure_helpers.py`**: Unit tests for the physics helpers in the hod and sham figure packages (the occupation `law()`, `host_lookup()`, the unmatched-satellite count, `nfw_enclosed_fraction()`), the target line of the SHAM stellar and black hole mass functions (Schechter and table), the skip without black holes, the bins over the displayed range, malformed tables, and that the stellar figure's model shows in every populated bin
-- **`test_run_file_parsing.py`**: Unit tests for reading a YAML run file: every run file the `sham` package ships is read, `model.seed_all_subhalos` included, an unknown `model` key is refused, and a whole number with leading zeros is read in decimal, as Mimic reads it
+- **`test_run_file_parsing.py`**: Unit tests for reading a YAML run file: every run file the `sham` package ships is read, `model.seed_all_subhalos` included, an unknown `model` key is refused, a whole number with leading zeros is read in decimal, a run file's `simulation` and `input` keys override the package's, numbers written without a dot are read as numbers, and paths are resolved as Mimic resolves them
 - **`test_plotting.sh`**: Integration tests for the plotting pipeline (15 tests: five `mimic-plot.py` invocations with different command-line options and plot types, which need real output from a prior run of the default model, then the standalone Python unit-test files above and the SAGE-native reader, profile inheritance, redshift mapper, scatter and binning helper, and chunked-consumer suites)
 
 ## Shared Helpers

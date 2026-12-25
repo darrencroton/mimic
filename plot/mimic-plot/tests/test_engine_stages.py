@@ -6,8 +6,10 @@ registered evolution figure is selected (an empty EVOLUTION_PLOTS, or --plots na
 figures), still reads snapshots when an evolution figure is selected, and the snapshot stage
 hands each figure the snapshot's redshift in metadata and returns without reading when no
 snapshot figure is selected, and --exclude removes figures from both stages (composing with
---plots) while unknown plot names in --plots or --exclude, or an empty --plots, are fatal. Needs no
-Mimic output.
+--plots) while unknown plot names in --plots or --exclude, or an empty --plots, are fatal; a figure
+that raises is reported, the others still run and the exit status is 1; --snapshot 0 selects
+snapshot 0; and a partition that cannot be read ends either stage with status 1. Needs no Mimic
+output.
 """
 
 import contextlib
@@ -282,6 +284,122 @@ def test_snapshot_stage_with_no_selected_figure_returns_without_reading():
     assert "No snapshot plots" in out.getvalue(), f"Expected a notice, got {out.getvalue()!r}"
 
 
+def test_a_figure_that_raises_fails_the_run_after_the_others():
+    """Even with --quiet the failure is on stderr and in the summary, and the exit status is 1."""
+    engine = load_engine()
+    ran = []
+
+    def bad(**_kwargs):
+        raise KeyError("boom")
+
+    def good(**_kwargs):
+        ran.append("good")
+        return "good.png", None
+
+    def stage(_params, args, _output_dir, _selected):
+        modules = {"bad": bad, "good": good}
+        return (*engine.run_plot_modules(modules, None, None, {}, "plot(s)", args), True)
+
+    engine.parse_arguments = lambda: make_args(
+        quiet=True, snapshot_plots=True, evolution_plots=False, plots="all", exclude=None
+    )
+    engine.load_and_validate_config = lambda _args: None
+    engine.resolve_plot_selection = lambda *_args: (None, [])
+    engine.resolve_paths = lambda *_args: "unused"
+    engine.generate_snapshot_plots = stage
+    out, err = io.StringIO(), io.StringIO()
+    code = None
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            engine.main()
+    except SystemExit as exit_info:
+        code = exit_info.code
+    assert code == 1, f"exit status {code}"
+    assert ran == ["good"], "the figure after the failing one did not run"
+    assert "Error generating bad: KeyError" in err.getvalue(), f"stderr: {err.getvalue()!r}"
+    assert "Failed plots    : 1 (bad)" in out.getvalue(), f"summary: {out.getvalue()!r}"
+
+
+class TwoSnapshotMapper:
+    """Mapper for snapshots 0 and 1."""
+
+    def __init__(self, *_args):
+        self.snapshots = [0, 1]
+
+    def get_redshift(self, snapshot):
+        return 1.0 - snapshot
+
+    def get_redshift_str(self, snapshot):
+        return f"_z{1.0 - snapshot:.3f}"
+
+    def get_model_file_path(self, snapshot, file_num):
+        return f"model_snap{snapshot}_{file_num}"
+
+    def get_evolution_snapshots(self):
+        return [0, 1]
+
+
+def stage_engine():
+    """An engine with one stub figure of each kind over TwoSnapshotMapper."""
+    engine = load_engine()
+    engine.SNAPSHOT_PLOTS = ["stub"]
+    engine.EVOLUTION_PLOTS = ["stub"]
+    engine.PLOT_REQUIREMENTS = {}
+    engine.PROFILE_PLOTS = {"snapshot": None, "evolution": None}
+    engine.get_available_plot_modules = lambda *_args: {"stub": lambda **_kw: ("stub.png", None)}
+    engine.SnapshotRedshiftMapper = TwoSnapshotMapper
+    return engine
+
+
+STAGE_PARAMS = {
+    "OutputDir": "unused",
+    "OutputFileBaseName": "model",
+    "LastSnapshotNr": 1,
+    "FirstFile": 0,
+    "LastFile": 0,
+    "NumSimulationTreeFiles": 1,
+}
+
+
+def test_snapshot_zero_is_a_snapshot():
+    """--snapshot 0 reads snapshot 0 alone, in both stages."""
+    for name, file_base in (
+        ("generate_snapshot_plots", "model_z1.000"),
+        ("generate_evolution_plots", "model_snap0"),
+    ):
+        engine = stage_engine()
+        read = []
+
+        def read_data(read=read, **kwargs):
+            read.append(Path(kwargs["model_path"]).name)
+            return np.zeros(1), 1.0, {}
+
+        engine.read_data = read_data
+        with contextlib.redirect_stdout(io.StringIO()):
+            getattr(engine, name)(StubParams(STAGE_PARAMS), make_args(snapshot=0), "unused", None)
+        assert read == [file_base], f"{name} read {read}"
+
+
+def test_an_unreadable_partition_ends_either_stage():
+    """It is not missing data to skip, even when the other kind of plot was also asked for."""
+    for name in ("generate_snapshot_plots", "generate_evolution_plots"):
+        engine = stage_engine()
+
+        def read_data(engine=engine, **_kwargs):
+            raise engine.PartitionReadError("model_0: short read")
+
+        engine.read_data = read_data
+        out = io.StringIO()
+        code = None
+        try:
+            with contextlib.redirect_stdout(out):
+                getattr(engine, name)(StubParams(STAGE_PARAMS), make_args(), "unused", None)
+        except SystemExit as exit_info:
+            code = exit_info.code
+        assert code == 1, f"{name}: exit status {code}"
+        assert "model_0: short read" in out.getvalue(), f"{name}: {out.getvalue()!r}"
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     return run_test_suite(
@@ -296,6 +414,9 @@ def main():
             test_unknown_plot_name_is_fatal_and_named,
             test_excluding_every_evolution_figure_skips_the_evolution_stage,
             test_snapshot_stage_with_no_selected_figure_returns_without_reading,
+            test_a_figure_that_raises_fails_the_run_after_the_others,
+            test_snapshot_zero_is_a_snapshot,
+            test_an_unreadable_partition_ends_either_stage,
         ],
         "Engine snapshot and evolution stages (test_engine_stages.py)",
     )

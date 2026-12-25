@@ -72,7 +72,7 @@ echo "Test 3: Multiple plots (snapshot and evolution)"
 "$MIMIC_PYTHON" "$MIMIC_PLOT_DIR/mimic-plot.py" \
     --param-file="$PARAM_FILE" \
     --output-dir="$TEST_OUTPUT_DIR" \
-    --plots=halo_occupation,spin_distribution \
+    --plots=halo_occupation,spin_distribution,hmf_evolution \
     --quiet
 
 # Test 4: Snapshot plots only

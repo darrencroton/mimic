@@ -173,6 +173,38 @@ def test_binary_ctrees_volume_uses_input_range_not_chunk_count():
         assert volume == 500.0
 
 
+def test_short_binary_partition_is_an_error():
+    """A partition whose size is not what its header says is refused by name."""
+    mimic_plot = _load_mimic_plot_module()
+    # A whole partition is 24 bytes: an 8-byte header, a 4-byte table and one 12-byte record.
+    header_only = np.array([1, 1, 1], dtype=np.int32).tobytes()
+    record = np.array([(0, 2, 2.0)], dtype=_halo_dtype()).tobytes()
+    cases = (
+        ("empty", b"", "header"),
+        ("half a header", header_only[:4], "header"),
+        ("header only", header_only[:8], "interrupted"),
+        ("half a record", header_only + record[:6], "interrupted"),
+        # What a killed run leaves: the header and table still zero, records after them.
+        ("zeroed placeholder", bytes(len(header_only)) + record, "interrupted"),
+        ("trailing bytes", header_only + record + b"\0", "interrupted"),
+    )
+    for name, content, part in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            _write_schema(tmp)
+            model_path = os.path.join(tmp, "model_z0.000")
+            _write_binary_partition(f"{model_path}_0", 1)
+            _write_binary_partition(f"{model_path}_1", 2)
+            Path(f"{model_path}_1").write_bytes(content)
+            try:
+                mimic_plot.read_data(
+                    model_path, 0, 1, params=_plot_params("lhalo_binary", 0, 1, 2), quiet=True
+                )
+            except mimic_plot.PartitionReadError as error:
+                assert "model_z0.000_1" in str(error) and part in str(error), f"{name}: {error}"
+            else:
+                raise AssertionError(f"{name}: the partition was read")
+
+
 def test_hdf5_master_file_groups_sort_numerically():
     if not HAVE_H5PY:
         raise TestSkipped("h5py not installed")
@@ -355,6 +387,7 @@ def main():
             test_binary_ctrees_discovers_chunk_ids_numerically,
             test_binary_lhalo_preserves_input_file_range,
             test_binary_ctrees_volume_uses_input_range_not_chunk_count,
+            test_short_binary_partition_is_an_error,
             test_hdf5_master_file_groups_sort_numerically,
             test_hdf5_reader_reads_only_requested_fields,
             test_hdf5_reader_falls_back_to_full_record_for_unknown_field,

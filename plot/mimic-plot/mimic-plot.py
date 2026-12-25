@@ -89,6 +89,12 @@ PLOT_FUNCS = {}
 PLOT_PROFILE = {}
 PROFILE_PLOTS = {"snapshot": None, "evolution": None}
 check_required_properties = None
+#: Figures that raised in this run: name -> the error. Any entry makes the exit status 1.
+FAILED_PLOTS = {}
+
+
+class PartitionReadError(Exception):
+    """A binary output partition that exists could not be read whole."""
 
 
 def print_banner(param_file, quiet=False):
@@ -223,6 +229,31 @@ def resolve_relative_path(path, param_file_path):
     resolved_path = REPO_ROOT / relative_part
 
     return os.path.abspath(resolved_path)
+
+
+def resolve_run_path(path):
+    """
+    Resolve a data path of the run (output_directory, simulation_dir, snapshot_list_file).
+
+    Mimic opens it from its working directory; a relative path that does not exist there is
+    taken from the repository root.
+    """
+    if os.path.exists(path):
+        return os.path.abspath(path)
+    return resolve_relative_path(path, None)
+
+
+def resolve_config_path(path, param_file_path):
+    """
+    Resolve simulation.config as Mimic does: the path as given if it is a file (from the working
+    directory), else beside the run file. The repository root is tried last.
+    """
+    if os.path.isfile(path):
+        return os.path.abspath(path)
+    beside = os.path.join(os.path.dirname(param_file_path), path)
+    if os.path.isfile(beside):
+        return beside
+    return resolve_relative_path(path, param_file_path)
 
 
 def validate_required_params(params, required_params, context=""):
@@ -518,6 +549,7 @@ class MimicParameters:
             "cosmology",
             "box_size",
             "particle_mass",
+            "unique_galaxy_id_multiplier",
         }
         if unknown_model_keys:
             keys = ", ".join(sorted(unknown_model_keys))
@@ -536,7 +568,7 @@ class MimicParameters:
 
         sim_config = {}
         if simulation_config_path:
-            sim_config_path = resolve_relative_path(simulation_config_path, self.param_file)
+            sim_config_path = resolve_config_path(simulation_config_path, self.param_file)
             sim_config = read_mimic_yaml(sim_config_path)
 
         if model_config:
@@ -554,12 +586,12 @@ class MimicParameters:
                 f"{simulation_path}/halo_properties.yaml" if simulation_path else ""
             )
 
-        if "plotting" in config:
+        if config.get("plotting") is not None:
             self.params["PlottingProfilePath"] = config["plotting"].get("profile", "")
             # Any other keys under `plotting` are inline run overrides applied as
             # the most specific profile layer (see configure_plot_profile).
             self.params["PlottingOverrides"] = {
-                key: value for key, value in (config["plotting"] or {}).items() if key != "profile"
+                key: value for key, value in config["plotting"].items() if key != "profile"
             }
 
         # Flatten hierarchical YAML structure
@@ -572,59 +604,72 @@ class MimicParameters:
             self.params["NumOutputs"] = len(output_snapshots)
             self.params["OutputSnapshots"] = output_snapshots
 
-        # Input section from simulation package
-        input_config = sim_config.get("input", {})
+        # Input and simulation keys: the simulation package's values, then the run file's own,
+        # key by key, which is the precedence Mimic gives them.
+        package_input = sim_config.get("input") or {}
+        input_config = {**package_input, **(config.get("input") or {})}
         if input_config:
-            sim_first = input_config.get("first_file", 0)
-            sim_last = input_config.get("last_file", 0)
-            self.params["FirstFile"] = sim_first
-            self.params["LastFile"] = sim_last
+            self.params["FirstFile"] = input_config.get("first_file", 0)
+            self.params["LastFile"] = input_config.get("last_file", 0)
             self.params["TreeName"] = input_config.get("tree_name", "")
             self.params["TreeType"] = input_config.get("tree_type", "lhalo_binary")
-            self.params["SimulationDir"] = input_config.get("simulation_dir", "./")
-            self.params["FileWithSnapList"] = input_config.get("snapshot_list_file", "")
+            self.params["SimulationDir"] = resolve_run_path(
+                input_config.get("simulation_dir", "./")
+            )
+            a_list_path = input_config.get("snapshot_list_file", "")
+            if a_list_path:
+                a_list_path = resolve_run_path(a_list_path)
+            self.params["FileWithSnapList"] = a_list_path
 
             # Full simulation file count — denominator for volume fraction
-            self.params["SimulationTotalTreeFiles"] = sim_last - sim_first + 1
-
-            # Apply first_file/last_file overrides from the run YAML's input: block.
-            # These are the only input-block fields that affect plotting calculations.
-            run_input = config.get("input", {})
-            if run_input:
-                if "first_file" in run_input:
-                    self.params["FirstFile"] = run_input["first_file"]
-                if "last_file" in run_input:
-                    self.params["LastFile"] = run_input["last_file"]
+            self.params["SimulationTotalTreeFiles"] = (
+                package_input.get("last_file", 0) - package_input.get("first_file", 0) + 1
+            )
 
             # Files actually processed — numerator for volume fraction
             self.params["NumSimulationTreeFiles"] = (
                 self.params["LastFile"] - self.params["FirstFile"] + 1
             )
 
-            a_list_path = resolve_relative_path(self.params["FileWithSnapList"], self.param_file)
-            if os.path.exists(a_list_path):
+            if os.path.isfile(a_list_path):
                 num_snapshots = len(read_expansion_factors(a_list_path))
                 self.params["LastSnapshotNr"] = num_snapshots - 1
                 if not self.params["OutputSnapshots"]:
                     self.params["OutputSnapshots"] = list(range(num_snapshots))
                     self.params["NumOutputs"] = num_snapshots
 
-        # Simulation section from simulation package
         def scalar_value(value):
             if isinstance(value, dict):
                 return value.get("value", 0.0)
             return value
 
-        simulation_config = sim_config.get("simulation", {})
-        if simulation_config:
-            self.params["BoxSize"] = scalar_value(simulation_config.get("box_size", 0.0))
-            self.params["PartMass"] = scalar_value(simulation_config.get("particle_mass", 0.0))
-            if "cosmology" in simulation_config:
-                self.params["Omega"] = simulation_config["cosmology"].get("omega_matter", 0.0)
-                self.params["OmegaLambda"] = simulation_config["cosmology"].get("omega_lambda", 0.0)
-                self.params["Hubble_h"] = simulation_config["cosmology"].get("hubble_h", 0.0)
+        package_simulation = sim_config.get("simulation") or {}
+        simulation_config = {**package_simulation, **simulation_config_run}
+        cosmology = {
+            **(package_simulation.get("cosmology") or {}),
+            **(simulation_config_run.get("cosmology") or {}),
+        }
+        # float(): a number written without a dot (1e-3) is text to PyYAML and a number to Mimic.
+        if "box_size" in simulation_config:
+            box_size = simulation_config["box_size"]
+            if isinstance(box_size, dict) and (
+                box_size.get("units") != "Mpc/h"
+                or box_size.get("h_convention", "carried") != "carried"
+            ):
+                raise RuntimeError(
+                    f"simulation.box_size has units {box_size.get('units')!r} and h_convention "
+                    f"{box_size.get('h_convention', 'carried')!r}; the plotter reads Mpc/h with "
+                    "h carried only"
+                )
+            self.params["BoxSize"] = float(scalar_value(box_size))
+        if "particle_mass" in simulation_config:
+            self.params["PartMass"] = float(scalar_value(simulation_config["particle_mass"]))
+        if cosmology:
+            self.params["Omega"] = float(cosmology.get("omega_matter", 0.0))
+            self.params["OmegaLambda"] = float(cosmology.get("omega_lambda", 0.0))
+            self.params["Hubble_h"] = float(cosmology.get("hubble_h", 0.0))
 
-        # Modules section (for reference, though not used in plotting currently)
+        # Modules section: figures read the run's module parameters from it.
         if "modules" in config:
             self.params["EnabledModules"] = config["modules"]
 
@@ -707,6 +752,17 @@ def build_metadata(hubble_h, box_size, volume, ngals, good_files, ntrees=0, sche
         "good_files": good_files,
         "schema_units": schema_units or {},
     }
+
+
+def _read_whole(fin, dtype, count, fname, what):
+    """Read exactly ``count`` items from a partition, or raise PartitionReadError."""
+    try:
+        values = np.fromfile(fin, dtype, count)
+    except OSError as e:
+        raise PartitionReadError(f"{fname}: could not read the {what}: {e}") from e
+    if len(values) != count:
+        raise PartitionReadError(f"{fname}: short read of the {what}: {len(values)} of {count}")
+    return values
 
 
 def read_data(
@@ -809,7 +865,7 @@ def read_data(
 
     tot_ntrees = 0
     tot_ngals = 0
-    good_files = 0
+    partitions = []  # (path, ntrees, ngalaxies) of each partition found
 
     if verbose:
         print(f"Determining storage requirements for {len(files_to_read)} output partition(s)...")
@@ -819,20 +875,25 @@ def read_data(
         if not os.path.isfile(fname):
             continue
 
-        if os.path.getsize(fname) == 0:
-            print(f"File {fname} is empty! Skipping...")
-            continue
-
         try:
             with open(fname, "rb") as fin:
-                ntrees = np.fromfile(fin, np.dtype(np.int32), 1)[0]  # Extract scalar value
-                ntotgals = np.fromfile(fin, np.dtype(np.int32), 1)[0]
-                tot_ntrees += ntrees
-                tot_ngals += ntotgals
-                good_files += 1
-        except Exception as e:
-            print(f"Error reading file {fname}: {e}")
-            continue
+                header = _read_whole(fin, np.int32, 2, fname, "header")
+                size = os.fstat(fin.fileno()).st_size
+        except OSError as e:
+            raise PartitionReadError(f"Error reading file {fname}: {e}") from e
+        ntrees, ntotgals = int(header[0]), int(header[1])
+        # A run that is killed leaves a zeroed placeholder header before the records it wrote.
+        expected = 8 + 4 * ntrees + ntotgals * galdesc.itemsize
+        if size != expected:
+            raise PartitionReadError(
+                f"{fname}: {size} bytes, but its header ({ntrees} trees, {ntotgals} galaxies) "
+                f"needs {expected}; the run may have been interrupted"
+            )
+        partitions.append((fname, ntrees, ntotgals))
+        tot_ntrees += ntrees
+        tot_ngals += ntotgals
+
+    good_files = len(partitions)
 
     print(f"Input files contain: {tot_ntrees} trees, {tot_ngals} galaxies.")
 
@@ -846,27 +907,19 @@ def read_data(
     galaxies = np.empty(tot_ngals, dtype=galdesc)
 
     offset = 0
-    file_iterator = tqdm(files_to_read, desc="Reading galaxies") if verbose else files_to_read
-    for fname in file_iterator:
-        if not os.path.isfile(fname) or os.path.getsize(fname) == 0:
-            continue
+    file_iterator = tqdm(partitions, desc="Reading galaxies") if verbose else partitions
+    for fname, ntrees, ntotgals in file_iterator:
+        if verbose:
+            print(f"Reading {ntotgals} galaxies from file: {fname}")
 
         try:
             with open(fname, "rb") as fin:
-                ntrees = np.fromfile(fin, np.dtype(np.int32), 1)[0]  # Extract scalar value
-                ntotgals = np.fromfile(fin, np.dtype(np.int32), 1)[0]
-                gals_per_tree = np.fromfile(fin, np.dtype((np.int32, ntrees)), 1)
-
-                if verbose:
-                    print(f"Reading {ntotgals} galaxies from file: {fname}")
-
-                gg = np.fromfile(fin, galdesc, ntotgals)
-                galaxies[offset : offset + ntotgals] = gg[0:ntotgals].copy()
-
-                offset += ntotgals
-        except Exception as e:
-            print(f"Error reading file {fname}: {e}")
-            continue
+                fin.seek(8 + 4 * ntrees)  # past the header and the galaxies-per-tree table
+                records = _read_whole(fin, galdesc, ntotgals, fname, "galaxy records")
+        except OSError as e:
+            raise PartitionReadError(f"Error reading file {fname}: {e}") from e
+        galaxies[offset : offset + ntotgals] = records
+        offset += ntotgals
 
     galaxies = galaxies.view(np.recarray)
 
@@ -1220,7 +1273,7 @@ def resolve_paths(params, args):
     sets up matplotlib. Exits if the output directory or snapshot list is missing or
     unwritable.
     """
-    output_dir = resolve_relative_path(params["OutputDir"], args.param_file)
+    output_dir = resolve_run_path(params["OutputDir"])
     params.params["OutputDir"] = output_dir
 
     simulation_dir = params.get("SimulationDir")
@@ -1391,8 +1444,8 @@ def run_plot_modules(plot_modules, selected_plots, gate_galaxies, call_kwargs, s
                 if args.verbose:
                     print(f"Skipped {plot_name}: {skip_msg}")
         except Exception as e:
-            if not args.quiet:
-                print(f"Error generating {plot_name}: {e}")
+            FAILED_PLOTS[plot_name] = f"{type(e).__name__}: {e}"
+            print(f"Error generating {plot_name}: {FAILED_PLOTS[plot_name]}", file=sys.stderr)
 
     return created, skipped_validation
 
@@ -1469,6 +1522,9 @@ def generate_snapshot_plots(params, args, output_dir, selected_plots):
         error(str(e))
         sys.exit(1)
     # <<< SAGE-NATIVE-HDF5 <<<
+    except PartitionReadError as e:
+        error(str(e))
+        sys.exit(1)
     except Exception as e:
         if not args.quiet:
             if args.verbose:
@@ -1556,7 +1612,7 @@ def generate_evolution_plots(params, args, output_dir, selected_plots):
         snapshots = mapper.get_all_snapshots()
         if args.verbose:
             print(f"Using all {len(snapshots)} available snapshots")
-    elif args.snapshot:
+    elif args.snapshot is not None:
         if args.snapshot not in mapper.snapshots:
             error(f"Specified snapshot {args.snapshot} not found in redshift mapping")
             print(f"Available snapshots: {mapper.snapshots}")
@@ -1637,6 +1693,9 @@ def generate_evolution_plots(params, args, output_dir, selected_plots):
             error(str(e))
             sys.exit(1)
         # <<< SAGE-NATIVE-HDF5 <<<
+        except PartitionReadError as e:
+            error(str(e))
+            sys.exit(1)
         except Exception as e:
             if args.verbose:
                 warn(f"Could not read snapshot {snap}: {e}")
@@ -1715,6 +1774,8 @@ def print_run_summary(
 
     print(f"Plots created   : {total_plots}")
     print(f"Skipped plots   : {total_skipped} (run with --verbose flag for details)")
+    if FAILED_PLOTS:
+        print(f"Failed plots    : {len(FAILED_PLOTS)} ({', '.join(FAILED_PLOTS)})")
     if excluded_plots:
         print(f"Excluded plots  : {len(excluded_plots)} ({', '.join(excluded_plots)})")
     print(f"Output location : {output_dir}")
@@ -1764,6 +1825,8 @@ def main():
         evolution_skipped,
         excluded_plots,
     )
+    if FAILED_PLOTS:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
