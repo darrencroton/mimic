@@ -1,6 +1,6 @@
 # `sham_halo_history`
 
-Measures the halo history of every branch once per snapshot: its highest velocity and mass, the peak mass as it stood at each snapshot, when it was first resolved, its velocities at the mass peak, whether it was ever a satellite, and the mass its major mergers brought in. It matches no galaxy to a halo.
+Measures the halo history of every branch once per snapshot: its highest velocity and mass, the peak mass as it stood at each snapshot, when it was first resolved, its velocities at the mass peak, whether it was ever a satellite, and the sum of the smaller of the two peak masses in each major merger. It matches no galaxy to a halo.
 
 A *branch* is one galaxy followed along its tree. It is *observed* at a snapshot where its row is a halo of the catalogue (`Type` 0 or 1).
 
