@@ -253,10 +253,10 @@ int test_refused_parameters(void) {
     const char *message; /* what the refusal says, where more than the property's name */
     bool no_parameters;  /* pass NULL in place of parameters */
   } cases[] = {
-      {"mass_at_epoch", {.epoch = SNAPSHOT}, true},
-      {"mass_at_epoch", {.epoch = SNAPSHOT + 1}, false},
-      {"mass_at_epoch", {.epoch = -1}, false},
-      {"valpha", {.alpha = -1.0}, true},
+      {"mass_at_epoch", {.epoch = SNAPSHOT}, true, NULL, false},
+      {"mass_at_epoch", {.epoch = SNAPSHOT + 1}, false, NULL, false},
+      {"mass_at_epoch", {.epoch = -1}, false, NULL, false},
+      {"valpha", {.alpha = -1.0}, true, NULL, false},
       {"valpha", {.alpha = NAN}, false, "valpha needs a finite exponent alpha, got nan", false},
       {"valpha",
        {.alpha = INFINITY},

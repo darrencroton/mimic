@@ -350,7 +350,7 @@ def test_every_row_follows_the_definitions():
     # order of 6 rows as it is with probability 0.022, of 5 with 0.071, of 4 with 0.196 and of 3
     # with 0.441, so a run stays unmoved at both of its snapshots of more than one row with
     # probability 0.0043 (6 and 4 rows) or 0.031 (5 and 3, few_black_holes). Summing over the four,
-    # which holds however they share draws, the check passes with probability at least 0.956.
+    # which holds however they share draws, the check passes with probability at least 0.955.
     assert moved == set(RUNS) - unmoved, f"the coupling changed the order only in {moved}"
 
 

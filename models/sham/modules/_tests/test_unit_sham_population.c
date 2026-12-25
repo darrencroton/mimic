@@ -248,12 +248,13 @@ static int check_refused_collective(void) {
   TEST_ASSERT(sham_capture_log(), "a log file is needed");
   const int rc = module_system_init();
   const char *log = sham_captured_log();
+  const int cleanup_rc = module_system_cleanup(); /* before any assertion that can fail */
   TEST_ASSERT_EQUAL(rc, 0, "the probe initialises");
   TEST_ASSERT(probe_any_failed, "a refusal counts as a failure");
   TEST_ASSERT(strstr(log, "SHAM select: snapshot 5 failed on another task or in a collective\n") !=
                   NULL,
               "the message says no more than that");
-  TEST_ASSERT_EQUAL(module_system_cleanup(), 0, "the probe cleans up");
+  TEST_ASSERT_EQUAL(cleanup_rc, 0, "the probe cleans up");
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -312,7 +313,8 @@ int test_refused_rows(void) {
                       NULL &&
                   rc != 0,
               "IDs are checked on rows outside the catalogue too");
-  TEST_ASSERT_EQUAL(check_refused_collective(), TEST_PASS, "a refused collective");
+  const int refused = check_refused_collective(); /* once: it registers a module */
+  TEST_ASSERT_EQUAL(refused, TEST_PASS, "a refused collective");
   check_memory_leaks();
   return TEST_PASS;
 }

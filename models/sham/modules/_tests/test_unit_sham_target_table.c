@@ -162,6 +162,7 @@ int test_refusals(void) {
        "line 2: '# h:' needs one finite number"},
   };
   const size_t before = memory_category_bytes(MEM_UTILITY);
+  const size_t before_io = memory_category_bytes(MEM_IO);
   for (size_t i = 0; i < COUNT(cases); i++) {
     struct ShamTargetTable table;
     TEST_ASSERT(sham_capture_log(), "tmpfile() opens a file for the log");
@@ -172,6 +173,7 @@ int test_refusals(void) {
       TEST_ASSERT(0, cases[i].name);
     }
     TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == before, cases[i].name);
+    TEST_ASSERT(memory_category_bytes(MEM_IO) == before_io, cases[i].name);
   }
 
   struct ShamTargetTable table;
