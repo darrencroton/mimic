@@ -43,7 +43,7 @@ Canonical build → run → check sequences (each uses one consistent selector p
 make
 ./mimic models/sage16/input/sage16_mini-millennium.yaml; echo "rc=$?"
 
-# SHAM stellar mass matching (horizontal only: the rank needs a whole snapshot, so use the fixture pair)
+# SHAM stellar mass matching on the horizontal fixture
 make MODEL=sham SIMULATION=micro-uchuu-ascii-horizontal
 ./mimic models/sham/input/sham_micro-uchuu-ascii-horizontal.yaml; echo "rc=$?"
 
@@ -67,7 +67,7 @@ make MODEL=halos-only SIMULATION=mini-millennium
 ./mimic models/halos-only/input/halos-only_mini-millennium.yaml; echo "rc=$?"
 ```
 
-`sham` matching runs and `hod` runs configured with a `post_snapshot` callback (the horizontal run files; the vertical `hod_mini-millennium.yaml` has none, so it writes no audit) are self-auditing: at INFO each output snapshot logs `HOD audit z=<z> hosts=<n> n_gal expected=<x> realised=<y> f_sat expected=<a> realised=<b>` or, for each matched quantity, a `SHAM floor` line and `SHAM audit quantity=<q> snapshot=<n> z=<z> candidates=<n> resolved=<n> assigned=<n> unresolved=<n> beyond=<n> ...` (`--verbose` adds the per-bin HOD lines), and a creating run's startup log carries the `Created-record identity space (...)` verdict. Both packages keep every halo row in the output as scaffold, so select the sample with `HODGhost == 0` or `ShamGhost == 0` (matched black holes: `BlackHoleMassStatus == 1`) before analysing (the plots do). Plot the one-epoch SHAM run with the plain `mimic-plot` command; the evolution stage is skipped for packages with no evolution figures (see `mimic-plots-and-analysis`).
+`sham` matching runs and `hod` runs configured with a `post_snapshot` callback (the horizontal run files; the vertical `hod_mini-millennium.yaml` has none, so it writes no audit) are self-auditing: at INFO each output snapshot logs `HOD audit z=<z> hosts=<n> n_gal expected=<x> realised=<y> f_sat expected=<a> realised=<b>` or, for each matched quantity, a `SHAM floor` line and `SHAM audit quantity=<q> snapshot=<n> z=<z> candidates=<n> resolved=<n> assigned=<n> unresolved=<n> beyond=<n> ...` (`--verbose` adds the per-bin HOD lines), and a creating run's startup log carries the `Created-record identity space (...)` verdict. The flags distinguish sample members from other surviving rows (`sham` seeds every resolved subhalo and retires orphans; `hod` retains its Type 0 and Type 1 scaffold rows and creates sample satellites separately), so select the sample with `HODGhost == 0` or `ShamGhost == 0` (matched black holes: `BlackHoleMassStatus == 1`) before analysing (the plots do). Plot the one-epoch SHAM run with the plain `mimic-plot` command; the evolution stage is skipped for packages with no evolution figures (see `mimic-plots-and-analysis`).
 
 ## Run-file walkthrough (sage16 on mini-millennium)
 
@@ -86,14 +86,14 @@ make MODEL=halos-only SIMULATION=mini-millennium
 | `modules.phases:` | Ordered user-named substep phases; phase names execute in YAML order, once per substep. Within a discrete phase, dispatch is grouped by processing mode: full-halo modules first, immediate event consumers, then by-galaxy modules; see the `mimic-modules` ordering law. At most one phase may be the rate phase, whose entries are all `process_rates`: its substep pass integrates every module's declared transfers as one system, with no module order (test-build fixtures only; no shipped run file configures one). sage16 has `galaxy_physics` then `satellite_mergers` (merger resolution emitting the `merger` event, consumed by `sage_quasar_mode` and `sage_starburst_feedback` in per-event mode) |
 | `modules.post_timestep:` | Modules run once per snapshot after substepping (empty for sage16) |
 | `modules.rate_integration:` | Optional settings of the rate phase (`scheme`, the two tolerances, the two budgets, `check_purity`); refused without a rate phase; keys in the `mimic-config-and-flags` reference. A failed rate segment ends the run and writes `<output_directory>/rate_failure_task<N>.txt` (not removed by a later successful run; contents and triage: `docs/USER-GUIDE.md`, Troubleshooting) |
-| `modules.post_snapshot:` | Optional, horizontal runs only: `process_snapshot` modules run once per snapshot over the whole population, before it is inherited from or written; recorded in `RunProperties/EnabledModules` with phase `post_snapshot` (absent in sage16 run files) |
-| `modules.parameters:` | Flat name→value map; every parameter a module declares must be present (no defaults — missing parameter fails that module's `init()`) |
+| `modules.post_snapshot:` | Optional, horizontal runs only: `process_snapshot` modules run once per snapshot, before it is inherited from or written, each call on its own task's rows (with more than one task the module must declare `snapshot_distribution: collective` and use the snapshot collectives for whole-population quantities); recorded in `RunProperties/EnabledModules` with phase `post_snapshot` (absent in sage16 run files) |
+| `modules.parameters:` | Flat name→value map; the core supplies no module-parameter defaults, and a missing required parameter fails that module's `init()` (a module may declare optional parameters or mutually exclusive alternatives and check which ones its configuration needs) |
 
 Unknown keys inside fixed-schema sections are rejected at startup (`model:`, `simulation:`, `input:`, `output:`, `plotting:`, and `modules:`). Top-level timestep keys (`SubSteps`, `TimestepScheme`, `MinDynamicSubsteps`, `MaxDynamicSubsteps`) are exact-spelling keys with no top-level whitelist, so a stray top-level key can be ignored; a key repeated in any mapping, the top level included, is refused at startup (naming the key, the mapping and the file). Use the `mimic-config-and-flags` skill when editing run-file structure.
 
 ### Empty pipeline and halos-only
 
-To run halo tracking with zero galaxy physics you have two equivalent routes:
+To run halo tracking with zero galaxy physics you have two routes. Both run core halo tracking; for the same population as the shipped `halos-only` configuration, use the same input and seeding settings:
 
 1. In any run file, empty the pipeline:
 
@@ -113,9 +113,9 @@ Deleting one line from `modules.phases:` is only safe for a self-contained modul
 - `sage_calculate_supernova_feedback` → `sage_apply_star_formation_supernova` (which also consumes `sage_calculate_star_formation`'s output)
 - `sage_apply_star_formation_supernova` produces `NewStellarMass`, consumed by `sage_apply_metal_enrichment`
 
-Rule: to disable a physics process, remove the whole coupled chain, and check each module's `module_info.yaml` `dependencies:` block first. Some modules also enforce ordering at init and will FATAL if their partner is missing or misordered — that failure is your friend; do not work around it. Missing parameters for enabled modules fail during module `init()`; an entry in `modules.parameters:` that no configured module reads is refused at startup, so disabling a module also means removing the keys only it read (`scripts/lint_parameter_usage.py` is a different check: it compares C parameter loads against `module_info.yaml`).
+Rule: to disable a physics process, remove the whole coupled chain, and check each module's `module_info.yaml` `dependencies:` block first. Some modules also enforce ordering at init and will FATAL if their partner is missing or misordered — that failure is your friend; do not work around it. Missing required parameters of enabled modules fail during module `init()`; an entry in `modules.parameters:` that no configured module reads is refused at startup, so disabling a module also means removing the keys only it read (`scripts/lint_parameter_usage.py` is a different check: it compares C parameter loads against `module_info.yaml`).
 
-A pipeline without the merger-resolution module (`sage_resolve_mergers_and_disruption`, `sage26_resolve_mergers_and_disruption`) keeps every orphan: the core turns a galaxy whose halo is no longer on a main branch into `Type` 2 and only a module removes it (by setting `Type` 3), so such a run writes many more galaxies and any count or all-galaxy statistic includes the orphans. Nothing warns of it.
+The core carries orphans forward until a module retires them (it turns a galaxy whose halo is no longer on a main branch into `Type` 2, and only a module removes it, by setting `Type` 3). Removing SAGE's merger-resolution module (`sage_resolve_mergers_and_disruption`, `sage26_resolve_mergers_and_disruption`) therefore retains its orphans, so such a run writes many more galaxies and any count or all-galaxy statistic includes them. Nothing warns of it. Other packages can have their own retirement rules.
 
 ## Horizontal runs
 
@@ -240,7 +240,7 @@ mpirun -np 4 ./mimic models/sage16/input/sage16_mini-millennium.yaml
 - **L-Halo binary guidance:** choose a rank count that divides the tree-file count (mini-millennium ships 8 files: 1, 2, 4, or 8 ranks) so no rank idles.
 - **Consistent-trees:** chunk identities are independent of the rank count (NTask), so output chunk numbering — and `--skip` resume — is stable if you rerun with a different `-np`.
 - Multi-rank logging: every rank logs, each line prefixed `task <n>:`; there are no per-rank log fallback files. Run metadata is written once, by rank 0, and a fatal error on any rank ends the whole job (`MPI_Abort`). After an aborted multi-rank vertical run, `--skip` redoes the partitions the abort left marked in flight, so no manual cleanup is needed; a horizontal run has no `--skip`, so delete its in-progress partitions before rerunning.
-- **Horizontal runs distribute by forest, not by file.** Launch from the repository root (`mpirun --oversubscribe` on a machine with fewer cores than ranks). Under `NTask > 1` each rank writes `<base>_<snap:03d>_task<task:03d>.hdf5` per requested snapshot (an empty partition when it holds no galaxies there) and rank 0 writes the master with `Snap<snap>/File<snap>_task<task>` links; at `-np 1` the names are the serial ones. Rank 0 logs the partition at INFO. `retention_memory_ceiling_mb` is per rank (per chunk, with `forest_chunks`), and chunks compose with ranks (each rank sweeps its own forests in `G` chunks, one at a time). A `post_snapshot` module must declare `snapshot_distribution: collective` (the `sham` matching modules and `hod_populate` do). To prove a change, compare a serial and an MPI output with `scripts/compare_cross_format_identity.py --compare-created`, or run `make tests-distributed`.
+- **Horizontal runs distribute by forest, not by file.** Launch from the repository root (`mpirun --oversubscribe` on a machine with fewer cores than ranks). Under `NTask > 1` each rank writes `<base>_<snap:03d>_task<task:03d>.hdf5` per requested snapshot (an empty partition when it holds no galaxies there) and rank 0 writes the master with `Snap<snap>/File<snap>_task<task>` links; at `-np 1` the names are the serial ones. Rank 0 logs the partition at INFO. `retention_memory_ceiling_mb` is per rank (per chunk, with `forest_chunks`), and chunks compose with ranks (each rank sweeps its own forests in `G` chunks, one at a time). With `NTask > 1`, every `post_snapshot` module must declare `snapshot_distribution: collective` (the `sham` matching modules and `hod_populate` do); a `serial_only` module requires one task. To prove a change, compare a serial and an MPI output with `scripts/compare_cross_format_identity.py --compare-created`, or run `make tests-distributed`.
 
 ## Chunked output
 
@@ -272,7 +272,7 @@ python plot/mimic-plot/mimic-plot.py --param-file=models/sage16/input/sage16_min
 
 - `output.snapshot_list: [63, 37, ...]` writes only those snapshots; empty list or omitted key = write all snapshots. It is not the scale-factor list (`input.snapshot_list_file`), and it does not change the width of a per-snapshot array property: every written galaxy carries all N elements, N being the entry count of the compiled simulation package's scale-factor list, and a run whose own `input.snapshot_list_file` has more entries is refused at start-up (`Snapshot list '<path>' has <n> entries, more than the <N> elements ...`).
 - Snapshot indices are defined by the simulation's `a_list` file (`simulations/<sim>/<sim>.a_list`): one scale factor per line, earliest → latest; line N (0-based) is snapshot N. The last line is normally a=1.0, i.e. z=0 — so for mini-millennium's 64 snapshots, snapshot 63 is z=0.
-- Selecting fewer snapshots changes only what is WRITTEN; the evolution is always computed through the full tree.
+- Mimic processes the full tree whatever `output.snapshot_list` selects. Modules can use that selection too: `sham` accumulates histories at every snapshot and matches only at output snapshots, and `hod` draws its occupation only at output snapshots.
 
 ## Provenance and maintenance
 
