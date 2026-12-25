@@ -37,8 +37,9 @@ rules are specific to this package:
 Stage 8, vertical-path preservation, is this file's own: the same vertical run
 built from the BASELINE_COMMIT reference commit, whose galaxy records must be
 byte-identical to HEAD's and whose HDF5 metadata must differ in exactly the
-permitted deltas (at the current anchor, the pinned UniqueGalaxyID description
-change) beyond six provenance attributes that carry no scientific content (the
+permitted deltas (at the current anchor, the pinned UniqueGalaxyID and Mvir
+description changes and the added ``RunProperties/MinDynamicSubsteps``
+attribute) beyond six provenance attributes that carry no scientific content (the
 build-provenance strings under ``/RunProperties/Version`` and the run end time).
 
 Worktrees and scratch outputs are removed on every exit path.
@@ -136,23 +137,32 @@ PROVENANCE_ATTR_PATHS = {
 #: classify()'s special cases, assert_output_schema_delta's `expected` set and the
 #: pinned texts below back to empty -- a fresh anchor starts with nothing yet to permit.
 #:
-#: "UniqueGalaxyID description": the core property's description gained the
-#: created-record namespace (strictly negative IDs), so the FieldMetadata row of
-#: every HDF5 file and the run-local output_schema.json field carry the text below
-#: instead of the baseline's. Nothing else about the property changed.
-PERMITTED_DELTAS = ("UniqueGalaxyID description",)
-
-#: The exact UniqueGalaxyID description text at BASELINE_COMMIT and at HEAD.
-UNIQUE_ID_DESCRIPTION_BEFORE = (
-    "Persistent run-scoped unique galaxy identifier across all snapshots "
-    "(creation_halonr + multiplier * (forestnr_global + 1), where multiplier is "
-    "simulation.unique_galaxy_id_multiplier, default 10^9, provenance attribute "
-    "UniqueGalaxyIDMultiplier)"
-)
-UNIQUE_ID_DESCRIPTION_AFTER = (
-    "Persistent run-scoped unique galaxy ID, creation_halonr + multiplier * "
-    "(forestnr_global + 1) for tree rows (multiplier = simulation.unique_galaxy_id_multiplier, "
-    "default 10^9) and strictly negative -(1 + ordinal + 1024 * host_key) for created records"
+#: "<field> description", one per PINNED_DESCRIPTIONS entry: the FieldMetadata row of every
+#: HDF5 file and the run-local output_schema.json field carry the HEAD text instead of the
+#: baseline's. UniqueGalaxyID's gained the created-record namespace (strictly negative IDs) and
+#: Mvir's now says which mass each row holds. Nothing else about either property changed.
+#: "MinDynamicSubsteps attribute": run metadata recorded under /RunProperties that
+#: the baseline does not carry; the galaxies do not depend on its presence.
+#: field name -> the exact description text (at BASELINE_COMMIT, at HEAD).
+PINNED_DESCRIPTIONS = {
+    "UniqueGalaxyID": (
+        "Persistent run-scoped unique galaxy identifier across all snapshots "
+        "(creation_halonr + multiplier * (forestnr_global + 1), where multiplier is "
+        "simulation.unique_galaxy_id_multiplier, default 10^9, provenance attribute "
+        "UniqueGalaxyIDMultiplier)",
+        "Persistent run-scoped unique galaxy ID, creation_halonr + multiplier * "
+        "(forestnr_global + 1) for tree rows (multiplier = simulation.unique_galaxy_id_multiplier, "
+        "default 10^9) and strictly negative -(1 + ordinal + 1024 * host_key) for created records",
+    ),
+    "Mvir": (
+        "Virial mass (M200c definition)",
+        "Virial mass: the catalogue's halo mass for a FoF central where non-negative, "
+        "else particle count times particle mass",
+    ),
+}
+PERMITTED_DELTAS = (
+    *(f"{name} description" for name in PINNED_DESCRIPTIONS),
+    "MinDynamicSubsteps attribute",
 )
 
 #: output_schema.json top-level keys excluded from assert_output_schema_delta.
@@ -349,12 +359,19 @@ def classify(delta: Delta) -> str | None:
         if provenance_paths is not None:
             return "provenance" if delta.objpath in provenance_paths else None
 
+    for name, (before, after) in PINNED_DESCRIPTIONS.items():
+        if (
+            item == f"FieldMetadata {name}.description"
+            and delta.objpath == "/RunProperties/FieldMetadata"
+            and delta.detail == f"{before} -> {after}"
+        ):
+            return f"{name} description"
     if (
-        item == "FieldMetadata UniqueGalaxyID.description"
-        and delta.objpath == "/RunProperties/FieldMetadata"
-        and delta.detail == f"{UNIQUE_ID_DESCRIPTION_BEFORE} -> {UNIQUE_ID_DESCRIPTION_AFTER}"
+        item == "attr MinDynamicSubsteps"
+        and delta.objpath == "/RunProperties"
+        and delta.detail == "added"
     ):
-        return "UniqueGalaxyID description"
+        return "MinDynamicSubsteps attribute"
     return None
 
 
@@ -430,8 +447,8 @@ def assert_output_schema_delta(baseline: RunOutput, head: RunOutput) -> None:
 
     Kept in step with PERMITTED_DELTAS: a change that appears in one and not the
     other means the schema writer and the HDF5 writer have diverged. At the
-    current anchor that is the UniqueGalaxyID description, whose before and after
-    text are pinned; it grows only alongside a new PERMITTED_DELTAS entry.
+    current anchor that is the PINNED_DESCRIPTIONS fields, whose before and after
+    texts are pinned; it grows only alongside a new PERMITTED_DELTAS entry.
 
     SCHEMA_PROVENANCE_KEYS is excluded before that comparison: it names a hash
     of the generator and its YAML inputs, not of the schema, so it moves on its
@@ -464,22 +481,20 @@ def assert_output_schema_delta(baseline: RunOutput, head: RunOutput) -> None:
 
     differences = [path for path in differences if path not in SCHEMA_PROVENANCE_KEYS]
 
-    expected = {".fields[UniqueGalaxyID].description"}
+    expected = {f".fields[{name}].description" for name in PINNED_DESCRIPTIONS}
     if set(differences) != expected:
         raise AssertionError(
             f"{head.schema_path()} differs from the {BASELINE_COMMIT} baseline in "
             f"{sorted(differences)}, expected exactly {sorted(expected)}"
         )
-    for side, schema, text in (
-        ("baseline", before, UNIQUE_ID_DESCRIPTION_BEFORE),
-        ("HEAD", after, UNIQUE_ID_DESCRIPTION_AFTER),
-    ):
-        described = [f["description"] for f in schema["fields"] if f["name"] == "UniqueGalaxyID"]
-        if described != [text]:
-            raise AssertionError(
-                f"the {side} output_schema.json UniqueGalaxyID description is {described}, "
-                f"expected exactly [{text!r}]"
-            )
+    for name, texts in PINNED_DESCRIPTIONS.items():
+        for side, schema, text in zip(("baseline", "HEAD"), (before, after), texts):
+            described = [f["description"] for f in schema["fields"] if f["name"] == name]
+            if described != [text]:
+                raise AssertionError(
+                    f"the {side} output_schema.json {name} description is {described}, "
+                    f"expected exactly [{text!r}]"
+                )
     log(f"  output_schema.json differs in exactly {sorted(expected)}")
 
 
@@ -531,7 +546,7 @@ class AsciiGate(ParityGate):
         log(f"  {records} galaxy records byte-identical to the {BASELINE_COMMIT} baseline")
 
         files = [(baseline_run.master, head_run.master)] + list(
-            zip(baseline_run.partitions(), head_run.partitions())
+            zip(baseline_run.partitions(), head_run.partitions(), strict=True)
         )
         deltas: list[Delta] = []
         for before_path, after_path in files:

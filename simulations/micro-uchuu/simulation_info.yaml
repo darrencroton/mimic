@@ -5,7 +5,7 @@
 # These were converted from the Consistent-Trees ASCII trees by sage-model, with
 # Len at the particle mass 0.0327 (set by convert/mimic-convert/lhalo_len.py),
 # and contain the same 440,651 forests and 22,580,924 halos as the ctrees
-# datasets. The 26-field L-Halo struct layout is identical to mini-Millennium.
+# datasets. The 104-byte L-Halo record layout is identical to mini-Millennium.
 
 input:
   first_file: 0

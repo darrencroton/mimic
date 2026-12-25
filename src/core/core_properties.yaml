@@ -126,7 +126,7 @@ halo_properties:
   - name: Mvir
     type: double
     units: 1e10 Msun/h
-    description: Virial mass (M200c definition)
+    description: "Virial mass: the catalogue's halo mass for a FoF central where non-negative, else particle count times particle mass"
     output: true
     init_source: calculate
     init_function: get_virial_mass

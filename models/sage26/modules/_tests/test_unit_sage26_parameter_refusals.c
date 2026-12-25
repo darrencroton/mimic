@@ -568,14 +568,11 @@ static void describe(const struct parameter_case *row, char *out, const size_t s
  * Checked for every parameter whose refusal row changes it: the open-ended numbers, the
  * supernova, ejection-efficiency and reionization parameters, every switch and the radial-grid
  * settings. The messages state the value ("EnergySN = -1e+51", "SFprescription = 7",
- * "H2RadialNBins = 24", "Yield = 1.5"). Two printing families produce them: the range helper in
- * parameter_helpers.h ("%s = %.4g out of valid range") and the modules' own validators, whose
- * format is "KEY = %g" for the doubles and %d for the integers. The check prints the value with
- * %g, which gives the text of %.4g only for a value of at most four significant digits whose
- * absolute value is below 1e4 or at least 1e6 (between them %.4g switches to exponent form: 1e+04
- * for 10000), and the text of %d and of H2RadialRMaxFactor's %.17g for the whole numbers and short
- * decimals the cases use; every value a row uses meets that condition. A nan or inf, which the
- * run-file loader refuses first, is quoted as read. A missing key has no value to name.
+ * "H2RadialNBins = 24", "Yield = 1.5"): the range helper in parameter_helpers.h prints %.10g,
+ * the modules' own validators %g, %.17g or %d. The check prints the value with %g, which gives
+ * the same text for every value a row uses (at most six significant digits, and below 1e6 or
+ * printed with %g by the module). A nan or inf, which the run-file loader refuses first, is
+ * quoted as read. A missing key has no value to name.
  */
 static int names_value(const struct parameter_case *row, const char *log) {
   static const char *const VALUE_NAMING[] = {"GlobalBaryonFraction",

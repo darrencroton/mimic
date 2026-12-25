@@ -685,7 +685,7 @@ int test_wide_slab_is_sized_before_load(void) {
  * @test    test_wide_output_snapshot_is_refused_before_load
  * @brief   A slab above INT_MAX rows at a requested output snapshot is refused
  *          before the reader loads it, because the output path caps a
- *          snapshot's record count at INT_MAX; no output file is created.
+ *          snapshot's global input halo count at INT_MAX; no output file is created.
  */
 int test_wide_output_snapshot_is_refused_before_load(void) {
   struct ChildResult result;
@@ -703,11 +703,10 @@ int test_wide_output_snapshot_is_refused_before_load(void) {
               "The refusal should come before the reader loads the slab");
   TEST_ASSERT(log_contains(&result, "Snapshot 0 holds 3000000000 halos and is a requested output "
                                     "snapshot") &&
-                  log_contains(&result, "caps a snapshot's record count at INT_MAX") &&
+                  log_contains(&result, "INT_MAX limit on a snapshot's global input halo count") &&
                   log_contains(&result, "Refused before allocation") &&
-                  log_contains(&result, "neither input.forest_chunks nor distribution over MPI "
-                                        "tasks lifts it"),
-              "The refusal should name the snapshot, the count, the INT_MAX record cap and "
+                  log_contains(&result, "applies regardless of task or chunk count"),
+              "The refusal should name the snapshot, the count, the INT_MAX limit and "
               "that neither chunking nor distribution lifts it");
   TEST_ASSERT(count_output_entries() == entries_before,
               "No output file should be created before the refusal");
@@ -761,8 +760,9 @@ int test_ceiling_refuses_retention_just_above(void) {
     snprintf(needle, sizeof(needle), "input.retention_memory_ceiling_mb ceiling of %" PRId64 " B",
              ceiling);
     TEST_ASSERT(log_contains(&result, needle), "The refusal should name the ceiling and its key");
-    TEST_ASSERT(log_contains(&result, "to hold it within the ceiling, raise input.forest_chunks"),
-                "The refusal should name input.forest_chunks as the lever");
+    TEST_ASSERT(
+        log_contains(&result, "to hold it within the ceiling, distribute over more MPI tasks"),
+        "The refusal should offer more MPI tasks as the lever");
     printf("  %" PRId64 " rows at a ceiling of %" PRId64 " B: refused before load\n", rows[i],
            ceiling);
     print_log_line(&result, "Snapshot 0 needs ");

@@ -13,7 +13,7 @@ Cosmology (Ωm 0.3089, ΩΛ 0.6911, h 0.6774), box size (140 Mpc/h) and particle
 
 ## The record
 
-Each file is the traditional headerless L-Halo layout: `int ntrees`, `int totNHalos`, `int` halo counts for each of the `ntrees` forests, then every forest's records back to back. The record is this package's own, not the 104-byte SAGE L-Halo record: the fourteen fields of `halo_properties.yaml` in that order, laid out as the C compiler lays out `struct RawHalo` (little-endian on the platforms Mimic supports), 88 bytes per halo.
+Each file starts with the L-Halo header: `int ntrees`, `int totNHalos`, `int` halo counts for each of the `ntrees` forests, then every forest's records back to back. The record is this package's own, not the 104-byte SAGE L-Halo record: the fourteen fields of `halo_properties.yaml` in that order, laid out as the C compiler lays out `struct RawHalo` (little-endian on the platforms Mimic supports), 88 bytes per halo.
 
 | Offset | Field | Type | Units |
 |---:|---|---|---|
@@ -33,13 +33,13 @@ Each file is the traditional headerless L-Halo layout: `int ntrees`, `int totNHa
 | 80 | `SnapNum` | int32 | snapshot index |
 | 84 | (padding) | 4 bytes | |
 
-Every value is the horizontal dataset's own, copied without a unit, type or convention change. Masses are float32 in **Msun/h**, not the SAGE convention of 1e10 Msun/h; Mimic's generated accessor converts them to its reference unit on read. `Len` and `Spin` are the stored values (the particle count `round(Mvir × 1e-10 / particle_mass)` and the specific angular momentum `J/Mvir`, raw `J` for a zero-mass halo), not re-derived. A halo's index is its position in its forest's records, which is its `HaloRankInForest` in the horizontal dataset: descending snapshot first, then each FoF group with its central first. `SnapNum` therefore never increases along a forest's records.
+The payload retains the horizontal dataset's units, storage types and conventions; the five links are translated from snapshot-local int64 indices to forest-local int32 indices. Masses are float32 in **Msun/h**, not the SAGE convention of 1e10 Msun/h; Mimic's generated accessor converts them to its reference unit on read. `Len` and `Spin` are the stored values (the particle count `round(Mvir × 1e-10 / particle_mass)` and the specific angular momentum `J/Mvir`, raw `J` for a zero-mass halo), not re-derived. A halo's index is its position in its forest's records, which is its `HaloRankInForest` in the horizontal dataset: descending snapshot first, then each FoF group with its central first. `SnapNum` therefore never increases along a forest's records.
 
-A change to `halo_properties.yaml` changes the record on disk: every converted dataset must then be rewritten, and the layout test below fails until its pinned offsets are updated.
+A change to the binary record layout in `halo_properties.yaml` changes the record on disk: every converted dataset must then be rewritten, and the layout test below fails until its pinned offsets are updated.
 
 ## Main branch, halo mass and `Len`
 
-The files copy the links, mass and `Len` of the horizontal dataset, so these are as [`shin-uchuu-ascii-horizontal`](../shin-uchuu-ascii-horizontal/README.md#main-branch-halo-mass-and-len) describes them: the main branch follows the most massive progenitor by the Consistent-Trees `mvir`; `M_Crit200` holds that `mvir`, not the M200c that `halo_properties.yaml` calls it; and `Len` is derived from it.
+The files copy the links, mass and `Len` of the horizontal dataset, so these are as [`shin-uchuu-ascii-horizontal`](../shin-uchuu-ascii-horizontal/README.md#main-branch-halo-mass-and-len) describes them: the main branch follows the most massive progenitor by the Consistent-Trees `mvir`; `M_Crit200` holds that `mvir`, the Rockstar virial mass; and `Len` is derived from it.
 
 ## Obtaining the data
 
@@ -75,7 +75,7 @@ The package's production dataset is the `shin-uchuu-ascii-horizontal` package's 
 | Tool and commit | `write_vertical_trees.py` at commit `944364d41044eda4201916bc38d1aaa00e2bb418`; every file was written at that commit with the converter's directory unmodified, each re-read and its SHA-256 checked before it was renamed |
 | Caps | 100,000,000 halos and 1,000,000 forests per file; a forest larger than the halo cap occupies its file alone |
 | Files | 361, `shin-uchuu-cut.0` to `shin-uchuu-cut.360`, 1,981,300,932,572 B in all; file 0 holds the 126,380,326-halo forest alone |
-| Record | 88 bytes, 14 fields, layout digest `ab04dcbae52ffd11b1e773fe3c9aafecc22371f4583eeadf2353930e5bdf5e64` (`halo_properties.yaml` md5 `095cc9a62a460f61530989325d8d9e24`) |
+| Record | 88 bytes, 14 fields, layout digest `ab04dcbae52ffd11b1e773fe3c9aafecc22371f4583eeadf2353930e5bdf5e64` (`halo_properties.yaml` md5 at that commit `095cc9a62a460f61530989325d8d9e24`) |
 | Plan | `file_plan.json` md5 `071b080f67ed9d2557c934605fc32859` |
 | Totals | 244,953,607 forests and 22,503,649,037 halos, the input's |
 
@@ -102,7 +102,7 @@ The identity is claimed for `sage16`. `halos-only` is gated at subset scale (see
 
 ## Running this package
 
-Shipped run files pair it with `halos-only` and `sage16`; they differ from the `shin-uchuu-ascii-horizontal` run files only in the header comment, `simulation.name` and `output_directory`, and declare no `input` section, so the package's `simulation_info.yaml` supplies the file range:
+Shipped run files pair it with `halos-only`, `sage16` and `sage26`; they differ from the `shin-uchuu-ascii-horizontal` run files only in the header comment, `simulation.name` and `output_directory`, and declare no `input` section, so the package's `simulation_info.yaml` supplies the file range:
 
 ```bash
 make MODEL=sage16 SIMULATION=shin-uchuu

@@ -26,7 +26,7 @@
 #include "error.h"
 #include "globals.h"
 #include "memory.h"          /* For mymalloc_cat, myfree */
-#include "module_registry.h" /* For PhaseModuleConfig and LoopMode */
+#include "module_registry.h" /* PhaseModuleConfig and processing-mode helpers */
 #include "proto.h"
 #include "rate_integrator.h"   /* enum RateScheme, RATE_DEFAULT_*, RATE_MIN_REJECTIONS_PER_STEP */
 #include "horizontal/reader.h" /* horizontal_reader_lookup, struct HorizontalReader */
@@ -59,9 +59,17 @@
 static yaml_node_t *get_mapping_value(yaml_document_t *doc, yaml_node_t *mapping, const char *key);
 static const char *get_scalar_value(yaml_node_t *node);
 static int is_yaml_null(const yaml_node_t *node);
+static const char *first_unknown_key(yaml_document_t *doc, yaml_node_t *mapping, const char *where,
+                                     const char *const *valid_keys, size_t num_valid_keys);
 static void reject_unknown_keys(yaml_document_t *doc, yaml_node_t *mapping,
                                 const char *section_name, const char *const *valid_keys,
                                 size_t num_valid_keys);
+static yaml_node_t *get_section(yaml_document_t *doc, yaml_node_t *mapping, const char *key,
+                                const char *name);
+static const char *get_text_value(yaml_document_t *doc, yaml_node_t *mapping, const char *key,
+                                  const char *name);
+static void copy_config_string(char *dst, const char *key, const char *value);
+static int64_t get_target_file_size_bytes(yaml_node_t *node);
 static int get_strict_int_value(yaml_node_t *node, const char *field_name);
 static int64_t get_strict_int64_value(yaml_node_t *node, const char *field_name);
 static double get_strict_double_value(yaml_node_t *node, const char *field_name);
@@ -185,14 +193,18 @@ static void refuse_repeated_keys(yaml_document_t *doc, yaml_node_t *node, char *
  * @brief   Open, load and check one YAML file through libyaml's document API
  *
  * Fatal when the file cannot be opened or parsed, when its root is not a mapping,
- * and when any mapping in it repeats a key (refuse_repeated_keys()), so every value
- * read afterwards is the only one of its name in its mapping.
+ * when any mapping in it repeats a key (refuse_repeated_keys()), so every value
+ * read afterwards is the only one of its name in its mapping, and when the root
+ * has a key that is not one of @p valid_keys.
  *
  * @param   yf      Handles to fill; release them with yaml_file_close()
  * @param   fname   Path of the file
  * @param   what    Kind of file, for messages (e.g. "parameter file")
+ * @param   valid_keys      Accepted top-level keys
+ * @param   num_valid_keys  Length of @p valid_keys
  */
-static void yaml_file_open(struct YamlFile *yf, const char *fname, const char *what) {
+static void yaml_file_open(struct YamlFile *yf, const char *fname, const char *what,
+                           const char *const *valid_keys, size_t num_valid_keys) {
   yf->fh = fopen(fname, "r");
   if (!yf->fh) {
     FATAL_ERROR("Cannot open %s '%s'", what, fname);
@@ -220,6 +232,12 @@ static void yaml_file_open(struct YamlFile *yf, const char *fname, const char *w
   char path[YAML_KEY_PATH_SIZE] = "";
   refuse_repeated_keys(&yf->document, yf->root, path, visited, what, fname);
   myfree(visited);
+
+  const char *unknown =
+      first_unknown_key(&yf->document, yf->root, fname, valid_keys, num_valid_keys);
+  if (unknown != NULL) {
+    FATAL_ERROR("%s '%s': unknown top-level key '%s'", what, fname, unknown);
+  }
 }
 
 static void yaml_file_close(struct YamlFile *yf) {
@@ -245,10 +263,21 @@ static int ProcessingOrderConfigured = 0;
  */
 void read_parameter_file(const char *fname) {
   struct YamlFile yf;
+  static const char *const valid_keys[] = {"simulation",
+                                           "output",
+                                           "input",
+                                           "model",
+                                           "plotting",
+                                           "modules",
+                                           "SubSteps",
+                                           "TimestepScheme",
+                                           "MinDynamicSubsteps",
+                                           "MaxDynamicSubsteps"};
 
   VERBOSE_LOG("Reading YAML parameter file: %s", fname);
 
-  yaml_file_open(&yf, fname, "parameter file");
+  yaml_file_open(&yf, fname, "parameter file", valid_keys,
+                 sizeof(valid_keys) / sizeof(valid_keys[0]));
   yaml_document_t *document = &yf.document;
   yaml_node_t *root = yf.root;
 
@@ -288,7 +317,7 @@ void read_parameter_file(const char *fname) {
    * may still point simulation.config at a smaller fixture or alternate input
    * range while keeping the compiled simulation property package fixed.
    */
-  section = get_mapping_value(document, root, "simulation");
+  section = get_section(document, root, "simulation", "simulation");
   if (section) {
     set_default_simulation_config_path(fname, document, section);
     if (strlen(MimicConfig.SimulationConfigPath) > 0) {
@@ -296,23 +325,23 @@ void read_parameter_file(const char *fname) {
     }
   }
 
-  section = get_mapping_value(document, root, "output");
+  section = get_section(document, root, "output", "output");
   if (section)
     parse_output_section(document, section);
 
-  section = get_mapping_value(document, root, "input");
+  section = get_section(document, root, "input", "input");
   if (section)
     parse_input_section(document, section);
 
-  section = get_mapping_value(document, root, "model");
+  section = get_section(document, root, "model", "model");
   if (section)
     parse_model_section(document, section);
 
-  section = get_mapping_value(document, root, "simulation");
+  section = get_section(document, root, "simulation", "simulation");
   if (section)
     parse_simulation_section(document, section);
 
-  section = get_mapping_value(document, root, "plotting");
+  section = get_section(document, root, "plotting", "plotting");
   if (section)
     parse_plotting_section(document, section);
 
@@ -363,7 +392,7 @@ void read_parameter_file(const char *fname) {
                 MimicConfig.MinDynamicSubsteps, MimicConfig.MaxDynamicSubsteps);
   }
 
-  section = get_mapping_value(document, root, "modules");
+  section = get_section(document, root, "modules", "modules");
   if (section)
     parse_modules_section(document, section);
 
@@ -414,7 +443,7 @@ static const char *get_scalar_value(yaml_node_t *node) {
  * @brief   Return 1 if node represents a YAML null value.
  *
  * Covers absent keys (NULL pointer), bare keys with no value (empty scalar),
- * and the explicit YAML null representations "null" and "~". All are
+ * and the explicit YAML null representations "null", "Null", "NULL" and "~". All are
  * semantically equivalent to "no value" and should be treated identically.
  */
 static int is_yaml_null(const yaml_node_t *node) {
@@ -423,27 +452,30 @@ static int is_yaml_null(const yaml_node_t *node) {
   if (node->type != YAML_SCALAR_NODE)
     return 0;
   const char *val = (const char *)node->data.scalar.value;
-  return !val || val[0] == '\0' || strcmp(val, "null") == 0 || strcmp(val, "~") == 0;
+  return !val || val[0] == '\0' || strcmp(val, "null") == 0 || strcmp(val, "Null") == 0 ||
+         strcmp(val, "NULL") == 0 || strcmp(val, "~") == 0;
 }
 
 /**
- * @brief   Reject unknown keys in sections whose schema is fixed.
+ * @brief   First key of @p mapping that is not one of @p valid_keys, or NULL
+ *
+ * Fatal on a key that is not a scalar, which can name nothing in a fixed schema.
+ * @p where names the mapping, or the file for its root, in that message. A node
+ * that is not a mapping has no keys.
  */
-static void reject_unknown_keys(yaml_document_t *doc, yaml_node_t *mapping,
-                                const char *section_name, const char *const *valid_keys,
-                                size_t num_valid_keys) {
+static const char *first_unknown_key(yaml_document_t *doc, yaml_node_t *mapping, const char *where,
+                                     const char *const *valid_keys, size_t num_valid_keys) {
   if (!mapping || mapping->type != YAML_MAPPING_NODE) {
-    return;
+    return NULL;
   }
 
   for (yaml_node_pair_t *pair = mapping->data.mapping.pairs.start;
        pair < mapping->data.mapping.pairs.top; pair++) {
-    yaml_node_t *key_node = yaml_document_get_node(doc, pair->key);
-    const char *key = get_scalar_value(key_node);
+    const char *key = get_scalar_value(yaml_document_get_node(doc, pair->key));
     int known = 0;
 
     if (key == NULL) {
-      continue;
+      FATAL_ERROR("%s has a key that is not a scalar", where);
     }
 
     for (size_t i = 0; i < num_valid_keys; i++) {
@@ -454,9 +486,71 @@ static void reject_unknown_keys(yaml_document_t *doc, yaml_node_t *mapping,
     }
 
     if (!known) {
-      FATAL_ERROR("Unknown key '%s.%s'", section_name, key);
+      return key;
     }
   }
+  return NULL;
+}
+
+/**
+ * @brief   Reject unknown keys in sections whose schema is fixed.
+ */
+static void reject_unknown_keys(yaml_document_t *doc, yaml_node_t *mapping,
+                                const char *section_name, const char *const *valid_keys,
+                                size_t num_valid_keys) {
+  const char *key = first_unknown_key(doc, mapping, section_name, valid_keys, num_valid_keys);
+  if (key != NULL) {
+    FATAL_ERROR("Unknown key '%s.%s'", section_name, key);
+  }
+}
+
+/**
+ * @brief   The mapping under @p key, or NULL when the key is absent or null
+ *
+ * Fatal when the value is anything else, which would otherwise be read as empty.
+ *
+ * @param   name    Full key name, for the message
+ */
+static yaml_node_t *get_section(yaml_document_t *doc, yaml_node_t *mapping, const char *key,
+                                const char *name) {
+  yaml_node_t *section = get_mapping_value(doc, mapping, key);
+  if (is_yaml_null(section)) {
+    return NULL;
+  }
+  if (section->type != YAML_MAPPING_NODE) {
+    FATAL_ERROR("%s must be a mapping of keys and values", name);
+  }
+  return section;
+}
+
+/**
+ * @brief   The text under @p key, or NULL when the key is absent
+ *
+ * Fatal on a list or mapping, which would otherwise leave the default in force.
+ *
+ * @param   name    Full key name, for the message
+ */
+static const char *get_text_value(yaml_document_t *doc, yaml_node_t *mapping, const char *key,
+                                  const char *name) {
+  yaml_node_t *node = get_mapping_value(doc, mapping, key);
+  if (node == NULL) {
+    return NULL;
+  }
+  if (node->type != YAML_SCALAR_NODE) {
+    FATAL_ERROR("%s must be a scalar, not a list or mapping", name);
+  }
+  return get_scalar_value(node);
+}
+
+/**
+ * @brief   Copy a run-file string into a MAX_STRING_LEN field; fatal if it does not fit
+ */
+static void copy_config_string(char *dst, const char *key, const char *value) {
+  const size_t length = strlen(value);
+  if (length >= MAX_STRING_LEN) {
+    FATAL_ERROR("%s is %zu bytes long; the limit is %d", key, length, MAX_STRING_LEN - 1);
+  }
+  memcpy(dst, value, length + 1);
 }
 
 /**
@@ -523,14 +617,7 @@ static enum TimestepScheme parse_timestep_scheme(const char *value) {
   return TIMESTEP_SCHEME_FIXED; /* unreachable */
 }
 
-/**
- * @brief   Resolve a run-file path with param-file-relative fallback.
- *
- * Absolute paths are used as-is. Relative paths are first tried exactly as
- * provided (normally repository-root-relative because runs are launched from
- * the repo root), then relative to the parameter file's parent directory. The
- * returned path is stored for metadata copying and later diagnostics.
- */
+/** @brief Format a path and fail if it does not fit the destination */
 static void snprintf_path(char *dst, size_t size, const char *what, const char *fmt, ...) {
   va_list ap;
   int written;
@@ -544,6 +631,14 @@ static void snprintf_path(char *dst, size_t size, const char *what, const char *
   }
 }
 
+/**
+ * @brief   Resolve a run-file path with param-file-relative fallback.
+ *
+ * Absolute paths are used as-is. Relative paths are first tried exactly as
+ * provided (normally repository-root-relative because runs are launched from
+ * the repo root), then relative to the parameter file's parent directory. The
+ * returned path is stored for metadata copying and later diagnostics.
+ */
 static void resolve_config_path(const char *path, const char *param_file, char *resolved,
                                 size_t resolved_size) {
   const char *last_slash;
@@ -606,18 +701,17 @@ static void set_simulation_package_paths(void) {
  */
 static void set_default_simulation_config_path(const char *param_file, yaml_document_t *doc,
                                                yaml_node_t *simulation_section) {
-  yaml_node_t *node;
   const char *str;
   char default_path[MAX_STRING_LEN];
 
-  node = get_mapping_value(doc, simulation_section, "name");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.SimulationName, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, simulation_section, "name", "simulation.name");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.SimulationName, "simulation.name", str);
     set_simulation_package_paths();
   }
 
-  node = get_mapping_value(doc, simulation_section, "config");
-  if (node && (str = get_scalar_value(node))) {
+  str = get_text_value(doc, simulation_section, "config", "simulation.config");
+  if (str != NULL) {
     resolve_config_path(str, param_file, MimicConfig.SimulationConfigPath,
                         sizeof(MimicConfig.SimulationConfigPath));
     return;
@@ -813,6 +907,21 @@ static double get_unit_scalar_value(yaml_document_t *doc, yaml_node_t *node, con
                              reference_label, field_name);
 }
 
+/** @brief output.target_file_size_mb in bytes; fatal unless positive and within int64_t */
+static int64_t get_target_file_size_bytes(yaml_node_t *node) {
+  const int64_t bytes_per_mb = 1024 * 1024;
+  const int64_t mb = get_strict_int64_value(node, "output.target_file_size_mb");
+  if (mb <= 0) {
+    FATAL_ERROR("output.target_file_size_mb must be positive");
+  }
+  if (mb > INT64_MAX / bytes_per_mb) {
+    FATAL_ERROR("output.target_file_size_mb is %" PRId64 " MB; the largest accepted value is "
+                "%" PRId64 " MB",
+                mb, INT64_MAX / bytes_per_mb);
+  }
+  return mb * bytes_per_mb;
+}
+
 /**
  * @brief   Parse output section
  */
@@ -827,20 +936,20 @@ static void parse_output_section(yaml_document_t *doc, yaml_node_t *section) {
   reject_unknown_keys(doc, section, "output", valid_keys,
                       sizeof(valid_keys) / sizeof(valid_keys[0]));
 
-  node = get_mapping_value(doc, section, "output_filename");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.OutputFileBaseName, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "output_filename", "output.output_filename");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.OutputFileBaseName, "output.output_filename", str);
     DEBUG_LOG("OutputFileBaseName = %s", str);
   }
 
-  node = get_mapping_value(doc, section, "output_directory");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.OutputDir, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "output_directory", "output.output_directory");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.OutputDir, "output.output_directory", str);
     DEBUG_LOG("OutputDir = %s", str);
   }
 
-  node = get_mapping_value(doc, section, "output_format");
-  if (node && (str = get_scalar_value(node))) {
+  str = get_text_value(doc, section, "output_format", "output.output_format");
+  if (str != NULL) {
     if (strcasecmp(str, "binary") == 0) {
       MimicConfig.OutputFormat = output_binary;
     } else if (strcasecmp(str, "hdf5") == 0) {
@@ -850,18 +959,16 @@ static void parse_output_section(yaml_document_t *doc, yaml_node_t *section) {
 #else
       MimicConfig.OutputFormat = output_hdf5;
 #endif
+    } else {
+      FATAL_ERROR("Unknown output.output_format '%s'. Valid values are binary, hdf5.", str);
     }
     DEBUG_LOG("OutputFormat = %s", str);
   }
 
   node = get_mapping_value(doc, section, "target_file_size_mb");
   if (node) {
-    int64_t mb = get_strict_int64_value(node, "output.target_file_size_mb");
-    if (mb <= 0) {
-      FATAL_ERROR("output.target_file_size_mb must be positive");
-    }
-    MimicConfig.TargetFileSize = mb * 1024LL * 1024LL;
-    DEBUG_LOG("TargetFileSize = %" PRId64 " (from %" PRId64 " MB)", MimicConfig.TargetFileSize, mb);
+    MimicConfig.TargetFileSize = get_target_file_size_bytes(node);
+    DEBUG_LOG("TargetFileSize = %" PRId64, MimicConfig.TargetFileSize);
   }
 
   node = get_mapping_value(doc, section, "forests_per_file");
@@ -914,13 +1021,8 @@ static void parse_simulation_output_section(yaml_document_t *doc, yaml_node_t *s
 
   node = get_mapping_value(doc, section, "target_file_size_mb");
   if (node) {
-    int64_t mb = get_strict_int64_value(node, "output.target_file_size_mb");
-    if (mb <= 0) {
-      FATAL_ERROR("output.target_file_size_mb must be positive");
-    }
-    MimicConfig.TargetFileSize = mb * 1024LL * 1024LL;
-    DEBUG_LOG("Simulation TargetFileSize default = %" PRId64 " (from %" PRId64 " MB)",
-              MimicConfig.TargetFileSize, mb);
+    MimicConfig.TargetFileSize = get_target_file_size_bytes(node);
+    DEBUG_LOG("Simulation TargetFileSize default = %" PRId64, MimicConfig.TargetFileSize);
   }
 
   node = get_mapping_value(doc, section, "forests_per_file");
@@ -968,14 +1070,14 @@ static void parse_input_section(yaml_document_t *doc, yaml_node_t *section) {
     DEBUG_LOG("LastFile = %d", MimicConfig.LastFile);
   }
 
-  node = get_mapping_value(doc, section, "tree_name");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.TreeName, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "tree_name", "input.tree_name");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.TreeName, "input.tree_name", str);
     DEBUG_LOG("TreeName = %s", str);
   }
 
-  node = get_mapping_value(doc, section, "tree_type");
-  if (node && (str = get_scalar_value(node))) {
+  str = get_text_value(doc, section, "tree_type", "input.tree_type");
+  if (str != NULL) {
     /* One key, two registries: forest-ordered readers first, then
        horizontal ones. The name sets are disjoint, so the order only fixes
        which registry answers first, never which reader a name resolves to.
@@ -997,29 +1099,28 @@ static void parse_input_section(yaml_document_t *doc, yaml_node_t *section) {
     MimicConfig.horizontal_reader = horizontal_reader;
     /* Horizontal readers derive their filenames from tree_name, so they carry no
        reader-owned extension. */
-    strncpy(MimicConfig.TreeExtension, reader != NULL ? reader->file_extension : "",
-            MAX_STRING_LEN - 1);
-    MimicConfig.TreeExtension[MAX_STRING_LEN - 1] = '\0';
+    copy_config_string(MimicConfig.TreeExtension, "the reader's file extension",
+                       reader != NULL ? reader->file_extension : "");
     DEBUG_LOG("tree_type = %s", str);
   }
 
-  node = get_mapping_value(doc, section, "processing_order");
-  if (node && (str = get_scalar_value(node))) {
+  str = get_text_value(doc, section, "processing_order", "input.processing_order");
+  if (str != NULL) {
     MimicConfig.ProcessingOrder = parse_processing_order(str);
     ProcessingOrderConfigured = 1;
     DEBUG_LOG("processing_order = %s",
               input_processing_order_name((enum InputProcessingOrder)MimicConfig.ProcessingOrder));
   }
 
-  node = get_mapping_value(doc, section, "simulation_dir");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.SimulationDir, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "simulation_dir", "input.simulation_dir");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.SimulationDir, "input.simulation_dir", str);
     DEBUG_LOG("SimulationDir = %s", str);
   }
 
-  node = get_mapping_value(doc, section, "snapshot_list_file");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.FileWithSnapList, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "snapshot_list_file", "input.snapshot_list_file");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.FileWithSnapList, "input.snapshot_list_file", str);
     DEBUG_LOG("FileWithSnapList = %s", str);
   }
 
@@ -1032,8 +1133,9 @@ static void parse_input_section(yaml_document_t *doc, yaml_node_t *section) {
   /* Consistent-Trees forest -> MPI-task load balancing (ignored by other
      readers). The ASCII reader splits forests uniformly regardless; the HDF5
      reader can weight by per-forest halo count. */
-  node = get_mapping_value(doc, section, "forest_distribution_scheme");
-  if (node && (str = get_scalar_value(node))) {
+  str = get_text_value(doc, section, "forest_distribution_scheme",
+                       "input.forest_distribution_scheme");
+  if (str != NULL) {
     const int scheme = forest_distribution_scheme_from_string(str);
     if (scheme < 0) {
       FATAL_ERROR("Unknown forest_distribution_scheme '%s'. Valid values are uniform, linear, "
@@ -1106,9 +1208,9 @@ static void parse_model_section(yaml_document_t *doc, yaml_node_t *section) {
   reject_unknown_keys(doc, section, "model", valid_keys,
                       sizeof(valid_keys) / sizeof(valid_keys[0]));
 
-  node = get_mapping_value(doc, section, "name");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.ModelName, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "name", "model.name");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.ModelName, "model.name", str);
     set_model_package_paths();
   }
 
@@ -1132,7 +1234,7 @@ static void parse_model_section(yaml_document_t *doc, yaml_node_t *section) {
 /**
  * @brief   Parse simulation section
  *
- * Parses simulation properties including cosmology and units subsections.
+ * Parses cosmology, unit-bearing simulation quantities and the galaxy ID multiplier.
  */
 static void parse_simulation_section(yaml_document_t *doc, yaml_node_t *section) {
   yaml_node_t *node, *cosmology;
@@ -1145,24 +1247,23 @@ static void parse_simulation_section(yaml_document_t *doc, yaml_node_t *section)
   reject_unknown_keys(doc, section, "simulation", valid_keys,
                       sizeof(valid_keys) / sizeof(valid_keys[0]));
 
-  node = get_mapping_value(doc, section, "name");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.SimulationName, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "name", "simulation.name");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.SimulationName, "simulation.name", str);
     set_simulation_package_paths();
   }
 
-  node = get_mapping_value(doc, section, "config");
-  if (node && (str = get_scalar_value(node))) {
+  str = get_text_value(doc, section, "config", "simulation.config");
+  if (str != NULL) {
     if (strlen(MimicConfig.SimulationConfigPath) == 0) {
-      strncpy(MimicConfig.SimulationConfigPath, str, MAX_STRING_LEN - 1);
-      MimicConfig.SimulationConfigPath[MAX_STRING_LEN - 1] = '\0';
+      copy_config_string(MimicConfig.SimulationConfigPath, "simulation.config", str);
     }
     /* Simulation config is pre-loaded before run-file sections so that run-file
      * values override simulation defaults. No second load here. */
   }
 
   /* Parse cosmology subsection */
-  cosmology = get_mapping_value(doc, section, "cosmology");
+  cosmology = get_section(doc, section, "cosmology", "simulation.cosmology");
   if (cosmology) {
     reject_unknown_keys(doc, cosmology, "simulation.cosmology", cosmology_keys,
                         sizeof(cosmology_keys) / sizeof(cosmology_keys[0]));
@@ -1222,7 +1323,6 @@ static void parse_simulation_section(yaml_document_t *doc, yaml_node_t *section)
  * @brief   Parse plotting package metadata.
  */
 static void parse_plotting_section(yaml_document_t *doc, yaml_node_t *section) {
-  yaml_node_t *node;
   const char *str;
   static const char *const valid_keys[] = {"profile"};
 
@@ -1230,9 +1330,9 @@ static void parse_plotting_section(yaml_document_t *doc, yaml_node_t *section) {
   reject_unknown_keys(doc, section, "plotting", valid_keys,
                       sizeof(valid_keys) / sizeof(valid_keys[0]));
 
-  node = get_mapping_value(doc, section, "profile");
-  if (node && (str = get_scalar_value(node))) {
-    strncpy(MimicConfig.PlottingProfilePath, str, MAX_STRING_LEN - 1);
+  str = get_text_value(doc, section, "profile", "plotting.profile");
+  if (str != NULL) {
+    copy_config_string(MimicConfig.PlottingProfilePath, "plotting.profile", str);
   }
 }
 
@@ -1241,21 +1341,23 @@ static void parse_plotting_section(yaml_document_t *doc, yaml_node_t *section) {
  */
 static void parse_simulation_config_file(const char *fname) {
   struct YamlFile yf;
+  static const char *const valid_keys[] = {"input", "output", "simulation"};
 
   VERBOSE_LOG("Reading simulation config file: %s", fname);
 
-  yaml_file_open(&yf, fname, "simulation config file");
+  yaml_file_open(&yf, fname, "simulation config file", valid_keys,
+                 sizeof(valid_keys) / sizeof(valid_keys[0]));
   yaml_document_t *document = &yf.document;
 
-  yaml_node_t *section = get_mapping_value(document, yf.root, "input");
+  yaml_node_t *section = get_section(document, yf.root, "input", "input");
   if (section)
     parse_input_section(document, section);
 
-  section = get_mapping_value(document, yf.root, "output");
+  section = get_section(document, yf.root, "output", "output");
   if (section)
     parse_simulation_output_section(document, section);
 
-  section = get_mapping_value(document, yf.root, "simulation");
+  section = get_section(document, yf.root, "simulation", "simulation");
   if (section)
     parse_simulation_section(document, section);
 
@@ -1306,7 +1408,7 @@ static void format_processing_mode_names(char *buffer, size_t size) {
  * it are checked by module_system_init(), before any module init().
  *
  * @param   doc         YAML document
- * @param   phase_node  Node for this phase (sequence of module:loop pairs)
+ * @param   phase_node  Sequence of module name and processing mode pairs
  * @param   config      Output: array of PhaseModuleConfig
  * @param   num_modules Output: number of modules in phase
  * @param   phase_name  Phase name for error messages
@@ -1537,15 +1639,6 @@ static void parse_rate_integration_section(yaml_document_t *doc, yaml_node_t *se
                 "relative_tolerance, absolute_tolerance, max_steps_per_segment, "
                 "max_rejections_per_step, check_purity)");
   }
-  /* reject_unknown_keys() skips a key that is not a scalar, so refuse one here first. */
-  for (yaml_node_pair_t *pair = section->data.mapping.pairs.start;
-       pair < section->data.mapping.pairs.top; pair++) {
-    if (get_scalar_value(yaml_document_get_node(doc, pair->key)) == NULL) {
-      FATAL_ERROR("modules.rate_integration has a key that is not a scalar; its keys are scheme, "
-                  "relative_tolerance, absolute_tolerance, max_steps_per_segment, "
-                  "max_rejections_per_step and check_purity");
-    }
-  }
   reject_unknown_keys(doc, section, "modules.rate_integration", valid_keys,
                       sizeof(valid_keys) / sizeof(valid_keys[0]));
   refuse_rate_integration_without_rate_phase();
@@ -1646,6 +1739,7 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section) {
   MimicConfig.num_post_timestep = 0;
   MimicConfig.post_snapshot = NULL;
   MimicConfig.num_post_snapshot = 0;
+  MimicConfig.NumModelParams = 0;
 
   /* Fixed lifecycle phases */
   node = get_mapping_value(doc, section, "pre_timestep");
@@ -1679,7 +1773,7 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section) {
     yaml_node_t *key = yaml_document_get_node(doc, pair->key);
     const char *key_name = get_scalar_value(key);
     if (key_name == NULL) {
-      continue;
+      FATAL_ERROR("modules has a key that is not a scalar");
     }
     if (strcmp(key_name, "pre_timestep") != 0 && strcmp(key_name, "post_timestep") != 0 &&
         strcmp(key_name, POST_SNAPSHOT_PHASE_NAME) != 0 && strcmp(key_name, "phases") != 0 &&
@@ -1742,15 +1836,11 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section) {
   }
 
   /* Parse parameters subsection */
-  parameters = get_mapping_value(doc, section, "parameters");
+  parameters = get_section(doc, section, "parameters", "modules.parameters");
   if (parameters) {
     DEBUG_LOG("Parsing modules.parameters subsection");
 
     /* Parameters are a simple mapping: param_name -> value */
-    if (parameters->type != YAML_MAPPING_NODE) {
-      FATAL_ERROR("modules.parameters section must be a mapping");
-    }
-
     yaml_node_pair_t *pair;
     int idx = 0;
 
@@ -1774,14 +1864,17 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section) {
         FATAL_ERROR("modules.parameters has more than %d entries", MAX_MODEL_PARAMS);
       }
       /* Store in ModelParams array */
-      strncpy(MimicConfig.ModelParams[idx].param_name, param_name, MAX_STRING_LEN - 1);
-      strncpy(MimicConfig.ModelParams[idx].value, param_value, MAX_STRING_LEN - 1);
+      char value_key[MAX_STRING_LEN + 32];
+      snprintf(value_key, sizeof(value_key), "modules.parameters.%s", param_name);
+      copy_config_string(MimicConfig.ModelParams[idx].param_name, "a modules.parameters name",
+                         param_name);
+      copy_config_string(MimicConfig.ModelParams[idx].value, value_key, param_value);
       DEBUG_LOG("Module parameter: %s = %s", param_name, param_value);
       idx++;
     }
 
     MimicConfig.NumModelParams = idx;
-    VERBOSE_LOG("Validated %d module parameters", idx);
+    VERBOSE_LOG("Read %d module parameters", idx);
   }
 }
 

@@ -81,7 +81,7 @@ halo_properties:
     type: float
     units: Msun/h
     h_convention: carried
-    description: Rockstar/Consistent-Trees Mvir (M200c), in native Msun/h
+    description: Consistent-Trees mvir (Rockstar virial mass), in native Msun/h
     provides_core_role: HaloMass
 
   # --- phase-space properties ---

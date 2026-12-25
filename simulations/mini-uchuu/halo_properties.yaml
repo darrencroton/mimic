@@ -3,7 +3,7 @@
 # Complete on-disk halo catalog record in file order, for the L-Halo binary
 # files made from the public Uchuu Consistent-Trees catalogues by
 # convert/mimic-convert/ctrees_to_lhalo.py, with Len at the particle mass 0.0327.
-# The 26-field struct layout is byte-identical to micro-uchuu and
+# The 104-byte record layout is byte-identical to micro-uchuu and
 # mini-Millennium; only cosmology, box size, and position range differ.
 #
 # Entry keys: name, source (if on-disk name differs), type, units,
@@ -56,7 +56,7 @@ halo_properties:
   - name: Len
     type: int
     units: particles
-    description: Number of particles in the catalog halo
+    description: Particle count derived as round(mvir / particle mass), not counted by the halo finder
     provides_core_role: Len
 
   # --- catalog masses ---
@@ -72,7 +72,7 @@ halo_properties:
     type: float
     units: 1e10 Msun/h
     h_convention: carried
-    description: Catalog spherical-overdensity halo mass, M200c
+    description: Consistent-Trees mvir (Rockstar virial mass) of the catalog halo
     provides_core_role: HaloMass
     notes: Interpreted as output Mvir for FoF centrals when non-negative; otherwise core uses Len times particle_mass; policy lives in C core, not enforced by this field
 

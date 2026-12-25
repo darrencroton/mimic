@@ -182,7 +182,7 @@ int test_init_refusals(void) {
       {"20", "-0.25", 1, length,
        "ShamMajorMergerRatio = -0.25 out of valid range (0, 1] - sham_halo_history: smaller"},
       {"20", "1.0001", 1, length,
-       "ShamMajorMergerRatio = 1 out of valid range (0, 1] - sham_halo_history: smaller"},
+       "ShamMajorMergerRatio = 1.0001 out of valid range (0, 1] - sham_halo_history: smaller"},
       {"20", "nan", 1, length, "ShamMajorMergerRatio"},
       {"20", "inf", 1, length, "ShamMajorMergerRatio"},
   };

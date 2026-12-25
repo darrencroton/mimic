@@ -66,7 +66,7 @@ halo_properties:
   - name: Len
     type: int
     units: particles
-    description: Number of particles in the catalog halo
+    description: Particle count derived as round(mvir / particle mass), not counted by the halo finder
     provides_core_role: Len
 
   # --- catalog mass (native L-Halo 1e10 Msun/h, float32) ---
@@ -74,7 +74,7 @@ halo_properties:
     type: float
     units: 1e10 Msun/h
     h_convention: carried
-    description: Catalog spherical-overdensity halo mass, M200c
+    description: Consistent-Trees mvir (Rockstar virial mass) of the catalog halo
     provides_core_role: HaloMass
 
   # --- output halo properties (copied from the tree) ---

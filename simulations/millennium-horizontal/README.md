@@ -63,7 +63,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_063.h5` and `forests.h5`
 
 ## Running this package
 
-Shipped run files pair this package with `halos-only` and `sage16`; `make generate` and `make validate-modules` pass for the `halos-only` pairing, and the package's parity gate covers `halos-only` only. The run files declare `input.first_file: 0` and `last_file: 511`, the files the dataset covers; the horizontal reader ignores them, and they set the range the output records and the files-processed numerator of `mimic-plot`'s volume fraction.
+Shipped run files pair this package with `halos-only`, `sage16` and `sage26`; `make generate` and `make validate-modules` pass for the `halos-only` pairing, and the package's parity gate covers `halos-only` only. The run files declare `input.first_file: 0` and `last_file: 511`, the files the dataset covers; the horizontal reader ignores them, and they set the range the output records and the files-processed numerator of `mimic-plot`'s volume fraction.
 
 ```bash
 make MODEL=halos-only SIMULATION=millennium-horizontal

@@ -27,9 +27,9 @@ the unchanged scripts/compare_cross_format_identity.py), the same files, HDF5 ob
 links and attributes, byte-equal datasets and ``metadata/output_schema.json``. The only permitted
 differences are named provenance (``RunProperties/Version`` build attributes, ``RunEndTime``,
 ``metadata/version_info.json``, worktree or scratch path prefixes), in the feature-empty leg the
-one added run-YAML line, and one pinned content delta against the current reference: the
-``UniqueGalaxyID`` description text (``PINNED_DESCRIPTION_FIELD`` below), which is bound to its
-exact before and after wording. The shared comparison also permits the
+one added run-YAML line, and the pinned content deltas against the current reference: the
+description texts of the fields ``PINNED_DESCRIPTIONS`` names below, each bound to its exact
+before and after wording. The shared comparison also permits the
 ``RunProperties/MinDynamicSubsteps`` attribute where only HEAD's master file holds it
 (``CANDIDATE_ONLY_ATTRIBUTES`` in ``tests/framework/parity_gate.py``). A mutation self-check proves
 the comparator rejects each defect.
@@ -100,7 +100,7 @@ from framework.parity_gate import (  # noqa: E402
 #: is an ancestor of HEAD that `git grep -E "$FEATURE_SYMBOLS" <commit> -- src scripts models`
 #: does not match, run this test with REFERENCE_COMMIT=<new> until it passes, then replace
 #: this full 40-character hash, record the move (old -> new, date, reason) here, and reset the
-#: pinned description delta below (a fresh reference carries the current description).
+#: pinned description deltas below (a fresh reference carries the current descriptions).
 REFERENCE_COMMIT_DEFAULT = "501bac12f654d9622b797bc9b26c536e5385aca2"
 
 FEATURE_PATHS = ("src", "scripts", "models")
@@ -125,30 +125,32 @@ MODULES_LINE = b"\nmodules:\n"
 EMPTY_LIST_LINE = b"  post_snapshot: []\n"
 EMPTY_LIST_LABEL = f"metadata/{RUN_FILE_NAME}: added 'post_snapshot: []' line"
 
-#: The one pinned content delta against the current reference, recorded 2026-10-04: the core
-#: UniqueGalaxyID property's description gained the created-record namespace (strictly negative
-#: IDs), so every HDF5 file's FieldMetadata row and the run-local output_schema.json field carry
-#: the AFTER text where the reference carries the BEFORE text, and output_schema.json's
-#: ``source_md5`` (the digest of the property metadata) follows it. Nothing else about the
-#: property, the table or the schema may differ; both texts are bound exactly. Separately, since
-#: 2026-12-10 this reference predates the ``RunProperties/MinDynamicSubsteps`` attribute, which
+#: The pinned content deltas against the current reference, field name -> (reference text, HEAD
+#: text). The core UniqueGalaxyID property's description gained the created-record namespace
+#: (strictly negative IDs), and Mvir's now says which mass each row holds. Every HDF5 file's
+#: FieldMetadata row and the run-local output_schema.json field carry the second text where the
+#: reference carries the first, and output_schema.json's ``source_md5`` (the digest of the property
+#: metadata) follows them. Nothing else about either property, the table or the schema may differ.
+#: Separately, this reference predates the ``RunProperties/MinDynamicSubsteps`` attribute, which
 #: only HEAD's master file holds; the shared comparison names it (``CANDIDATE_ONLY_ATTRIBUTES``).
-PINNED_DESCRIPTION_FIELD = "UniqueGalaxyID"
-UNIQUE_ID_DESCRIPTION_BEFORE = (
-    "Persistent run-scoped unique galaxy identifier across all snapshots "
-    "(creation_halonr + multiplier * (forestnr_global + 1), where multiplier is "
-    "simulation.unique_galaxy_id_multiplier, default 10^9, provenance attribute "
-    "UniqueGalaxyIDMultiplier)"
-)
-UNIQUE_ID_DESCRIPTION_AFTER = (
-    "Persistent run-scoped unique galaxy ID, creation_halonr + multiplier * "
-    "(forestnr_global + 1) for tree rows (multiplier = simulation.unique_galaxy_id_multiplier, "
-    "default 10^9) and strictly negative -(1 + ordinal + 1024 * host_key) for created records"
-)
-DESCRIPTION_LABEL = "RunProperties/FieldMetadata: pinned UniqueGalaxyID description"
-SCHEMA_DESCRIPTION_LABEL = (
-    "metadata/output_schema.json: pinned UniqueGalaxyID description and its source_md5"
-)
+PINNED_DESCRIPTIONS = {
+    "UniqueGalaxyID": (
+        "Persistent run-scoped unique galaxy identifier across all snapshots "
+        "(creation_halonr + multiplier * (forestnr_global + 1), where multiplier is "
+        "simulation.unique_galaxy_id_multiplier, default 10^9, provenance attribute "
+        "UniqueGalaxyIDMultiplier)",
+        "Persistent run-scoped unique galaxy ID, creation_halonr + multiplier * "
+        "(forestnr_global + 1) for tree rows (multiplier = simulation.unique_galaxy_id_multiplier, "
+        "default 10^9) and strictly negative -(1 + ordinal + 1024 * host_key) for created records",
+    ),
+    "Mvir": (
+        "Virial mass (M200c definition)",
+        "Virial mass: the catalogue's halo mass for a FoF central where non-negative, "
+        "else particle count times particle mass",
+    ),
+}
+DESCRIPTION_LABEL = "RunProperties/FieldMetadata: pinned descriptions"
+SCHEMA_DESCRIPTION_LABEL = "metadata/output_schema.json: pinned descriptions and their source_md5"
 
 #: Worktree registrations of this test above which a clean-up reminder is raised.
 REGISTRATION_WARNING = 50
@@ -325,7 +327,7 @@ def check_run_file(text: str, shipped: dict, model: str) -> None:
 
 
 def pinned_description_delta(left: numpy.ndarray, right: numpy.ndarray) -> bool:
-    """Two FieldMetadata tables that differ only in the pinned description cell (before -> after)."""
+    """Two FieldMetadata tables that differ only in the pinned description cells (old -> new)."""
     if left.dtype != right.dtype or left.shape != right.shape or left.dtype.names is None:
         return False
     if set(left.dtype.names) != {"field_name", "units", "description"}:
@@ -333,21 +335,21 @@ def pinned_description_delta(left: numpy.ndarray, right: numpy.ndarray) -> bool:
     for column in ("field_name", "units"):
         if canonical_bytes(left[column]) != canonical_bytes(right[column]):
             return False
-    changed = [i for i in range(len(left)) if left["description"][i] != right["description"][i]]
-    if len(changed) != 1:
-        return False
-    row = changed[0]
-    return (
-        left["field_name"][row].rstrip(b"\0") == PINNED_DESCRIPTION_FIELD.encode()
-        and left["description"][row].rstrip(b"\0") == UNIQUE_ID_DESCRIPTION_BEFORE.encode()
-        and right["description"][row].rstrip(b"\0") == UNIQUE_ID_DESCRIPTION_AFTER.encode()
-    )
+    changed = [
+        tuple(
+            cell.rstrip(b"\0").decode(errors="replace")
+            for cell in (left["field_name"][i], left["description"][i], right["description"][i])
+        )
+        for i in range(len(left))
+        if left["description"][i] != right["description"][i]
+    ]
+    return sorted(changed) == sorted((name, *texts) for name, texts in PINNED_DESCRIPTIONS.items())
 
 
 def pinned_schema_delta(left: bytes, right: bytes, base: OutputRun, other: OutputRun) -> bool:
-    """Two output_schema.json texts that differ only in the pinned description and source_md5.
+    """Two output_schema.json texts that differ only in the pinned descriptions and source_md5.
 
-    ``source_md5`` is the digest of the generator's inputs, so it moves with the description;
+    ``source_md5`` is the digest of the generator's inputs, so it moves with the descriptions;
     each side's value must be the digest its own build generated, never an arbitrary one.
     """
     try:
@@ -359,24 +361,25 @@ def pinned_schema_delta(left: bytes, right: bytes, base: OutputRun, other: Outpu
     for schema, run in ((before, base), (after, other)):
         if run.source_md5 is None or schema.get("source_md5") != run.source_md5:
             return False
-    pinned = [
-        [f for f in schema.get("fields", []) if f.get("name") == PINNED_DESCRIPTION_FIELD]
-        for schema in (before, after)
-    ]
-    if len(pinned[0]) != 1 or len(pinned[1]) != 1:
-        return False
-    if (
-        pinned[0][0].get("description") != UNIQUE_ID_DESCRIPTION_BEFORE
-        or pinned[1][0].get("description") != UNIQUE_ID_DESCRIPTION_AFTER
-    ):
-        return False
-    pinned[0][0]["description"] = pinned[1][0]["description"]
+    for name, (old_text, new_text) in PINNED_DESCRIPTIONS.items():
+        pinned = [
+            [f for f in schema.get("fields", []) if f.get("name") == name]
+            for schema in (before, after)
+        ]
+        if len(pinned[0]) != 1 or len(pinned[1]) != 1:
+            return False
+        if (
+            pinned[0][0].get("description") != old_text
+            or pinned[1][0].get("description") != new_text
+        ):
+            return False
+        pinned[0][0]["description"] = new_text
     before["source_md5"] = after.get("source_md5")
     return before == after
 
 
 def dataset_delta(leaf: str, left: numpy.ndarray, right: numpy.ndarray) -> str | None:
-    """The one permitted dataset delta: the pinned UniqueGalaxyID description in FieldMetadata."""
+    """The one permitted dataset delta: the pinned descriptions in FieldMetadata."""
     if leaf == "FieldMetadata" and pinned_description_delta(left, right):
         return DESCRIPTION_LABEL
     return None
@@ -462,8 +465,12 @@ class Identity:
         shipped = {
             commit: git("show", f"{commit}:{TEMPLATE}").stdout for commit in (reference, head)
         }
-        if shipped[reference] != shipped[head]:
-            raise AssertionError(f"{TEMPLATE} differs between the reference and the feature tree")
+        # Compared as ordered text: Mimic executes phases and modules in the order written.
+        ordered = {commit: json.dumps(yaml.safe_load(text)) for commit, text in shipped.items()}
+        if ordered[reference] != ordered[head]:
+            raise AssertionError(
+                f"{TEMPLATE} has other settings at the reference than in the feature tree"
+            )
         self.template = shipped[head]
         self.commits = {"reference": reference, "feature": head}
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -842,23 +849,35 @@ def set_description(field_name: str, text: str) -> Callable[[h5py.File], None]:
 
 
 def pinned_description_on_base(base: OutputRun, _run: OutputRun) -> None:
-    """The baseline copy carries the reference's description: the one pinned delta. Both copies
+    """The baseline copy carries the reference's descriptions: the pinned deltas. Both copies
     keep the source digest their build generated, which the comparison binds each side to."""
     for path in sorted(base.directory.glob("*.hdf5")):
         with h5py.File(path, "r+") as handle:
             if "RunProperties/FieldMetadata" in handle:
-                set_description(PINNED_DESCRIPTION_FIELD, UNIQUE_ID_DESCRIPTION_BEFORE)(handle)
+                for name, (old_text, _new_text) in PINNED_DESCRIPTIONS.items():
+                    set_description(name, old_text)(handle)
     schema_path = base.directory / "metadata" / "output_schema.json"
     schema = json.loads(schema_path.read_text())
-    pinned = [f for f in schema["fields"] if f["name"] == PINNED_DESCRIPTION_FIELD]
-    if len(pinned) != 1:
-        raise AssertionError(f"output_schema.json names {len(pinned)} {PINNED_DESCRIPTION_FIELD}")
-    pinned[0]["description"] = UNIQUE_ID_DESCRIPTION_BEFORE
+    for name, (old_text, _new_text) in PINNED_DESCRIPTIONS.items():
+        pinned = [f for f in schema["fields"] if f["name"] == name]
+        if len(pinned) != 1:
+            raise AssertionError(f"output_schema.json names {len(pinned)} {name}")
+        pinned[0]["description"] = old_text
     schema_path.write_text(json.dumps(schema, indent=2) + "\n")
 
 
+def beside_pinned(change: Change) -> Change:
+    """``change`` made on top of the pinned deltas."""
+
+    def composed(base: OutputRun, run: OutputRun) -> None:
+        pinned_description_on_base(base, run)
+        change(base, run)
+
+    return composed
+
+
 def pinned_description_wrong_digest(base: OutputRun, run: OutputRun) -> None:
-    """The pinned delta beside a candidate digest that is not the one its build generated."""
+    """The pinned deltas beside a candidate digest that is not the one its build generated."""
     pinned_description_on_base(base, run)
     schema_path = run.directory / "metadata" / "output_schema.json"
     schema = json.loads(schema_path.read_text())
@@ -867,15 +886,15 @@ def pinned_description_wrong_digest(base: OutputRun, run: OutputRun) -> None:
 
 
 def other_description_changed(handle: h5py.File) -> None:
-    """A description change on a field other than the pinned one."""
+    """A description change on a field with no pinned delta."""
     values = handle["RunProperties/FieldMetadata"][()]
     others = [
         i
         for i in range(len(values))
-        if values["field_name"][i].rstrip(b"\0") != PINNED_DESCRIPTION_FIELD.encode()
+        if values["field_name"][i].rstrip(b"\0").decode() not in PINNED_DESCRIPTIONS
     ]
     if not others:
-        raise AssertionError("FieldMetadata has no field other than the pinned one")
+        raise AssertionError("FieldMetadata has no field without a pinned delta")
     values["description"][others[0]] = b"X"
     handle["RunProperties/FieldMetadata"][...] = values
 
@@ -1014,25 +1033,25 @@ def mutation_cases(source: OutputRun) -> list[Case]:
         ("an altered output schema", schema, "output schema differs"),
         ("source_md5 changed alone", md5_only, "output schema differs"),
         (
-            "the pinned UniqueGalaxyID description delta",
+            "the pinned description deltas",
             pinned_description_on_base,
             None,
             False,
             (DESCRIPTION_LABEL, SCHEMA_DESCRIPTION_LABEL),
         ),
         (
-            "the pinned description beside a digest its build did not generate",
+            "the pinned descriptions beside a digest its build did not generate",
             pinned_description_wrong_digest,
             "output schema differs",
         ),
         (
             "a description changed on another field",
-            on_master(other_description_changed),
+            beside_pinned(on_master(other_description_changed)),
             bytes_needle,
         ),
         (
-            "the pinned field described with other text",
-            on_master(set_description(PINNED_DESCRIPTION_FIELD, "X")),
+            "a pinned field described with other text",
+            beside_pinned(on_master(set_description("Mvir", "X"))),
             bytes_needle,
         ),
         ("a metadata file changed beyond its path prefix", sim_changed, "beyond the path prefix"),

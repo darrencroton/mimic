@@ -106,10 +106,10 @@
     if (!((value) > (min) && (value) <= (max))) {                                                  \
       const char *range_context_ = (context);                                                      \
       if (range_context_ != NULL && *range_context_ != '\0') {                                     \
-        ERROR_LOG("%s = %.4g out of valid range (%.4g, %.4g] - %s", param, (double)(value),        \
+        ERROR_LOG("%s = %.10g out of valid range (%.10g, %.10g] - %s", param, (double)(value),     \
                   (double)(min), (double)(max), range_context_);                                   \
       } else {                                                                                     \
-        ERROR_LOG("%s = %.4g out of valid range (%.4g, %.4g]", param, (double)(value),             \
+        ERROR_LOG("%s = %.10g out of valid range (%.10g, %.10g]", param, (double)(value),          \
                   (double)(min), (double)(max));                                                   \
       }                                                                                            \
       return -1;                                                                                   \
@@ -130,10 +130,10 @@
     if (!((value) >= (min) && (value) <= (max))) {                                                 \
       const char *range_context_ = (context);                                                      \
       if (range_context_ != NULL && *range_context_ != '\0') {                                     \
-        ERROR_LOG("%s = %.4g out of valid range [%.4g, %.4g] - %s", param, (double)(value),        \
+        ERROR_LOG("%s = %.10g out of valid range [%.10g, %.10g] - %s", param, (double)(value),     \
                   (double)(min), (double)(max), range_context_);                                   \
       } else {                                                                                     \
-        ERROR_LOG("%s = %.4g out of valid range [%.4g, %.4g]", param, (double)(value),             \
+        ERROR_LOG("%s = %.10g out of valid range [%.10g, %.10g]", param, (double)(value),          \
                   (double)(min), (double)(max));                                                   \
       }                                                                                            \
       return -1;                                                                                   \

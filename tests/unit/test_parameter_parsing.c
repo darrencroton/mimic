@@ -1443,6 +1443,96 @@ int test_repeated_keys_are_refused(void) {
   return TEST_PASS;
 }
 
+/** @brief Write @p text to the fixture file @p path; 0 on success */
+static int write_text_fixture(const char *path, const char *text) {
+  FILE *fp = fopen(path, "w");
+  if (fp == NULL) {
+    return -1;
+  }
+  fputs(text, fp);
+  return fclose(fp);
+}
+
+/**
+ * @test    test_malformed_run_structure_is_refused
+ * @brief   Unknown or non-scalar keys, sections that are not mappings, an unknown output format,
+ *          an overflowing file size and a string too long for its field each stop the parse
+ *
+ * Each row is a whole run file (and, where given, the simulation config it names), refused at
+ * the first fault. The all-null row passes every section and stops only at the missing keys.
+ */
+int test_malformed_run_structure_is_refused(void) {
+  const char *run_path = "archive/test-fixtures/test_refused_run.yaml";
+  const char *simulation_path = "archive/test-fixtures/test_refused_simulation.yaml";
+  const char *names_simulation =
+      "simulation:\n  config: archive/test-fixtures/test_refused_simulation.yaml\n";
+  char long_value[MAX_STRING_LEN + 1];
+  char long_directory[MAX_STRING_LEN + 64];
+  char long_parameter[MAX_STRING_LEN + 64];
+
+  memset(long_value, 'a', MAX_STRING_LEN);
+  long_value[MAX_STRING_LEN] = '\0';
+  snprintf(long_directory, sizeof(long_directory), "output:\n  output_directory: %s\n", long_value);
+  snprintf(long_parameter, sizeof(long_parameter), "modules:\n  parameters:\n    Long: %s\n",
+           long_value);
+
+  const struct {
+    const char *run;
+    const char *simulation; /* contents of the simulation config, or NULL */
+    const char *refusal;
+  } rows[] = {
+      {"Modules: {}\n", NULL, "unknown top-level key 'Modules'"},
+      {"? [a]\n: 1\n", NULL, "has a key that is not a scalar"},
+      {"model: 5\n", NULL, "model must be a mapping"},
+      {"simulation: name\n", NULL, "simulation must be a mapping"},
+      {"input: [1]\n", NULL, "input must be a mapping"},
+      {"output: 5\n", NULL, "output must be a mapping"},
+      {"plotting: []\n", NULL, "plotting must be a mapping"},
+      {"modules: none\n", NULL, "modules must be a mapping"},
+      {"simulation:\n  cosmology: 5\n", NULL, "simulation.cosmology must be a mapping"},
+      {"model:\nsimulation:\ninput:\noutput:\nplotting:\nmodules:\n  parameters:\n", NULL,
+       "Required parameter 'output.output_directory' missing"},
+      {"simulation:\n  config: [x.yaml]\n", NULL, "simulation.config must be a scalar"},
+      {"input:\n  simulation_dir: [/x]\n", NULL, "input.simulation_dir must be a scalar"},
+      {"output:\n  ? [a]\n  : 1\n", NULL, "output has a key that is not a scalar"},
+      {"modules:\n  ? [a]\n  : 1\n", NULL, "modules has a key that is not a scalar"},
+      {"output:\n  output_format: hfd5\n", NULL, "Unknown output.output_format 'hfd5'"},
+      {"output:\n  output_format: [hdf5]\n", NULL, "output.output_format must be a scalar"},
+      {"output:\n  target_file_size_mb: 8796093022208\n", NULL,
+       "output.target_file_size_mb is 8796093022208 MB"},
+      {names_simulation, "output:\n  target_file_size_mb: 8796093022208\n",
+       "output.target_file_size_mb is 8796093022208 MB"},
+      {names_simulation, "Output: {}\n", "unknown top-level key 'Output'"},
+      {names_simulation, "input: 5\n", "input must be a mapping"},
+      {long_directory, NULL, "output.output_directory is 1024 bytes long; the limit is 1023"},
+      {long_parameter, NULL, "modules.parameters.Long is 1024 bytes long"},
+  };
+
+  /* ===== SETUP ===== */
+  setup_test();
+  TEST_ASSERT((mkdir("archive", 0777) == 0 || errno == EEXIST) &&
+                  (mkdir("archive/test-fixtures", 0777) == 0 || errno == EEXIST),
+              "Should create the fixture directory");
+
+  /* ===== EXECUTE / VALIDATE ===== */
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    TEST_ASSERT(write_text_fixture(run_path, rows[r].run) == 0, rows[r].refusal);
+    if (rows[r].simulation != NULL) {
+      TEST_ASSERT(write_text_fixture(simulation_path, rows[r].simulation) == 0, rows[r].refusal);
+    }
+    const int result = read_parameter_file_fatal_message_contains(run_path, rows[r].refusal);
+    if (result != 1) {
+      printf("  not refused with: %s\n", rows[r].refusal);
+    }
+    TEST_ASSERT(result == 1, rows[r].refusal);
+  }
+
+  /* ===== CLEANUP ===== */
+  teardown_test();
+
+  return TEST_PASS;
+}
+
 /**
  * @test    test_model_parameter_rejects_non_finite_double
  * @brief   model_get_double() refuses nan, inf and -inf, as the run-file top-level parser does
@@ -2543,6 +2633,7 @@ int main(int argc, char **argv) {
   TEST_RUN(test_min_dynamic_substeps_default_and_explicit);
   TEST_RUN(test_substep_keys_reject_out_of_range_values);
   TEST_RUN(test_repeated_keys_are_refused);
+  TEST_RUN(test_malformed_run_structure_is_refused);
   TEST_RUN(test_model_parameter_rejects_non_finite_double);
   TEST_RUN(test_integer_parameters);
   TEST_RUN(test_float_parameters);

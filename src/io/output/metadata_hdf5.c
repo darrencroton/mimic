@@ -192,12 +192,10 @@ static void write_parameters_metadata(hid_t parent_group_id) {
  *
  * @param   parent_group_id   RunProperties group to attach the attribute to
  *
- * Every output record carries a UniqueGalaxyID encoded as
- * `halonr + multiplier * (forestnr_global + 1)`, so a file that does not record
- * the multiplier cannot be decomposed back into its components. The master file
- * gets the same attribute through its configuration table in
- * store_run_properties(); per-file outputs write it here because their metadata
- * path is separate and must stay self-contained.
+ * Catalogue-derived IDs encode halo_rank + multiplier * (forest_index + 1), so
+ * decoding them requires the run's multiplier. Module-created records use the
+ * separate negative encoding of galaxy_id.h. The master file records the
+ * multiplier through store_run_properties().
  */
 static void write_unique_galaxy_id_multiplier(hid_t parent_group_id) {
   hsize_t dims = 1;
@@ -313,11 +311,9 @@ static void module_entry_visitor(const char *phase_name, struct PhaseModuleConfi
  * Creates an EnabledModules compound dataset containing the complete pipeline
  * configuration: one row per module instance with its name, execution phase
  * (pre_timestep, user-named substep phase, post_timestep, or post_snapshot),
- * and processing mode, in execution order (for_each_phase). post_snapshot rows
- * follow every FoF-phase row and exist only when that phase is configured, so
- * a run without snapshot modules records exactly the rows it did before the
- * phase existed. If a module appears in multiple phases, it has multiple
- * entries.
+ * and processing mode, in for_each_phase() order. Configured post_snapshot
+ * entries follow the FoF phases. A module listed in several phases has one row
+ * per occurrence.
  */
 static void write_enabled_modules(hid_t parent_group_id) {
   hid_t dataset_id, dataspace_id, rowtype, str_type;
@@ -431,11 +427,9 @@ static void fill_contract_cb(const char *phase, const char *consumer, const char
  * - event_name:      Human-readable event name (e.g., "merger")
  * - event_id:        Generated numeric event ID
  *
- * This makes event wiring explicit in output for reproducibility.
  * If no event contracts are configured, no dataset is written.
  *
- * Vision Principle 7 (Preserve reproducibility): Event contracts are resolved
- * at startup and recorded here so runs remain self-describing.
+ * Recording the resolved subscriptions makes event wiring reproducible.
  */
 static void write_event_contracts(hid_t parent_group_id) {
   hid_t dataset_id, dataspace_id, rowtype, str_type;
@@ -782,12 +776,11 @@ static void write_rate_integration(hid_t parent_group_id) {
  *
  * @param   file_id   HDF5 file ID for per-file output
  *
- * Creates a RunProperties group in per-file outputs containing version
- * information and runtime parameters. This makes each output file self-
- * contained and analyzable without the master file.
+ * Each partition records its pipeline, model parameters, identity encoding,
+ * redshift mapping and field schema. The master also records the simulation
+ * configuration, including BoxSize and Hubble_h.
  *
- * Vision Principle 4 (Single Source of Truth): Metadata is written by
- * calling the same helper functions used for master file, maintaining DRY.
+ * The per-file and master writers share the pipeline and schema helpers.
  */
 void write_perfile_metadata(hid_t file_id) {
   hid_t props_group_id;
@@ -798,7 +791,7 @@ void write_perfile_metadata(hid_t file_id) {
     FATAL_ERROR("Failed to create RunProperties group in per-file HDF5 output");
   }
 
-  /* Write essential metadata for self-containment (same order as master) */
+  /* Metadata carried by every partition. */
   write_version_metadata(props_group_id);            /* Identity */
   write_enabled_modules(props_group_id);             /* Configuration */
   write_event_contracts(props_group_id);             /* Configuration: event wiring */
@@ -827,10 +820,8 @@ void write_perfile_metadata(hid_t file_id) {
  * configuration as attributes. Uses a local parameter table for generic,
  * physics-agnostic iteration over MimicConfig fields (Vision Principle #1).
  *
- * The table-driven approach ensures:
- * - Core code doesn't hardcode specific parameter names
- * - Adding/removing config fields only requires updating the local table
- * - Maintains separation between core infrastructure and configuration
+ * The descriptor table maps ordinary configuration attributes to their
+ * MimicConfig fields. Conditional and derived attributes have separate writers.
  *
  * Note: OutputDir is intentionally excluded (may contain sensitive paths)
  */
@@ -879,8 +870,7 @@ void store_run_properties(hid_t master_file_id) {
       {"TargetFileSize", CONFIG_PARAM_INT64, &MimicConfig.TargetFileSize},
       {"ForestsPerFile", CONFIG_PARAM_INT64, &MimicConfig.ForestsPerFile},
 
-      /* Identity encoding: without this, output UniqueGalaxyIDs cannot be
-         decomposed back into (halonr, forestnr_global). */
+      /* Forest multiplier for decoding catalogue-derived UniqueGalaxyIDs. */
       {"UniqueGalaxyIDMultiplier", CONFIG_PARAM_INT64, &MimicConfig.UniqueGalaxyIDMultiplier},
 
       /* Units */

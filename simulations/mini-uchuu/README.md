@@ -3,7 +3,7 @@
 This package runs Mimic against the mini-Uchuu merger trees in L-Halo binary format (`lhalo_binary` reader). mini-Uchuu is the intermediate-box tier of the Uchuu suite: 400 Mpc/h box, same particle mass and cosmology as micro-Uchuu, 25,843,142 forests.
 
 - `simulation_info.yaml`: tree input paths, snapshot list path, cosmology, units, box size, and particle mass
-- `halo_properties.yaml`: 26-field L-Halo struct, identical layout to `simulations/micro-uchuu/` and `simulations/mini-millennium/` (only cosmology, box size, and position range differ)
+- `halo_properties.yaml`: 104-byte L-Halo record, identical layout to `simulations/micro-uchuu/` and `simulations/mini-millennium/`
 - `mini-uchuu.a_list`: 50 snapshot scale factors (a=0.066964 to a=0.999887)
 - `snapshots/`: symlink to your local copy of the tree data directory
 - `plot_profile.yaml`: simulation-specific plotting axis limits and defaults
@@ -11,7 +11,7 @@ This package runs Mimic against the mini-Uchuu merger trees in L-Halo binary for
 
 **Data files required in `snapshots/`:**
 
-128 binary files (151.0 GB total), made from the public Uchuu Consistent-Trees catalogues by `convert/mimic-convert/ctrees_to_lhalo.py`, with `Len` at the particle mass 0.0327; `ctrees_to_lhalo.py --particle-mass 0.0327` regenerates them ([the converter manual's example](../../convert/mimic-convert/CTREES-TO-LHALO.md#example-the-mini-uchuu-set)):
+128 binary files (151.0 GB total), made from the public Uchuu Consistent-Trees catalogues by `convert/mimic-convert/ctrees_to_lhalo.py`, with `Len` derived using a particle mass of `0.0327 × 10^10 Msun/h`. Regenerate them with [the converter manual's mini-Uchuu command](../../convert/mimic-convert/CTREES-TO-LHALO.md#example-the-mini-uchuu-set):
 ```text
 Uchuu400_Planck_lhalo_binary.0
 Uchuu400_Planck_lhalo_binary.1
@@ -21,7 +21,7 @@ Uchuu400_Planck_lhalo_binary.127
 
 Earlier copies carry the flyby-demotion signature and are superseded; `convert_trees.py ingest` refuses them.
 
-**Mirror maintenance:** `halo_properties.yaml` follows the `simulations/micro-uchuu/` and `simulations/mini-millennium/` layout (same 26-field L-Halo struct). When changing the lhalo field schema, apply the same change to those packages. Only the `Pos` range differs between them.
+**Mirror maintenance:** `halo_properties.yaml` follows the `simulations/micro-uchuu/` and `simulations/mini-millennium/` layout (same 104-byte L-Halo record). When changing the lhalo field schema, apply the same change to those packages. The `Pos` and `Spin` ranges differ between packages.
 
 **Preferred format for this tier:** L-Halo binary is the preferred mini-Uchuu production format (151 GB, compact and validated format). No forests-HDF5 packaging exists for mini-Uchuu; if needed it must be generated from the Consistent-Trees ASCII trees.
 
@@ -33,6 +33,6 @@ Earlier copies carry the flyby-demotion signature and are superseded; `convert_t
 
 `convert/mimic-convert/ctrees_to_lhalo.py` chose the main branch when it made the files (`_assign_mergertree_indices()`), by sage-model's rule. A halo's `FirstProgenitor` is its progenitor with the largest `mvir`. Ties go to the progenitor of the later snapshot and, within a snapshot, to the first in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The other progenitors follow in `NextProgenitor`, not sorted by mass. The Consistent-Trees main-progenitor flag, `mmp?`, is not used.
 
-The field named `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, in 1e10 Msun/h (`_convert_conventions()` in the same file; the record calls the field `Mvir`). `halo_properties.yaml` describes the field as M200c; that is wrong for this package, because the converter puts the catalogue's M200c in `M_TopHat`, which Mimic reads only to keep the record's layout, and its M200b in `M_Mean200`. The overdensity that defines `mvir` is not recorded in this repository.
+The field named `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, in 1e10 Msun/h (`_convert_conventions()` in the same file; the record calls the field `Mvir`). It is not M200c: the converter puts the catalogue's M200c in `M_TopHat`, which Mimic reads only to keep the record's layout, and its M200b in `M_Mean200`. The overdensity that defines `mvir` is not recorded in this repository.
 
-`Len` is not a particle count from the halo finder, although `halo_properties.yaml` calls it one. The converter derives it from the same mass, as `mvir` over the particle mass `0.0327 × 10^10 Msun/h` rounded to a whole number, so it adds nothing to the mass. Mimic uses `M_Crit200` for a FoF central when it is non-negative and `Len` times the particle mass for satellites and centrals with a negative catalogue mass, so a satellite's mass is its own `mvir` rounded to a whole number of particles.
+`Len` is not a particle count from the halo finder. The converter derives it from the same mass, as `mvir` over the particle mass `0.0327 × 10^10 Msun/h` rounded to a whole number, so it adds nothing to the mass. Mimic uses `M_Crit200` for a FoF central when it is non-negative and `Len` times the particle mass for satellites and centrals with a negative catalogue mass, so a satellite's mass is its own `mvir` rounded to a whole number of particles.

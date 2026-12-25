@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "319786660cd739782a5785703dec4ec6",
+  "source_md5": "905be5ad853effcb46fbfca252e19660",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -99,7 +99,7 @@
       "offset": 40,
       "size": 8,
       "units": "1e10 Msun/h",
-      "description": "Virial mass (M200c definition)"
+      "description": "Virial mass: the catalogue's halo mass for a FoF central where non-negative, else particle count times particle mass"
     },
     {
       "name": "deltaMvir",

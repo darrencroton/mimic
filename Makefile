@@ -346,6 +346,15 @@ $(GIT_VERSION_H): $(wildcard $(GIT_DIR)/HEAD $(GIT_DIR)/index $(GIT_DIR)/packed-
 	@echo "Generating git version..."
 	@scripts/generate_git_version.sh $@
 
+# Install a mode marker's new content ($@.tmp) only when it differs from the old.
+# GNU Make 3.81 compares file times in whole seconds, so a marker that replaces an
+# old one is written in a later second than anything built under the old mode;
+# otherwise a target from the same second would not look older than it and would
+# be kept.
+define replace_mode_marker
+@if cmp -s $@.tmp $@ 2>/dev/null; then rm -f $@.tmp; else if [ -f $@ ]; then sleep 1 && touch $@.tmp; fi && mv $@.tmp $@; fi
+endef
+
 # Records the executable mode of the last link. Production and test builds use
 # separate object trees but share the $(EXEC) (mimic) path, so without this a
 # production build after a test build (or vice versa) might see its own objects
@@ -363,7 +372,7 @@ $(EXEC_MODE_MARKER): FORCE
 		printf 'SIMULATION=%s\n' '$(SIMULATION)'; \
 		printf 'EXTRA_LDFLAGS=%s\n' '$(EXTRA_LDFLAGS)'; \
 	} > $@.tmp
-	@if cmp -s $@.tmp $@ 2>/dev/null; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	$(replace_mode_marker)
 
 # Records the compile mode for object files. Make does not automatically know
 # that variables embedded in CFLAGS changed between invocations, so this marker
@@ -380,7 +389,7 @@ $(COMPILE_MODE_MARKER): FORCE
 		printf 'CC=%s\n' '$(CC)'; \
 		printf 'EXTRA_CFLAGS=%s\n' '$(EXTRA_CFLAGS)'; \
 	} > $@.tmp
-	@if cmp -s $@.tmp $@ 2>/dev/null; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	$(replace_mode_marker)
 
 $(EXEC): $(OBJECTS) $(EXEC_MODE_MARKER)
 	@echo "Linking $@..."
@@ -512,11 +521,11 @@ help:
 	@echo "  make tests-scientific   - Run scientific tests only"
 	@echo "  make tests-horizontal-v3 - Run the version 3 reader, retention and identity battery and the mini-millennium-horizontal package tests on committed fixtures"
 	@echo "  make tests-snapshot-global - Run the post_snapshot phase, typed callback/schema, sham and hod_populate batteries on the committed horizontal fixtures"
-	@echo "  make tests-snapshot-global-sham - Run the unit and end-to-end tests of the sham package on the micro-uchuu-ascii-horizontal fixture, and its history test on that of mini-millennium-horizontal"
+	@echo "  make tests-snapshot-global-sham - Run the unit and end-to-end tests of the sham package on the micro-uchuu-ascii-horizontal fixture, and its history test on those of mini-millennium-horizontal and mini-millennium"
 	@echo "  make tests-snapshot-global-hod - Run the hod_populate unit and end-to-end tests under MODEL=hod on the micro-uchuu-ascii-horizontal fixture"
 	@echo "  make tests-snapshot-global-identity - Compare disabled-mode post_snapshot output with the pinned pre-feature reference commit (cached worktrees; about a minute; REFERENCE_COMMIT=<hash> overrides)"
 	@echo "  make tests-reference-identity REFERENCE_COMMIT=<hash> - Require byte-identical galaxy output between an ancestor commit and HEAD on real mini-Millennium (manual, 12 legs, or the 4 legs of each model REFERENCE_IDENTITY_MODELS names; the reference must carry each selected model with HEAD's run files; the byte gate for performance work; REFERENCE_IDENTITY_HEAD_EXTRA_CFLAGS/_LDFLAGS gate a candidate build)"
-	@echo "  make tests-distributed  - Run the distributed horizontal gate: the MPI collectives control test, serial-versus-MPI identity at -np 1, 2, 3, 4 and 8 for halos-only, sage16, sage26, sham and hod, chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only, sage16, sage26 and hod, with the sham/hod chunked refusal), and an array-fixture leg (a halos-only test build whose per-snapshot TestFixtureHistory and created records are compared at every task and chunk count); needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; a few minutes; rebuild with make afterwards"
+	@echo "  make tests-distributed  - Run the distributed horizontal gate: the MPI collectives control test, sham's completeness-floor test on three tasks, serial-versus-MPI identity at -np 1, 2, 3, 4 and 8 for halos-only, sage16, sage26, sham and hod, chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only, sage16, sage26 and hod, with the sham/hod chunked refusal), and an array-fixture leg (a halos-only test build whose per-snapshot TestFixtureHistory and created records are compared at every task and chunk count); needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; a few minutes; rebuild with make afterwards"
 	@echo "  make tests-rate         - Run the rate battery: the rate fixtures and test_rate_jump on halos-only, vertical against horizontal on the committed mini-Millennium tree file and its conversion (explicit fixed and dynamic, implicit fixed, and explicit with the rate coefficients scaled by 1e3) and the horizontal run in three orders of the rate modules, then on the forest_blocks fixture serial against -np 1, 2, 3, 4, 8 and forest_chunks 2, 3, 8, every order of the four rate modules under both schemes, and record creation (created rows with non-zero fixture state) across task counts; needs mpicc/mpirun; MPIRUN=\"mpirun --oversubscribe\" for fewer cores; rebuild with make afterwards. The integrator cost driver is separate: python3 tests/manual/run_rate_cost.py (needs a built tree)"
 	@echo "  make tests-converter    - Run the converter self-tests (manual, ~6 min; not run by make tests)"
 	@echo "  make tests-bench        - Run the bench self-tests (manual, ~7 min; the three test classes that run ./mimic need it built for sage16 on mini-millennium with the mini-millennium trees and otherwise skip; not run by make tests)"
@@ -989,7 +998,7 @@ tests-snapshot-global-hod:
 	@$(SG_RUNNER) --only hod
 
 # Distributed identity gate (tests/manual/test_distributed_identity.py has the steps): the MPI
-# control test of the snapshot collectives, then halos-only, sage16, sage26, sham and hod on the
+# control test of the snapshot collectives and sham's completeness-floor test, then halos-only, sage16, sage26, sham and hod on the
 # committed forest_blocks fixture, serial against USE-MPI=yes at -np 1, 2, 3, 4 and 8, the
 # chunked legs (input.forest_chunks 2, 3, 8 serial and -np 2 x 2, -np 3 x 3 for halos-only,
 # sage16, sage26 and the hod variant without its audit; sham and the shipped hod run file refused),

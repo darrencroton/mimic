@@ -2,8 +2,8 @@
  * @file    horizontal_driver.c
  * @brief   Horizontal run driver.
  *
- * Deliberately not named "*hdf5.c": Makefile:272 filters that suffix out of a
- * USE-HDF5=no build, and the horizontal dispatch case must compile and
+ * Deliberately not named "*hdf5.c": the Makefile's USE-HDF5=no source filter
+ * drops that suffix, and the horizontal dispatch case must compile and
  * link in every build (the reader interface symbols it calls are always
  * present; a non-HDF5 build already rejects tree_type: horizontal_hdf5 at
  * configuration, long before this driver runs). Every call into the HDF5
@@ -113,7 +113,8 @@
  *     every partition of this task that is not yet final, and never one that is:
  *     a finalised snapshot's output survives any later failure. With one visit
  *     per partition the window is the vertical driver's own per-partition
- *     discipline (vertical_driver.c:311), creation to close.
+ *     discipline (claim_and_process_partition() in vertical_driver.c), creation
+ *     to close.
  *   the master path - the run's master file. Armed once at run start, on task 0
  *     only (the only task that writes it, so a failing other task never unlinks
  *     it), and, unlike the vertical driver's registry, still armed when
@@ -944,9 +945,7 @@ static int64_t horizontal_forest_weight(const int64_t *weights, int64_t forest_l
  *
  * Cost, on task 0 of a distributed or chunked run only: the weights are 8 B per
  * forest, freed before any generation is sized, and the first pass allocates
- * nothing per halo; the two passes read 8 B x total halos each. Weighting by
- * the widest slab alone read that slab once, so the first pass adds
- * 8 B x (total halos - the widest slab's halos) of startup reads.
+ * nothing per halo; the two passes read 8 B x total halos each.
  */
 static void horizontal_compute_partition(const struct HorizontalDriverState *state,
                                          const struct HorizontalRunInfo *info) {
@@ -1002,9 +1001,7 @@ static void horizontal_compute_partition(const struct HorizontalDriverState *sta
     }
   }
 
-  /* "Distributed" whenever there are several tasks, so a distributed run at one
-   * chunk logs exactly the line it always has; a chunked run on one task is
-   * "Chunked", and any chunked run names its chunk count. */
+  /* Name distributed runs first and include the chunk count when it exceeds one. */
   char chunks_note[48] = "";
   if (nchunk > 1) {
     snprintf(chunks_note, sizeof(chunks_note), " in %d chunks each", nchunk);
@@ -1290,7 +1287,7 @@ static void horizontal_write_output(struct HorizontalGeneration *cur, int output
   const int64_t rows_before = TotHalosPerSnap[output_index];
 
   /* This partition's output id, as the vertical driver sets it per partition
-   * (vertical_driver.c:203). */
+   * (process_partition() in vertical_driver.c). */
   FileNum = output_id;
 
   if (first_visit) {
@@ -1406,10 +1403,9 @@ static int horizontal_output_snapshot_index(int64_t snapnum) {
 /* ------------------------------------------------------------------------- */
 
 /*
- * The retention horizon of a loaded slab (Consumer design review, "Retained
- * gap-state ownership"): the latest snapshot any of its halos names as its
- * descendant's, or the slab's own snapshot when none of its halos has a
- * descendant -- an empty snapshot included. Nothing after that snapshot can link
+ * The retention horizon of a loaded slab is the latest snapshot any of its halos
+ * names as its descendant's, or its own snapshot when none has a descendant, an
+ * empty snapshot included. Nothing after that snapshot can link
  * back into this one, because every progenitor link runs from a descendant to
  * its own progenitors and every sibling shares the descendant, so the generation
  * is dead once that snapshot has been processed.
@@ -1559,25 +1555,18 @@ static int64_t horizontal_retained_resident_bytes(const struct HorizontalDriverS
  * lever: more chunks (or tasks) hold fewer rows at once, down to the floor no
  * setting passes, because a forest is never split. */
 #define HORIZONTAL_CHUNKS_LEVER                                                                    \
-  "raise input.forest_chunks (or distribute over more MPI tasks) so each sweep holds fewer of "    \
-  "the snapshot's rows, down to the rows of its largest forest, which no setting splits"
+  "distribute over more MPI tasks, or raise input.forest_chunks if modules.post_snapshot is "      \
+  "empty, so each sweep holds fewer of the snapshot's rows; a single forest cannot be split"
 
 /*
  * Apply the width policy for a slab of `nhalos` rows at snapshot `snapnum`,
  * before anything is allocated for it.
  *
- * The reader and driver index a slab with int64_t, but the output path does not:
- * it caps a snapshot's record count at INT_MAX (output_increment_halo_counters_checked in
- * src/io/output/util.c), the marshaller cannot grow an output buffer past MAX_HALO_ARRAY_SIZE,
- * and a FoF group's galaxy count is narrowed to int. Refusal is reserved for where failure
- * is certain: a requested output snapshot above INT_MAX. Above the marshaller
- * cap the failure is only likely (the sweep may emit fewer records than it has
- * rows), so it is a warning. The two differ in what lifts them: the marshaller
- * and the workspace see only the rows one sweep holds, which input.forest_chunks
- * (or more tasks) reduces down to the largest forest; the record cap judges the
- * snapshot's global count, which every chunk of a task appends to one partition
- * and every task's partitions sum to, so neither chunking nor distribution lifts
- * it.
+ * The driver conservatively refuses a requested output snapshot whose global input
+ * halo count exceeds INT_MAX, regardless of partitioning; the output writer
+ * separately checks each task's accumulated record count against INT_MAX. A swept
+ * range above MAX_HALO_ARRAY_SIZE only warns, because the number of records
+ * emitted depends on the configured pipeline.
  *
  * `snapshot_halos` is the snapshot's global halo count, which the INT_MAX refusal
  * judges; `nhalos` is the rows the current chunk of this task holds of it (the
@@ -1589,10 +1578,9 @@ static void horizontal_require_slab_emittable(int64_t snapnum, int64_t snapshot_
                                               int64_t nhalos, const char *rows_note) {
   if (snapshot_halos > INT_MAX && snapnum <= INT_MAX && mimic_is_output_snapshot((int)snapnum)) {
     FATAL_ERROR("Snapshot %" PRId64 " holds %" PRId64 " halos and is a requested output snapshot, "
-                "but the output path caps a snapshot's record count at INT_MAX "
-                "(output_increment_halo_counters_checked). Refused before allocation: the record "
-                "cap is a limit of the output path, which counts the snapshot's global records, "
-                "so neither input.forest_chunks nor distribution over MPI tasks lifts it",
+                "above the horizontal driver's INT_MAX limit on a snapshot's global input halo "
+                "count. Refused before allocation: the limit applies regardless of task or chunk "
+                "count",
                 snapnum, snapshot_halos);
   }
 
@@ -1999,12 +1987,12 @@ static void horizontal_teardown(struct HorizontalDriverState *state, int record_
 /*
  * Failure-path release of retained generations.
  *
- * FATAL_ERROR leaves through exit(), so no code after the failing call runs and
- * main.c's bye() does not know this driver's buffers. This exit handler does:
- * while run_horizontal_driver() is active it points at the driver's state (which
- * stays alive during exit(), because exit() does not unwind the caller's frame)
- * and releases every retained generation and closes the reader's run. It is
- * registered after bye(), so it runs before it.
+ * FATAL_ERROR leaves through exit(), so no code after the failing call runs, and
+ * main.c's bye() does not know this driver's buffers. On an orderly exit this
+ * handler runs before bye(), being registered after it, and releases the active
+ * driver's retained generations and reader. The driver's stack frame stays live
+ * during exit(), which does not unwind it. A distributed MPI_Abort bypasses exit
+ * handlers.
  *
  * The state is detached before anything is released, so an abort raised while
  * releasing cannot re-enter this handler and free the same buffers twice.
@@ -2219,13 +2207,11 @@ static void horizontal_sweep_chunk(struct HorizontalDriverState *state,
 /*
  * Prove the output directory is writable before the run starts.
  *
- * main.c:393 proves the directory can be *created*, which is not the same
- * property: a pre-existing directory the run cannot write to passes that check.
- * The driver used to catch it immediately, because it created its output file up
- * front; now the first partition file appears only when its snapshot completes,
- * which for a z=0-only request is the end of a multi-week run. So the property
- * is restored explicitly, and deliberately ahead of the dataset open, which
- * validates every input file first and is not instant at production scale.
+ * ensure_directory_exists() in main.c does not establish write access to an
+ * existing directory. It is probed before the dataset is opened, which validates
+ * every input file and is not instant at production scale, because the first
+ * partition file appears only when its snapshot completes, which for a z=0-only
+ * request is the end of the run.
  *
  * Every status is checked, including both unlinks: a probe that cannot be
  * removed means something is wrong with the directory even though the write
@@ -2343,8 +2329,7 @@ void run_horizontal_driver(void) {
    * task and chunk lines and each chunk's sweep line name its rows. */
   state.widest_snapshot = horizontal_widest_snapshot(state.reader, info.snapshot_count);
 
-  /* Either a task count above one or a chunk count above one builds the
-   * partition; a run with neither is today's unpartitioned run. */
+  /* Multiple tasks or multiple chunks require a forest partition. */
   const int chunked = MimicConfig.ForestChunks > 1;
   /* Defence in depth for harnesses that fill MimicConfig without the parser, which refuses this. */
   if (chunked && MimicConfig.num_post_snapshot > 0) {

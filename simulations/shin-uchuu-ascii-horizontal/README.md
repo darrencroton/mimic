@@ -3,7 +3,7 @@
 This package declares the horizontal HDF5 on-disk record, `format_version 3`, for the Shin-Uchuu halo catalog: one `snapshot_NNN.h5` file per snapshot holding that snapshot's whole halo population as a struct-of-arrays, plus the `forests.h5` provenance sidecar. Its production dataset is the **cut** version 3 dataset (every forest partitioned into its z = 0 FoF groups; see [How the production dataset was made](#how-the-production-dataset-was-made)). The on-disk contract is in [`convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md`](../../convert/mimic-convert/HORIZONTAL-HDF5-FORMAT.md); this package conforms to that specification, never the other way around.
 
 - `simulation_info.yaml`: input paths, snapshot list path, cosmology, units, box size, and particle mass
-- `halo_properties.yaml`: the RawHalo field contract — every `/halos` dataset of format version 3, with names and types matching the specification exactly. Deliberately omits `ForestIndex` and `HaloRankInForest` (see file header), mirroring `micro-uchuu-ascii-horizontal`.
+- `halo_properties.yaml`: the RawHalo payload and the five link fields, by their version 3 dataset names and types. The reader handles topology and identity metadata separately (see the file header), as for `micro-uchuu-ascii-horizontal`.
 - `shin-uchuu.a_list`: 70 snapshot scale factors (a=0.04773 to a=0.99998)
 - `plot_profile.yaml`: simulation-specific plotting axis limits and defaults for the halo plots (spatial distribution over the 140 Mpc/h box; halo mass function limits from `models/sage16/plots/profiles/shin-uchuu-ascii-horizontal_plot_profile.yaml`); `mimic-plot.py` discovers it from `simulations/<simulation.name>/`
 - `snapshots/`: symlink to the production (cut version 3) dataset directory (machine-local, not tracked)
@@ -21,7 +21,7 @@ ln -s /path/to/shin-uchuu-horizontal simulations/shin-uchuu-ascii-horizontal/sna
 
 ## Running this package
 
-Runnable end to end through the horizontal driver (`run_horizontal_driver()`), with shipped run files pairing it with both `halos-only` and `sage16`:
+Runnable end to end through the horizontal driver (`run_horizontal_driver()`), with shipped run files pairing it with `halos-only`, `sage16` and `sage26`:
 
 ```bash
 make MODEL=halos-only SIMULATION=shin-uchuu-ascii-horizontal
@@ -104,7 +104,7 @@ The subset gate compared the vertical `shin-uchuu-ascii` reader over the 2,744-f
 
 ## Main branch, halo mass and `Len`
 
-The main branch follows the rule of the Consistent-Trees ASCII reader: `FirstProgenitor` is the progenitor with the largest `mvir`. Ties go to the first progenitor in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The cut recomputed every chain by that rule after it changed the hosts of the halos it promoted (`chain_positions()` in `convert/mimic-convert/census/cut.py`). The mass and `Len` follow the same reader's conventions; [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len) gives them in full. In short, `M_Crit200` holds the Consistent-Trees `mvir`, in Msun/h, not the M200c that `halo_properties.yaml` calls it, and `Len` is `round(mvir / particle mass)`, not a particle count from the halo finder.
+The main branch follows the rule of the Consistent-Trees ASCII reader: `FirstProgenitor` is the progenitor with the largest `mvir`. Ties go to the first progenitor in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The cut recomputed every chain by that rule after it changed the hosts of the halos it promoted (`chain_positions()` in `convert/mimic-convert/census/cut.py`). The mass and `Len` follow the same reader's conventions; [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len) gives them in full. In short, `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, in Msun/h, and `Len` is `round(mvir / particle mass)`, not a particle count from the halo finder.
 
 ## Related packages
 

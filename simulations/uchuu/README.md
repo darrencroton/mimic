@@ -36,4 +36,4 @@ See the `_tests/` fixtures for the ExternalLink HDF5 layout exercised by the rea
 
 ## Main branch, halo mass and `Len`
 
-These are as in [`micro-uchuu-hdf5`](../micro-uchuu-hdf5/README.md#main-branch-halo-mass-and-len), which the same reader serves: the main branch is the one uchuutools stored in the files, by a rule this repository does not record; the field named `M_Crit200` holds the Consistent-Trees `Mvir`, not the M200c that `halo_properties.yaml` calls it; and `Len` is derived from that mass, not counted.
+These are as in [`micro-uchuu-hdf5`](../micro-uchuu-hdf5/README.md#main-branch-halo-mass-and-len), which the same reader serves: the main branch is the one uchuutools stored in the files, by a rule this repository does not record; the field named `M_Crit200` holds the Consistent-Trees `Mvir`, the virial mass; and `Len` is derived from that mass, not counted.

@@ -25,7 +25,7 @@
 #
 # Mirror maintenance: keep in sync with micro-uchuu-hdf5/halo_properties.yaml.
 # The L-Halo package (simulations/micro-uchuu/) uses a different field set
-# (26-field L-Halo struct) and is not mirrored here.
+# (104-byte L-Halo record) and is not mirrored here.
 
 halo_properties:
   # --- merger-tree topology links (consumed directly by the core driver) ---
@@ -71,7 +71,7 @@ halo_properties:
     type: float
     units: Msun/h
     h_convention: carried
-    description: Rockstar/Consistent-Trees Mvir (M200c), in native Msun/h
+    description: Consistent-Trees mvir (Rockstar virial mass), in native Msun/h
     provides_core_role: HaloMass
 
   # --- phase-space properties ---

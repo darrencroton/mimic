@@ -8,14 +8,14 @@
  * - build_halo_tree(): Recursive function to build halo tracking structures
  * - join_progenitor_halos(): Vertical-driver gather step that prepares inheritance
  *   payloads and calls the shared inheritance service
- * - marshal_workspace_to_output_buffer(): Shared output-buffer marshalling
+ * - free_vertical_driver_scratch(): Releases the driver's reusable gather buffers
  *
  * The driver-neutral FoF evolution adapters this file's traversal calls
  * (process_halo_evolution and friends) live in halo_evolution.c, shared with
  * the horizontal driver.
  *
- * This file owns tree traversal, tree-indexed progenitor lookup, and tree-owned
- * buffer management. Format-neutral inheritance science lives in inheritance.c.
+ * This file owns vertical tree traversal, progenitor lookup and gather scratch.
+ * inheritance.c owns descendant inheritance and output_buffer.c owns marshalling.
  *
  * References:
  * - Croton et al. (2006) - Original semi-analytic model framework
@@ -320,15 +320,12 @@ static void gather_progenitor_galaxies(struct HaloInputView view, int64_t halonr
  *
  * @param   view         Input view over this unit's raw halos
  * @param   halonr       Index of the current halo in the Halo array
- * @param   ngalstart    Starting index for halos in the Gal array
- * @param   tree         Index of the current merger tree
- * @return  Updated number of halos after joining
+ * @param   ngalstart    First free row of the FoF workspace
+ * @param   unit         Index of the loaded merger-tree unit
+ * @return  First free workspace row after inheritance
  *
- * This function coordinates the process of integrating halos from
- * progenitor halos into the current halo. It performs two main steps:
- *
- * 1. Identifies the most massive progenitor with halos
- * 2. Copies and updates halos from all progenitors
+ * Selects the main branch with find_most_massive_progenitor(), gathers every
+ * progenitor galaxy and delegates inheritance to inherit_descendant_halos().
  *
  * Note: Central-satellite relationships are established here per subhalo slice.
  * This preserves SAGE parity where Type 2 satellites can reference a Type 1
@@ -346,7 +343,6 @@ int64_t join_progenitor_halos(struct HaloInputView view, int64_t halonr, int64_t
   struct InheritanceDescendant descendant;
   struct InheritanceProgenitorGalaxy *progenitors = NULL;
 
-  /* Find the most massive progenitor with halos */
   first_occupied = find_most_massive_progenitor(view, halonr);
 
   nprogenitors = count_progenitor_galaxies(view, halonr);

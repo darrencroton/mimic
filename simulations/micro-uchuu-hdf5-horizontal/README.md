@@ -22,7 +22,7 @@ Cosmology, box size and particle mass match `simulations/micro-uchuu-hdf5/simula
 
 ## Main branch, halo mass and `Len`
 
-The conversion keeps the main branch uchuutools stored in the source files, and applies the vertical reader's own conventions to the mass and `Len` (`convert/mimic-convert/adapters/ctrees_hdf5.py`). What they are is in [`micro-uchuu-hdf5`](../micro-uchuu-hdf5/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `Mvir`, not the M200c that `halo_properties.yaml` calls it, and `Len` is derived from that mass.
+The conversion keeps the main branch uchuutools stored in the source files, and applies the vertical reader's own conventions to the mass and `Len` (`convert/mimic-convert/adapters/ctrees_hdf5.py`). What they are is in [`micro-uchuu-hdf5`](../micro-uchuu-hdf5/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `Mvir`, the virial mass, and `Len` is derived from that mass.
 
 ## Regenerating the dataset
 
@@ -58,7 +58,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_049.h5` and `forests.h5`
 
 ## Running this package
 
-Shipped run files pair this package with `halos-only` and `sage16`; `make generate` and `make validate-modules` pass for the `halos-only` pairing, and this route is validated for `halos-only` only.
+Shipped run files pair this package with `halos-only`, `sage16` and `sage26`; `make generate` and `make validate-modules` pass for the `halos-only` pairing, and this route is validated for `halos-only` only.
 
 ```bash
 make MODEL=halos-only SIMULATION=micro-uchuu-hdf5-horizontal

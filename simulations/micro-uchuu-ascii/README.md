@@ -26,7 +26,7 @@ ln -s /path/to/micro-uchuu-ascii simulations/micro-uchuu-ascii/snapshots
 - `simulations/micro-uchuu-hdf5/` — same halos via uchuutools forests-HDF5 (`consistent_trees_hdf5`)
 - `simulations/micro-uchuu/` — same halos via L-Halo binary (`lhalo_binary`)
 
-**Mirror maintenance:** `halo_properties.yaml` and `micro-uchuu.a_list` are intentional mirrors of the `micro-uchuu-hdf5` package (both use the ctrees RawHalo contract). Keep them in sync. The lhalo package uses a different field set (26-field L-Halo struct) and is not mirrored.
+**Mirror maintenance:** `halo_properties.yaml` and `micro-uchuu.a_list` are intentional mirrors of the `micro-uchuu-hdf5` package (both use the ctrees RawHalo contract). Keep them in sync. The lhalo package uses a different field set (104-byte L-Halo record) and is not mirrored.
 
 **Historical z=0 behaviour difference from lhalo and hdf5 formats (removed):**
 
@@ -42,6 +42,6 @@ In the micro-Uchuu dataset the demotion used to affect approximately 55,362 halo
 
 Consistent-Trees ASCII stores each halo's descendant but no progenitor links, so this reader sets the main branch itself, in `assign_mergertree_indices()` (`src/io/vertical/ctrees/ctrees_utils.c`). A halo's `FirstProgenitor` is its progenitor with the largest `mvir`. Ties go to the progenitor of the later snapshot and, within a snapshot, to the first in ascending `upid`, `pid`, `id` order after host resolution. `upid` is the FoF central's ID, and `pid` is -1 for a central and the central's ID for a satellite. The other progenitors follow in `NextProgenitor`, not sorted by mass. The catalogue's own main-progenitor flag, `mmp?`, is not used.
 
-The field named `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, in Msun/h (`bridge_halo_data_to_rawhalo()` in `src/io/vertical/read_ctrees_ascii.c`). `halo_properties.yaml` describes the field as `Mvir (M200c)`; the `Mvir` is right and the `(M200c)` is wrong, because the Consistent-Trees catalogue gives M200c in a column of its own, `M200c`, beside `mvir`. The overdensity that defines `mvir` is not recorded in this repository.
+The field named `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, in Msun/h (`bridge_halo_data_to_rawhalo()` in `src/io/vertical/read_ctrees_ascii.c`). It is not M200c, which the Consistent-Trees catalogue gives in a column of its own, `M200c`, beside `mvir`. The overdensity that defines `mvir` is not recorded in this repository.
 
 `Len` is not a particle count from the halo finder. The reader derives it as `round(mvir / particle mass)` (`apply_ctrees_value_conventions()` in the same file), so it adds nothing to the mass. Mimic uses `M_Crit200` for a FoF central when it is non-negative and `Len` times the particle mass for satellites and centrals with a negative catalogue mass, so a satellite's mass is its own `mvir` rounded to a whole number of particles.

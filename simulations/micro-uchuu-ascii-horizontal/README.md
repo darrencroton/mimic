@@ -24,7 +24,7 @@ Cosmology, box size and particle mass match `simulations/micro-uchuu-ascii/simul
 
 ## Main branch, halo mass and `Len`
 
-The converter builds the links by the vertical ASCII reader's rule (`build_progenitor_links()` in `convert/mimic-convert/links.py`): `FirstProgenitor` is the progenitor with the largest `mvir`. It derives `Len` from the mass as that reader does (`derive_len()` in `convert/mimic-convert/fixups.py`). The full account is in [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `mvir`, not the M200c that `halo_properties.yaml` calls it, and `Len` is not a particle count from the halo finder.
+The converter builds the links by the vertical ASCII reader's rule (`build_progenitor_links()` in `convert/mimic-convert/links.py`): `FirstProgenitor` is the progenitor with the largest `mvir`. It derives `Len` from the mass as that reader does (`derive_len()` in `convert/mimic-convert/fixups.py`). The full account is in [`micro-uchuu-ascii`](../micro-uchuu-ascii/README.md#main-branch-halo-mass-and-len). In short, `M_Crit200` holds the Consistent-Trees `mvir`, the Rockstar virial mass, and `Len` is not a particle count from the halo finder.
 
 ## Regenerating the dataset
 

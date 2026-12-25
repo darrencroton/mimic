@@ -18,10 +18,9 @@
  * Passed by value from the driver down through the generated tree accessors,
  * the virial helpers, the halo-init payload populator, and output conversion,
  * so none of those layers has to reach for a file-scope input array. The vertical
- * driver builds one view per loaded unit over its own halo storage; a
- * horizontal driver will build one per slab. It borrows that storage, and
- * carries no bounds enforcement: `halonr` indices are trusted exactly as they
- * were when the accessors read a global array. */
+ * driver supplies a view over the loaded unit and the horizontal driver over the
+ * current slab. The view borrows its storage. Callers must supply valid halo
+ * indices. */
 struct HaloInputView {
   const struct RawHalo *halos;
   int64_t count;
@@ -76,10 +75,10 @@ enum TimestepScheme { TIMESTEP_SCHEME_FIXED = 0, TIMESTEP_SCHEME_DYNAMIC = 1 };
 /* Settings of the rate phase (run-file section modules.rate_integration).
  *
  * Read only when a phase under modules.phases runs process_rates; the parser
- * fills every field with its default (constants.h) whenever a modules section
- * is parsed, then applies the keys the section sets. `scheme` holds an
- * enum RateScheme value (rate_integrator.h), stored as int so this core header
- * carries only the configuration's shape. module_system_init() refuses values
+ * fills every field with its default (rate_integrator.h; check_purity 0) whenever
+ * a modules section is parsed, then applies the keys the section sets. `scheme`
+ * holds an enum RateScheme value (rate_integrator.h), stored as int so this core
+ * header carries only the configuration's shape. module_system_init() refuses values
  * outside their ranges, so a configuration built by hand must set every field. */
 struct MimicRateIntegration {
   int scheme;                    /* 0 explicit (default), 1 implicit */
@@ -217,9 +216,10 @@ struct MimicConfig {
    * Lifecycle per snapshot interval, for each FoF group:
    *   pre_timestep (once) -> [ substep_phases[0..N) ] x num_substeps -> post_timestep (once)
    *
-   * The middle phases are user-named and arbitrary in number (see
-   * struct ModulePhaseConfig). Legacy top-level phase_1/phase_2 inputs are
-   * rejected by the parser rather than translated.
+   * The run file names up to MAX_SUBSTEP_PHASES middle phases under
+   * modules.phases; their mapping order is their execution order. Legacy
+   * top-level phase_1/phase_2 inputs are rejected by the parser rather than
+   * translated.
    *
    * post_snapshot is not part of that per-FoF lifecycle: the horizontal driver
    * runs it once per snapshot, after every FoF group of the snapshot has been
@@ -262,15 +262,9 @@ struct MimicConfig {
   } ModelParams[MAX_MODEL_PARAMS];
 };
 
-/* Halo tracking structures defined in generated/property_defs.h:
- *   - struct Halo         (internal processing, 23 properties + galaxy pointer)
- *   - struct GalaxyData   (baryonic physics properties)
- *   - struct HaloOutput   (file output, 26 properties)
- *
- * These are auto-generated from selected metadata YAML files.
- * To regenerate defaults: make generate
- * For another package pair: make MODEL=<name> SIMULATION=<name> generate
- */
+/* generated/property_defs.h defines Halo, GalaxyData and HaloOutput from the
+ * selected core, simulation and model metadata. Regenerate with
+ * make MODEL=<name> SIMULATION=<name> generate. */
 
 /* auxiliary halo data. The traversal flags are int; the output range is int64_t,
  * matching the output buffer's own counts and struct HorizontalHaloAux, so one
@@ -294,7 +288,7 @@ struct HaloAuxData {
  * production slab's output can exceed a tree's (the output buffer's own counts
  * are int64_t for the same reason). */
 struct HorizontalHaloAux {
-  int64_t FirstHalo; /* first output index for this halo, or -1 when it has none */
+  int64_t FirstHalo; /* start of the output range, unused when NHalos is zero */
   int64_t NHalos;    /* output halos produced for this halo */
 };
 
@@ -349,10 +343,8 @@ struct HorizontalGatherContext {
   int range; /* range of `partition` the slab holds (task * forest_chunks + chunk); 0 if none */
 };
 
-/* A progenitor named by its generation and its row there. A slab index alone no
- * longer identifies a progenitor once one chain can span several retained
- * generations, because the same index recurs in every slab. {-1, -1} names no
- * progenitor. */
+/* A progenitor is identified by snapshot and row because different retained
+ * slabs can use the same row index. {-1, -1} denotes no progenitor. */
 struct HorizontalProgenitorRef {
   int64_t snapnum;
   int64_t halonr;
