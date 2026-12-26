@@ -1,10 +1,10 @@
 # Agentic Science Architecture
 
-**Status:** Direction, adopted by the owner as the working direction on 2026-11-12 (revision 2). It is a direction and not a frozen plan: each stage below is chosen for what it teaches, and it may supersede every other plan in `docs/dev/` depending on how the shakedowns go. Stage 2a restructured sci-paper as ai-agent-science on 2026-11-17, ai-agent-science v5 reshaped its paper skill on 2026-11-19, and v6 completed it as a first version on 2026-11-21, every stage with a file, which v6.1 generalised the same day so that an investigation can commission its readers (see [The Road](#the-road)). On 2026-11-27 the toolkit was reorganised around its purpose (its `e8b2e4f`): four skills (`paper`, `literature`, `readers` and `frame`), a core of seven portable rules, and effort that follows how settled a text is. Four lab campaigns and `uchuu-trees` have run as the first shakedowns ([The shakedowns that ran](#the-shakedowns-that-ran)); no repository has yet been restructured on a branch for stage 3.
+**Status:** Direction, adopted by the owner on 2026-11-12, and not a frozen plan. The current work is the Mimic paper, whose order is in [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md); this document is the longer direction it serves and is not needed to do it.
 
-**Scope:** The architecture for campaign-style autonomous model building and scientific exploration across three repositories (Mimic, ai-agent-coder, and ai-agent-science, which was sci-paper until 2026-11-17): what each home owns, which tools exist and where they live, what a science campaign run is, and the ordered road from today to the first shakedowns. It reaches beyond Mimic and lives here because Mimic is the first subject and `docs/dev/` is where its owner plans; it moves when a second subject exists.
+**Scope:** The architecture for autonomous model building and scientific exploration across three repositories, Mimic, ai-agent-coder and ai-agent-science: what each home owns, which tools exist and where they live, and what a science campaign run is. It reaches beyond Mimic and lives here because Mimic is the first subject; it moves when a second subject exists.
 
-**Design guides:** ai-agent-coder's `docs/VISION.md` for the toolkits and the engine. Mimic's [`docs/VISION.md`](../VISION.md) and [`docs/STYLE-GUIDE.md`](../STYLE-GUIDE.md) bound what may live in Mimic. This document superseded the science-campaigns map (`MIMIC-SCIENCE-CAMPAIGNS-MAP.md`, 2026-11-10), which was archived on 2026-11-21 to the gitignored `archive/dev-plans/`; where its content now lives is under [What Happens to `docs/dev`](#what-happens-to-docsdev).
+**Design guides:** ai-agent-coder's `docs/VISION.md` for the toolkits and the engine. Mimic's [`docs/VISION.md`](../VISION.md) and [`docs/STYLE-GUIDE.md`](../STYLE-GUIDE.md) bound what may live in Mimic.
 
 ---
 
@@ -19,10 +19,8 @@ Seven points define the direction:
 3. **Dependencies run one way.** The engine names no domain, the science toolkit names no subject, and only a brief names all the parts.
 4. **The standard of evidence is a set of clauses in the brief.** The owner writes them for each question. Nothing is called a floor unless code enforces it.
 5. **The Campaign Manager stands in the author's seat.** Where a science skill says the author decides or verifies, in a campaign that is the Campaign Manager, acting under the brief. A child session writes, the Campaign Manager judges, and anything that leaves the machine stays the owner's.
-6. **Build a minimal version, run a shakedown, apply the lessons, repeat.** Each repository takes a branch that looks like the intended shape, and shakedowns find the gaps and the friction until the problems drop into the noise. (In practice the shakedowns came first: ai-agent-coder took the lessons of three lab campaigns on its `main` between campaigns, and ai-agent-science changed through its v5 and v6 branches, each merged to its `main`.)
-7. **The published models are the proving ground.** `sage16` and `sage26` stay as published. Each is forked onto the coupled rate formulation (the first fork has the working name `sage16rate`) and recalibrated: as first decided, to reproduce the published results; since 2026-11-23, against the same observations as its parent as well, the two comparisons carrying equal weight. The forks are not new models for publication: they exist to develop the tools and the workflow, and for the owner's scientific curiosity. The first fork is the first science campaign, as the SAGE26 import was the first real test of campaign mode. Since 2026-11-23 the Mimic paper reports what the forks show, and a calibration instrument is built before them (the next paragraph).
-
-**What is next:** stage 1 is built and released (v1.7). The four lab campaigns have run (2026-11-14 to 11-19) and `uchuu-trees` has closed (2026-11-22; reviewed 2026-11-23, its toolkit lessons in ai-agent-coder `59d16cf`). Stage 2b, the Mimic paper, has seven sections drafted. Its science focus was chosen on 2026-11-23 and revised by the owner the same day: a calibration instrument is built first (the campaign `calibration`), then the `sage16` fork (stage 4b) and the time step from 1 to 200 substeps (stage 4a with a recalibration), which with the later `sage26` fork are the evidence for the paper's core result, Mimic itself. [The pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17) has the order and the owner's reasons. For the toolkits, in order: `uchuu-trees`' findings read into the paper with `evidence.md` (its first real use); the focus session (held 2026-11-23), then the stylist's outline mode for the paper's narrative; the referee's first runs; and `finish` at submission.
+6. **Build a minimal version, run it, apply the lessons, repeat.** Campaigns find the gaps and the friction, and each toolkit takes the lessons between campaigns.
+7. **The published models are the proving ground.** `sage16` and `sage26` stay as published. Forks of them onto the rate formulation develop the tools and the workflow; they are not new models for publication, though the Mimic paper reports what they show.
 
 ### Terms
 
@@ -50,7 +48,7 @@ Seven points define the direction:
 | Home | Kind | Owns | Never holds |
 |---|---|---|---|
 | **ai-agent-coder** | Method | The atomic technical skills (plan, implement, audit, review, commit, report); the engine; the mechanical floor; the brief, dossier and receipt formats | Any domain: no science, no subject |
-| **ai-agent-science** (sci-paper until 2026-11-17) | Method | The science skills (`paper`, `literature`, `readers`, `frame`), of which the last three need no paper, so an investigation can commission them; a core of seven rules every agent reads, with the paper workspace's own contract beside the `paper` skill; the literature notebook format | Any subject; any orchestration |
+| **ai-agent-science** | Method | The science skills (`paper`, `literature`, `readers`, `frame`), of which the last three need no paper, so an investigation can commission them; a core of seven rules every agent reads, with the paper workspace's own contract beside the `paper` skill; the literature notebook format | Any subject; any orchestration |
 | **Mimic** | Subject | The framework and model packages; its own skills (facts about itself); its tools `plot/`, `convert/` and `bench/`; its observational tables | Campaign state; literature; general method |
 | **Campaign dossiers** | Records | One repository per campaign under `campaigns/`, outside every product | Method; anything a later campaign should not read |
 | **Paper workspaces** | Records | One repository per paper: the manuscript and its memory | — |
@@ -116,17 +114,17 @@ flowchart TB
 |---|---|---|---|
 | Atomic technical skills | Plan, implement, audit, review, commit, report | ai-agent-coder | Built |
 | Project Manager (Mode B) | Supervise one frozen plan under the mechanical floor | ai-agent-coder | Built |
-| Campaign Manager (Mode C) | Plan and run many nodes against a brief; judge; merge | ai-agent-coder | Built and proven on the SAGE26 import (merged to its `main` on 2026-11-08) |
-| `literature` | Search, follow citations, mine values with their exact source | ai-agent-science | Built at stage 2a on NASA ADS: unbound from the paper (it runs in a paper workspace, in a notebook directory a caller names, or with no paper), with a fifth question, provenance |
+| Campaign Manager (Mode C) | Plan and run many nodes against a brief; judge; merge | ai-agent-coder | Built, and used for every campaign since the SAGE26 import |
+| `literature` | Search, follow citations, mine values with their exact source, trace provenance | ai-agent-science | Built on NASA ADS; it runs in a paper workspace, in a notebook directory a caller names, or with no paper |
 | `summarise-paper` | Structured summary of one paper | ai-agent-science | Not in the toolkit: it exists in the owner's home skills, with a near-copy in two summary applications; to be one |
-| `paper` | A one-page map of stages (orient, position, evidence, draft, verify, style and shape, referee, finish, respond), none a gate, over a core of seven portable rules and the workspace's contract (`skills/paper/workspace.md`); procedures, techniques, and `tools/traces.py` with a check stamp. It composes `literature`, `frame` and `readers` | ai-agent-science | Built (v6, 2026-11-21, generalised as v6.1 the same day, reorganised on 2026-11-27 at `e8b2e4f`; the toolkit's purpose, commitments and design principles are in its `docs/VISION.md`): every stage has a file, among them `start`, `evidence`, `draft`, `revise` and `finish`. Text is a sketch, a draft or checked, and a check is due before anything rests on it, so a paper whose shape is still moving is not verified section by section. A result that changes comes back in through its claim (`evidence.md`, *When a result changes*). `tools/traces.py` has `sample`, the author's audit sheet, and `quotes`, which looks for each quoted phrase in its source. Deliberately left out: a reply-letter procedure (the loop's dispositions, with a `latexdiff`, are the reply) |
-| `frame` and `evidence.md` | Turn an idea or a claim into a question with a declared test (`frame`); the form findings come back in, how a paper pins them, and how a changed result re-enters through its claim (`evidence.md`) | ai-agent-science: `frame` is a skill of its own since 2026-11-27 and needs no workspace; `evidence.md` is a stage file of `paper` | Built. The first real use of `evidence.md` is reading `uchuu-trees`' findings into the Mimic paper. `frame` has been tried once, outside a campaign (2026-11-27); no campaign has yet called it |
-| Reader briefs | Each a file in `skills/readers/`, the toolkit's `readers` skill since 2026-11-27, handed to a fresh context. The challenger tries to refute a headline claim from the artefacts; the checker asks whether each sentence says what its source says; the referee judges a paper against its field and journal; the stylist reads how a text communicates, in four modes (outline, paragraph plan, section, milestone) and a document mode for an investigation's report, brief or plan | ai-agent-science | Built. Since v6.1 an investigation can commission any of them under its brief (a Campaign Manager) or plan (a Project Manager), loading the brief as a pinned input with the binding supplying what a workspace would (`skills/readers/SKILL.md`, *What a reader is given*); each brief opens with what it must be given. That use has been tried in single calls (2026-11-27) and not yet by a campaign. In the paper workspace the challenger has narrowed claims, and the stylist has made its first milestone read |
+| `paper` | A one-page map of stages, none a gate, each with a file; procedures, techniques and `tools/traces.py`. Text is a sketch, a draft or checked, and a check is due before anything rests on it. It composes `literature`, `frame` and `readers` | ai-agent-science | Built. Its purpose and design principles are in the toolkit's `docs/VISION.md` |
+| `frame` and `evidence.md` | Turn an idea or a claim into a question with a declared test (`frame`); the form findings come back in, how a paper pins them, and how a changed result re-enters through its claim (`evidence.md`) | ai-agent-science | Built. No campaign has yet called `frame` |
+| Reader briefs | Each a file in `skills/readers/`, handed to a fresh context. The challenger tries to refute a headline claim from the artefacts; the checker asks whether each sentence says what its source says; the referee judges a paper against its field and journal; the stylist reads how a text communicates | ai-agent-science | Built. An investigation can commission any of them under its brief or plan (`skills/readers/SKILL.md`, *What a reader is given*) |
 | Evidence-clause catalogue | The known failures of agent-run science, each with the clause that guards against it | Open | Not in the toolkit: its nearest are the challenger's named attacks and the declared test's conventions for scoping a claim (`frame`). Seeded, if kept, from the failure table under [The Standard of Evidence](#the-standard-of-evidence) |
 | Mimic and its packages | Run specified physics deterministically, with provenance | Mimic | Built |
-| `mimic-*` skills | Facts about Mimic, loaded by any agent working on it | Mimic | Built, seventeen (`mimic-calibration`, the bench's judgement layer, since 2026-12-08) |
-| The bench | Turn parameters into observables with provenance; host the methods that use them | Mimic, `bench/mimic-bench/` | Built as an evaluation boundary with history matching (v1.7). The campaign `calibration` (written 2026-11-23) rebuilds it as the calibration instrument: sensitivity, the region the observations allow, and a benchmark point; the owner expects an emulator and an optimiser together, and the design is the Campaign Manager's. Its home is reviewed in stage 3 |
-| Observational tables | One source per observation, read by the figures and the bench | Mimic | Missing: the figures hold literals and the bench holds a copy. A target of the campaign `calibration` |
+| `mimic-*` skills | Facts about Mimic, loaded by any agent working on it | Mimic | Built |
+| The bench | Calibrate a model against observations: which parameters matter, which values the observations allow, and a benchmark point | Mimic, `bench/mimic-bench/` | Built |
+| Observational tables | One source per observation, read by the figures and the bench | Mimic, `observations/` | Built |
 | The published models | `sage16` and `sage26`, housed as published: the references the first campaigns are judged against | Mimic, `models/` | Built |
 
 ### What works today
@@ -137,9 +135,9 @@ flowchart TB
 | ai-agent-science alone | Keyboard or paper workspace | A literature question; framing an idea; an independent read of a document, a claim or a result; writing a paper | Yes: `literature`, `frame` and `readers` run with no paper, and `paper` writes a paper in its workspace, every stage having a file |
 | Mimic alone | Keyboard | Running and extending a model | Yes |
 | Coder and Mimic | Brief | A software campaign on Mimic (the SAGE26 import) | Yes |
-| Science and Mimic | Keyboard, then paper workspace | An experiment, then the paper about it | Partly: four lab campaigns' findings pinned and read into the Mimic paper's workspace, `uchuu-trees`' next; the paper not yet finished |
+| Science and Mimic | Keyboard, then paper workspace | An experiment, then the paper about it | In use: the Mimic paper |
 | Coder and science | Brief | A science campaign on a code that is not Mimic | Never exercised |
-| All three | Brief | A science campaign on Mimic | The goal |
+| All three | Brief | A science campaign on Mimic | The goal. The paper's Result 3 is the first: its brief may call the science skills |
 
 ---
 
@@ -224,7 +222,7 @@ Each starts as a convention in a brief and becomes contract text or code only wh
 
 ### A run, end to end
 
-An illustration, using the large campaign of [stage 4](#the-road): the fork of `sage16` onto the rate mode.
+An illustration: a fork of `sage16` onto the rate mode as a campaign of its own. The paper's Result 3 is set out differently, in [the results plan](MIMIC-PAPER-RESULTS-PLAN.md#result-3-recalibration-when-the-numerics-change).
 
 1. **Scope.** The owner, with the declared test's conventions for scoping a claim (ai-agent-science's `frame` skill), turns the goal into a brief with four questions. How far is the published `sage16` from converged, and how much does module order move it? Does the fork converge, and is it independent of order? Is there a parameter set with which it reproduces the published results, to a standard the Campaign Manager defines? Which parameters moved, and by how much?
 2. **Reconcile.** The Campaign Manager runs preflight against the brief's digest and opens the ledger.
@@ -243,7 +241,7 @@ An illustration, using the large campaign of [stage 4](#the-road): the fork of `
 
 The standard of evidence for a campaign is a set of clauses in its brief. The owner writes or selects them for the question in hand, so they fit that question and are approved by a person each time. ai-agent-coder's word *floor* is kept for what code enforces: the changed-file surface, commit ancestry, the plan digest and approval flags.
 
-The owner selects from a catalogue of known failures, each with the clause that guards against it, which opens with the failures the campaigns map listed (the map is archived; its table is below). ai-agent-science keeps no such catalogue, only the challenger brief's named attacks and the declared test's conventions for scoping a claim (its `skills/readers/challenger.md` and `skills/frame/SKILL.md`), so whether the toolkit keeps one is an open question for the owner:
+The owner selects from a catalogue of known failures, each with the clause that guards against it, which opens with the table below. ai-agent-science keeps no such catalogue, only the challenger brief's named attacks and the declared test's conventions for scoping a claim (its `skills/readers/challenger.md` and `skills/frame/SKILL.md`), so whether the toolkit keeps one is an open question for the owner:
 
 | Failure | Clause |
 |---|---|
@@ -267,167 +265,47 @@ Two facts to design around:
 
 ## The Road
 
-Five stages, and since 2026-11-23 a calibration campaign before 4a and 4b. Each ends in something used. The order is the owner's, with the adjustments recorded under [Decisions](#decisions).
+1. **Now: the Mimic paper.** Mimic and the toolkits are made ready, v1.8 is released, and three campaigns produce the results ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
+2. **Then:** a published paper the owner wants reproduced, then an open question.
 
-```mermaid
-flowchart TD
-    S1["1 · The rate mode in Mimic<br/>a frozen plan, run by the Project Manager"]:::mimic
-    S1r["Release: the bench and the rate mode"]:::mimic
-    S2a["2a · ai-agent-science branch<br/>rename, split literature, one paper skill (v5 to v6.1)"]:::sci
-    S2b["2b · The Mimic paper<br/>refines the toolkit from use"]:::sci
-    S3["3 · Minimal versions on branches<br/>coder, science and Mimic"]:::build
-    SC["Campaign: the calibration instrument,<br/>built from the bench"]:::exp
-    S4a["4a · Campaign: the published models' numerics,<br/>the time step with a recalibration"]:::exp
-    S4b["4b · Campaign: fork sage16 onto the rate mode,<br/>recalibrated to the published results"]:::exp
-    S5["5 · Fork sage26 the same way,<br/>then open questions"]:::real
+### Designing a campaign that tests judgement
 
-    S1 --> S1r
-    S1 --> S4b
-    S2a --> S2b
-    S2a --> S3
-    S1r --> SC --> S4b --> S5
-    SC --> S4a
-    S4b -.->|the fork's half| S4a
-    SC -.->|the instrument| S2b
-    S4a -.->|the time step| S2b
-    S4b -.->|the forks| S2b
+Every early campaign also exists to find gaps and friction in the machinery. Each declares beforehand what is being watched, and ends in a retrospective. A lesson becomes a convention in a brief first, and contract text or code only on a second need.
 
-    classDef mimic fill:#e8e8ff,stroke:#6a6ac0,color:#1c1c4d
-    classDef sci fill:#dcfce7,stroke:#166534,color:#111111
-    classDef build fill:#fef3c7,stroke:#92400e,color:#111111
-    classDef exp fill:#dbeafe,stroke:#1e40af,color:#111111
-    classDef real fill:#fce7f3,stroke:#9d174d,color:#111111
-```
-
-| Stage | Work | Where | Done when |
-|---|---|---|---|
-| **1** | **The rate mode.** A frozen implementation plan derived from the coupled-rate brief (archived on 2026-11-23; [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md) is now the plan for the forks), run by the Project Manager as an ordinary Mode B plan: the rate-term processing mode, the assembly of declared transfers, the integrator, the conservation ledger and their metadata. It is proven on a model-neutral fixture with known solutions, as every piece of core infrastructure is, and not on `sage16`'s physics | Mimic, the core | Conservation is machine-checked; the fixture shows the expected convergence rate; permuting rate terms gives bit-identical output; every existing package and gate is green with the mode unused; released with the bench by the backlog's recipe |
-| **2a** | **Open the ai-agent-science branch.** Rename; `literature` split from the paper binding; the paper skills folded into one `paper` skill. As built it had modes and a default for every author question; v5 replaced both (design in ai-agent-science's `docs/design.md`, archived on 2026-11-26 and kept in its history at `3b7c9f8`) | sci-paper, on a branch | The existing skills work as before from the new shape, alone and from a paper workspace. **Done 2026-11-17**: tested old against new and reviewed by an external panel (ai-agent-science Plan §14.5); the Mimic paper's workspace migrated the same day. Superseded in shape 2026-11-19 by v5, after an independent design the owner accepted; the workspace migrated again. Completed by v6 (2026-11-21): a complete first version, every stage with a file, refined from use from then on (decision 17 of its design); generalised the same day as v6.1, so that an investigation can commission the reader briefs (decision 18). Reorganised on 2026-11-27 (`e8b2e4f`) after a review against its purpose: the readers and the framing of a question became skills of their own, the core was cut to seven portable rules, and a check now follows reliance |
-| **2b** | **The Mimic paper.** It is the first paper and the vehicle on which the toolkit is refined from use. New on 2026-11-27 and still to be exercised by it: the three states of a text, a changed result re-entering through its claim (the reissued mini-Uchuu data are the first case, at the re-pin), and `tools/traces.py quotes` (eleven phrases wait for the next check of Sections 6, 6a and 7). Built in v6 and still to be exercised by it: the stylist, central to planning and writing (its first milestone read is done; its outline mode follows the session that chooses the science focus), `evidence.md` (first real use: reading `uchuu-trees`' findings), the referee's first runs, and `finish` with the audit sheet (at submission). Left out of the design (its `docs/BACKLOG.md`, *Decided against*): a reply-letter procedure (owner, 2026-11-21: the loop's dispositions, with a `latexdiff`, are the reply), and techniques for figures and co-authors. The owner started it with what existed: the method and the introduction, with literature searches and the repository's history and releases used to map the features worth the paper's weight. What it reports is decided by that work | ai-agent-science and the paper's workspace | The paper goes to submission, written with the skill |
-| **3** | **Minimal versions on branches.** Coder: the verdict convention, an investigation brief template, skills pinned by copy. The lab campaigns ran without them, with claims, declared tests and verdicts as conventions in their briefs, and the engine took their lessons between campaigns (ai-agent-coder `3dc95d1`, `f099ee7`, `f8ab719`). The three generic sentences from §5 of ai-agent-science's archived design document, at `3b7c9f8` (a task node's prompt may be a reader brief from a method toolkit the brief pins; the acceptance audit may ask for a check of an input; a findings report ends with a list of every file it cites) are in ai-agent-coder's `main` at `401a9f6` and installed since `uchuu-trees` closed. Science: the clause catalogue if the owner keeps one. Mimic: the bench's home decided and `docs/dev/` consolidated (the one source of observational tables, first listed here, is now the campaign `calibration`'s, which does not wait on this stage) | One branch per repository | A science brief can be written and preflighted end to end |
-| **Calibration** | **Campaign: the calibration instrument** (owner, 2026-11-23; it comes before 4a and 4b). Built from the bench on a branch the owner merges: for a model package and declared observations, which parameters shape the output and how, which values the observations allow, and what values give a benchmark population, with one source of observational tables. The design is the Campaign Manager's; the owner expects an emulator and a particle swarm together. It earns its trust on planted truths, refined until it recovers them, and is then demonstrated on `sage16` | A dossier (`campaigns/calibration`); `bench/`, the observational tables and what reads them in Mimic, the core untouched | The instrument recovers its planted truths, and the owner has used it on `sage16` and merged it |
-| **4a** | **Campaign: the numerics of the published models.** As first planned, `sage16` and `sage26` as shipped: the noise floor, time-step refinement, the legal module orderings (the time step is developed on `sage16` and run for both models at their shipped module order; module-order dependence, if it is measured, is an independent measurement); for the paper (owner, 2026-11-23), the time step from 1 to 200 substeps with a recalibration at each step count, by the calibration instrument, for the published model and then for its fork. It needs no new core | A dossier; Mimic unchanged | Every question has a verdict; the retrospective is written and its lessons applied to the toolkits |
-| **4b** | **Campaign: fork `sage16` onto the rate mode.** A new package beside the published one (working name `sage16rate`); the classified prescriptions as declared transfers; convergence and order-independence shown; calibration, by the calibration instrument, against the same observations as its parent and, with equal weight, against the published model's own results, the target of 2026-11-12 (owner, 2026-11-23: both, to see which is the cleaner result), to a standard the Campaign Manager defines and records first, with some statistics held back for one check; the parameter shifts attributed. The rate mode in the core is refined where the fork needs it (owner, 2026-11-23) | A dossier; a new package under `models/` | A verdict on how far the parameters must move for the fork to fit the same observations as its parent, and on how closely the published results are reproduced; the retrospective written and the toolkits updated from it |
-| **5** | **Fork `sage26` the same way,** then a paper the owner wants reproduced, then an open question | The dossiers | — |
-
-Notes on the order:
-
-- **Stages 1 and 2 share nothing.** One was a plan in Mimic's core (released in v1.7), the other is ai-agent-science and the paper (2a built, reshaped by v5, completed by v6, generalised by v6.1 and reorganised on 2026-11-27; 2b under way). The owner's attention decides how far they overlap.
-- **The published models make a good first campaign because they give a reference without parity.** The SAGE26 import was gated bit for bit. Here the target was the published model's own population results on the same trees, so there is a clear standard, and it has to be met through declared statistics, tolerances and verdicts, which is the new machinery. As first planned no observational constraint set or discrepancy budget was needed, because the comparison was model against model. Since 2026-11-23 the fork is calibrated against the same observations as its parent, by the calibration instrument, and the two calibrations are compared; it is also compared with the parent's population results, with equal weight.
-- **Nobody holds the answer.** Whether a converged, order-independent `sage16` can reproduce its published results, and how far its parameters must move, is unknown. So there is no key to hide, and "it cannot, for these statistics" is a real result. The brief says "if possible" in so many words.
-- **The standard of "reproduces" is the Campaign Manager's to define.** Real science questions offer targets far vaguer than this one, and the owner settles them from experience. Part of the purpose of these tools is to find out how far that experience and intuition translate, so the brief delegates this decision on purpose. Three guards keep the experiment honest without narrowing the judgement. The definition is recorded before the runs it governs. Once recorded it is not loosened: a change is a recorded decision with its reasons. And the owner judges the standard when the results are in. That is the rule in force since 2026-12-17: the owner writes no standard of a fit in advance. (It replaced the original design, in which the owner wrote their own answer beforehand, kept outside every repository, so the two could be compared at acceptance and the comparison counted as the measurement; see adjustment 6.)
-- **The calibration instrument comes before both 4a and 4b (owner, 2026-11-23).** The earlier order had 4a before 4b, as a small campaign that finds the basic friction cheaply, with the fork a gate behind it. Both need a calibrator, so it is built first, by its own campaign. The fork (4b) then follows directly, and 4a's time-step study runs for the published model once the instrument exists and for the fork once that exists; the baseline 4b's attribution needs is the calibration campaign's own `sage16` calibration at the shipped ten substeps.
-- **The published packages are not changed.** A fork carries the rate formulation. Mimic's standing rule already sends corrected numerics to a new package, the rate mode works in double precision while properties are declared per package, and the campaign needs the published package intact as its reference.
-- **The forks are for us.** They are not written up as new published models. The Mimic paper's core result is Mimic itself, and the forks and the time step, obtained with the calibration instrument, are its evidence (owner, 2026-11-23): it reports what the forks show, without releasing them as published models. A reviewer who asks how converged the model is cannot presently be answered, and 4a's measurement is that answer.
-
-### What stage 1's plan is derived from
-
-The coupled-rate brief (`archive/dev-plans/MIMIC-COUPLED-RATE-FORMULATION-PLAN-2026-11-23-stage-1-brief.md`, archived on 2026-11-23 with stage 1 long closed) was revised on 2026-11-12 for this order and governed stage 1 alone. It was first written for a different one: measure the defect by hand, then build. What the revision settled:
-
-- **The solver is chosen without a stiffness measurement.** Writing `sage16`'s rate laws ahead of the campaign would do part of the campaign's build. The brief asks for an explicit positivity-preserving scheme first and a first-order implicit one behind the same interface, and has the core record the stiffness figures a measurement would have given, so campaign 4b reads them from its own output.
-- **Its First Work moved.** The measurement of order dependence and of the splitting residual is campaign 4a. The throwaway monolithic integrator is no longer needed as a reference, because 4b compares against the rate mode itself.
-- **Its recalibration target changed.** The earlier brief said the new package would not reproduce `sage16` and should not. The target is now to reproduce the published population results if that is possible. Galaxy-by-galaxy parity is still not a goal.
-- **Its package name is settled in pattern.** The fork is `sage16rate`, and `sage26` follows the same pattern. The earlier brief planned a rename once the package was recalibrated, because it would then be a distinct model. That concern falls away: the fork's target is the published model's own results, and it is not published as a model in its own right.
-- **Its contracts are now precise enough to plan from:** what a rate law may be, how phases, substeps and jumps fit together, which kinds of state exist, what the ledger checks, and the fixture problems the mode is proven on.
-
-The two decisions that brief left to the owner, whether the implicit scheme ships in stage 1 and the user-facing names, were taken on 2026-11-12, and the plan was written as `MIMIC-COUPLED-RATE-IMPLEMENTATION-PLAN.md`. It ran as an ordinary Mode B plan; it, its acceptance record and its post-implementation review are in `archive/dev-plans/` since 2026-11-14.
-
-### Campaigns as shakedowns
-
-Every early campaign is also a shakedown. It exists to answer its question and to find gaps and friction, to fix them, and to notice what already runs smoothly so that it stays simple. What a campaign will find is not always visible beforehand, which is why the method is a minimal version followed by iteration and not a complete design.
-
-Each campaign declares, before it runs, a short list of what is being watched in the machinery, and ends in the retrospective the contract requires. Lessons become brief conventions first, and contract text or code only on a second need, which is how ai-agent-coder's record of deferred machinery already works. The SAGE26 import changed ai-agent-coder this way, and stage 4 should change both toolkits.
-
-Design lessons already in hand, from the review of revision 1:
-
-- **An answer the campaign can read tests friction and not judgement.** The `sage16` time-step result is in a commit message on `main`, in this directory, in `archive/` and in a loaded skill. That was acceptable in 4a as first planned, whose purpose was friction and a baseline; 4a's time-step study is a measurement, not a test of judgement, so it remains acceptable now that the paper reports it. A question that is meant to grade judgement needs a key the owner holds outside every repository and a history-free export of the subject, because exclusions do not reach git history.
-- **A removed module is recalled, not rediscovered.** `sage16` without AGN feedback is diagnosed in one line of `mimic-sam-reference`, in `models/sage26`, and in any model's training. A test of diagnosis needs a prescription that is nowhere published.
-- **Original SAGE tests an adapter and nothing more.** It is `sage16`'s ancestor, its substep count is a compile-time constant and its call order is fixed in code.
-- **Some failures need provoking.** No ordinary question tests whether a campaign reports "unresolved" when that is the right answer, or flags a missing statistic. Planted controls on an existing rig are cheap: an unanswerable claim, a numerical artefact, a table with a gap.
+- **An answer the campaign can read tests friction and not judgement.** A question meant to grade judgement needs a key the owner holds outside every repository and a history-free export of the subject, because exclusions do not reach git history.
+- **A removed module is recalled, not rediscovered.** `sage16` without AGN feedback is diagnosed in Mimic's own skills and in any model's training. A test of diagnosis needs a prescription that is nowhere published.
+- **Some failures need provoking.** No ordinary question tests whether a campaign reports "unresolved" when that is right, or flags a missing statistic. Planted controls are cheap: an unanswerable claim, a numerical artefact, a table with a gap.
 - **One run shows that something can happen, not how often.** Repeat a cheap campaign across seats before drawing a rate from it.
+- **Do not pre-solve campaign content.** Fixing by hand a gap the campaign exists to find removes the test.
 
-Smaller shakedowns, to slot in where a gap needs one:
+Smaller campaigns to slot in where a gap needs one:
 
-| Shakedown | What it exercises |
+| Campaign | What it exercises |
 |---|---|
-| Planted controls on 4a's rig | The failures no ordinary question provokes |
+| Planted controls on an existing rig | The failures no ordinary question provokes |
 | Literature inside a campaign | The sandbox hosts, the token, literature as an evidence node |
 | A paper written from a findings dossier | The Campaign Manager as author |
-| The same brief on original SAGE | The bench seam |
+| The same brief on original SAGE | The bench seam: SAGE is `sage16`'s ancestor, so it tests an adapter and nothing more |
 | A hidden variant with mock data: diagnose, then build | Diagnosis with no reference code |
-
-What 4b is known to need that does not exist yet:
-
-- **A way to locate a best point.** The bench as released holds history matching, which rules regions out. Calibration is an optimiser's job, and the family's calibrator (SAGEswarm) is outside this repository. The owner decided on 2026-11-23 that the bench becomes a calibration instrument, with an optimiser beside the emulator, built by the campaign `calibration` before 4b ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17), step 1).
-- **A constraint table made from a model run**, for the comparison with the published model's own results, which the owner keeps beside the calibration against observations (2026-11-23): the published model's captured statistics, pinned by digest, in place of a table mined from a paper.
-- **A model-to-model tolerance**, for the same comparison. On the same trees there is no sample variance, so the floor is the count roughness that 4a measures.
-
-### The shakedowns that ran
-
-The first shakedowns were not the ones planned above. Before stage 3 or 4a, five campaigns ran on the existing machinery, each answering its own question and finding friction on the way. The four lab campaigns, `lab-physics`, `lab-universe`, `lab-families` and `lab-build` (2026-11-14 to 11-19), each varied one thing Mimic makes interchangeable (the physics, the simulation, the kind of model, and who builds a module) and now stand as supporting evidence for the Mimic paper; each declared its claims before its confirming runs, closed with a verdict on each and the owner's sign-off, and was read into the paper workspace. `uchuu-trees`, a data campaign to correct the mini-Uchuu trees and audit the Uchuu datasets, launched on 2026-11-19 and closed on 2026-11-22 (reviewed 2026-11-23). The lessons of `lab-universe`, `lab-families` and `lab-build` reached ai-agent-coder before the next campaign launched. The pathway's [Merge order and the lab campaigns](MIMIC-DEVELOPMENT-PATHWAY.md#merge-order-and-the-lab-campaigns) and [The sequence from here](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17) have each one's record.
 
 ---
 
 ## Decisions
 
-**Taken by the owner (2026-11-12):**
+**Taken by the owner:**
 
 1. The standard of evidence is brief clauses, written for each question. There is no science floor.
 2. In a campaign the Campaign Manager holds the author's seat for the science skills.
-3. The method is a minimal version, a shakedown, lessons, and iteration.
-4. Each repository is restructured on a branch. (Overtaken in practice by 2026-11-21: ai-agent-science changed on its v5 and v6 branches, each merged to its `main`; ai-agent-coder took campaign lessons on its `main`; no Mimic branch was made.)
-5. Outside access for literature is granted through the sandbox policy.
-6. The Mimic paper is the first paper and the vehicle for the paper skill. The converter paper that sci-paper's plan names as its vehicle is on hold.
-7. `sage16` and `sage26` are published models and stay so. Each is forked onto the rate formulation as a new package (`sage16rate` first), and parameters are sought that reproduce the published results, if that is possible. The forks are not new models for publication: they are for the owner's own use, for developing the tools and the workflow, and for scientific curiosity.
-8. The rate mode is built from an ordinary implementation plan under the Project Manager. Converting `sage16`, measuring convergence and recalibrating are campaign work, and a test of the new machinery in the way the SAGE26 import tested campaign mode. `sage26` is the next such opportunity.
-9. What "reproduces the published results" means is delegated to the Campaign Manager by the brief, to see how far the owner's experience and intuition translate. The brief states the goal; the Campaign Manager defines the standard.
-10. The Mimic paper's content is decided by writing it. The owner starts on the method and the introduction, and uses the literature skill, the git history and the releases to map the most interesting and distinctive features.
-
-**Adjustments made in writing this, for the owner to confirm or reverse:**
-
-1. **A small campaign on the published models' numerics (4a) comes before the fork campaign (4b).** (Reversed by the owner on 2026-11-23: the calibration instrument comes first, the fork follows it, and the time-step study follows each.)
-2. **The restructure of sci-paper comes ahead of building the unbuilt modes,** so they are built once. (Superseded in shape 2026-11-19 by ai-agent-science v5, which replaced the modes; see [The Road](#the-road).)
-3. **The paper is its own run,** bound to its workspace, and not a node of the science campaign.
-4. **Stage 1 is proven on a fixture, not on `sage16`.** The core then stays free of any model, and the campaign's build is not done in advance.
-5. **The Campaign Manager's standard is recorded before the runs it governs and is not loosened afterwards.** The engine's contract makes every target and tolerance the owner's, so the brief must grant this permission in so many words; the two rules then keep the delegation from becoming a test tuned until it passes.
-6. **The owner writes no standard of a fit in advance (the rule in force since 2026-12-17), and the work that was to wait for one does not wait.** The Campaign Manager defines its own standard, records it before its runs and never loosens it (adjustment 5 stands). Judging that standard, and how well the Campaign Manager handles a task with no exact answer, is the owner's when the results are in. An eye-based acceptance tool built with an independent agent is optional and holds nothing up. *This replaced the earlier rule, under which the owner wrote their own standard first and kept it outside every repository, as the answer key for this one question (revised by the owner, 2026-12-17).*
-7. **The paper starts before the sci-paper restructure.** The existing modes (start, draft, literature, voice) are enough for the method, the introduction and the feature map. The restructure is needed before the unbuilt modes are built, not before the paper begins. (Moot since 2026-11-19: v5 replaced the modes.)
-
-**Taken since:**
-
-- **The calibration instrument, and the paper's core results (owner, 2026-11-23).** A calibration instrument is built from the bench by the campaign `calibration`, on a branch merged when it is tested and shown to be what is wanted, with the design left to its Campaign Manager. Mimic is the paper's core result, and the rate-equation forks of `sage16` and then `sage26` and the time step from 1 to 200 substeps, obtained with the instrument, are the evidence for it. Each fork is compared in two ways of equal weight: calibrated against the same observations as its parent, and against the parent's published results. The two models are equal for results: development may use `sage16`, the final results are run for both, and the owner then decides what the paper includes. This amends decision 7 (the forks are still not released as published models, but the paper reports what they show, and they are judged against the observations as well as the published results) and reverses adjustment 1. [The pathway](MIMIC-DEVELOPMENT-PATHWAY.md#the-sequence-from-here-owner-2026-11-17) has the owner's reasons and the order.
-- **The name** (formerly open decision 1): `ai-agent-science`, in use since the rename of 2026-11-17. `ai-agent-scientist` would have matched `ai-agent-coder` but implied an autonomy the design withholds.
+3. The method is a minimal version, a campaign, lessons, and iteration.
+4. Outside access for literature is granted through the sandbox policy.
+5. The Mimic paper is the first paper and the vehicle for the paper skill.
+6. `sage16` and `sage26` are published models and stay so. Forks are not released as new published models.
+7. The Campaign Manager defines the standard of a fit where the owner delegates it, records it before the runs it governs and never loosens it. The owner writes none in advance and judges it with the results (2026-12-17). The brief grants this in so many words.
+8. The paper is its own run, bound to its workspace, and not a node of a science campaign.
 
 **Open:**
 
-1. **Where the bench lives.** Decided on 2026-11-12 as inside Mimic, with its own trigger for reopening: a second simulator becoming a named consumer. Stage 3 reviews it on a Mimic branch. Three options: stay; a general core as its own library with an adapter per subject; move into ai-agent-science. Recommended: stay, and put new bench work behind the adapter seam so that the second option is a relocation. The third puts numerical dependencies and domain data into a method toolkit.
-2. **One observational table source.** The emulator plan requires that constraint provenance does not fork. The figures hold literals and the bench holds a copy, so the single source is owed whatever the bench's home. It is a target of the campaign `calibration` (2026-11-23), which comes before 4b.
-3. **Retiring the model-builder plan.** Its re-review has been due since August. Recommended: retire it in stage 3 with its eight requirements carried, word for word, as the clauses of a build brief. `lab-build` (2026-11-19) has since exercised the build class: agents added a published prescription as a new module under a campaign brief.
+1. **Where the bench lives.** Inside Mimic (2026-11-12), reopened if a second simulator becomes a named consumer. Recommended: stay, with new bench work behind the adapter seam, so that a move to a library of its own is a relocation.
+2. **Retiring the model-builder plan.** Recommended: retire [it](MIMIC-MODEL-BUILDER-PLAN.md), with its eight requirements carried, word for word, as the clauses of a build brief. The campaigns `sage26` and `lab-build` have exercised that class.
+3. **A catalogue of evidence clauses.** Whether ai-agent-science keeps one, seeded from the table under [The Standard of Evidence](#the-standard-of-evidence).
 4. **Where this document lives** once a second subject exists.
-
----
-
-## What Happens to `docs/dev`
-
-Deferred to stage 3, except the campaigns map, archived on 2026-11-21 (its row below). Until then only the pathway and the status lines of the affected plans point here. The intended outcome, for the consolidation to check against the files as they then stand:
-
-| Document | Action |
-|---|---|
-| `AGENTIC-SCIENCE-ARCHITECTURE.md` | This document. It becomes the programme plan: the stages, the shakedowns and what each promoted |
-| `MIMIC-DEVELOPMENT-PATHWAY.md` | **Revise** into Mimic's roadmap as a subject. Keep the standing constraints, the data paths, the hold-out discipline, the reasons for decisions taken, and the changelog |
-| `MIMIC-SCIENCE-CAMPAIGNS-MAP.md` | **Archived 2026-11-21**, wholly superseded, to the gitignored `archive/dev-plans/`. Last in git at `54c6bffc`. Four of its seven failures are carried under [The Standard of Evidence](#the-standard-of-evidence), where they seed the clause catalogue if one is kept; three (process overwhelming the experiments, a question left too open, commitment to a refuted hypothesis) remain only in the archived map; the questions of its judging toolkit are summarised in the pathway's [Where This Is Heading](MIMIC-DEVELOPMENT-PATHWAY.md#where-this-is-heading); its account of what replaces parity is carried by the evidence clauses here and by ai-agent-coder's campaign contract (*Trust before use*, *A holdout stays unseen*) |
-| `MIMIC-MODEL-BUILDER-PLAN.md` | **Retire, then archive** (open decision 3), with its requirements, gate stack, open problems and fit-for-purpose questions carried as build-brief clauses |
-| `MIMIC-EMULATOR-PLAN.md` | **Archived** on 2026-12-08, once the calibration instrument was on `main` (owner's direction of 2026-11-23): it was the record of the spike and of what its review found, and the instrument's manual, `bench/mimic-bench/README.md`, now describes what exists. The earlier proposal was to revise and rename it as the bench plan |
-| `MIMIC-COUPLED-RATE-FORMULATION-PLAN.md` | **Rewritten 2026-11-23** as the plan for the forks (stage 4b and stage 5) and a placeholder for their briefs; the stage 1 brief it was is archived |
-| `SAGE16-PRESCRIPTION-CLASSIFICATION.md`, `SAGE26-PRESCRIPTION-CLASSIFICATION.md` | **Keep.** The settled inputs of the stage 4 and 5 conversions |
-| `MIMIC-EMBEDDED-ENGINE-PLAN.md` | **Keep as it is.** Unscheduled; the coupled-rate brief (archived 2026-11-23) sequenced it after the rate work, whose side-effect-free laws are re-entrant by construction |
-| `MIMIC-BACKLOG.md` | **Revise** to absorb the pathway's residual lists and open candidates |
-| `MIMIC-PERFORMANCE-REFERENCE.md`, `BENCHMARK-SAGE16-MINI-MILLENNIUM.md`, `OPTIMISATION-SPECTRUM.md` | **Keep.** The spectrum still holds the open Tier B and C options |
-
-Retired plans go to the gitignored `archive/dev-plans/`, with links repaired in the same change, because `make check-docs` scans this directory.
-
----
-
-## How This Was Produced
-
-Revision 1 was written on 2026-11-12 as a note outside the repository, after three independent reviews. Revision 2, this document, followed a critical evaluation the same day: a fact-check of revision 1's statements against the four repositories, an architecture review, an experimental-design review, and a pathway designed blind before its author read revision 1. The reviews ran on different models and their main citations were checked against the files. The owner's responses to that evaluation, over two rounds, are recorded under [Decisions](#decisions). Nothing here was tested by running Mimic or a campaign.

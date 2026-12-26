@@ -1,9 +1,6 @@
 # Mimic Model Builder Plan
 
-**Status:** Long-term planning brief, not an implementation plan. **Proposed for retirement:** the architecture document's open decision 3 ([Decisions](AGENTIC-SCIENCE-ARCHITECTURE.md#decisions), *Retiring the model-builder plan*) recommends retiring this brief at its stage 3, with the eight requirements below carried word for word as the clauses of a build brief; the re-review this brief has been due since 2026-08-12 is folded into that decision. The science-campaigns map (2026-11-10, archived 2026-11-21) proposed reading this brief's orchestration as the *build* class of campaign brief, and `lab-build` (2026-11-19) has since exercised that class.
-**Date:** 2026-06-05
-**Prototype adopted (2026-10-22):** this brief is pathway step 8. The prototype's design brief (written 2026-10-20, archived 2026-10-24 as `archive/dev-plans/MIMIC-MODEL-BUILDER-PROTOTYPE-2026-10-24-design-brief.md` once campaign mode was built and the campaigns drafted) builds its workflow first as a prototype for the reference-port class, tested on importing SAGE26; it was pathway step 5, done on 2026-11-08. The live contract is ai-agent-coder's `skills/project-manager/references/campaign-mode.md`, and the exercise is the sage26 campaign dossier.
-**Prototype exercised (2026-11-08):** campaign sage26 ran to sign-off and the import is merged; the re-review starts from the campaign's retrospective (`/Users/dcroton/Local/git-repos/campaigns/sage26/retrospective.md`) and the post-campaign review's axis 1, after the v1.6 release (the post-campaign work landed on 2026-11-09).
+**Status:** Long-term requirements brief, not an implementation plan, and not needed for the Mimic paper. The architecture document recommends retiring it once its requirements are carried into a build brief ([Decisions](AGENTIC-SCIENCE-ARCHITECTURE.md#decisions)); that is the owner's to decide. Its workflow has been exercised by two campaigns, `sage26` (a port) and `lab-build` (a published prescription added as a new module), run under ai-agent-coder's campaign mode.
 
 ---
 
@@ -19,14 +16,10 @@ The model builder should not drive current Mimic architecture except where it re
 
 The model builder is not ready to implement. It becomes actionable only after:
 
-- Mimic v1.0 is tagged and the v1.0 baseline is refreshed.
-- ~~The dual-driver architecture is implemented and the horizontal driver passes cross-format identity.~~ **Met 2026-08-12.**
-- A science-gate prototype exists and has been validated on at least one trusted model or module. **A candidate mechanism is now on record: the emulator brief of 2026-08-20 (`MIMIC-EMULATOR-PLAN.md`, archived on 2026-12-08 once the instrument it led to, `bench/mimic-bench/`, was on `main`).** It was a brief, not a prototype; its own measurement spike has passed (2026-11-11) and its evaluation boundary and first method are in Mimic as `bench/mimic-bench/` (2026-11-12), but the science gate itself still does not exist — so this precondition is still unmet, but it is no longer unaddressed. Since 2026-11-23 the campaign `calibration` builds the calibration instrument from the bench and tests it on a planted truth (the instrument is frozen, then it must recover parameter values drawn afterwards, on a trusted model): that is evidence for the candidate mechanism, not yet the gate, whose relation-by-relation validation is still owed.
+- A science gate exists and has been validated on at least one trusted model or module. The candidate mechanism is the calibration bench, `bench/mimic-bench/`, which is evidence for the gate and not yet the gate: its relation-by-relation validation is still owed.
 - The team has reviewed which orchestration and model-serving tools are appropriate at that time.
 
 Until those conditions hold, this document is a requirements brief and design checklist.
-
-Before promoting this brief to an implementation RFC, refresh it against the tagged v1.0 baseline and any pre-v1.0 chunked-output changes. Do not revise tactical tooling or workflow details now based on work that has not landed.
 
 ---
 
