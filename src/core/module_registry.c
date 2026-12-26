@@ -122,7 +122,8 @@ static struct PhaseEventDispatchState phase_event_state = {.events = NULL,
  */
 static struct RateAssemblyPlan *rate_plan = NULL;
 static const struct PhaseModuleConfig *rate_phase_config = NULL;
-static struct RateAssemblyScratch rate_scratch = {NULL, 0};
+static struct RateAssemblyScratch rate_scratch = {
+    .bytes = NULL, .capacity = 0, .limit = RATE_SCRATCH_LIMIT_BYTES};
 
 /**
  * @brief   The rate phase's step statistics, and the discrete-phase ledger's unit count

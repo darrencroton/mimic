@@ -64,6 +64,10 @@
  * - A record test_fixture creates in pre_timestep joins the component at zero content
  * - The scratch is one tracked allocation, grown to its high water and released
  *   by module_system_cleanup()
+ * - The scratch's memory limit: the capacity rule at, just below and just above
+ *   the limit, growth capped there; through the assembly with a small limit, both
+ *   reservations of a component are refused above it, naming the group, the bytes
+ *   and the snapshot, before any memory is requested
  * - The discrete-phase ledger: with no rate phase its hook is never entered;
  *   with one, a full-halo unit's change is covered by a per-event consumer that
  *   declares the total and subscribes to that producer, and counted, but the
@@ -2669,6 +2673,143 @@ int test_scratch_is_one_high_water_allocation(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_scratch_capacity_rule
+ * @brief   The capacity rule at, just below and just above the limit, and its growth
+ */
+int test_scratch_capacity_rule(void) {
+  const size_t limit = 4096;
+
+  TEST_ASSERT(rate_assembly_scratch_capacity(0, limit - 1, limit) == limit,
+              "one byte below the limit rounds up to the limit");
+  TEST_ASSERT(rate_assembly_scratch_capacity(0, limit, limit) == limit, "the limit fits");
+  TEST_ASSERT(rate_assembly_scratch_capacity(0, limit + 1, limit) == 0,
+              "one byte over the limit is refused");
+  TEST_ASSERT(rate_assembly_scratch_capacity(limit, limit, limit) == limit,
+              "a full scratch holds a request at the limit");
+  TEST_ASSERT(rate_assembly_scratch_capacity(limit, limit + 1, limit) == 0,
+              "a full scratch refuses one byte more");
+  TEST_ASSERT(rate_assembly_scratch_capacity(8192, limit + 1, limit) == 0,
+              "a request over the limit is refused even where the capacity would hold it");
+
+  TEST_ASSERT(rate_assembly_scratch_capacity(0, 1000, limit) >= 1000 &&
+                  rate_assembly_scratch_capacity(0, 1000, limit) <= 1024,
+              "a first request is met, rounded to the carve alignment");
+  TEST_ASSERT(rate_assembly_scratch_capacity(2048, 1000, limit) == 2048,
+              "a request the scratch holds keeps its capacity");
+  TEST_ASSERT(rate_assembly_scratch_capacity(2048, 2064, limit) == 3072,
+              "growth is by half the capacity");
+  TEST_ASSERT(rate_assembly_scratch_capacity(2048, 3584, limit) == 3584,
+              "a request above the growth step is met exactly");
+  TEST_ASSERT(rate_assembly_scratch_capacity(3072, 3088, limit) == limit,
+              "growth is capped at the limit while the request fits");
+  TEST_ASSERT(rate_assembly_scratch_capacity(0, 1001, 1001) == 1001,
+              "a limit off the alignment is still not exceeded");
+  return TEST_PASS;
+}
+
+/** The scratch limit the refusal's child body gives its own scratch */
+static size_t refusal_limit = 0;
+/** Tracked MEM_UTILITY bytes just before that segment */
+static size_t refusal_utility_before = 0;
+
+/** @brief At exit, report the MEM_UTILITY bytes the refused segment had added */
+static void report_refusal_memory(void) {
+  fprintf(stderr, "utility bytes added: %zu\n",
+          memory_category_bytes(MEM_UTILITY) - refusal_utility_before);
+}
+
+/** @brief The invoker a direct rate_assembly_run() call needs */
+static int invoke_law(const struct Module *module, const struct RateContext *ctx,
+                      const struct Halo *halo, double *coefficients) {
+  return module->rates(ctx, halo, coefficients);
+}
+
+/** @brief Child body: one segment of an eight-row group under a scratch of refusal_limit bytes */
+static void scratch_limit_body(const char *unused) {
+  (void)unused;
+  static const int types[MAX_ROWS] = {0, 1, 2, 2, 2, 2, 2, 2};
+  static const double cold[MAX_ROWS] = {2.0, 0.5, 1.0, 0.25, 3.0, 0.75, 1.5, 0.1};
+  ensure_probes_registered();
+  reset_rate_config();
+  test_phase_add(RATE_PHASE, "central_reader", PROCESSING_MODE_RATES);
+  if (module_system_init() != 0) {
+    exit(2);
+  }
+  build_workspace(types, cold, MAX_ROWS);
+
+  struct RateAssemblyScratch scratch = {.bytes = NULL, .capacity = 0, .limit = refusal_limit};
+  struct RateStatistics stats;
+  memset(&stats, 0, sizeof(stats));
+  refusal_utility_before = memory_category_bytes(MEM_UTILITY);
+  atexit(report_refusal_memory);
+  rate_assembly_run(module_rate_plan(), &context, &workspace, &scratch, invoke_law, &stats);
+}
+
+/**
+ * @brief   Require a refusal under @p limit, and read the bytes it asked for and added
+ *
+ * @return  true when the child was refused with the whole message
+ */
+static bool refused_under(size_t limit, const char *part, size_t *needed, size_t *added) {
+  static char output[CHILD_CAPTURE_BYTES];
+  char opening[256];
+  char bound[128];
+  refusal_limit = limit;
+  snprintf(opening, sizeof(opening),
+           "Rate phase '" RATE_PHASE "' at snapshot 5: a component of %d row(s) of the FoF group "
+           "whose central has UniqueGalaxyID %d needs ",
+           MAX_ROWS, ROW_ID_BASE);
+  snprintf(bound, sizeof(bound), "more than the limit of %zu bytes per task", limit);
+  if (expect_fatal_capture(NULL, scratch_limit_body, opening, bound, output, sizeof(output)) != 1) {
+    return false;
+  }
+  char wanted[160];
+  snprintf(wanted, sizeof(wanted), " bytes of rate scratch for %s, more", part);
+  const char *count = strstr(output, "needs ");
+  const char *report = strstr(output, "utility bytes added: ");
+  if (count == NULL || report == NULL || strstr(output, wanted) == NULL) {
+    fprintf(stderr, "  refusal without the expected part or report:\n%s\n", output);
+    return false;
+  }
+  return sscanf(count, "needs %zu", needed) == 1 &&
+         sscanf(report, "utility bytes added: %zu", added) == 1;
+}
+
+/**
+ * @test    test_scratch_limit_refuses_both_reservations
+ * @brief   Through the assembly, a small limit refuses a group's tables and then its workspace
+ *
+ * A component reserves its tables, then the tables with the integrator's share.
+ * The byte counts are read from the refusals themselves: the limit set to the
+ * tables' size lets the first reservation through and refuses the second, the
+ * limit set to the second's size lets the segment run, and one byte less refuses
+ * it. A refusal requests no memory beyond what earlier reservations took.
+ */
+int test_scratch_limit_refuses_both_reservations(void) {
+  size_t tables = 0;
+  size_t whole = 0;
+  size_t added = 1;
+  TEST_ASSERT(refused_under(1, "its tables", &tables, &added),
+              "a limit of one byte refuses the tables, naming the group, bytes and limit");
+  TEST_ASSERT(tables > 1 && added == 0, "refused before any memory was requested");
+
+  TEST_ASSERT(refused_under(tables, "its tables and the integrator's workspace", &whole, &added),
+              "a limit of the tables' size refuses the integrator's share");
+  TEST_ASSERT(whole > tables, "the whole component needs more than its tables");
+  TEST_ASSERT(added == tables, "only the tables were allocated when the second refusal came");
+
+  size_t again = 0;
+  TEST_ASSERT(refused_under(whole - 1, "its tables and the integrator's workspace", &again, &added),
+              "one byte below the component's size is refused");
+  TEST_ASSERT(again == whole, "the refusal names the same bytes");
+
+  refusal_limit = whole;
+  TEST_ASSERT_EQUAL(expect_success(NULL, scratch_limit_body), 1,
+                    "a limit of exactly the component's size runs the segment");
+  return TEST_PASS;
+}
+
 /* ==========================================================================
  * The discrete-phase ledger
  * ========================================================================== */
@@ -3182,6 +3323,8 @@ int main(void) {
   TEST_RUN(test_law_sees_observer_at_segment_start);
   TEST_RUN(test_per_galaxy_rows_match_rows_alone);
   TEST_RUN(test_scratch_is_one_high_water_allocation);
+  TEST_RUN(test_scratch_capacity_rule);
+  TEST_RUN(test_scratch_limit_refuses_both_reservations);
   TEST_RUN(test_ledger_hook_needs_a_rate_phase);
   TEST_RUN(test_ledger_counts_a_covered_change);
   TEST_RUN(test_ledger_declaration_covers_only_subscribed_producers);

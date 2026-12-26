@@ -758,18 +758,47 @@ static size_t carve_segment(const struct RateAssemblyPlan *plan, int num_rows,
   return align_up(offset);
 }
 
-/** @brief Grow the scratch to at least @p bytes (contents kept, so the caller carves again) */
-static void reserve_scratch(struct RateAssemblyScratch *scratch, size_t bytes) {
-  if (bytes <= scratch->capacity) {
-    return;
+size_t rate_assembly_scratch_capacity(size_t capacity, size_t bytes, size_t limit) {
+  if (bytes > limit) {
+    return 0;
   }
-  size_t capacity = scratch->capacity + scratch->capacity / 2;
-  if (capacity < bytes) {
-    capacity = bytes;
+  if (bytes <= capacity) {
+    return capacity;
   }
-  capacity = align_up(capacity); /* the allocator rounds sizes up; keep its count exact */
-  scratch->bytes = myrealloc_cat(scratch->bytes, capacity, MEM_UTILITY);
-  scratch->capacity = capacity;
+  size_t grown = capacity + capacity / 2;
+  if (grown < bytes) {
+    grown = bytes;
+  }
+  grown = align_up(grown); /* the allocator rounds sizes up; keep its count exact */
+  return grown < limit ? grown : limit;
+}
+
+/**
+ * @brief   Grow the scratch to at least @p bytes (contents kept, so the caller carves again)
+ *
+ * Fatal, before any memory is requested, when @p bytes exceeds the scratch's
+ * limit. @p what names the part of the component's memory that @p bytes holds.
+ */
+static void reserve_scratch(const struct RateAssemblyPlan *plan, const struct ModuleContext *ctx,
+                            const struct FoFWorkspace *ws, int num_rows,
+                            struct RateAssemblyScratch *scratch, size_t bytes, const char *what) {
+  const size_t capacity = rate_assembly_scratch_capacity(scratch->capacity, bytes, scratch->limit);
+  if (capacity == 0) {
+    const int c = ctx->central_index;
+    const long long central_id = (c >= 0 && c < ws->count) ? ws->halos[c].UniqueGalaxyID : -1;
+    FATAL_ERROR("Rate phase '%s' at snapshot %d: a component of %d row(s) of the FoF group whose "
+                "central has UniqueGalaxyID %lld needs %zu bytes of rate scratch for %s, more "
+                "than the limit of %zu bytes per task. A component is never split: turn "
+                "modules.rate_integration.check_purity off or use the explicit scheme, which need "
+                "less per row, or raise RATE_SCRATCH_LIMIT_BYTES (src/include/constants.h) and "
+                "rebuild",
+                plan->phase_name, ctx->snapshot_number, num_rows, central_id, bytes, what,
+                scratch->limit);
+  }
+  if (capacity > scratch->capacity) {
+    scratch->bytes = myrealloc_cat(scratch->bytes, capacity, MEM_UTILITY);
+    scratch->capacity = capacity;
+  }
 }
 
 void rate_assembly_scratch_release(struct RateAssemblyScratch *scratch) {
@@ -1597,7 +1626,8 @@ static void integrate_component(const struct RateAssemblyPlan *plan,
   /* The tables first: their layout does not depend on the integrator's share. */
   struct Segment seg = {.num_rows = num_rows, .central = -1};
   struct Segment measured;
-  reserve_scratch(scratch, carve_segment(plan, num_rows, 0, NULL, &measured));
+  reserve_scratch(plan, ctx, ws, num_rows, scratch,
+                  carve_segment(plan, num_rows, 0, NULL, &measured), "its tables");
   carve_segment(plan, num_rows, 0, scratch->bytes, &seg);
 
   /* A one-row component takes its row directly, so a per-galaxy pass over N rows
@@ -1639,7 +1669,9 @@ static void integrate_component(const struct RateAssemblyPlan *plan,
                                     .num_totals = MIMIC_RESERVOIR_TOTAL_COUNT};
   const size_t integrator_bytes =
       rate_integrator_workspace_bytes(&component, plan->settings.scheme);
-  reserve_scratch(scratch, carve_segment(plan, num_rows, integrator_bytes, NULL, &measured));
+  reserve_scratch(plan, ctx, ws, num_rows, scratch,
+                  carve_segment(plan, num_rows, integrator_bytes, NULL, &measured),
+                  "its tables and the integrator's workspace");
   carve_segment(plan, num_rows, integrator_bytes, scratch->bytes, &seg);
   component.entries = seg.entries;
   component.fluxes = seg.fluxes;

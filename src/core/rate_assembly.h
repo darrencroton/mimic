@@ -144,6 +144,14 @@
  * RateAssemblyScratch), grown to the high water of the largest component and
  * released by rate_assembly_scratch_release(). The plan is one tracked
  * MEM_UTILITY allocation of its own, released by rate_assembly_plan_free().
+ *
+ * Memory limit. The scratch may hold at most its limit, RATE_SCRATCH_LIMIT_BYTES
+ * (constants.h), per task. A component reserves twice, first its tables and then
+ * the tables with the integrator's share, and a reservation over the limit is
+ * fatal before any memory is requested, naming the phase, the snapshot, the
+ * component's row count, the FoF central's UniqueGalaxyID, the bytes needed and
+ * the limit. A component is never split, since splitting a coupled group would
+ * change the system integrated.
  */
 
 #include <stdbool.h>
@@ -231,10 +239,11 @@ struct RateTransferRow {
 typedef int (*RateLawInvoker)(const struct Module *module, const struct RateContext *ctx,
                               const struct Halo *halo, double *coefficients);
 
-/** The grow-to-high-water scratch of rate_assembly_run(); zero-initialise before first use. */
+/** The grow-to-high-water scratch of rate_assembly_run(). */
 struct RateAssemblyScratch {
   void *bytes;     /* one tracked MEM_UTILITY allocation, or NULL */
-  size_t capacity; /* bytes allocated; only ever grows */
+  size_t capacity; /* bytes allocated; only ever grows, never above limit */
+  size_t limit;    /* the most bytes it may hold (RATE_SCRATCH_LIMIT_BYTES); initialise with it */
 };
 
 /**
@@ -264,8 +273,9 @@ void rate_assembly_plan_free(struct RateAssemblyPlan *plan);
  * @param   invoke    Calls one module's law
  * @param   stats     Receives every integrated segment's step statistics
  *
- * Fatal on a failed segment and on a non-sentinel row whose dT is not
- * positive and finite.
+ * Fatal on a failed segment, on a non-sentinel row whose dT is not
+ * positive and finite, and on a component whose scratch would exceed the
+ * scratch's limit (before any memory is requested).
  */
 void rate_assembly_run(const struct RateAssemblyPlan *plan, const struct ModuleContext *ctx,
                        struct FoFWorkspace *ws, struct RateAssemblyScratch *scratch,
@@ -311,7 +321,22 @@ void rate_statistics_log_summary(const struct RateStatistics *stats);
  */
 bool rate_append_list_item(char *buffer, size_t size, size_t *used, const char *item);
 
-/** @brief Release the scratch and zero its descriptor (safe when empty). */
+/**
+ * @brief   The capacity the scratch takes to hold @p bytes, never above @p limit
+ *
+ * A scratch that already holds @p bytes keeps its capacity. Otherwise it grows
+ * to half as much again, or to @p bytes when that is more, rounded up to the
+ * alignment of the arrays carved from it, and capped at @p limit, so that a
+ * request within the limit is always met within the limit.
+ *
+ * @param   capacity  Bytes the scratch holds now (at most @p limit)
+ * @param   bytes     Bytes requested (> 0)
+ * @param   limit     The most bytes the scratch may hold
+ * @return  The new capacity (at least @p bytes), or 0 when @p bytes exceeds @p limit
+ */
+size_t rate_assembly_scratch_capacity(size_t capacity, size_t bytes, size_t limit);
+
+/** @brief Release the scratch, keeping its limit (safe when empty). */
 void rate_assembly_scratch_release(struct RateAssemblyScratch *scratch);
 
 /**
