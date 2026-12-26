@@ -8,9 +8,10 @@
  *
  * With 0.1 dex of scatter the masses before it come from a separate Python program: 200 cells of
  * 0.01 dex, the kernel as a full matrix of second differences of G(x) = x Phi(x) + phi(x), 200
- * updates written as matrix products, and the inverse of the sum of the cells above. The deviates
- * are from Python too, written from the definitions in sham_random.h. The masses of a coupled order
- * are tested by test_unit_sham_match_black_hole_mass.c.
+ * updates written as matrix products, the inverse of the sum of the cells above, and the correction
+ * of the offset masses as sham_scatter.h defines it. The deviates are from Python too, written from
+ * the definitions in sham_random.h. The masses of a coupled order are tested by
+ * test_unit_sham_match_black_hole_mass.c.
  */
 
 #include "framework/test_framework.h"
@@ -128,12 +129,6 @@ static void fill_scattered(const int *ids) {
 }
 
 static const int in_order[NUM_SCATTERED] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-
-/** log10 M before a scatter of 0.1 dex, by final rank */
-static const double intrinsic_mass[NUM_SCATTERED] = {
-    11.988340319364, 11.930636561302, 11.761933198431, 11.655623750652,
-    11.520684822302, 11.400380310355, 11.273654760017, 11.148949033524,
-    11.024396099608, 10.898414384104, 10.775122607261, 10.647222976485};
 
 /**
  * @test   test_masses_without_scatter
@@ -286,13 +281,11 @@ int test_unresolved_beyond_target(void) {
  * @brief  The masses and totals of twelve rows with 0.1 dex of scatter
  */
 int test_scattered_masses(void) {
-  static const float expected[NUM_SCATTERED] = {48.0337412f, 35.991065f,  35.5497627f, 17.8228012f,
-                                                18.8957361f, 9.85937855f, 7.10540363f, 9.60340781f,
-                                                4.99878844f, 4.17092089f, 2.94790712f, 1.86177483f};
-  static const double deviate[NUM_SCATTERED] = {
-      -0.0576390979724879, -0.73411867154998, 0.899335038298662,   -1.03617791829809,
-      0.567089893975836,   -1.05500773180775, -1.21036011068223,   1.34506333977793,
-      -0.245013467624042,  0.228475640565045, -0.0457881486818341, -0.762658272002153};
+  /* log10 M: the mass of the rank, offset by 0.1 dex times the row's deviate, then corrected */
+  static const double log_mass[NUM_SCATTERED] = {11.983930920159, 11.856172516770, 11.850816015277,
+                                                 11.551795130357, 11.577030711186, 11.294770869425,
+                                                 11.152670363332, 11.283369709972, 10.999894873865,
+                                                 10.921301147750, 10.770505497798, 10.570775063097};
   struct Matched matched;
   TEST_ASSERT_EQUAL(build_matched(10.0, 0.1, &matched), 0, "the target is built");
   const struct ShamMatchedQuantity stars = {"stellar mass", SHAM_STREAM_STELLAR_MASS_SCATTER, false,
@@ -302,16 +295,14 @@ int test_scattered_masses(void) {
   TEST_ASSERT_EQUAL(match(NUM_SCATTERED, 5, "vpeak", 1.0, &stars, &result), 0, "matched");
   for (int i = 0; i < NUM_SCATTERED; i++) {
     TEST_ASSERT_EQUAL(result.status[i], 1, "assigned");
-    TEST_ASSERT_DOUBLE_EQUAL(result.mass[i] / expected[i], 1.0, 1.0e-6, "the stored mass");
-    TEST_ASSERT(stores(result.mass[i], intrinsic_mass[i] + 0.1 * deviate[i]),
-                "the mass before scatter and the deviate");
+    TEST_ASSERT(stores(result.mass[i], log_mass[i]), "the corrected mass");
   }
   const struct ShamAssignment *totals = &result.totals;
   TEST_ASSERT(totals->has_reconvolution_error, "the error is available");
   TEST_ASSERT_DOUBLE_EQUAL(totals->reconvolution_error, 9.785860507e-3, 1.0e-9, "the error");
   TEST_ASSERT_DOUBLE_EQUAL(totals->leakage.assignable_density, 1.5e-3, 1.0e-16, "12 / 8000");
   TEST_ASSERT(totals->leakage.has_mass, "the leakage mass is available");
-  TEST_ASSERT_DOUBLE_EQUAL(totals->leakage.log_mass, 10.75, 1.0e-9, "the leakage mass");
+  TEST_ASSERT_DOUBLE_EQUAL(totals->leakage.log_mass, 10.750005039151, 1.0e-9, "the leakage mass");
   free_matched(&matched);
   check_memory_leaks();
   return TEST_PASS;
@@ -327,40 +318,40 @@ int test_scatter_streams(void) {
     const char *stream;
     bool persistent;
     int snapshot;
-    double deviate[3];
+    double log_mass[3]; /* of IDs 1 to 3, from their deviates */
   } cases[] = {
       {SHAM_STREAM_STELLAR_MASS_SCATTER,
        false,
        5,
-       {-0.0576390979724879, -0.73411867154998, 0.899335038298662}},
+       {11.983930920159, 11.856172516770, 11.850816015277}},
       {SHAM_STREAM_STELLAR_MASS_SCATTER,
        false,
        6,
-       {0.0451297399122631, -0.249560253918675, 0.220697564385286}},
+       {11.993536917040, 11.905657868904, 11.784125392062}},
       {SHAM_STREAM_STELLAR_MASS_SCATTER,
        true,
        5,
-       {0.0867825395247821, 1.3079576770015, 1.23819258194659}},
+       {11.997325238173, 12.061432329002, 11.885088356058}},
       {SHAM_STREAM_STELLAR_MASS_SCATTER,
        true,
        6,
-       {0.0867825395247821, 1.3079576770015, 1.23819258194659}},
+       {11.997325238173, 12.061432329002, 11.885088356058}},
       {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
        false,
        5,
-       {0.858902609034033, -0.49642806833018, -0.294081140695554}},
+       {12.074230580267, 11.880217947226, 11.733240441343}},
       {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
        false,
        6,
-       {0.341907433149479, -0.650238622782278, 0.768334671239102}},
+       {12.022531062679, 11.864604057339, 11.837807187677}},
       {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
        true,
        5,
-       {0.303186561339893, 1.21836478198257, -0.203378143438747}},
+       {12.018658975498, 12.052473039500, 11.742286720594}},
       {SHAM_STREAM_BLACK_HOLE_MASS_SCATTER,
        true,
        6,
-       {0.303186561339893, 1.21836478198257, -0.203378143438747}},
+       {12.018658975498, 12.052473039500, 11.742286720594}},
   };
   struct Matched matched;
   TEST_ASSERT_EQUAL(build_matched(10.0, 0.1, &matched), 0, "the target is built");
@@ -375,7 +366,7 @@ int test_scatter_streams(void) {
       char label[256];
       snprintf(label, sizeof(label), "%s persistent=%d snapshot=%d ID=%d", cases[c].stream,
                cases[c].persistent, cases[c].snapshot, i + 1);
-      TEST_ASSERT(stores(result.mass[i], intrinsic_mass[i] + 0.1 * cases[c].deviate[i]), label);
+      TEST_ASSERT(stores(result.mass[i], cases[c].log_mass[i]), label);
     }
   }
   free_matched(&matched);

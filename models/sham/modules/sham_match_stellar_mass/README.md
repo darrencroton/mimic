@@ -1,6 +1,6 @@
 # `sham_match_stellar_mass`
 
-Gives the haloes and subhaloes of each output snapshot a stellar mass by abundance matching. The rows at or above a floor in peak velocity are the candidates. Resolved candidates are ordered by a halo property, and each takes the mass that its rank's number density has in the intrinsic mass function: the target at zero scatter, otherwise the deconvolved target, with Gaussian noise then added in log mass, giving an approximate match. [Target and Conventions](../../README.md#target-and-conventions) defines the target, the rank density, the `h` conversion and the units.
+Gives the haloes and subhaloes of each output snapshot a stellar mass by abundance matching. The rows at or above a floor in peak velocity are the candidates. Resolved candidates are ordered by a halo property, and each takes the mass that its rank's number density has in the intrinsic mass function: the target at zero scatter, otherwise the deconvolved target, with Gaussian noise then added in log mass and the result corrected to follow the target. [Target and Conventions](../../README.md#target-and-conventions) defines the target, the rank density, the `h` conversion and the units.
 
 ## Processing Contract
 
@@ -77,7 +77,7 @@ Give `ShamMinVpeak`, or the other two together. `../../shared/sham_population.h`
 
 ### The scatter
 
-`ShamStellarMassScatter` (required) is the width in dex of a Gaussian in log mass at a fixed rank: 0, or from 0.001 to 1. For non-zero scatter the target is deconvolved before assignment. A steep target with wide scatter cannot be deconvolved exactly; `reconvolution_dex` in the log says how far off it is.
+`ShamStellarMassScatter` (required) is the width in dex of a Gaussian in log mass at a fixed rank: 0, or from 0.001 to 1. For non-zero scatter the target is deconvolved before assignment. A steep target with wide scatter cannot be deconvolved exactly, so the scattered masses are then corrected to follow it. A large `reconvolution_dex` in the log is a sign that the scatter differs from the width asked for at some masses.
 
 ### The target
 
@@ -107,7 +107,7 @@ One line at startup and two at each output snapshot, from the root task. Floatin
 
 - `SHAM setup`: the property with its exponent or epoch, the scatter and the target. `epoch_snapshot` is the snapshot chosen and `epoch_redshift` is that snapshot's redshift, not the run file's number.
 - `SHAM floor`: the floor `vpeak` [km/s] and its `kind` (`fixed`, `found`, or `unavailable` when the floor had to be found and no row gave one); the rows and those of them in the bin above a found floor that have enough particles (`bin_total`, `bin_good`); the rows and candidates of the snapshot; and the candidates per Mpc^3.
-- `SHAM audit` gives the candidate counts by outcome. `assignable_density` is the smaller of the resolved candidate density and the total intrinsic density, in comoving `Mpc^-3`. `reconvolution_dex` and `leakage_log_mass` measure the deconvolution error and the effect of missing ranks respectively, as defined under [Scientific Status](../../README.md#scientific-status). At zero scatter the latter is the logarithm of the limiting assignable mass. `z` is the snapshot redshift even when the table is read at a fixed redshift.
+- `SHAM audit` gives the candidate counts by outcome. `assignable_density` is the smaller of the resolved candidate density and the total intrinsic density, in comoving `Mpc^-3`. `reconvolution_dex` and `leakage_log_mass` measure the deconvolution error, before the correction removes it, and the effect of missing ranks respectively, as defined under [Scientific Status](../../README.md#scientific-status). At zero scatter the latter is the logarithm of the limiting assignable mass. `z` is the snapshot redshift even when the table is read at a fixed redshift.
 
 ## Failure Rules
 

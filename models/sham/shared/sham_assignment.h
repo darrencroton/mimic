@@ -6,8 +6,9 @@
  *
  * The row of final rank K in the volume V has the number density n = (K + 1/2) / V. Its intrinsic
  * mass m is the one at which the intrinsic mass function holds that density above it, and its mass
- * is log10 M = m + sigma g, g being the row's Gaussian from the quantity's scatter stream
- * (sham_scatter.h). An unresolved row gets no mass even where its density could be assigned.
+ * is m + sigma g, g being the row's Gaussian from the quantity's scatter stream, corrected within
+ * the target's range (sham_scatter.h). An unresolved row gets no mass even where its density could
+ * be assigned.
  *
  * A matched quantity is a caller that supplies struct ShamMatchedQuantity and two output arrays,
  * and copies them into its properties.

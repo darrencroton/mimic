@@ -201,10 +201,7 @@ def expected_black_holes(rows, snapshot, parameters):
     """Rank before and after the coupling, status, and log10 M before and after scatter, by row."""
     names = as_stellar(parameters)
     seed, sigma = names["ShamSeed"], names["ShamStellarMassScatter"]
-    redshift = names.get("ShamStellarMassTargetRedshift")
-    if redshift == "snapshot":
-        redshift = float(reference.REDSHIFTS[snapshot])
-    function = reference.target_function(names.get("ShamStellarMassTargetTable"), redshift, sigma)
+    function = reference.assigned_from(snapshot, names)
 
     ids = [int(i) for i in rows["UniqueGalaxyID"]]
     catalogue = [i for i, v in enumerate(rows["ShamVpeak"]) if v >= names["ShamMinVpeak"]]
@@ -228,7 +225,9 @@ def expected_black_holes(rows, snapshot, parameters):
         row["status"] = -1 if values[i] is None else (-2 if intrinsic is None else 1)
         if row["status"] == 1:
             deviate = reference.gaussian(seed, "black_hole_mass.scatter", stream_snapshot, ids[i])
-            row.update(intrinsic=intrinsic, log_mass=intrinsic + sigma * deviate)
+            row.update(
+                intrinsic=intrinsic, log_mass=function.scattered(intrinsic + sigma * deviate)
+            )
     return expected
 
 
@@ -438,11 +437,15 @@ def test_one_property_gives_one_order():
 def _residuals(rows, snapshot, parameters):
     """{ID: log10 M less that of the row's rank} for each quantity of one snapshot."""
     expected = expected_black_holes(rows, snapshot, parameters)
+    # a residual is the offset in log10 M before the correction, so the correction is undone first
+    function = reference.assigned_from(snapshot, as_stellar(parameters))
     holes = {
-        int(row["UniqueGalaxyID"]): log_mass(row["BlackHoleMass"]) - want["intrinsic"]
+        int(row["UniqueGalaxyID"]): function.unscattered(log_mass(row["BlackHoleMass"]))
+        - want["intrinsic"]
         for row, want in zip(rows, expected, strict=True)
     }
     # the reference gives the stellar mass after scatter; less its deviate, it is that of the rank
+    function = reference.assigned_from(snapshot, parameters)
     sigma = parameters["ShamStellarMassScatter"]
     stream = reference.PERSISTENT if parameters["ShamPersistentScatter"] else snapshot
     stellar = {}
@@ -453,7 +456,8 @@ def _residuals(rows, snapshot, parameters):
         deviate = reference.gaussian(
             parameters["ShamSeed"], "stellar_mass.scatter", stream, galaxy_id
         )
-        stellar[galaxy_id] = log_mass(row["StellarMass"]) - (mass - sigma * deviate)
+        rank_mass = function.unscattered(mass) - sigma * deviate
+        stellar[galaxy_id] = function.unscattered(log_mass(row["StellarMass"])) - rank_mass
     return {"stars": stellar, "black_holes": holes}
 
 
@@ -461,12 +465,12 @@ def test_persistent_scatter():
     """
     Test what a branch keeps from snapshot 4 to snapshot 5, with the switch on and off.
 
-    Expected: on, the residual of each quantity, its log10 M less that of its rank, is the same at
-              both to 2e-5 dex, and at snapshot 4 the two quantities' residuals, scaled to one
-              width, differ by more than 1e-3 dex; off, each changes by more than 1e-3 dex. The
-              coupled order is that of the same run without the switch at every snapshot, and the
-              branches change order in it between the two: at a correlation of 0 the order is that
-              of the noise alone, so noise that persisted would keep it.
+    Expected: on, the residual of each quantity, its log10 M before the correction less that of its
+              rank, is the same at both to 2e-5 dex, and at snapshot 4 the two quantities'
+              residuals, scaled to one width, differ by more than 1e-3 dex; off, each changes by
+              more than 1e-3 dex. The coupled order is that of the same run without the switch at
+              every snapshot, and the branches change order in it between the two: at a correlation
+              of 0 the order is that of the noise alone, so noise that persisted would keep it.
     Validates: the persistence of both scatter streams and never of the coupling's noise.
     """
     residuals = {}

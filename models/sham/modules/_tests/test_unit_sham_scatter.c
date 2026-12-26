@@ -9,7 +9,9 @@
  *   K_d = [G((d + 1) a) - 2 G(d a) + G((d - 1) a)] / a
  *
  * evaluated with 110 digits. The target's cell means are exact integrals over straight lines in
- * log10 phi, and the updates are written as in sham_scatter.h, with matrix products.
+ * log10 phi, and the updates are written as in sham_scatter.h, with matrix products. It corrects an
+ * offset mass by root finding on those integrals (quadrature for the Schechter function) for the
+ * mass above which the target holds S(x), K psi being linear in each cell.
  */
 
 #include "framework/test_framework.h"
@@ -36,6 +38,10 @@
 static const double curved_mass[] = {9.0, 9.3, 9.7, 10.0};
 static const double curved_phi[] = {-2.0, -1.5, -3.0, -6.0};
 #define CURVED_SIGMA 0.1
+
+/** Baldry et al. (2012), as published */
+static const struct ShamSchechter baldry = {
+    .log_mstar = 10.66, .phi = {3.96e-3, 0.79e-3}, .alpha = {-0.35, -1.47}, .hubble_ref = 0.7};
 
 static int build_curved(double sigma, double volume, struct ShamMassFunction *target,
                         struct ShamScatter *scatter) {
@@ -242,15 +248,15 @@ int test_leakage(void) {
   static const struct {
     int64_t num_resolved;
     bool available;
-    int cell; /* its lower edge, 9 + cell / 100, is the leakage mass */
+    double log_mass; /* corrected lower edge of the lowest cell that holds */
   } cases[] = {
-      {0, false, 0},    /* nothing to assign */
-      {10, false, 0},   /* the highest cell fails */
-      {729, true, 64},  /* 63 with the cut cell whole */
-      {3393, true, 57}, /* 55 with it whole */
-      {5000, true, 52}, /* well inside the range */
-      {8869, true, 19}, /* 18 with it whole */
-      {12000, true, 0}, /* more rows than objects: nothing is cut */
+      {0, false, 0.0},              /* nothing to assign */
+      {10, false, 0.0},             /* the highest cell fails */
+      {729, true, 9.639027708841},  /* cell 64; 63 with the cut cell whole */
+      {3393, true, 9.568418444194}, /* cell 57; 55 with it whole */
+      {5000, true, 9.520873950515}, /* cell 52, well inside the range */
+      {8869, true, 9.190736500921}, /* cell 19; 18 with it whole */
+      {12000, true, 9.0},           /* more rows than objects: nothing is cut */
   };
   struct ShamMassFunction target;
   struct ShamScatter scatter;
@@ -258,9 +264,9 @@ int test_leakage(void) {
   TEST_ASSERT(build_curved(CURVED_SIGMA, 1.0e6, &target, &scatter) == 0, "the scatter is built");
   for (size_t i = 0; i < COUNT(cases); i++) {
     sham_scatter_leakage(&scatter, cases[i].num_resolved, &leakage);
-    const double log_mass = cases[i].available ? 9.0 + 0.01 * cases[i].cell : 0.0;
     const double density = fmin(1.0e-6 * (double)cases[i].num_resolved, 1.018258255071401e-02);
-    if (leakage.has_mass != cases[i].available || !(fabs(leakage.log_mass - log_mass) <= 1.0e-9) ||
+    if (leakage.has_mass != cases[i].available ||
+        !(fabs(leakage.log_mass - cases[i].log_mass) <= 1.0e-9) ||
         !(fabs(leakage.assignable_density - density) <= 1.0e-13)) {
       fprintf(stderr, "%lld rows: available %d, mass %.12g, density %.12g\n",
               (long long)cases[i].num_resolved, leakage.has_mass, leakage.log_mass,
@@ -313,13 +319,14 @@ int test_no_scatter(void) {
 
 /**
  * @test   test_offsets_leave_the_range
- * @brief  m + sigma g, on either side of a target that covers 9 to 10
+ * @brief  m + sigma g on either side of a target that covers 9 to 10, and its correction inside
  */
 int test_offsets_leave_the_range(void) {
   struct ShamMassFunction target;
   struct ShamScatter scatter;
   TEST_ASSERT(build_curved(CURVED_SIGMA, VOLUME, &target, &scatter) == 0, "the scatter is built");
-  TEST_ASSERT_DOUBLE_EQUAL(sham_scatter_offset(&scatter, 9.5, 2.0), 9.7, 1.0e-14, "inside");
+  TEST_ASSERT_DOUBLE_EQUAL(sham_scatter_offset(&scatter, 9.5, 2.05), 9.700254079749, 1.0e-11,
+                           "inside");
   TEST_ASSERT_DOUBLE_EQUAL(sham_scatter_offset(&scatter, 9.95, 3.0), 10.25, 1.0e-14, "above");
   TEST_ASSERT_DOUBLE_EQUAL(sham_scatter_offset(&scatter, 9.0, -4.0), 8.6, 1.0e-14, "below");
   sham_scatter_free(&scatter);
@@ -382,15 +389,13 @@ int test_refusals(void) {
  * @brief  A table and a Schechter function side by side, each unchanged by the other, then released
  */
 int test_two_targets_at_once(void) {
-  static const struct ShamSchechter fit = {
-      .log_mstar = 10.66, .phi = {3.96e-3, 0.79e-3}, .alpha = {-0.35, -1.47}, .hubble_ref = 0.7};
   const size_t before = memory_category_bytes(MEM_UTILITY);
   struct ShamMassFunction targets[2];
   struct ShamScatter scatters[2];
   struct ShamLeakage leakage;
   TEST_ASSERT(build_curved(CURVED_SIGMA, 1.0e6, &targets[0], &scatters[0]) == 0,
               "the first is built");
-  TEST_ASSERT(sham_mass_function_schechter(&fit, 8.0, 0.7, &targets[1]) == 0 &&
+  TEST_ASSERT(sham_mass_function_schechter(&baldry, 8.0, 0.7, &targets[1]) == 0 &&
                   sham_scatter_build(&targets[1], 0.2, 1.0e6, &scatters[1]) == 0,
               "the second is built");
   struct ShamLeakage second;
@@ -398,7 +403,8 @@ int test_two_targets_at_once(void) {
   TEST_ASSERT(second.has_mass, "the second has a leakage mass");
   TEST_ASSERT_DOUBLE_EQUAL(second.assignable_density, 1.0e-4, 1.0e-13, "100 rows in 10^6 Mpc^3");
   sham_scatter_leakage(&scatters[0], 729, &leakage);
-  TEST_ASSERT_DOUBLE_EQUAL(leakage.log_mass, 9.64, 1.0e-9, "the first, used after the second");
+  TEST_ASSERT_DOUBLE_EQUAL(leakage.log_mass, 9.639027708841, 1.0e-9,
+                           "the first, used after the second");
   sham_scatter_leakage(&scatters[1], 100, &leakage);
   TEST_ASSERT(leakage.has_mass == second.has_mass && leakage.log_mass == second.log_mass &&
                   leakage.assignable_density == second.assignable_density,
@@ -413,6 +419,106 @@ int test_two_targets_at_once(void) {
   sham_scatter_free(&scatters[1]);
   sham_mass_function_free(&targets[1]);
   TEST_ASSERT(memory_category_bytes(MEM_UTILITY) == before, "every allocation is released");
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/** @brief The probability that a standard Gaussian deviate is below a value */
+static double normal_below(double z) { return 0.5 * erfc(-z * sqrt(0.5)); }
+
+/** @brief The offset mass that the scatter takes to a mass, which lies between 7 and 14 */
+static double offset_taken_to(const struct ShamScatter *scatter, double mass) {
+  if (isinf(mass)) {
+    return mass;
+  }
+  double low = 7.0, high = 14.0;
+  for (int i = 0; i < 60; i++) {
+    const double middle = 0.5 * (low + high);
+    if (sham_scatter_offset(scatter, middle, 0.0) < mass) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+/**
+ * @test   test_masses_follow_the_target
+ * @brief  The masses hold the target's count where the deconvolution cannot, and keep their scatter
+ *
+ * The cases are 0.15 dex on the Baldry function in Millennium's box (500 Mpc/h, h = 0.73), above
+ * 10^11.4 h^-2 Msun, and 0.3 dex on a table that falls steeply above 9.5, between 9.9 and 10 in
+ * 10^8 Mpc^3. The counts are psi integrated over the deviates. The full-matrix program gives,
+ * for the target, the corrected masses and m + sigma g in turn, 8.2058, 8.18 and 12.54, and 23.67,
+ * 23.74 and 2659. The spread is checked on the Baldry case.
+ */
+int test_masses_follow_the_target(void) {
+  enum { NUM_DEVIATES = 4000 };
+  static const double table_mass[] = {8.0, 9.5, 9.99, 10.0};
+  static const double table_phi[] = {-2.0, -2.0, -6.0, -10.0};
+  static const int64_t ranks[] = {0, 10, 100};
+  const double step = 16.0 / NUM_DEVIATES;
+  const struct {
+    const char *name;
+    bool table;
+    double sigma, volume, low, high;
+    double expected, tolerance, uncorrected;
+  } cases[] = {
+      {"Baldry", false, 0.15, sham_box_volume(500.0, 0.73), 11.4 - 2.0 * log10(0.73), INFINITY,
+       8.2058, 0.02, 12.54},
+      {"steep table", true, 0.3, 1.0e8, 9.9, 10.0, 23.670, 0.02, 2658.7},
+  };
+  double deviate[NUM_DEVIATES], weight[NUM_DEVIATES];
+  for (int i = 0; i < NUM_DEVIATES; i++) {
+    deviate[i] = -8.0 + step * (i + 0.5);
+    weight[i] = step * exp(-0.5 * deviate[i] * deviate[i]) / sqrt(2.0 * acos(-1.0));
+  }
+
+  for (size_t c = 0; c < COUNT(cases); c++) {
+    const double sigma = cases[c].sigma, volume = cases[c].volume;
+    struct ShamMassFunction target;
+    struct ShamScatter scatter;
+    TEST_ASSERT((cases[c].table ? sham_mass_function_log_linear(4, table_mass, table_phi, &target)
+                                : sham_mass_function_schechter(&baldry, 8.0, 0.73, &target)) == 0 &&
+                    sham_scatter_build(&target, sigma, volume, &scatter) == 0,
+                cases[c].name);
+    const struct ShamMassFunction *intrinsic = sham_scatter_intrinsic(&scatter);
+
+    /* the offset masses that are corrected to the two bounds */
+    const double from = offset_taken_to(&scatter, cases[c].low);
+    const double to = offset_taken_to(&scatter, cases[c].high);
+    double corrected = 0.0, uncorrected = 0.0;
+    for (int k = 0; k < intrinsic->num_segments; k++) {
+      const double low = intrinsic->edge[k], high = intrinsic->edge[k + 1];
+      const double objects = volume * intrinsic->height[k] * (high - low);
+      const double centre = 0.5 * (low + high);
+      corrected +=
+          objects * (normal_below((to - centre) / sigma) - normal_below((from - centre) / sigma));
+      uncorrected += objects * (normal_below((cases[c].high - centre) / sigma) -
+                                normal_below((cases[c].low - centre) / sigma));
+    }
+    const double expected =
+        volume * sham_mass_function_between(&target, cases[c].low, cases[c].high);
+    TEST_ASSERT_DOUBLE_EQUAL(expected / cases[c].expected, 1.0, 1.0e-4, cases[c].name);
+    TEST_ASSERT_DOUBLE_EQUAL(corrected / expected, 1.0, cases[c].tolerance, cases[c].name);
+    TEST_ASSERT_DOUBLE_EQUAL(uncorrected / cases[c].uncorrected, 1.0, 0.01, cases[c].name);
+
+    for (size_t r = 0; !cases[c].table && r < COUNT(ranks); r++) {
+      double log_mass = 0.0, sum = 0.0, squares = 0.0;
+      TEST_ASSERT(
+          sham_mass_function_inverse(intrinsic, sham_rank_density(ranks[r], volume), &log_mass),
+          "the rank is assigned");
+      for (int i = 0; i < NUM_DEVIATES; i++) {
+        const double offset = sham_scatter_offset(&scatter, log_mass, deviate[i]) - log_mass;
+        sum += weight[i] * offset;
+        squares += weight[i] * offset * offset;
+      }
+      TEST_ASSERT_DOUBLE_EQUAL(sqrt(squares - sum * sum), sigma, 0.005, "the spread of a rank");
+    }
+    sham_scatter_free(&scatter);
+    sham_mass_function_free(&target);
+  }
   check_memory_leaks();
   return TEST_PASS;
 }
@@ -437,6 +543,7 @@ int main(void) {
   TEST_RUN(test_offsets_leave_the_range);
   TEST_RUN(test_refusals);
   TEST_RUN(test_two_targets_at_once);
+  TEST_RUN(test_masses_follow_the_target);
 
   TEST_SUMMARY();
   return TEST_RESULT();

@@ -394,6 +394,12 @@ class SmoothFunction:
             xtol=1.0e-13,
         )
 
+    def scattered(self, offset):
+        """The mass after scatter: without scatter, the offset mass itself."""
+        return offset
+
+    unscattered = scattered
+
 
 def schechter_function():
     """The double Schechter function of SCHECHTER."""
@@ -460,7 +466,12 @@ class Deconvolved:
         self.above_edge = np.append(np.cumsum(psi[::-1])[::-1], 0.0) * width
         self.total = self.above_edge[0]
 
-        self.scattered = self.kernel @ psi
+        self.reconvolved = self.kernel @ psi
+        # For the correction of offset masses: S_j, and the change of K psi across each cell.
+        self.target = target
+        self.held = np.append(np.cumsum(self.reconvolved[::-1])[::-1], 0.0) * width
+        change = np.gradient(self.reconvolved) if cells > 1 else np.zeros(1)
+        self.change = np.clip(change, -2 * self.reconvolved, 2 * self.reconvolved)
         centres = 0.5 * (self.edges[1:] + self.edges[:-1])
         objects = VOLUME * np.array([target.between(edge, target.high) for edge in self.edges[:-1]])
         margin = 2.0 * sigma + 1.0e-9
@@ -469,7 +480,7 @@ class Deconvolved:
             & (target.high - centres > margin)
             & (objects >= 1.0 - 1.0e-9)
         )
-        error = np.abs(np.log10(self.scattered[used] / mean[used]))
+        error = np.abs(np.log10(self.reconvolved[used] / mean[used]))
         self.reconvolution = float(error.max()) if used.any() else None
 
     def inverse(self, density):
@@ -481,13 +492,36 @@ class Deconvolved:
         i = int(np.nonzero(self.above_edge >= density)[0][-1])
         return float(self.edges[i + 1] - (density - self.above_edge[i + 1]) / self.psi[i])
 
+    def scattered(self, offset):
+        """The mass after scatter of an offset mass: corrected within the target's range."""
+        if not self.low < offset < self.edges[-1]:
+            return offset
+        j = min(int(np.searchsorted(self.edges, offset, side="right")) - 1, len(self.psi) - 1)
+        t = (offset - self.edges[j]) / self.width
+        inside = self.width * (1 - t) * (self.reconvolved[j] + self.change[j] * t / 2)
+        return self.target.inverse(min(self.held[j + 1] + inside, self.target.total))
+
+    def unscattered(self, mass):
+        """The offset mass that scattered() takes to a mass."""
+        high = float(self.edges[-1])
+        if not self.low <= mass < high:
+            return mass
+        if self.scattered(self.low) >= mass:
+            return self.low
+        return brentq(
+            lambda x: self.scattered(x) - mass if x < high else high - mass,
+            self.low,
+            high,
+            xtol=1.0e-12,
+        )
+
     def leakage(self, lowest):
         """Mass above which leaving out everything below ``lowest`` changes little."""
         share = np.clip((self.edges[1:] - lowest) / self.width, 0.0, 1.0)
-        holds = self.kernel @ (self.psi * share) > 0.95 * self.scattered
+        holds = self.kernel @ (self.psi * share) > 0.95 * self.reconvolved
         failing = np.nonzero(~holds)[0]
         first = failing[-1] + 1 if len(failing) else 0
-        return float(self.edges[first]) if first < len(holds) else None
+        return self.scattered(float(self.edges[first])) if first < len(holds) else None
 
 
 @functools.lru_cache(maxsize=None)
@@ -502,15 +536,20 @@ def target_function(table, redshift, sigma):
 # ---------------------------------------------------------------------------
 
 
-def expected_matching(rows, snapshot, parameters):
-    """Status and log10 M of every row, and what the audit line says of the snapshot."""
-    seed, name = parameters["ShamSeed"], parameters["ShamStellarMassProperty"]
-    sigma = parameters["ShamStellarMassScatter"]
+def assigned_from(snapshot, parameters):
+    """The function a snapshot's masses are assigned from."""
     table = parameters.get("ShamStellarMassTargetTable")
     redshift = parameters.get("ShamStellarMassTargetRedshift")
     if redshift == "snapshot":
         redshift = float(REDSHIFTS[snapshot])
-    function = target_function(table, redshift, sigma)
+    return target_function(table, redshift, parameters["ShamStellarMassScatter"])
+
+
+def expected_matching(rows, snapshot, parameters):
+    """Status and log10 M of every row, and what the audit line says of the snapshot."""
+    seed, name = parameters["ShamSeed"], parameters["ShamStellarMassProperty"]
+    sigma = parameters["ShamStellarMassScatter"]
+    function = assigned_from(snapshot, parameters)
 
     ids = [int(i) for i in rows["UniqueGalaxyID"]]
     catalogue = [i for i, v in enumerate(rows["ShamVpeak"]) if v >= parameters["ShamMinVpeak"]]
@@ -537,7 +576,7 @@ def expected_matching(rows, snapshot, parameters):
         else:
             status[i] = 1
             deviate = gaussian(seed, "stellar_mass.scatter", stream_snapshot, ids[i])
-            log_mass[i] = mass + sigma * deviate
+            log_mass[i] = function.scattered(mass + sigma * deviate)
 
     assignable = min(len(resolved) / VOLUME, function.total)
     leakage = None

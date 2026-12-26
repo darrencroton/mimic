@@ -200,6 +200,17 @@ static void measure_reconvolution(struct ShamScatter *scatter, const double *edg
   }
 }
 
+/** @brief Keep what the correction needs of K psi besides its cells: S_j (sham_scatter.h) */
+static void hold_offsets(struct ShamScatter *scatter, const double *edge) {
+  const int n = scatter->num_cells;
+  scatter->offset_above = allocate_doubles(n + 1);
+  scatter->offset_above[n] = 0.0;
+  for (int j = n - 1; j >= 0; j--) {
+    scatter->offset_above[j] =
+        scatter->offset_above[j + 1] + scatter->reconvolved[j] * (edge[j + 1] - edge[j]);
+  }
+}
+
 int sham_scatter_build(const struct ShamMassFunction *target, double sigma, double volume,
                        struct ShamScatter *scatter) {
   memset(scatter, 0, sizeof(*scatter));
@@ -245,6 +256,7 @@ int sham_scatter_build(const struct ShamMassFunction *target, double sigma, doub
     status = sham_mass_function_steps(n, edge, height, &scatter->intrinsic);
   }
   if (status == 0) {
+    hold_offsets(scatter, edge);
     measure_reconvolution(scatter, edge, mean);
   }
   myfree(height);
@@ -258,6 +270,7 @@ int sham_scatter_build(const struct ShamMassFunction *target, double sigma, doub
 
 void sham_scatter_free(struct ShamScatter *scatter) {
   sham_mass_function_free(&scatter->intrinsic);
+  myfree(scatter->offset_above);
   myfree(scatter->reconvolved);
   myfree(scatter->kernel);
   memset(scatter, 0, sizeof(*scatter));
@@ -271,8 +284,43 @@ const struct ShamMassFunction *sham_scatter_intrinsic(const struct ShamScatter *
 // ASSIGNMENT AND LEAKAGE
 // ============================================================================
 
+/** @brief The change of K psi across a cell, limited so that its line stays non-negative */
+static double cell_change(const struct ShamScatter *scatter, int cell) {
+  const int low = (cell > 0) ? cell - 1 : cell;
+  const int high = (cell < scatter->num_cells - 1) ? cell + 1 : cell;
+  if (low == high) {
+    return 0.0;
+  }
+  const double change = (scatter->reconvolved[high] - scatter->reconvolved[low]) / (high - low);
+  const double limit = 2.0 * scatter->reconvolved[cell];
+  return fmax(-limit, fmin(change, limit));
+}
+
+/** @brief The mass of an offset mass, corrected if it lies within the target's range */
+static double corrected_mass(const struct ShamScatter *scatter, double offset) {
+  const int n = scatter->num_cells;
+  const double *edge = scatter->intrinsic.edge;
+  if (!(offset > edge[0] && offset < edge[n])) {
+    return offset;
+  }
+  /* the cells are equally wide; rounding must not reach past the last */
+  const double width = (edge[n] - edge[0]) / (double)n;
+  const double position = (offset - edge[0]) / (edge[n] - edge[0]) * (double)n;
+  const int cell = (position < (double)n) ? (int)position : n - 1;
+  const double t = fmin(fmax(position - (double)cell, 0.0), 1.0);
+  const double density =
+      scatter->offset_above[cell + 1] +
+      width * (1.0 - t) * (scatter->reconvolved[cell] + 0.5 * cell_change(scatter, cell) * t);
+  double log_mass = offset;
+  /* only rounding can take the density past the total, so this cannot fail */
+  (void)sham_mass_function_inverse(
+      scatter->target, fmin(density, sham_mass_function_total(scatter->target)), &log_mass);
+  return log_mass;
+}
+
 double sham_scatter_offset(const struct ShamScatter *scatter, double log_mass, double deviate) {
-  return log_mass + scatter->sigma * deviate;
+  const double offset = log_mass + scatter->sigma * deviate;
+  return (scatter->sigma > 0.0) ? corrected_mass(scatter, offset) : offset;
 }
 
 /** @brief psi with everything below a log10 mass removed; the cell that holds it keeps its part */
@@ -316,7 +364,7 @@ void sham_scatter_leakage(const struct ShamScatter *scatter, int64_t num_resolve
   }
   if (lowest < n) {
     leakage->has_mass = true;
-    leakage->log_mass = intrinsic->edge[lowest];
+    leakage->log_mass = corrected_mass(scatter, intrinsic->edge[lowest]); /* such a row's mass */
   }
   myfree(reconvolved_cut);
   myfree(cut);

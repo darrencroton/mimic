@@ -283,7 +283,7 @@ The renaming misses words split over two lines and local names such as `holes`. 
     ShamGasTargetRedshiftMax: 0.2
 ```
 
-The seed, the persistence switch and the floor are shared and are already there. The row of rank `r`, counted from 0, takes the mass above which a mass function holds the density `(r + 0.5) / volume` (`sham_rank_density()`, `shared/sham_mass_function.c`), in the volume of the box. That function is the target when the scatter is 0, and otherwise the deconvolved one (`sham_scatter_intrinsic()`), not the target itself. In the `SHAM audit` line, `beyond` counts the candidates whose rank asks for a density that the function does not reach above its mass floor: they get status -2 and no mass. With another target `assigned` can therefore be less than `candidates`, and it is zero if the function holds less than half an object in the box.
+The seed, the persistence switch and the floor are shared and are already there. The row of rank `r`, counted from 0, takes the mass above which a mass function holds the density `(r + 0.5) / volume` (`sham_rank_density()`, `shared/sham_mass_function.c`), in the volume of the box. That function is the target when the scatter is 0, and otherwise the deconvolved one (`sham_scatter_intrinsic()`), not the target itself; the scatter is then added to the mass and the result corrected (`sham_scatter_offset()`). In the `SHAM audit` line, `beyond` counts the candidates whose rank asks for a density that the function does not reach above its mass floor: they get status -2 and no mass. With another target `assigned` can therefore be less than `candidates`, and it is zero if the function holds less than half an object in the box.
 
 8. Tests. In the unit test:
     - delete `test_pairs()` and its `TEST_RUN` line;

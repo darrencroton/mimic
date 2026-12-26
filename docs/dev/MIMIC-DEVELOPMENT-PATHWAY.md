@@ -286,7 +286,6 @@ Known, bounded issues written down so nobody rediscovers them. None blocks the n
 
 **Science and modelling**
 
-- **The SHAM deconvolution is not converged at the steep end of a target.** With 0.15 dex scatter on the Baldry et al. (2012) function its fixed 200 updates leave about 50% too many galaxies above 10^11.4 h^-2 Msun (12.6 expected in Millennium where the target gives 8.2) and 3% too many from 10^11.2; 5,000 updates still leave 30%. `reconvolution_dex` in the log measures it. Changing the count changes every result with scatter, so it is a decision for a campaign that needs the rarest galaxies.
 - **Orphan-inclusive SHAM** needs a defensible disruption or merging-time criterion; the shipped candidates are resolved-only. `models/sham/ADAPTING.md` describes where such a model would go.
 - **SAGE's own plotting may place Baldry et al. (2008) 0.05 dex high in mass.** Mimic's Baldry overlay was ported from SAGE's plotting script and carried that conversion until `ca397a21` ([`WG1-OBSERVATIONS-CHECK.md`](WG1-OBSERVATIONS-CHECK.md)); SAGE's own script, and the figure of Croton et al. (2016) drawn from it, were not checked. The Mimic paper is unaffected: no claim in the paper workspace cites the Baldry table (checked 2026-12-15).
 - **`wp(rp)` with an SDSS overlay** is not built; the HOD and SHAM correlation figures are real-space `xi(r)`.
