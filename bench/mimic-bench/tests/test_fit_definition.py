@@ -1094,7 +1094,7 @@ class TestShippedDefinitions(unittest.TestCase):
     def test_the_sage26_fits_state_their_held_out_sets_numbers(self):
         """The numbers in the comment above the sage26 fits' ``validation``, for the spec's 512
         held-out runs. SubSteps rounds a draw over [0.5, 200.5) in log10, so the least-filled of
-        four bins expects 512 log10(53.5 / 14.5) / log10(200.5 / 0.5) = 111.6 runs (15 to 53
+        four bins expects 512 log10(53.5 / 14.5) / log10(200.5 / 0.5) = 111.5 runs (15 to 53
         substeps). An exact emulator's coverage 0.9545 over 111 runs has the binomial standard
         deviation 0.020, and 0.88 lies 3.8 of those below. The limit 0.05 allows 25 false exclusions
         and 0.075 allows 38: a true fraction of 0.05 exceeds them with probability 0.50 and 0.01,

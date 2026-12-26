@@ -531,7 +531,8 @@ MILLENNIUM_TERMS = {
     "bhbm_z0": ((0.0, BOX_OFFSET),),
 }
 """The measured terms of each sage26 discrepancy on Millennium, in dex, in their comment's order: the
-offsets measured for sage26, and the other terms the sage16 files'."""
+offsets measured for sage26, and the other terms, which do not depend on the model, those of the
+sage16 files."""
 
 
 def discrepancy_comment(path: Path, statistic: str) -> tuple[str, list[tuple[float, str]], float]:
@@ -599,8 +600,9 @@ class TestSage26MillenniumDefinitions(unittest.TestCase):
 
     def test_each_discrepancy_is_the_root_of_the_terms_its_comment_lists(self):
         """The comment's ``sqrt(...)`` and its bullets hold the same terms, those of
-        :data:`MILLENNIUM_TERMS`, each bullet naming its source, and their root sum of squares, to
-        the six decimals written, is the value the comment states and the file declares."""
+        :data:`MILLENNIUM_TERMS`, each bullet naming its source and each term under the root
+        squared, and their root sum of squares, to the six decimals written, is the value the
+        comment states and the file declares."""
         seen = []
         for mine, _ in self.pairs:
             for statistic in mine.statistics:
@@ -609,14 +611,33 @@ class TestSage26MillenniumDefinitions(unittest.TestCase):
                     root, bullets, stated = discrepancy_comment(mine.source, statistic.name)
                     terms = MILLENNIUM_TERMS[statistic.name]
                     values = [value for value, _ in terms]
-                    written = [float(term.removesuffix("^2")) for term in root.split(" + ")]
-                    self.assertEqual(written, values)
+                    written = root.split(" + ")
+                    for term in written:
+                        self.assertRegex(term, r"\A[0-9.]+\^2\Z")
+                    self.assertEqual([float(t.removesuffix("^2")) for t in written], values)
                     self.assertEqual([value for value, _ in bullets], values)
                     for (_, words), (_, source) in zip(bullets, terms, strict=True):
                         self.assertTrue(words.startswith(source), words)
                     self.assertEqual(round(math.hypot(*values), 6), statistic.sigma_disc)
                     self.assertEqual(stated, statistic.sigma_disc)
         self.assertEqual(sorted(seen), sorted(MILLENNIUM_TERMS))
+
+    def test_the_terms_that_do_not_depend_on_the_model_are_the_sage16_files(self):
+        """Every term of :data:`MILLENNIUM_TERMS` but the partial-box offset, read from the comment
+        of the sage16 file. ``bhbm_z0`` is not read: its sage16 comment has no ``sqrt(...)``, and
+        its one term is the offset, so it has none to compare."""
+        for _, theirs in self.pairs:
+            for statistic in theirs.statistics:
+                shared = [t for t in MILLENNIUM_TERMS[statistic.name] if t[1] != BOX_OFFSET]
+                if statistic.name == "bhbm_z0":
+                    self.assertEqual(shared, [])
+                    continue
+                with self.subTest(statistic=statistic.name):
+                    _, bullets, _ = discrepancy_comment(theirs.source, statistic.name)
+                    others = [b for b in bullets if not b[1].startswith(BOX_OFFSET)]
+                    self.assertEqual([value for value, _ in others], [v for v, _ in shared])
+                    for (_, words), (_, source) in zip(others, shared, strict=True):
+                        self.assertTrue(words.startswith(source), words)
 
 
 class TestShamRanges(unittest.TestCase):
