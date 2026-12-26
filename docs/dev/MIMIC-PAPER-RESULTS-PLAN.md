@@ -39,12 +39,13 @@ With serial and one MPI count that is 48 runs on each machine.
 
 **Checks.**
 - Every row is from the unmodified release commit, and no run failed.
-- Halo and galaxy counts agree between serial and MPI runs, and between machines.
+- Galaxy counts agree between serial and MPI runs, which the script checks, and between machines, which it cannot. The halo count comes from the input's headers, so its agreement shows nothing.
 - Nothing else ran on the machine.
 
 **Practical.**
 - mini-Uchuu with every snapshot written is hundreds of GB, so `--scratch` points at a large volume.
 - Under MPI only rank 0's peak memory is recorded, and the table says so.
+- With the L-Halo readers, ranks share out whole tree files, so ranks beyond the file count sit idle (mini-Millennium has 8 files, micro-Uchuu 4). The brief's rank counts respect that.
 - `sage26` is the slow one: on the Mac Studio the full model took about 2 hours on Millennium and 3.8 on mini-Uchuu in the ladder, with up to three runs side by side.
 - The script clean-builds in its checkout, so nothing else is built there meanwhile.
 
@@ -105,7 +106,7 @@ Each banks a result the paper can use alone. The campaign stops at a gate that d
 **Milestone 1, item by item.**
 1. **Refine the emulator inside the fitted region** until its error there is below the floor. It is now about 2.3 times the floor (median 0.075 dex) and supplies about 79% of the posterior variance, so a shift of a few hundredths of a dex would be hidden. Look hardest at low `SfrEfficiency`, where the 13 wrongly excluded held-out runs concentrate (p = 0.002). Report the in-region emulator variance with the baseline.
 2. **Run a fresh, blind planted control:** a new point and seed, distinct posterior seeds, and truths never shown to any seat. Phase G's was not blind.
-3. **Fix the validation limit in advance,** in the new fit files from Phase 1, with its pass probability at the planned hold-out size. The signed fits' 0.075 was set after its result, for 256 runs only.
+3. **Keep the validation limit fixed in advance.** The range specs from Phase 1 state it: 0.075 on 512 held-out runs, with its pass probabilities. When the signed calibration used it, it had been set after the result, on 256 runs.
 4. **Recompute the baseline posterior** on the present sampler (`posterior.json` format 4).
 5. **Use the planted-control rule for a range of substeps** from Phase 1; the signed rule covers 10 only.
 
@@ -124,7 +125,7 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 - Only 8 parameters are constrained. `FracZleaveDisk`, `ThresholdMajorMerger` and `ThresholdSatDisruption` have no effect on the z = 0 mass function. Say so up front.
 - The floors were measured at 10 substeps. That they hold at other counts is an assumption, stated as one. Their estimators' known weaknesses are recorded and stay frozen.
 - The comparison is repeated against Driver et al. (2022) as a test of the choice of target. Its wider region partly reflects 9 bins against Baldry's 23.
-- `sage26`'s substep axis uses one fixed-step template per point. Its shipped dynamic scheme gives 10 substeps except where a tree link skips a snapshot.
+- `sage26`'s substep axis uses one fixed-scheme template, with the count set by the spec. Its shipped dynamic scheme gives 10 substeps except where a tree link skips a snapshot.
 - Each model keeps its shipped module order. Order dependence, if measured, is a separate result.
 - **Attribution is the largest scientific risk.** A fork's shift mixes the change of numerics with re-derived physics. The parent at a converged step count is the numerics-only reference, and each change of physics gets its own ablation.
 - Mode-loss flags from early sampler resets are expected (7 to 10 were measured). If thin lobes stop the posteriors converging, a sampler redesign is considered on that evidence only: more walkers (104 or above), density-weighted resets and leave-one-walker-out diagnostics first.
@@ -138,7 +139,7 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 **Practical.**
 - A benchmark is about 1,750 runs, and a posterior takes hours (4.9 measured). Phase G's exit test, one calibration from signed definitions to parameters, took about four and a half days.
 - Runs at 200 substeps cost more: in one probe on a shared machine a mini-Millennium run went from about 13 s at 10 substeps to 48 s at 200. Much of the 13 s was writing output, so the ratio grows on larger boxes or if less is written. The pilots decide the budget.
-- Choose the run store's disk with care (`--store` or `MIMIC_BENCH_STORE`): on the shared USB Scratch disk phase G's runs took 135 to 159 s where a pilot on the same disk had taken 50. Contention is the likely cause and was not tested.
+- Put the run store on the internal SSD, or on LaCie Big when space matters, never on Scratch (`--store` or `MIMIC_BENCH_STORE`). Eight `sage16` runs at once on Millennium files 0 to 7 at 10 substeps took 143 to 159 s each on Scratch in phase G, 26 s on LaCie Big and 19 to 23 s on the SSD (2026-12-26; Mimic's own time, without the bench's reduction).
 - Literature access is allowed, through ai-agent-science's `literature`, `frame` and `readers` skills, to re-derive the fork's laws for example. The frozen targets are not reopened.
 
 **Done when** every milestone has banked its result or been refused with its reasons, the findings are signed off, and they are read into the paper's claims.

@@ -25,19 +25,19 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 ## What Is Next
 
-**Phase 1, starting with the plan for 1A, the rate mode:** it is the largest piece and the one most likely to hold up the release.
+**Phases 1 and 2 each have an implementation plan. Run them; they can run side by side.**
 
-1. A session drafts the implementation plan for 1A in this directory, then those for 1B (the bench) and 1C (the benchmark tool and the guides), with the `implementation-plan` skill.
-2. The external panel reviews each plan, and the owner approves it.
-3. A Project Manager runs each approved plan. 1A, 1B and 1C do not depend on each other.
+1. The owner starts [`MIMIC-PHASE-1-PLAN.md`](MIMIC-PHASE-1-PLAN.md), whose decisions A to G they approved on 2026-12-26, with the launcher at its end.
+2. The owner starts ai-agent-coder's plan, `docs/campaign-seats-plan.md`, in that toolkit's development clone, with the launcher at its end.
+3. When Phase 1's slices are in, a session runs the throwaway rate-mode trial the plan describes. Any gap it finds in the core is fixed before Phase 3.
 
-Phase 2 can run beside this. Nothing in Phases 1 to 6 has started.
+No code of Phases 1 to 6 has been written.
 
 | Phase | Work | State |
 |---|---|---|
 | 0 | Fix the targets: results defined, decisions recorded, documents cleaned | Done (2026-12-26) |
-| [1](#phase-1-mimic) | Mimic: the general capabilities the results need | **Next** |
-| [2](#phase-2-the-toolkits) | The toolkits: ai-agent-coder and ai-agent-science | Not started; may run beside Phase 1 |
+| [1](#phase-1-mimic) | Mimic: the general capabilities the results need | **Next:** plan written, not run |
+| [2](#phase-2-the-toolkits) | The toolkits: ai-agent-coder and ai-agent-science | **Next:** plan written, not run |
 | [3](#phase-3-briefs-and-rehearsal) | One campaign brief per result, each rehearsed on a small box | After 1 and 2 |
 | [4](#phase-4-release-v18) | Release v1.8 and pin the briefs to it | After 3 |
 | [5](#phase-5-the-three-campaigns) | The three campaigns, started by the owner | After 4 |
@@ -49,43 +49,21 @@ Phase 2 can run beside this. Nothing in Phases 1 to 6 has started.
 
 ### Phase 1: Mimic
 
-Run as reviewed implementation plans under a Project Manager, not as campaigns. Each lands on `main` through a pull request with CI green. Every existing package's output stays unchanged, shown by the identity gates.
+Plan: [`MIMIC-PHASE-1-PLAN.md`](MIMIC-PHASE-1-PLAN.md), run under a Project Manager on one branch, which lands through a pull request with CI green. Every existing package's output stays unchanged, shown by the identity gates.
 
-**1A. The rate mode.** It ships in v1.7 but is proven only on test fixtures. [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md) holds what it is and what a real model will ask of it.
-
-| Item | Done when |
+| Part | What it adds |
 |---|---|
-| Let a transfer take from the FoF central's reservoir. Today a transfer always takes from the evaluated galaxy, but in `sage16` a satellite's feedback ejects its central's `HotGas` | A satellite's law can drain a central's reservoir on the fixture, with conservation, module-order independence and driver and task independence shown by `make tests-rate`; the Developer Guide describes it |
-| Bound the memory of a whole-group component | It is measured on a large group, and a run either stays inside a stated bound or refuses with a clear message |
-| A throwaway trial: cooling and star formation as real rate laws on mini-Millennium | Its cost, memory and every gap it finds in the core are recorded, and the gaps are fixed here. The trial is never merged and its laws are not passed to the Result 3 campaign |
+| **1A. The rate mode** (Slices 1 and 2, then the trial) | A transfer can take from the FoF central, which a satellite's feedback in `sage16` needs. The mode's memory has a stated limit. A throwaway trial of real cooling, star formation and feedback laws then looks for gaps in the core. [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md) has the background |
+| **1B. The bench** (Slices 5 to 8) | Calibration definitions for `sage16` and `sage26` over 1 to 200 substeps, with `sage26`'s own floors, measured. The signed `sage16` files stay as they are |
+| **1C. The benchmark tool and the guides** (Slices 3 and 4) | The benchmark matrix proven through `mpirun`, `sage26`'s memory under the horizontal driver, and three gaps in the guides closed |
 
-**1B. The bench.** Refinement waves, substep ranges, `trend` and `compare --correspondence` exist already. New definitions are new files; the signed `sage16` ones stay frozen.
-
-| Item | Done when |
-|---|---|
-| `sage16` definitions for a 1 to 200 `SubSteps` range: the spec, a planted-control rule (the signed rule covers 10 substeps only), and a fit with the signed fit's targets and floors and its own validation limit | They load, and a small run exercises them; every finite-sample gate states its pass probability; the owner signs them |
-| Real `sage26` definitions on Millennium: spec, fit, held-back check and control rule, with **floors measured for `sage26`**. The shipped files are a small second-package check that borrows `sage16`'s floor. Its step counts are one fixed-step template each, not a range | As above |
-| Output field selection: a run file names the fields it writes. Every run now writes every property, and calibration runs have twice been found limited by the disk | A pilot shows how much it shortens a calibration run; built if the gain is worth it |
-
-**1C. The benchmark tool and the guides.**
-
-| Item | Done when |
-|---|---|
-| `scripts/benchmark_matrix.py` exercised through `mpirun`, which it never has been | A small matrix with more than one rank completes, and `mpirun ./mimic --help` exits 0 |
-| `sage26`'s peak memory measured under the horizontal driver, on micro-Uchuu. Under the vertical driver the ladder recorded 1.24 GB on Millennium and 1.67 GB on mini-Uchuu | The figures are in the package README |
-| The three guide gaps the paper relies on ([backlog, *Documentation*](MIMIC-BACKLOG.md#documentation)) | Each entry's acceptance is met |
+Done when every slice is accepted, the trial is reported and its core gaps are fixed, the owner has signed the new definitions, and the branch is on `main`.
 
 ### Phase 2: The toolkits
 
-General changes only, made in each toolkit's own repository and tried on this work.
+**ai-agent-coder** has a plan, `docs/campaign-seats-plan.md` in its own repository: a campaign's exclusions and no-delete rule reach every seat without the Campaign Manager copying them, a command runs task nodes, the integration checkout leaves out excluded paths, and each deferred entry is decided. Done when it is on that repository's `main` with CI green, and every copy, on both machines, is at the same commit.
 
-| Item | Done when |
-|---|---|
-| **ai-agent-coder:** bring every copy to the same commit | The development and iCloud copies on both machines match `origin/main` |
-| **ai-agent-coder:** the helper that puts a campaign's exclusions and its no-delete rule into every prompt | A child's Developer prompt carries both without the Campaign Manager adding them |
-| **ai-agent-coder:** decide each open entry of its `docs/deferred-machinery.md` | Each is built because these campaigns need it, or left with the reason |
-| **ai-agent-science:** bring the paper workspace to the toolkit's current version | The items under *Owed since the toolkit changed* in the workspace's `paper/STATE.md` that do not wait for the re-pin are done |
-| **ai-agent-science:** fix what the Phase 3 rehearsal exposes | The rehearsal's findings are closed |
+**ai-agent-science** needs no change now. The paper workspace was read against its current version on 2026-12-26, and what is still owed waits for the re-pin to v1.8 (`paper/STATE.md`). What the Phase 3 rehearsal exposes is fixed then.
 
 ### Phase 3: Briefs and rehearsal
 
@@ -158,6 +136,7 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 | Document | Use it for |
 |---|---|
 | [`MIMIC-PAPER-RESULTS-PLAN.md`](MIMIC-PAPER-RESULTS-PLAN.md) | The definition of each result, and the rules every campaign brief carries |
+| [`MIMIC-PHASE-1-PLAN.md`](MIMIC-PHASE-1-PLAN.md) | Running Phase 1 |
 | [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md) | Phase 1A and Result 3's forks: what the rate mode is, what is decided, what a fork will meet |
 | [`SAGE16-PRESCRIPTION-CLASSIFICATION.md`](SAGE16-PRESCRIPTION-CLASSIFICATION.md), [`SAGE26-PRESCRIPTION-CLASSIFICATION.md`](SAGE26-PRESCRIPTION-CLASSIFICATION.md) | Inputs to the forks: every prescription classed as a rate, jump, algebraic relation or forcing |
 | [`MIMIC-PERFORMANCE-REFERENCE.md`](MIMIC-PERFORMANCE-REFERENCE.md) | Estimating a large run's time and memory, until Result 1 replaces it |
