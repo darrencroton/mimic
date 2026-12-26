@@ -14,6 +14,12 @@ The extension ``specs/extensions/double_schechter.py`` reproduces the micro-Uchu
 changes its value. A partial box on a ``horizontal_hdf5`` simulation is refused, at load and through
 ``with_box`` (which ``confirm`` uses), and a partial box on ``lhalo_binary`` is not. ``run`` takes
 the sage26 spec end to end against the fake Mimic of ``tests/common.py``.
+
+``specs/sage26-millennium-calibration.yaml`` and its template
+``specs/templates/sage26_millennium-fixed.yaml`` are checked against what they declare: the
+template is the package's ``sage26_millennium.yaml`` but for the fixed time-step scheme, and the
+spec's statistics, box, substep range and set sizes are those of
+``specs/sage16-substeps-calibration.yaml``.
 """
 
 import contextlib
@@ -45,9 +51,12 @@ from common import (  # noqa: E402
 from mimic_bench.calibration_spec import (  # noqa: E402
     HELD_BY_RANGES,
     HELD_NO_SUBSTEPS,
+    HELD_NUMERICS,
     HELD_SWITCH,
+    STORE_ENV,
     CalibrationSpecError,
     HeldValue,
+    Substeps,
     load_calibration_spec,
     with_box,
 )
@@ -60,6 +69,10 @@ SAGE16_SPEC = SPECS / "sage16-calibration.yaml"
 SAGE16_FIT = SPECS / "sage16-fit-core.yaml"
 SAGE26_SPEC = SPECS / "sage26-calibration.yaml"
 SAGE26_FIT = SPECS / "sage26-fit-core.yaml"
+SAGE16_SUBSTEPS_SPEC = SPECS / "sage16-substeps-calibration.yaml"
+MILLENNIUM_SPEC = SPECS / "sage26-millennium-calibration.yaml"
+MILLENNIUM_TEMPLATE = SPECS / "templates" / "sage26_millennium-fixed.yaml"
+MILLENNIUM_SHIPPED = REPO_ROOT / "models/sage26/input/sage26_millennium.yaml"
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
 EXTENSION = SPECS / "extensions" / "double_schechter.py"
@@ -375,6 +388,111 @@ class TestSage26Spec(unittest.TestCase):
                 ours = [(c.column.label, c.value, c.sigma) for c in fit.observed(mine.name)]
                 sixteen = [(c.column.label, c.value, c.sigma) for c in theirs.observed(other.name)]
                 self.assertEqual(ours, sixteen)
+
+
+def ordered(value):
+    """``value`` with every mapping as its list of items, so that key order is compared too."""
+    if isinstance(value, dict):
+        return [(key, ordered(item)) for key, item in value.items()]
+    if isinstance(value, list):
+        return [ordered(item) for item in value]
+    return value
+
+
+def comment_before_design(path: Path) -> str:
+    """The comment block just above a spec's ``design:`` key, as one line of words."""
+    lines = path.read_text().splitlines()
+    block = []
+    for line in reversed(lines[: lines.index("design:")]):
+        if not line.startswith("#"):
+            break
+        block.append(line.lstrip("#"))
+    return " ".join(" ".join(reversed(block)).split())
+
+
+class TestSage26MillenniumTemplate(unittest.TestCase):
+    """The fixed-scheme template of sage26 on Millennium against the package's run file."""
+
+    def test_only_the_time_step_scheme_differs_from_the_shipped_run_file(self):
+        """The template states the fixed scheme at 10 substeps and no dynamic clamp; with those
+        three keys of the shipped run file replaced the two are equal, key order included, with
+        every value as written."""
+        template = yaml.load(MILLENNIUM_TEMPLATE.read_text(), Loader=yaml.BaseLoader)
+        shipped = yaml.load(MILLENNIUM_SHIPPED.read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(template["TimestepScheme"], "fixed")
+        self.assertEqual(template["SubSteps"], "10")
+        self.assertNotIn("MinDynamicSubsteps", template)
+        self.assertNotIn("MaxDynamicSubsteps", template)
+        self.assertEqual(shipped["TimestepScheme"], "dynamic")
+        del shipped["MinDynamicSubsteps"], shipped["MaxDynamicSubsteps"]
+        shipped["TimestepScheme"] = "fixed"
+        self.assertEqual(ordered(template), ordered(shipped))
+
+
+class TestSage26MillenniumSpec(unittest.TestCase):
+    """The sage26 spec on Millennium, against what the sage16 range spec declares."""
+
+    @classmethod
+    def setUpClass(cls):
+        with mock.patch.dict(os.environ):
+            os.environ.pop(STORE_ENV, None)
+            cls.spec = load_calibration_spec(MILLENNIUM_SPEC, REPO_ROOT)
+            cls.sage16 = load_calibration_spec(SAGE16_SUBSTEPS_SPEC, REPO_ROOT)
+        cls.raw = yaml.safe_load(MILLENNIUM_SPEC.read_text())
+        cls.sage16_raw = yaml.safe_load(SAGE16_SUBSTEPS_SPEC.read_text())
+
+    def test_model_simulation_and_template(self):
+        spec = self.spec
+        self.assertEqual((spec.model, spec.simulation), ("sage26", "millennium"))
+        self.assertEqual(spec.template, MILLENNIUM_TEMPLATE)
+
+    def test_parameters_come_from_the_package_with_no_override(self):
+        """The 15 of :data:`SAGE26_SEARCHED` searched and the six of :data:`SAGE26_HELD` held by
+        the ranges, and the other 17 template parameters switches at the template's values."""
+        self.assertEqual(self.raw["parameters"], {"from_metadata": True, "overrides": []})
+        self.assertEqual([p.name for p in self.spec.parameters.searched], SAGE26_SEARCHED)
+        self.assertEqual([p.name for p in self.spec.parameters.held], SAGE26_HELD)
+        self.assertEqual(tuple(s.name for s in self.spec.switches), SAGE26_SWITCHES)
+        template = template_parameters(MILLENNIUM_TEMPLATE)
+        for switch in self.spec.switches:
+            self.assertEqual(switch.value, template[switch.name])
+        self.assertEqual(len(SAGE26_SEARCHED) + len(SAGE26_HELD) + len(SAGE26_SWITCHES), 38)
+        self.assertEqual(len(template), 38)
+
+    def test_statistics_box_substeps_and_set_sizes_are_the_sage16_range_specs(self):
+        """Equal as written and as loaded: the statistics with their observations and
+        conversions, the box, the substep range and the sets' names, sizes and order."""
+        for key in ("statistics", "box", "substeps"):
+            with self.subTest(key=key):
+                self.assertEqual(self.raw[key], self.sage16_raw[key])
+        self.assertEqual(self.spec.statistics, self.sage16.statistics)
+        self.assertEqual(self.spec.box, self.sage16.box)
+        self.assertEqual(self.spec.substeps, Substeps(None, (1, 200), "log"))
+        self.assertEqual(self.spec.design.sets, self.sage16.design.sets)
+        self.assertEqual(self.raw["design"]["sets"], self.sage16_raw["design"]["sets"])
+
+    def test_the_held_out_comment_states_the_sage16_specs_limit_and_chances(self):
+        """From the limit's count on, the comment above ``design:`` is word for word the sage16
+        range spec's; only the words naming whose fits declare the limit differ."""
+        mine = comment_before_design(MILLENNIUM_SPEC)
+        theirs = comment_before_design(SAGE16_SUBSTEPS_SPEC)
+        for comment in (mine, theirs):
+            self.assertIn("false_exclusion_max of 0.075", comment)
+        anchor = "at most 38 of 512"
+        self.assertEqual(mine[mine.index(anchor) :], theirs[theirs.index(anchor) :])
+
+    def test_the_fixed_scheme_is_held_and_listed(self):
+        """``TimestepScheme: fixed`` is the one numerics setting held; SubSteps is not held."""
+        held = self.spec.held_fixed
+        self.assertEqual(
+            [h for h in held if h.reason == HELD_NUMERICS],
+            [HeldValue("TimestepScheme", "fixed", HELD_NUMERICS)],
+        )
+        self.assertNotIn("SubSteps", [h.key for h in held])
+
+    def test_the_store_is_null(self):
+        self.assertIsNone(self.raw["store"])
+        self.assertIsNone(self.spec.declared_store)
 
 
 class TestShamRanges(unittest.TestCase):

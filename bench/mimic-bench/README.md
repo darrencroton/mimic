@@ -63,6 +63,7 @@ Set `STORE` (see *The store* below) before calling it: an empty `--store` is a u
 ```bash
 make MODEL=sage16 SIMULATION=millennium                 # both specs/sage16-*calibration.yaml
 make MODEL=sage26 SIMULATION=mini-millennium            # specs/sage26-calibration.yaml
+make MODEL=sage26 SIMULATION=millennium                 # specs/sage26-millennium-calibration.yaml
 make MODEL=sham SIMULATION=micro-uchuu-horizontal       # specs/sham-calibration.yaml
 ```
 
@@ -259,7 +260,7 @@ Mimic's own time per run depends on the model, the box and the machine. In one m
 
 ### Sizing a design and a held-out set
 
-The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128 and a second design set and held-out set of 1,280 and 256, `design2` and `validation2`, for an emulator trained on both design sets and judged on a fresh held-out set), 2,560 and 512 (`sage16` with `SubSteps` varied over `[1, 200]`, beside a `pilot` set of 128), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
+The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128 and a second design set and held-out set of 1,280 and 256, `design2` and `validation2`, for an emulator trained on both design sets and judged on a fresh held-out set), 2,560 and 512 (`sage16` and `sage26` on Millennium with `SubSteps` varied over `[1, 200]`, each beside a `pilot` set of 128), 64 and 32 (`sage26` on mini-Millennium) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
 
 - **Calibration runs**: a column's variance scale needs at least 30 runs of the calibration set with a value, or it keeps 1 (`too_few_rows`).
 - **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 rows cannot pass a criterion.
@@ -291,16 +292,17 @@ design:
 store: /path/to/store
 ```
 
-The loader is strict: an unknown, missing, repeated or non-scalar key is refused, naming the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`), with exit 1. Scalars follow the YAML 1.2 core schema: only `true` and `false` are booleans, and `yes`, `on` or a date stay strings. Four specs are shipped under `specs/`:
+The loader is strict: an unknown, missing, repeated or non-scalar key is refused, naming the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`), with exit 1. Scalars follow the YAML 1.2 core schema: only `true` and `false` are booleans, and `yes`, `on` or a date stay strings. Five specs are shipped under `specs/`:
 
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
 | `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` held at 10 | `design` 1280, `validation` 256, `pilot` 128, `design2` 1280, `validation2` 256 |
 | `sage16-substeps-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
 | `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
+| `sage26-millennium-calibration.yaml` | `sage26` on `millennium` | files 0-7 of 0-511 | 15 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
-The `sage26` and `sham` specs are checks that the bench works on other packages; each says in its header that no result from it is quoted.
+`sage26-calibration.yaml` and `sham-calibration.yaml` are checks that the bench works on other packages; each says in its header that no result from it is quoted. The spec that calibrates `sage26` is `sage26-millennium-calibration.yaml`.
 
 **The `sage16` spec over a `SubSteps` range.** `sage16-substeps-calibration.yaml` is `sage16-calibration.yaml` with `SubSteps` an input over `[1, 200]` on a log scale, a larger design and held-out set, and a null `store:`, so name one with `--store` or `MIMIC_BENCH_STORE`. Its template states no `TimestepScheme`, so the fixed scheme is in force and `SubSteps` is the substep count. `sage16-fit-core.yaml`, `sage16-fit-driver.yaml` and `sage16-check-heldback.yaml` load against it with the identities they have against the held spec; their model discrepancies include a partial-box offset measured at `SubSteps` 10, carried unchanged over the range. The spec's comment states the chance that its held-out set meets the fits' false-exclusion limit. It is used in the order of [A calibration, start to finish](#a-calibration-start-to-finish) (`pilot`, then `design` and `validation`, then `emulate`), with these differences:
 
@@ -316,6 +318,8 @@ The `sage26` and `sham` specs are checks that the bench works on other packages;
 
 - A wave takes its parameter region at one step count, the region's `--substeps`, while each of its rows draws its own `SubSteps` across the range. A wave from one region therefore takes only parameters that are non-implausible at that count, so propose waves from regions at several step counts, each wave with its own name and `--seed`, and train on them together (`--train design,<wave>,<wave>`). Size each `--holdout` as the `SubSteps` bins note under [Sizing a design and a held-out set](#sizing-a-design-and-a-held-out-set) says. `--previous` compares the volumes of regions at one step count only.
 - `sage16-plant-rule.yaml` is refused against this spec: a range spec's plant rule declares `points.numerics`.
+
+**The `sage26` spec for calibration.** `sage26-millennium-calibration.yaml` runs `sage26` on Millennium tree files 0-7 with the statistics, box, `SubSteps` range and design set sizes of the `sage16` range spec, a null `store:`, the package's 15 searched parameters and its other 17 template parameters as switches. Its template, `specs/templates/sage26_millennium-fixed.yaml`, is the package's `sage26_millennium.yaml` with `TimestepScheme: fixed` in place of the dynamic scheme and its two clamps, so the shipped `sage26` configuration does not lie on the spec's axis. No fit definition, check definition or plant rule ships for it, since `sage26`'s model discrepancies are not measured: `run`, `emulate` (without `--validate`) and `sensitivity` work without one, and `region` and the commands that follow it need a fit definition of your own.
 
 The top-level keys, all required but `substeps`, `switches` and `extensions`:
 
@@ -335,7 +339,7 @@ The top-level keys, all required but `substeps`, `switches` and `extensions`:
 
 Holding a parameter changes the design, the training identity and the region for that spec. Rows whose held parameter sits at the template's value keep their run keys, so stored runs are reused. Nothing is held silently: `run` first prints every key held at the template's value with its value and why.
 
-**Studying the time step.** The template's numerics settings (`TimestepScheme`, `MinDynamicSubsteps`, `MaxDynamicSubsteps` and each `modules.rate_integration` key it states) are held at its values and listed with the other held keys; no spec key sets them. Under `TimestepScheme: fixed`, Mimic's default when the template states no scheme, `SubSteps` is the substep count of every snapshot interval. Under `dynamic` it is a resolution per dynamical time, and the count is clamped to `[MinDynamicSubsteps, MaxDynamicSubsteps]`, so a `SubSteps` axis on a dynamic template moves the count only inside the clamp. A study of the count therefore uses a template that states `TimestepScheme: fixed`, one template per numerics setting; a dynamic package's shipped point does not lie on that axis.
+**Studying the time step.** The template's numerics settings (`TimestepScheme`, `MinDynamicSubsteps`, `MaxDynamicSubsteps` and each `modules.rate_integration` key it states) are held at its values and listed with the other held keys; no spec key sets them. Under `TimestepScheme: fixed`, Mimic's default when the template states no scheme, `SubSteps` is the substep count of every snapshot interval. Under `dynamic` it is a resolution per dynamical time, and the count is clamped to `[MinDynamicSubsteps, MaxDynamicSubsteps]`, so a `SubSteps` axis on a dynamic template moves the count only inside the clamp. A study of the count therefore uses a template that states `TimestepScheme: fixed`, one template per numerics setting (`specs/templates/sage26_millennium-fixed.yaml` is one); a dynamic package's shipped point does not lie on that axis.
 
 **Declare every statistic before paying for the design.** Each run writes the union of the statistics' snapshots, so a statistic at a new snapshot changes every run key; any other change to a statistic's model-side definition (its kind, property, selection or bin edges in model coordinates) re-reduces the runs whose output was kept and re-runs the rest. A statistic declared at the start without a target costs nothing extra and is still emulated, so declare then what you may want predicted or checked later. Once analyses exist that you will report, the spec file's bytes are fixed too, comments included: `report` refuses outputs made under other bytes.
 
@@ -803,7 +807,7 @@ Most tests drive the commands with a fake Mimic and synthetic stores. **Three cl
 - **Adoption is shown at a few points, on one platform.**
 - **A stale lock stays**, and a killed command's `./mimic` runs may still be running: end them before removing it.
 - **A store is shared only on one platform** until the output is shown to be the same across platforms.
-- **The `sage26` and `sham` specs and their fits are checks of the bench, not calibrations.**
+- **`sage26-calibration.yaml`, `sham-calibration.yaml` and their fits are checks of the bench, not calibrations.**
 
 ## Documentation Directory
 
