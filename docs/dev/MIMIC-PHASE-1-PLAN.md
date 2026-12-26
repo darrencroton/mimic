@@ -505,13 +505,47 @@ The main session updates the pathway and the backlog, and archives this plan. Th
 ```md
 Plan file: docs/dev/MIMIC-PHASE-1-PLAN.md
 Repo: /Users/dcroton/Local/git-repos/mimic
-Developer: per plan
+Developer: per plan (each slice's Recommended Developer line)
 Drift auditor: codex gpt-6.3-astra high
 Code reviewers: codex gpt-6.3-astra high; claude claude-fable-5-2 high
-Run tag (optional): mimic-phase-1
+Run tag: mimic-phase-1
 Use the project-manager skill. You are the PM: the accountable supervisor of this run. You never write slice code.
 
-Follow the Mode B launcher in the implementation-plan skill ("Mode B — PM-managed plan") exactly, with its human-present paragraph. Read AGENTS.md, docs/VISION.md and docs/STYLE-GUIDE.md first; mimic-change-control owns the gates. Confirm the seats, the branch (phase1/capabilities) and the first slice with me once, then begin. Do not run the trial.
+For this plan:
+- Read `AGENTS.md`, `docs/VISION.md` and `docs/STYLE-GUIDE.md` first. The `mimic-change-control` skill owns the gates each kind of change must pass.
+- The plan's *Where the work happens* lists what must be true before the first slice, and the order some gates need.
+- Slice 7 runs Mimic for most of a day and needs the machine to itself. Tell me before it starts.
+- The trial after the slices is not part of this run.
+
+Handoff: HANDOFF.md in the repo root, git-ignored (add it to .git/info/exclude if it is not; a campaign child's is already excluded), is the sole entry point for a restart and for my post-run review. Create it after init and update it after every slice decision and before any stop with: run identity (never the token), seats, branch, commit authorisation, review protocol, slice log, plan decisions, residuals and follow-ups, and PM lessons.
+
+Starting the run: `init` takes full model ids, efforts where the harness supports them, the run tag, and your own model and effort as `--pm-model`; set `PM_TMUX_SOCKET` exactly as the `export PM_TMUX_SOCKET=…` line init prints, for every later command of the run.
+
+Human present:
+- If HANDOFF.md names an unfinished run of this plan, read it fully and resume that run (I will supply the token). Otherwise prepare, then confirm with me once:
+  - Read the whole plan, run check-plan with repo context, and check that the repo still matches what the plan assumes. Init freezes the plan, so raise any drift or warning now.
+  - Require a clean worktree with the plan committed. The branch is `phase1/capabilities`, which init creates from `main`.
+  - Confirm: plan read, check-plan result, seats, branch, first slice, any approval-flagged slices (each stops the run until I approve it), my standing authorisation for Developers to commit each slice, and, when the Developer's harness asks for directory trust per worktree, my permission to add the repo's trust entry yourself (project-manager's references/sandbox.md *Troubleshooting*).
+- After my go-ahead, run init. Give me the run id and token, then begin.
+
+Per slice, in plan order:
+1. start-slice with the Developer seat's model and effort. Wait with one long background `observe --wait`; never poll.
+2. Run finalize, then your own checks: pane, diff, validation output, full test suite, lint, differential code-health if the structure changed, and a style-guide audit (the project's guide, otherwise the baseline). Treat newly introduced, in-contract style deviations as cleanup to steer.
+3. Review as project-manager's *Risk* section sets: on a standard slice your own checks in step 2 are the review, and commissioning more is your recorded review-depth discretion; an elevated slice (`Independent audit required: yes` or a risky surface) commissions the drift audit first, which you read and rate, then the code reviewers, who share one `--adjudicated-file`. Let reviews run to completion without watching them.
+4. Rate every commissioned report (with its confirmed-defect count), order the code panel when there is one, and score the Developer (criteria met, confirmed defects).
+5. Decide: accept, steer or stop. Steer only once every review is in, with all findings batched into one correction. Each follow-up round re-runs what the change needs: on an elevated slice, both reviews fresh at the new head, focused on the change since the last round through an adjudication line.
+6. Update `pm notes` for the next Developer, and HANDOFF.md for me.
+
+Plan defects: where the plan's goals make one resolution natural and its impact stays within the slice or touches only a few slices, decide it yourself and record it as a delegated plan decision. Never edit the plan, widen the surface except by grant, or relax a floor fact. Stop for anything serious, contested or cross-cutting, and whenever the floor or a plan gate needs a human.
+
+Finish: run `status --report`, confirm the ledger was written, run `ledger render`, and read `run-report.md` end to end. Record the run's actual status in HANDOFF.md. Report:
+- total run time, quoted from the report with its endpoints
+- commits (unpushed)
+- what was accepted, and on what evidence
+- what stopped, and why
+- plan defects, with the decisions you took and the amendments you recommend
+- residual risks and follow-ups, with a convergence read
+- the leaderboard path
 ```
 
 ### Mode A
@@ -519,8 +553,34 @@ Follow the Mode B launcher in the implementation-plan skill ("Mode B — PM-mana
 ```md
 Plan file: docs/dev/MIMIC-PHASE-1-PLAN.md
 Scope: Slice 1
-Supervision: checkpointed — I am present: ask me before each commit
+Supervision: checkpointed — I am present: ask me before coding an approval-flagged slice and before each commit
 Reviewers: drift auditor codex gpt-6.3-astra high; code reviewers codex gpt-6.3-astra high; claude claude-fable-5-2 high
 
-Follow the Mode A launcher in the implementation-plan skill ("Mode A — Human-managed plan") exactly. Read AGENTS.md, docs/VISION.md and docs/STYLE-GUIDE.md first. Confirm the branch and the first slice, then begin.
+Read the full plan file first. If a slice or batch receipt in scope is incomplete or the plan state is unclear, stop and tell me before coding.
+
+Work on the branch `phase1/capabilities`; create it from `main` if it does not exist.
+
+For this plan:
+- Read `AGENTS.md`, `docs/VISION.md` and `docs/STYLE-GUIDE.md` first. The `mimic-change-control` skill owns the gates each kind of change must pass.
+- The plan's *Where the work happens* lists what must be true before the first slice, and the order some gates need.
+- Slice 7 runs Mimic for most of a day and needs the machine to itself. Tell me before it starts.
+- The trial after the slices is not part of this run.
+
+Use orchestrator as the controlling skill. Act as the Developer: keep implementation, validation, Git operations, and commits local. Use a read-only Reviewer (the reviewers above, when given) only for investigation, evidence gathering, the hostile drift-audit skill, and an independent code-review skill pass. If no Reviewer is configured or available, perform Developer self-audit on a default slice and record that provenance explicitly; for a slice whose Risk Flags say `Independent audit required: yes`, stop and report instead of self-auditing.
+
+For each slice or batch in scope, in plan order:
+1. Restate the frozen contract (authorized surface + non-goals) from the plan.
+2. If any included slice's Risk Flags mark approval-needed, stop before coding: checkpointed, get my approval; autonomous, end the run and report — never self-approve a slice the plan gated for a human.
+3. apply the scoped-implementation skill against the selected contract.
+4. apply the drift-audit skill using a read-only Reviewer when available; otherwise perform Developer self-audit. Report the authorization gate result and who performed it before any quality review.
+5. If the gate fails, fix the drift inside the contract and re-audit; if it cannot be fixed inside the contract, stop and report.
+6. On a passing gate: for a broad or structural change, first run the code-health skill differentially against the slice's starting commit and supply its report as review evidence. Then apply the code-review skill using the code reviewers when available, in parallel if there are several; otherwise perform Developer self-audit through the code-review skill. Record who performed it.
+7. Collect every finding from the current audit or review round before fixing (checkpointed, surface them to me first), record them in the slice summary, fix them as one batch, then re-run the relevant gate. If consecutive reviews return only minor findings and have clearly converged, record residuals in the slice summary and proceed.
+8. Commit with the commit skill: checkpointed, ask me first; autonomous, commit a slice that has passed validation, the drift-audit gate and the code-review gate — and only such a slice.
+
+Stop early on: a blocker, an unapproved scope change, a gate or validation failure unfixable inside the contract, or context pressure. When the scope is done, or on any stop with slices remaining, use the handoff skill to record state, audit provenance (Reviewer tool/label or Developer self-audit and fallback context), and the next slice or batch to resume from. Do not continue past the scope.
+
+When the scope was all remaining slices and the plan is complete, use the report skill instead to write a final report covering slices committed, gate results and audit provenance per slice, validation, and every residual or post-plan consideration left for me to assess. Do not lose a non-blocking observation merely because it did not belong in the frozen plan.
+
+Confirm before starting: plan file read, scope, supervision, branch, and the first slice. Then begin.
 ```
