@@ -18,31 +18,32 @@
 | `bhbm_z0` | **0.000000** (not resolved) | none |
 
 - **`identifiable`** is `[SfrEfficiency, QuasarModeEfficiency]` for both models over the substep range. This is a ranking of each pilot's emulator, not a proof.
-- **Two offsets are 0 because they are not resolved, not because the two boxes agree exactly.** For `smf_z2p25` this makes `sage26`'s term very different from `sage16`'s 0.110487, and the difference comes from one sparse `sage16` point ([Result](#result)). It is the one number here to look at before signing.
-- **Run `sage26` over the range with a limit above 900 s.** Its longest pilot run took 1,576 s [pilot-sage26].
-- **The full design and validation sets cost** 5.6 h of wall time for `sage16` and 29.4 h for `sage26`, at 8 workers [price].
-- **Slice 8's stored `sage26` run** can be the `shipped` row of either offset store, or any pilot run.
+- **Two offsets are 0 because they are not resolved, not because the two boxes agree exactly.** For `smf_z2p25` this makes `sage26`'s term very different from `sage16`'s 0.110487 [detail-sage16], and the difference comes from one sparse `sage16` point ([Result](#result)). It is the one number here to look at before signing.
+- **Run `sage26` over the range with a limit above the bench's default of 900 s** [default-limit]. Its longest pilot run took 1,576 s [pilot-sage26].
+- **The full design and validation sets cost** 5.6 h of wall time for `sage16` and 29.4 h for `sage26`, at 8 workers [price], [call-pilot-sage16], [call-pilot-sage26].
+- **Slice 8's stored `sage26` run** can be the `shipped` row of the offset store for files 0 to 7, or any pilot run. The whole-box store cannot serve: the box's volume is part of a reduction's identity, so its runs hold only the whole-box reduction, which the committed `sage26` spec refuses [offset].
 
 ## What Was Measured
 
 | Aspect | Value |
 |---|---|
-| Data | Millennium, L-Halo binary trees, vertical driver. Files 0 to 7 are 1/64 of the box's volume |
-| Specs | `bench/mimic-bench/specs/sage16-substeps-calibration.yaml` and `sage26-millennium-calibration.yaml` for the pilots; scratch copies for the timing and offset runs |
-| Machine | Mac Studio, Apple M3 Ultra (32 cores), 512 GiB. Files 0 to 7 were written to the internal SSD, the whole box to an external disk |
+| Data | Millennium, L-Halo binary trees, vertical driver. Files 0 to 7 are 1/64 of the box's volume [offset] |
+| Specs | The two range specs, [range-sage16] and [range-sage26], for the pilots; scratch copies for the timing and offset runs |
+| Machine | Mac Studio, Apple M3 Ultra (32 cores), 512 GiB. Runs on files 0 to 7 wrote to the internal SSD, whole-box runs to an external disk. The figures are the system's own answers, recorded after the runs [machine] |
 | Executables | One build of `sage26` [exe-sage26] made every `sage26` run here. `sage16` was built twice from the same source, once for its timing runs [exe-sage16-timing] and once for its pilot [exe-sage16-pilot], because building `sage26` between them replaced the first; two builds of one source are not byte-identical |
+| Launches | Each launch record, named `call-` in Sources, holds the command with its workers and time limit, the executable's SHA-256, the commit `3a0b8c8b`, and the start and end times |
 | Order | The six timing runs, the pilots, the offset. The free space of the disk written to was checked before every launch, and only the bench's own `keep` rule removed raw output |
 
 ## Run Times
 
-Each model's shipped parameters ran alone on files 0 to 7 at exactly 1, 10 and 200 substeps, with a limit of 10,800 s. Each is one run, not a mean of repeats.
+Each model's shipped parameters ran alone on files 0 to 7 at exactly 1, 10 and 200 substeps, at 1 worker with a limit of 10,800 s ([call-time-sage16-1], [call-time-sage16-10], [call-time-sage16-200], [call-time-sage26-1], [call-time-sage26-10], [call-time-sage26-200]). Each is one run, not a mean of repeats.
 
 | Model | 1 substep | 10 substeps | 200 substeps | 200 within 900 s? |
 | --- | ---: | ---: | ---: | ---: |
 | `sage16` | 4.8 s [time-sage16-1] | 17.1 s [time-sage16-10] | 274.3 s [time-sage16-200] | yes |
 | `sage26` | 21.2 s [time-sage26-1] | 85.8 s [time-sage26-10] | 1420.3 s [time-sage26-200] | **no** |
 
-**`sage26` at 200 substeps does not fit the bench's default limit of 900 s; `sage16` does.** A `sage26` range design launched without `--timeout-s` would lose its high-substep runs, and lose them from one end of the axis.
+**`sage26` at 200 substeps does not fit the bench's default limit of 900 s; `sage16` does.** The default is in [default-limit]. A `sage26` range design launched without `--timeout-s` would lose its high-substep runs, and lose them from one end of the axis.
 
 Other processes were on the machine, chiefly its security software, which scans in bursts. The table gives the summed CPU of the busiest processes other than Mimic, sampled about every ten seconds [load]. Both 200-substep runs overlapped bursts, so read their times as good to some per cent, not to the digits shown. The pilots ran with nothing else launched beside them.
 
@@ -59,18 +60,22 @@ Other processes were on the machine, chiefly its security software, which scans 
 
 ## Pilots
 
-The `pilot` set of each range spec, 128 rows with substeps drawn over 1 to 200, ran at 8 workers. The limits were set from the times above, at about four times each model's 200-substep run.
+The `pilot` set of each range spec, 128 rows with substeps drawn over 1 to 200 [range-sage16], [range-sage26], ran at 8 workers [call-pilot-sage16], [call-pilot-sage26]. The limits were set from the times above, at about four times each model's 200-substep run.
 
-| Model | Runs | Failed | Limit | Median run | Longest run | Runs over 900 s | Summed run time | Wall time at 8 workers | Time over the same run alone |
+| Model | Runs | Failed | Limit | Median run | Longest run | Runs over 900 s | Summed run time | Wall time at 8 workers | Run time over interpolated time: median (least to greatest) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `sage16` | 128 | 0 (0%) | 1,200 s | 18.3 s | 286.2 s | 0 | 1.84 h | 16 min | 1.055 (0.943 to 1.215) |
-| `sage26` | 128 | 0 (0%) | 6,000 s | 95.6 s | 1575.8 s | 12 | 9.66 h | 86 min | 1.095 (1.015 to 1.146) |
+| `sage16` | 128 | 0 (0%) | 1,200 s [call-pilot-sage16] | 18.3 s | 286.2 s | 0 | 1.84 h | 16 min | 1.055 (0.943 to 1.215) |
+| `sage26` | 128 | 0 (0%) | 6,000 s [call-pilot-sage26] | 95.6 s | 1575.8 s | 12 | 9.66 h | 86 min | 1.095 (1.015 to 1.146) |
 
 The figures are from [pilot-sage16], [pilot-sage26] and [price]; each store's manifest, [manifest-sage16] and [manifest-sage26], covers its records. **No run of either model failed**: all 256 were verified and reduced at the first attempt, and none reached its limit, so there is no failure to explain. Twelve of `sage26`'s runs took longer than 900 s and would have failed under the default limit.
 
+**The last column is not a slowdown against the same run alone**, because no pilot row ran alone. It divides each run's time by the time interpolated in substeps between the three timing runs, which used the shipped parameters. The ratio therefore mixes sharing the machine, the row's own parameters and the error of the interpolation. The number is the median over the 128 runs, and the brackets hold the least and the greatest.
+
 ## The Price of the Full Designs
 
-The price is as measured at 8 workers. Each row's time is interpolated in substeps between the three timing runs, then multiplied by the pilot's measured slowdown at 8 workers (1.062 for `sage16`, 1.089 for `sage26`). The rows are then scheduled in order on 8 workers [price].
+The price is for 8 workers, as the pilots ran. Each row's time is interpolated in substeps between the three timing runs, then multiplied by one correction per model, 1.062 for `sage16` and 1.089 for `sage26`. The rows are then scheduled in order on 8 workers [price].
+
+The correction is the pilot's summed run time over the sum of its interpolated times. It is a ratio of sums, so the long runs count most, where the median in the table above counts every run alike. It is empirical: it absorbs whatever separates the pilot's runs from the interpolation, and is not a measured slowdown from sharing the machine, although its field in [price] is called `slowdown`.
 
 | Model | Set | Rows | Summed run time | Wall time at 8 workers | Longest run | Rows over 900 s |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -79,11 +84,11 @@ The price is as measured at 8 workers. Each row's time is interpolated in subste
 | `sage26` | `design` | 2,560 | 193.3 h | **24.3 h** | 1,547 s | 236 |
 | `sage26` | `validation` | 512 | 38.7 h | **5.1 h** | 1,547 s | 47 |
 
-The same method gives the pilots 16.4 and 86.0 minutes, against 16.3 and 85.6 measured. The mean pilot run times the number of rows, which uses no timing run, gives the same summed run time to within 0.2%. The price covers Mimic runs of these two sets only: a calibration's waves, benchmark and planted controls come on top.
+The same method gives the pilots 16.4 and 86.0 minutes, against 16.3 and 85.6 measured. The mean pilot run times the number of rows, which uses no timing run, gives the same summed run time to within 0.2% [price]. **Both agreements follow largely by construction**: the correction is fitted to the pilot's own summed time, and the design and validation sets draw their substeps from the pilot's distribution. They test the packing onto workers and the consistency of the interpolation, not the price, which rests on the pilot's 128 runs. The price covers Mimic runs of these two sets only: a calibration's waves, benchmark and planted controls come on top.
 
 ## Identified Parameters
 
-For each model the pilot's runs trained one emulator, with empty mass-function bins floored (`--floor-empty`) as for the signed `sage16` rule, and its sensitivity was computed at 1 and at 200 substeps. The mean is over the 23 columns of `smf_z0` that [fit-core] masks, of each column's `total` field, every column weighted equally. All 23 were supported at both step counts for both models, so none was left out. A parameter's score is the smaller of its two means, and ties would go to the parameter file's order; there were none among the leading parameters.
+For each model the pilot's runs trained one emulator, with empty mass-function bins floored (`--floor-empty`; [call-emulate-sage16], [call-emulate-sage26]) as for the signed `sage16` rule [signed-rule], and its sensitivity was computed at 1 and at 200 substeps. The mean is over the 23 columns of `smf_z0` that [fit-core] masks, of each column's `total` field, every column weighted equally. All 23 were supported at both step counts for both models, so none was left out [rank-sage16], [rank-sage26]. A parameter's score is the smaller of its two means, and ties would go to the parameter file's order; there were none among the leading parameters.
 
 ### `sage16`: `SfrEfficiency`, `QuasarModeEfficiency`
 
@@ -130,19 +135,19 @@ From [rank-sage26], computed from [sobol-sage26-1] and [sobol-sage26-200].
 
 **This is a ranking of the pilot emulator, not a proof that a calibration identifies these parameters.** A total index measures how much of a statistic's variance over the whole searched box involves a parameter, interactions included. It does not say that a fit can recover the parameter's value.
 
-- **`sage16`'s second place is the less secure.** `QuasarModeEfficiency` leads `BlackHoleGrowthRate` by 0.064. The emulator's own posterior draws scatter each column's total by 0.03 to 0.05 for these two parameters, on average over the columns. The signed `sage16` rule, made at 10 substeps, names `BlackHoleGrowthRate`.
-- In `sage26` the lead is 0.162, against a scatter of 0.02 to 0.03.
+- **`sage16`'s second place is the less secure.** `QuasarModeEfficiency` leads `BlackHoleGrowthRate` by 0.064. The emulator's own posterior draws scatter each column's total by 0.03 to 0.05 for these two parameters, on average over the columns [rank-sage16]. The signed `sage16` rule, made at 10 substeps, names `BlackHoleGrowthRate` beside `SfrEfficiency` [signed-rule].
+- In `sage26` the lead is 0.162, against a scatter of 0.02 to 0.03 [rank-sage26].
 - One masked column of another statistic has no `sage16` emulator: `bhbm_z0` [11, 11.5), finite in 84% of the pilot's runs [emulator-sage16]. It plays no part in the ranking. `sage26`'s emulator carries every column [emulator-sage26].
 
 ## The Partial-Box Offset of `sage26`
 
 ### Method
 
-The offset is `sage16`'s, by the same script. Six parameter points, the shipped one and the five rows of a `box-pilot` set, ran at 10 fixed substeps on files 0 to 7 and on the whole box. At each point a statistic's whole-box value less its files 0 to 7 value is averaged over the masked columns [masks], with inverse-variance weights from both runs' counting noise. That average is delta and its noise variance n. The offset is the root of the mean over the six points of delta² − n, or 0 where the mean is negative. A column empty in either run is left out at that point.
+The offset is `sage16`'s, by the same script. Six parameter points, the shipped one and the five rows of a `box-pilot` set, ran at 10 fixed substeps on files 0 to 7 and on the whole box [spec-partial], [spec-whole]. At each point a statistic's whole-box value less its files 0 to 7 value is averaged over the masked columns [masks], with inverse-variance weights from both runs' counting noise. That average is delta and its noise variance n. The offset is the root of the mean over the six points of delta² − n, or 0 where the mean is negative. A column empty in either run is left out at that point.
 
 The two scratch specs, [spec-partial] and [spec-whole], differ in `last_file` and `store` and nothing else.
 
-**How the runs were packed.** The bench's own `run` put all six rows through one call at 3 workers, so they ran as 3 and 3. That took an extra proposed set, `box-all`, in each of the same two stores: exact copies of the five `box-pilot` rows and the shipped row. The bench then ran the sets `box-pilot` and `shipped`, which the script reads, and reused all six runs. No third spec or store was needed and the offset's computation is unchanged. The six whole-box runs took 4 h 49 min in all, reductions included [box-call], and the longest single run took 65% of its 10,800 s limit. The wall times [box-times]:
+**How the runs were packed.** The bench's own `run` put all six rows through one call at 3 workers on each box, so they ran as 3 and 3 [call-box-partial], [call-box-whole]. That took an extra proposed set, `box-all`, in each of the same two stores: copies of the five `box-pilot` rows and the shipped row. Everything a copy sends to Mimic is identical to its original's; the design columns `row_id`, `u_InertControl` and `InertControl` differ [packing]. The inert control never reaches Mimic and is not part of a run's key. That is why, when the bench then ran the sets `box-pilot` and `shipped`, which the script reads, it reused all six runs on each box [packing]. No third spec or store was needed and the offset's computation is unchanged. The six whole-box runs took 4 h 49 min in all, reductions included, and the longest single run took 65% of its 10,800 s limit [call-box-whole]. The wall times [box-times]:
 
 | Box | 0000 | 0001 | 0002 | 0003 | 0004 | shipped |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -175,13 +180,13 @@ Their `--store` and `--partial-store` options fail with today's bench, which nam
 
 The offsets and the points behind them are in [offset]; the galaxy counts and the dominance tests, with the reduction each count was read from, are in [detail]; `sage16`'s column is from [detail-sage16], computed from the reproduction.
 
-- **Four offsets are resolved, and no point or bin dominates any of them.** They are 0.008 to 0.011 dex, each within 0.002 dex of `sage16`'s. At every point the whole box lies above files 0 to 7, which is what one slightly underdense sub-volume would give to both models.
-- **`smf_z2p25` is not resolved.** At every point the difference is smaller than its own noise, so the mean of delta² − n is negative and the rule returns 0. The estimator can say no more than that the offset is lost in noise of 0.008 to 0.025 dex a point. `sage16`'s 0.110487 comes wholly from one of its points, with 6 galaxies in the masked bins on files 0 to 7; without that point it too would be 0 [detail-sage16]. `sage26`'s sparsest point has 316.
-- **`bhbm_z0` is not resolved either**, as for `sage16`. One bin, [9.5, 10), holds 52% of the weight, but the offset stays 0 whichever bin is left out.
+- **Four offsets are resolved, and no point or bin dominates any of them.** They are 0.008 to 0.011 dex, each within 0.002 dex of `sage16`'s [offset], [detail-sage16]. At every point the whole box lies above files 0 to 7, which is what one slightly underdense sub-volume would give to both models.
+- **`smf_z2p25` is not resolved.** At every point the difference is smaller than its own noise, so the mean of delta² − n is negative and the rule returns 0. The estimator can say no more than that the offset is lost in noise of 0.008 to 0.025 dex a point [detail]. `sage16`'s 0.110487 comes wholly from one of its points, with 6 galaxies in the masked bins on files 0 to 7; without that point it too would be 0 [detail-sage16]. `sage26`'s sparsest point has 316 [detail].
+- **`bhbm_z0` is not resolved either**, as for `sage16`. One bin, [9.5, 10), holds 52% of the weight [detail], but the offset stays 0 whichever bin is left out.
 
 The six points of the two models are not the same points: each model's rows are drawn over its own parameters.
 
-A galaxy count is the number in the masked bins at one point, and the table gives the range over the six points. For `sfrd` it is every galaxy of the seven snapshots, star-forming or not, which overstates what the density rests on: the effective number, the square of the summed rates over the sum of their squares, is as low as 116 at one snapshot of point 0001 on files 0 to 7 [detail]. The tests were fixed before any `sage26` offset was computed:
+A galaxy count is the number in the masked bins at one point, and the table gives the range over the six points. For `sfrd` it is every galaxy of the seven snapshots [masks], star-forming or not, which overstates what the density rests on: the effective number, the square of the summed rates over the sum of their squares, is as low as 116 at one snapshot of point 0001 on files 0 to 7 [detail]. The tests were fixed before any `sage26` offset was computed:
 
 - **One point dominates** if it supplies more than half of the sum over the points of delta² − n.
 - **One bin dominates** if it holds more than half of the inverse-variance weight, averaged over the points, or if leaving it out changes the offset by more than half.
@@ -241,11 +246,11 @@ These values are copied from the signed `sage16` definitions, and [carried] chec
 
 The estimator is `sage16`'s, unimproved, so that the two models' floors are alike. Its weaknesses come with it.
 
-- **One bin sets most of the z = 0 survey scatter.** The Driver bin [11.0, 11.25) supplies 81% of the 0.030460 dex; without it the term would be 0.0140 [carried]. The same value is applied to every bin, so it is likely generous below 10^11 solar masses and too small above.
-- **Offsets at z > 2 rest on few galaxies.** On files 0 to 7 the 13 masked bins of `smf_z2p25` hold 316 to 3,325 galaxies in all, and single bins as few as 6 [detail]. `sage26`'s offset there is 0 for want of galaxies to resolve it, and `sage16`'s is set by a single point.
-- **Six points are few.** The offset is a root mean square over six parameter points, with no uncertainty attached.
-- **It is one sub-volume.** Files 0 to 7 are one particular 1/64 of the box, and the offset is how that one differs from the whole, not the scatter among such sub-volumes. Both models are measured on the same files, so their offsets are not independent.
-- **The offset is measured at 10 substeps** and is to be applied from 1 to 200.
+- **One bin sets most of the z = 0 survey scatter.** The term is computed from the sum over nine Driver bins of the two surveys' squared difference less its statistical variance. The bin [11.0, 11.25) gives 81% of that sum, and without it the term falls from 0.030460 to 0.0140 dex [carried]. The same value is applied to every bin, so it is likely generous below 10^11 solar masses and too small above.
+- **Offsets at z > 2 rest on few galaxies.** On files 0 to 7 the 13 masked bins of `smf_z2p25` [masks] hold 316 to 3,325 galaxies in all, and single bins as few as 6 [detail]. `sage26`'s offset there is 0 for want of galaxies to resolve it, and `sage16`'s is set by a single point.
+- **Six points are few.** The offset is a root mean square over six parameter points [offset], with no uncertainty attached.
+- **It is one sub-volume.** Files 0 to 7 are one particular 1/64 of the box [offset], and the offset is how that one differs from the whole, not the scatter among such sub-volumes. Both models are measured on the same files, so their offsets are not independent.
+- **The offset is measured at 10 substeps** [spec-partial] and is to be applied from 1 to 200 [range-sage26].
 - **The run times are single runs**, and the two longest overlapped other work, as above.
 
 ## Sources
@@ -261,6 +266,24 @@ The estimator is `sage16`'s, unimproved, so that the two models' floors are alik
 | [time-sage26-10] | `R/stores/timing-sage26-ss10-a/runs/81f3a004479c2d163317dfd0d8627211ea3b6b879cd904f52b7ddf0970696c7c/record.json` | `2ef8d9a2596a030e78bf42053ee867c95581fd93b0fe476c44dfe9cbbb01505d` |
 | [time-sage26-200] | `R/stores/timing-sage26-ss200-a/runs/d76d429192d905507bde42492b9dccd2f467c384ce144d6e13dcad313de00888/record.json` | `b016c2722632caee4cbd2123cb045100c3539c57fddbe8098269ac07ae4a20d3` |
 | [load] | `R/logs/load-summary.json` | `874dcf57b610d0fcbc07a91902aaf6fed85f0695a9d4663693c9f30cec896773` |
+| [machine] | `R/logs/machine.txt` | `e9654a1073c1d335b7cdfe34f78cb6bad55395a2d492252146c3d537e7c0bacc` |
+| [default-limit] | `bench/mimic-bench/mimic_bench/store.py` | `9b8a5d110940a3c08a1944b0fac0bdda54cc3410f3ec130dbbacf7adbcd5550d` |
+| [call-time-sage16-1] | `R/logs/timing-sage16-ss1-a.context` | `a92d89e621467e8567602adcd6b369829cf78001620daea970c4fc9c6d092550` |
+| [call-time-sage16-10] | `R/logs/timing-sage16-ss10-a.context` | `2fb9a1f99582d2d4ceea29800ebf31f88758674dc5487a1837415e4b6628bc44` |
+| [call-time-sage16-200] | `R/logs/timing-sage16-ss200-a.context` | `c31533c8f2d62f10234b2c4f453b130ea4867e1435c68e65393ee3a928f94812` |
+| [call-pilot-sage16] | `R/logs/pilot-sage16.context` | `4bb879b0e3f619c00838abf6f5481ac75e5051d4069b0eb207c1fd197229abe9` |
+| [call-emulate-sage16] | `R/logs/emulate-sage16.context` | `4eea9653b952f9046816e3c5b0a6804b73ecbd90c5b19a0acce40e2318bfdb39` |
+| [call-time-sage26-1] | `R/logs/timing-sage26-ss1-a.context` | `ede4f4eda39bfcc17c85de288fb9fabc05d31b672be67dde05ffb00d74c24eb0` |
+| [call-time-sage26-10] | `R/logs/timing-sage26-ss10-a.context` | `7305bf2b9722c7188ec4f042359b17d99c2f16c88f64b3e8c95ae3ca2fb45231` |
+| [call-time-sage26-200] | `R/logs/timing-sage26-ss200-a.context` | `54ee0d9d548ce0fd8db3ac1c6f6f9cf2fdeebe4e466f85b91939d35f9fce4f00` |
+| [call-pilot-sage26] | `R/logs/pilot-sage26.context` | `88dc59ca91dd9ffb361e8cc63c60ce38140e7f3dba9453f6aa437df3e32340ef` |
+| [call-emulate-sage26] | `R/logs/emulate-sage26.context` | `5b116deccde49e5fac80fb7a1ca993d8c7981da8893ca1917ce95e6b5634587d` |
+| [call-box-partial] | `R/logs/box-partial-box-all.context` | `f2d05be536b3d1b8e1484fe64bffec0beb38ab70bc33e92dbd737f3a1e99fcfc` |
+| [call-box-whole] | `R/logs/box-whole-box-all.context` | `6613d0aaae34fa96fa4fc53dd5a84eb2fbd4e9bc4368089a55d32f59ee10b0f2` |
+| [packing] | `R/logs/packing.json` | `8bd82e963a135f355d12fbd4674e43de293be1035c34801ad6afd9d56befdc9d` |
+| [range-sage16] | `bench/mimic-bench/specs/sage16-substeps-calibration.yaml` | `8f85d3b1f3f44e69e399e7bb873382a419c660e8c262b87c8082ad6cb2f0c32b` |
+| [range-sage26] | `bench/mimic-bench/specs/sage26-millennium-calibration.yaml` | `2f479feb9361a7c8986209d90bc039b9fb7fe399ffce9e8a98c6890a10262989` |
+| [signed-rule] | `bench/mimic-bench/specs/sage16-plant-rule.yaml` | `4ae298ae76a0c26c34fc0a32c749d40914d0f9d49c252bcbcd2ca35f49405c9f` |
 | [pilot-sage16] | `R/logs/pilot-summary-sage16.json` | `0716807b85835ed9f7232e9ad27ea753444afc8d592189a0a5a2faae46c2ec42` |
 | [manifest-sage16] | `R/stores/pilot-sage16/manifest.sha256` | `65703f1826d41a87ad5e9e7396181432accc04943128337091eacd5626e1b12c` |
 | [pilot-sage26] | `R/logs/pilot-summary-sage26.json` | `54c2286f3b2957f80d157cc1b2a5946c48cb336b8fc08d5a507698d1f4068a85` |
@@ -277,7 +300,6 @@ The estimator is `sage16`'s, unimproved, so that the two models' floors are alik
 | [exe-sage26] | `R/binaries/mimic-sage26-millennium` | `e01611c5d90f2caa6ffffa771306acc011b79ecca735cf8c08cead64b7b84384` |
 | [exe-sage16-timing] | `R/binaries/mimic-sage16-millennium` | `edb3f3d3631efec4feea1e1610a70fdca856023ca9545a04a4d6a2f3bbc5aacf` |
 | [exe-sage16-pilot] | `R/binaries/mimic-sage16-millennium-pilot` | `e12022cc8c905ca862bfc5215e9dc80f3a65be781d64a54b1c4ab24d8ea07b65` |
-| [box-call] | `R/logs/box-whole-box-all.context` | `6613d0aaae34fa96fa4fc53dd5a84eb2fbd4e9bc4368089a55d32f59ee10b0f2` |
 | [offset] | `R/logs/box-offset-sage26.json` | `ce3a838f05de803e3649c5b2aac11f7150fde6b62fc5d4009096fa4681b361ec` |
 | [detail] | `R/logs/offset-detail-sage26.json` | `cd53d6c669f11a937227cd5b0c36e187d18dfc1809d99fa5e17f8358166ee8ed` |
 | [hand] | `R/logs/hand-check-sage26.txt` | `39433b726102c569258308dbb9ced935550c60fa839c128efea0b24ed04ceeb4` |
