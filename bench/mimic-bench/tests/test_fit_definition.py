@@ -9,7 +9,8 @@ definition itself. The optional ``validation`` block and ``wave_stop_change`` pa
 identity only when declared, and are refused naming their key when malformed; so does
 ``validation.substeps_bins``, also refused against a ``SubSteps`` range that leaves a bin empty.
 The shipped Baldry fit, ``specs/sage16-fit-core.yaml``, and the shipped Driver fit,
-``specs/sage16-fit-driver.yaml``, load against the shipped spec, and the shipped spec's four
+``specs/sage16-fit-driver.yaml``, load against the shipped spec, and they and the shipped check keep
+their identities against ``specs/sage16-substeps-calibration.yaml``; the shipped spec's four
 held-back statistics cannot enter a fit.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
@@ -86,6 +87,9 @@ LN10 = math.log(10.0)
 
 REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 """The shipped sage16 calibration spec."""
+
+SUBSTEPS_SPEC = BENCH_DIR / "specs" / "sage16-substeps-calibration.yaml"
+"""The shipped sage16 calibration spec over a SubSteps range."""
 
 REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 """The shipped Baldry fit."""
@@ -1044,6 +1048,38 @@ class TestShippedDefinitions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.spec = load_calibration_spec(REAL_SPEC, REPO_ROOT)
+
+    def test_the_definitions_keep_their_identities_against_the_substeps_range_spec(self):
+        """The shipped fits and check, unchanged, load against the spec that varies SubSteps with
+        the identities and identity documents they have against the spec that holds it."""
+        ranged = load_calibration_spec(SUBSTEPS_SPEC, REPO_ROOT)
+        for loader, path in (
+            (load_fit_definition, REAL_FIT),
+            (load_fit_definition, REAL_DRIVER_FIT),
+            (load_check_definition, REAL_CHECK),
+        ):
+            with self.subTest(path=path.name):
+                held, varied = loader(path, self.spec), loader(path, ranged)
+                self.assertEqual(varied.identity, held.identity)
+                self.assertEqual(varied.identity_document, held.identity_document)
+
+    def test_the_substeps_range_specs_held_out_set_meets_the_fits_limit_as_stated(self):
+        """The chances the range spec's comment states: with n = 512 held-out runs and a
+        false_exclusion_max of 0.075, at most 38 may be falsely excluded, and an emulator whose
+        true fraction is p meets that with the binomial probability of at most 38 in 512, which is
+        0.99, 0.35 and 0.03 for p of 0.05, 0.08 and 0.10."""
+        ranged = load_calibration_spec(SUBSTEPS_SPEC, REPO_ROOT)
+        runs = next(entry.size for entry in ranged.design.sets if entry.name == "validation")
+        for path in (REAL_FIT, REAL_DRIVER_FIT):
+            limit = load_fit_definition(path, ranged).validation.false_exclusion_max
+            most = max(count for count in range(runs + 1) if count / runs <= limit)
+            self.assertEqual((runs, most), (512, 38))
+        for fraction, stated in ((0.05, 0.99), (0.08, 0.35), (0.10, 0.03)):
+            chance = sum(
+                math.comb(runs, k) * fraction**k * (1 - fraction) ** (runs - k)
+                for k in range(most + 1)
+            )
+            self.assertEqual(round(chance, 2), stated, fraction)
 
     def test_the_held_back_statistics_are_marked(self):
         held = [s.name for s in self.spec.statistics if s.held_back]

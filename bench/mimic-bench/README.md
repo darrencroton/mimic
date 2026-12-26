@@ -61,7 +61,7 @@ Set `STORE` (see *The store* below) before calling it: an empty `--store` is a u
 **A built executable.** `run`, `adopt`, `benchmark`, `confirm`, `predict --confirm` and `plant run` start `./mimic -q <run file>` from the repository root, so `./mimic` must be built for the spec's model and simulation, with the simulation's tree files in place. The template's output format must be HDF5.
 
 ```bash
-make MODEL=sage16 SIMULATION=millennium                 # specs/sage16-calibration.yaml
+make MODEL=sage16 SIMULATION=millennium                 # both specs/sage16-*calibration.yaml
 make MODEL=sage26 SIMULATION=mini-millennium            # specs/sage26-calibration.yaml
 make MODEL=sham SIMULATION=micro-uchuu-horizontal       # specs/sham-calibration.yaml
 ```
@@ -72,7 +72,7 @@ A run made by an executable built for another model or simulation fails verifica
 
 ## A calibration, start to finish
 
-This is the order a calibration runs, with the shipped `sage16` spec, its core fit definition, its held-back check definition and its plant rule. Each step says what to run, the line to look for, and what a negative answer means. Set the variables once:
+This is the order a calibration runs, with the shipped `sage16-calibration.yaml` spec, its core fit definition, its held-back check definition and its plant rule. Each step says what to run, the line to look for, and what a negative answer means. Set the variables once:
 
 ```bash
 STORE=/path/to/your/store
@@ -85,7 +85,7 @@ RULE=bench/mimic-bench/specs/sage16-plant-rule.yaml
 
 The shipped fit definition declares a validation criterion, so `region`, `benchmark` and `rescore` refuse an emulator that has not passed validation under it. For a calibration of other statistics, write your own fit definition with a `validation` block (see [Fit and check definitions](#fit-and-check-definitions)) before you look at any region.
 
-**1. Fill the store.** Run the spec's design set and its held-out validation set (1,280 and 256 runs for `sage16`).
+**1. Fill the store.** Run the spec's design set and its held-out validation set (1,280 and 256 runs for this spec).
 
 ```bash
 bench run --spec "$SPEC" --set design
@@ -259,7 +259,7 @@ Mimic's own time per run depends on the model, the box and the machine. In one m
 
 ### Sizing a design and a held-out set
 
-The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128 and a second design set and held-out set of 1,280 and 256, `design2` and `validation2`, for an emulator trained on both design sets and judged on a fresh held-out set), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
+The tool gives no rule for a design's size; the shipped specs use 1,280 and 256 (`sage16`, 12 parameters with `SubSteps` held at 10, beside a `pilot` set of 128 and a second design set and held-out set of 1,280 and 256, `design2` and `validation2`, for an emulator trained on both design sets and judged on a fresh held-out set), 2,560 and 512 (`sage16` with `SubSteps` varied over `[1, 200]`, beside a `pilot` set of 128), 64 and 32 (`sage26`) and 32 and 16 (`sham`, 5 parameters), and the last two are checks of the bench, not calibrations. The floors the code applies are:
 
 - **Calibration runs**: a column's variance scale needs at least 30 runs of the calibration set with a value, or it keeps 1 (`too_few_rows`).
 - **Held-out runs**: a column needs at least 30 pairs for its sharpness clause, and a group 200 pairs, so a held-out set of under 30 rows cannot pass a criterion.
@@ -291,15 +291,31 @@ design:
 store: /path/to/store
 ```
 
-The loader is strict: an unknown, missing, repeated or non-scalar key is refused, naming the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`), with exit 1. Scalars follow the YAML 1.2 core schema: only `true` and `false` are booleans, and `yes`, `on` or a date stay strings. Three specs are shipped under `specs/`:
+The loader is strict: an unknown, missing, repeated or non-scalar key is refused, naming the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`), with exit 1. Scalars follow the YAML 1.2 core schema: only `true` and `false` are booleans, and `yes`, `on` or a date stay strings. Four specs are shipped under `specs/`:
 
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
 | `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` held at 10 | `design` 1280, `validation` 256, `pilot` 128, `design2` 1280, `validation2` 256 |
+| `sage16-substeps-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
 | `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
 The `sage26` and `sham` specs are checks that the bench works on other packages; each says in its header that no result from it is quoted.
+
+**The `sage16` spec over a `SubSteps` range.** `sage16-substeps-calibration.yaml` is `sage16-calibration.yaml` with `SubSteps` an input over `[1, 200]` on a log scale, a larger design and held-out set, and a null `store:`, so name one with `--store` or `MIMIC_BENCH_STORE`. Its template states no `TimestepScheme`, so the fixed scheme is in force and `SubSteps` is the substep count. `sage16-fit-core.yaml`, `sage16-fit-driver.yaml` and `sage16-check-heldback.yaml` load against it with the identities they have against the held spec; their model discrepancies include a partial-box offset measured at `SubSteps` 10, carried unchanged over the range. The spec's comment states the chance that its held-out set meets the fits' false-exclusion limit. It is used in the order of [A calibration, start to finish](#a-calibration-start-to-finish) (`pilot`, then `design` and `validation`, then `emulate`), with these differences:
+
+- A run's time grows with its substep count. Give the pilot a generous `--timeout-s` (default 900 s), and read its run times at the top of the range before setting the limit for the design.
+- `region` is computed at one step count, `--substeps N`, by default the template's 10. Compute a region with its posterior at each step count of interest, then set them side by side with `trend` against a reference you declare beforehand:
+
+  ```bash
+  RANGE=bench/mimic-bench/specs/sage16-substeps-calibration.yaml
+  bench region --spec "$RANGE" --fit "$FIT" --emulator <id> --substeps 1 --posterior    # again at 10 and 200
+  bench trend --spec "$RANGE" --fit "$FIT" --region <region at 1> --region <region at 10> \
+      --region <region at 200> --reference 10 --out "$WORK/trend-substeps"
+  ```
+
+- A wave takes its parameter region at one step count, the region's `--substeps`, while each of its rows draws its own `SubSteps` across the range. A wave from one region therefore takes only parameters that are non-implausible at that count, so propose waves from regions at several step counts, each wave with its own name and `--seed`, and train on them together (`--train design,<wave>,<wave>`). Size each `--holdout` as the `SubSteps` bins note under [Sizing a design and a held-out set](#sizing-a-design-and-a-held-out-set) says. `--previous` compares the volumes of regions at one step count only.
+- `sage16-plant-rule.yaml` is refused against this spec: a range spec's plant rule declares `points.numerics`.
 
 The top-level keys, all required but `substeps`, `switches` and `extensions`:
 
@@ -692,7 +708,7 @@ The planted-truth control asks whether the instrument recovers a truth it was gi
 
 `plant run` chooses the points first when `--points` does not exist (`--seed` is then required). For each point it then builds the planted calibration (`plant build`, running the point in `--planted-store`), fits one emulator on the planted spec's `--train` sets (recorded in `<out>/emulator.txt`; the first point's serves the others; `--floor-empty` and `--min-finite-fraction` are `emulate`'s options of the same names, for a calibration whose emulator needs them), validates it with `--validate`, computes `region --posterior --truth` at the point's SubSteps, `sensitivity` and `benchmark`, and scores it (`plant score`, into `<out>/P<N>/plant-score.json`). It writes `<out>/plant-run.json` with the verdict, each point's verdict and its score file's path and SHA-256. A point is FAIL when its score is, `not tested` when it passes with something not tested, else PASS; the control is FAIL when any point is, else `not tested` when any point is, else PASS.
 
-**Limits.** Every step uses its command's defaults except `--floor-empty`, `--min-finite-fraction`, `--max-steps`, `--region-seed`, `--workers`, `--timeout-s` and `--allow-unvalidated` (the emulator's `--restarts`, `--seed` and `--calibrate-set` are not offered), and a failed planted run is run again; other settings mean running the stages by hand. The planted store and `--out` may not be or lie inside the calibration store. A planted spec's store is the calibration store, so a control's benchmark runs are kept there and reused like any other. `plant build` refuses a point whose planted run has no value in a masked column, so a rare statistic needs a box in which every point has objects. A fit that declares a validation criterion needs `--validate` (or `--allow-unvalidated`), and a failed validation stops the control at `region` (exit 1) unless `--allow-unvalidated`. A rule the score would refuse (an empty `identifiable`, a `containment_level` the posterior does not record) and posterior settings the region would refuse are refused before the first run. The rule file's `gates` are optional for `plant points`, `points.fixed` is optional, `points.numerics` is required exactly when the spec has a SubSteps range (and refused otherwise), and `gates.recovery.containment_level` defaults to 0.90; every other key is required. `bench/mimic-bench/specs/sage16-plant-rule.yaml` is the rule for the shipped `sage16` spec, not a default, and its keys are in [REFERENCE.md](REFERENCE.md#the-plant-rule-file).
+**Limits.** Every step uses its command's defaults except `--floor-empty`, `--min-finite-fraction`, `--max-steps`, `--region-seed`, `--workers`, `--timeout-s` and `--allow-unvalidated` (the emulator's `--restarts`, `--seed` and `--calibrate-set` are not offered), and a failed planted run is run again; other settings mean running the stages by hand. The planted store and `--out` may not be or lie inside the calibration store. A planted spec's store is the calibration store, so a control's benchmark runs are kept there and reused like any other. `plant build` refuses a point whose planted run has no value in a masked column, so a rare statistic needs a box in which every point has objects. A fit that declares a validation criterion needs `--validate` (or `--allow-unvalidated`), and a failed validation stops the control at `region` (exit 1) unless `--allow-unvalidated`. A rule the score would refuse (an empty `identifiable`, a `containment_level` the posterior does not record) and posterior settings the region would refuse are refused before the first run. The rule file's `gates` are optional for `plant points`, `points.fixed` is optional, `points.numerics` is required exactly when the spec has a SubSteps range (and refused otherwise), and `gates.recovery.containment_level` defaults to 0.90; every other key is required. `bench/mimic-bench/specs/sage16-plant-rule.yaml` is the rule for `sage16-calibration.yaml`, not a default, and its keys are in [REFERENCE.md](REFERENCE.md#the-plant-rule-file).
 
 **Resume.** `--out` belongs to the control that first used it: `<out>/plant-request.json` records the SHA-256 of the spec, fit, rule and points files, the `--train` sets, the `--validate` set, `--floor-empty`, `--min-finite-fraction` and the calibration and planted stores, and a later call that differs in any of them is refused (exit 1) before anything runs; give another `--out`. `--max-steps`, `--region-seed`, `--workers`, `--timeout-s` and `--allow-unvalidated` may change between calls. The same command again finds each finished artifact and launches no run already made, but runs a failed planted run again. An interruption between the region's two final writes leaves `region.json` without `posterior.json`, and the rerun is refused (exit 1): give another `--region-seed`.
 

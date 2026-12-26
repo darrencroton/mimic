@@ -4,11 +4,13 @@ A fixture repository (a model package with its parameter ranges and template, a 
 metadata and scale-factor list, and five small observation tables) is written to a temporary
 directory; the known-good spec is checked field by field and each refusal uses a variant
 of it. The real ``specs/sage16-calibration.yaml`` is loaded against this repository, and the
-defects a spec can carry (a wrong snapshot, mislabelled bins, an h slip) are each shown refused.
+defects a spec can carry (a wrong snapshot, mislabelled bins, an h slip) are each shown refused;
+``specs/sage16-substeps-calibration.yaml`` is shown to differ from it only in what it declares to.
 A spec without the optional ``substeps`` or ``switches`` is loaded, its ``held_fixed`` listed,
 and a run file and design built from it (against a fake Mimic root carrying the test store spec).
 """
 
+import dataclasses
 import math
 import os
 import sys
@@ -57,7 +59,12 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     is_held_substeps_text,
     load_calibration_spec,
 )
-from mimic_bench.design import SUBSTEPS_COLUMN, sobol_columns, sobol_design  # noqa: E402
+from mimic_bench.design import (  # noqa: E402
+    SUBSTEPS_COLUMN,
+    sobol_columns,
+    sobol_design,
+    sobol_seed,
+)
 from mimic_bench.runfile import (  # noqa: E402
     RunFileError,
     build_calibration_run_file,
@@ -68,6 +75,9 @@ from mimic_bench.target_kinds import Conversion, Match, Witness  # noqa: E402
 
 REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 """The shipped sage16 calibration spec."""
+
+SUBSTEPS_SPEC = BENCH_DIR / "specs" / "sage16-substeps-calibration.yaml"
+"""The shipped sage16 calibration spec over a SubSteps range."""
 
 STORE_SPEC = BENCH_DIR / "tests" / "specs" / "mini-store-test.yaml"
 """The test store spec (sage16 on mini-Millennium), whose template carries ``SubSteps: 10``."""
@@ -961,7 +971,7 @@ class TestStoreOverride(LoaderCase):
 
     def test_each_shipped_spec_takes_the_override_and_keeps_its_bytes(self):
         paths = sorted((BENCH_DIR / "specs").glob("*-calibration.yaml"))
-        self.assertEqual(len(paths), 3)
+        self.assertEqual(len(paths), 4)
         target = tmp_path(self) / "elsewhere"
         for path in paths:
             with self.subTest(spec=path.name):
@@ -1159,6 +1169,47 @@ class TestSage16Spec(LoaderCase):
         raw = self.real()
         self.statistic(raw, "sfrd")["target"]["matches"][2]["rows"] = [9]
         self.assert_refused(raw, "statistics[3].target.matches[2].rows[0]", repo_root=REPO_ROOT)
+
+
+class TestSage16SubstepsSpec(unittest.TestCase):
+    """The shipped sage16 spec over a SubSteps range, against the spec that holds SubSteps."""
+
+    @classmethod
+    def setUpClass(cls):
+        with mock.patch.dict(os.environ):
+            os.environ.pop(STORE_ENV, None)
+            cls.spec = load_calibration_spec(SUBSTEPS_SPEC, REPO_ROOT)
+            cls.held = load_calibration_spec(REAL_SPEC, REPO_ROOT)
+
+    def test_substeps_is_1_to_200_on_a_log_scale(self):
+        self.assertEqual(
+            yaml.safe_load(SUBSTEPS_SPEC.read_text())["substeps"],
+            {"range": [1, 200], "scale": "log"},
+        )
+        self.assertEqual(self.spec.substeps, Substeps(None, (1, 200), "log"))
+
+    def test_only_substeps_sets_and_store_differ_from_the_held_spec(self):
+        """Everything else loads alike: every other field of the loaded spec, the design's seed
+        included, and every other entry of the YAML. Comments are not loaded."""
+        different = {"source", "substeps", "design", "declared_store"}
+        for field in dataclasses.fields(self.spec):
+            if field.compare and field.name not in different:
+                with self.subTest(field=field.name):
+                    self.assertEqual(getattr(self.spec, field.name), getattr(self.held, field.name))
+        self.assertEqual(self.spec.design.seed, self.held.design.seed)
+        mappings = [yaml.safe_load(path.read_text()) for path in (SUBSTEPS_SPEC, REAL_SPEC)]
+        for mapping in mappings:
+            del mapping["substeps"], mapping["design"]["sets"], mapping["store"]
+        self.assertEqual(*mappings)
+
+    def test_the_store_is_null(self):
+        self.assertIsNone(yaml.safe_load(SUBSTEPS_SPEC.read_text())["store"])
+        self.assertIsNone(self.spec.declared_store)
+
+    def test_the_sets_and_their_seeds(self):
+        sizes = {entry.name: entry.size for entry in self.spec.design.sets}
+        self.assertEqual(sizes, {"pilot": 128, "design": 2560, "validation": 512})
+        self.assertEqual(len({sobol_seed(self.spec, name) for name in sizes}), 3)
 
 
 if __name__ == "__main__":
