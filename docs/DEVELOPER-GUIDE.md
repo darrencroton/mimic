@@ -2142,6 +2142,7 @@ Run `make generate` after editing the default package pair, or add `MODEL=<name>
 - `src/core/core_properties.yaml`
 - `simulations/<SIMULATION>/halo_properties.yaml`
 - `models/<MODEL>/model_properties.yaml`
+- `models/<MODEL>/parameter_units.yaml`, if the package has one
 - any `module_info.yaml`
 - module layout that affects discovery
 
@@ -2155,7 +2156,7 @@ Generated files include:
 
 | Generator | Inputs | Outputs |
 | --- | --- | --- |
-| `scripts/generate_properties.py` | `src/core/core_properties.yaml`, `simulations/<SIMULATION>/halo_properties.yaml`, `models/<MODEL>/model_properties.yaml`, and, when a galaxy property is per-snapshot, the compiled simulation's snapshot list (through `scripts/snapshot_arrays.py`) | `src/include/generated/property_defs.h`, `reservoir_table.h` (the reservoir, tracer and observer entries with their offsets, kinds, parents and totals; counts of zero when none is declared), `populate_halo_payload.inc`, `property_test_helpers.h`, `copy_to_output.inc`, `hdf5_field_*.inc`, `output_schema_writer.inc`, and `tests/generated/property_ranges.json` |
+| `scripts/generate_properties.py` | `src/core/core_properties.yaml`, `simulations/<SIMULATION>/halo_properties.yaml`, `models/<MODEL>/model_properties.yaml`, `models/<MODEL>/parameter_units.yaml` (optional: the units of dimensional model parameters), and, when a galaxy property is per-snapshot, the compiled simulation's snapshot list (through `scripts/snapshot_arrays.py`) | The files listed in `PROPERTY_GENERATED_FILES` in `scripts/check_generated.py` |
 | `scripts/generate_module_registry.py` | selected model `shared/module_info.yaml`, module `module_info.yaml` files, standalone module files, and the galaxy property YAML (the model's, plus the test-fixture properties in test builds), which it reads to validate `rates:` and `changes_totals` | `src/module_system/generated/module_init.c` (registration, including each rate module's transfer and observer tables, `reads_central` flag, `changes_totals` list and `rates` binding), `src/module_system/generated/event_contracts.h`, `src/module_system/generated/rate_contracts.h` (one coefficient-slot constant per transfer and the transfer counts), `tests/generated/module_sources.txt`, and `build/generated/module_registry_hash.txt` |
 | `scripts/generate_test_registry.py` | core tests plus selected simulation and model test metadata | `build/generated/unit_tests.txt`, `integration_tests.txt`, `scientific_tests.txt`, and `test_registry_hash.txt` |
 | `scripts/generate_test_inputs.py` | selected model and simulation package metadata | shared test run files under `build/generated/test_inputs/<MODEL>/<SIMULATION>/` |
@@ -2181,6 +2182,17 @@ For a per-snapshot property the generated files gain, each only when such a prop
 - `tests/generated/property_ranges.json`: the property's `length` (its `range`, when given, applies to every element; scalar and vector entries carry no `length`).
 
 The rate tables name reservoirs by the index symbols of `reservoir_table.h`, never by literal integers, so removing or renaming a reservoir a transfer names is a compile error rather than a silent mis-wiring, and startup re-checks every configured transfer's end kinds against the table. Adding, removing or retyping a `reservoir:` mapping, or editing any `rates:` or `changes_totals` key, needs `make generate` for the pair; a build with no rate module generates empty tables and a production build of the shipped packages contains none.
+
+### Checks Before a Run
+
+Four checks can fail before any tree is processed: `make` and start-up run with every build and run, and the other two are commands you run yourself. Give the three `make` commands the same `MODEL` and `SIMULATION`.
+
+- **`make`** stops on an unknown `MODEL` or `SIMULATION`, a required library or MPI compiler wrapper it cannot find, a module that reads a parameter its `module_info.yaml` does not declare or declares one it does not read, property or module metadata that the two code generators reject, and C code that does not compile or link. It regenerates stale generated code itself.
+- **`make validate-modules`**, which `make` does not run, checks `module_info.yaml` more strictly than the generators do (among other things, field types, the format of `version`, and a name that matches its directory), and refuses a `parameter_units.yaml` entry that no module declares. A missing test or documentation file only warns.
+- **`make check-generated`**, which `make` does not run either, fails when a property output or a module contract header is missing, or was generated from metadata or a generator that has since changed. It tells you, without building, that the generated code is stale.
+- **Start-up** (`./mimic`, before it processes the first tree or snapshot) refuses a run file with an unknown, repeated, invalid or missing key, or one naming a model or simulation other than the one the executable was built with; a `tree_type` that does not match `input.processing_order`; an output directory it cannot create; a pipeline that names an unknown module or an unsupported mode, or wires events or rates inconsistently; a parameter that a module rejects or that none reads; a vertical run with none of its requested input files present (if only some are missing it warns and skips them); and a horizontal dataset that fails [`open_run`'s checks](#what-open_run-validates).
+
+Passing all four shows that the build and the configuration hang together, not that a run is right: none of them judges the physics, the numerics or the galaxies written. [Testing](#testing) covers that.
 
 ### Benchmarking
 

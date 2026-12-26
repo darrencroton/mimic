@@ -744,7 +744,7 @@ A per-snapshot array property is one member of the `Galaxies` table, so h5py giv
 Per-file HDF5 output contains:
 
 ```text
-/RunProperties/
+/RunProperties/           # @UniqueGalaxyIDMultiplier (and @SeedAllSubhalos = 1 when on)
   Version/                # @version (git describe: the release tag, e.g. v1.2), @git_commit,
                           # @git_branch, @git_date, @build_date, @hdf5_format_version
   EnabledModules
@@ -764,7 +764,7 @@ The master HDF5 file, `model.hdf5`, contains run metadata plus external links to
 
 ```text
 /RunProperties/
-  FieldMetadata
+  ...                     # the records above, RateIntegration and the run's settings (see below)
 /Snap063/
   File000/Galaxies -> model_000.hdf5:/Snap063/Galaxies
   File000/TreeHalosPerSnap -> model_000.hdf5:/Snap063/TreeHalosPerSnap
@@ -774,7 +774,7 @@ A horizontal run's master links one partition file per requested output snapshot
 
 ```text
 /RunProperties/
-  FieldMetadata
+  ...                     # the records above, RateIntegration and the run's settings (see below)
 /Snap000/
   File000/Galaxies -> model_000.hdf5:/Snap000/Galaxies
 /Snap001/
@@ -783,7 +783,9 @@ A horizontal run's master links one partition file per requested output snapshot
   File005/Galaxies -> model_005.hdf5:/Snap005/Galaxies
 ```
 
-`RunProperties/EnabledModules`, `RunProperties/Parameters`, and `RunProperties/EventContracts` are the main reproducibility datasets: months later, you can recover exactly which physics pipeline and parameter values produced a file without finding the original run YAML. The master file's `RunProperties` group also carries the run's settings as attributes, among them the substep rule: `SubSteps`, `TimestepScheme`, `MinDynamicSubsteps` and `MaxDynamicSubsteps` (a file written by an earlier build lacks `MinDynamicSubsteps`). `SeedAllSubhalos` = 1 is there, and in every per-file output, only when `model.seed_all_subhalos` is on.
+In every output file, the master and each per-file output, `RunProperties` records `Version`, `Redshifts`, `FieldMetadata` and the `UniqueGalaxyIDMultiplier` attribute, and, where there is something to record, `EnabledModules`, `Parameters` (the `modules.parameters` the run file set), `EventContracts` and `RateTransfers`; `SeedAllSubhalos` = 1 is added when `model.seed_all_subhalos` is on. So any one file tells you which pipeline and which `modules.parameters` values produced it. The run's other settings are attributes of the master file's `RunProperties` only, among them the substep rule (`SubSteps`, `TimestepScheme`, `MinDynamicSubsteps` and `MaxDynamicSubsteps`; a file written by an earlier build lacks `MinDynamicSubsteps`), the input it read (`SimulationDir`, `TreeName`, `TreeType`, `FirstFile`, `LastFile`), the cosmology, box size and particle mass, and `TargetFileSize` and `ForestsPerFile`. The rate phase's `RateIntegration` group, below, is also in the master only.
+
+These run-file keys are not recorded in any `RunProperties`: `output.output_directory`, `output.output_format`, `input.processing_order` (`TreeType` implies it), `input.max_tree_depth`, `input.forest_distribution_scheme`, `input.exponent_forest_dist_scheme`, `input.retention_memory_ceiling_mb` and `input.forest_chunks`. Of `output.snapshot_list` the master records only the count, `NumOutputs`, although its `Snap<NNN>` groups show which snapshots were selected. The `metadata/` folder of the output directory holds copies of the run file and the simulation's configuration, so keep it with the output.
 
 **Rate phase records.** When the run file configures a rate phase (a phase of `process_rates` modules, integrated under `modules.rate_integration`), and only then, two more records are written; a run without one carries neither, and `hdf5_format_version` is the same either way.
 
