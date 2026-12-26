@@ -1776,7 +1776,7 @@ int test_sentinel_central_gives_nothing(void) {
   for (int i = 0; i < 2; i++) {
     workspace.halos[i].galaxy->RateFixtureHot = 2.0;
     workspace.halos[i].galaxy->RateFixtureHotTracer = 0.5;
-    before[i] = *workspace.halos[i].galaxy;
+    memcpy(&before[i], workspace.halos[i].galaxy, sizeof(before[i])); /* padding too */
     central_drain[i] = 1.0;
     central_vent[i] = 1.0;
   }

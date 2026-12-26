@@ -20,7 +20,7 @@ The law returns one coefficient per transfer, in declaration order (the slots `T
 
 ## Parameters
 
-Both are required under `modules.parameters` whenever the module is configured; `init()` refuses a missing or invalid value.
+All three are required under `modules.parameters` whenever the module is configured; `init()` refuses a missing or invalid value.
 
 | Parameter | Meaning | Accepted values |
 |---|---|---|

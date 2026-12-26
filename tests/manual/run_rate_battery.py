@@ -81,16 +81,17 @@ the FoF central (``from_record: central``), whose rate that file sets to zero, r
 
 Every leg first asserts that the seven fixture properties (``RateFixture*``) are finite,
 non-negative and non-zero in some rows of its reference output, so no comparison is made over
-zeros. It also reruns each reference with the central drain's rate at zero and asserts that the
-drain took hot mass out of a central that has satellites, and not out of those satellites, so the
-transfer the leg compares did move mass from the record it names. Each leg reports its compared cases against the count its design implies (the cross-driver
-leg's four pairs and two reordered runs make six). The battery builds
-its own test-build pairs (``halos-only`` on ``mini-millennium``, then on
-``mini-millennium-horizontal`` without and with ``USE-MPI=yes``), and any FAIL, ERROR, SKIP or NA
-marker in a run's output fails it; it has no legitimate skip. Every build and launch runs in its
-own process group under a timeout, so a hang fails the battery instead of stalling it. The whole
-output (every command's, every marker and every line the battery prints) goes to
-``build/rate_tests.log``; run outputs go to ``output/rate-battery/`` (replaced on
+zeros. Beside each reference it also runs the same file twice with ``test_rate_jump`` merging
+nothing, with the central drain and with its rate at zero, and asserts that the drain lowered the
+hot reservoir of a central that has satellites, and of none of those satellites: under the leg's
+own settings the transfer moves mass out of the record it names. Each leg reports its compared
+cases against the count its design implies (the cross-driver leg's four pairs and two reordered
+runs make six). The battery builds its own test-build pairs (``halos-only`` on
+``mini-millennium``, then on ``mini-millennium-horizontal`` without and with ``USE-MPI=yes``), and
+any FAIL, ERROR, SKIP or NA marker in a run's output fails it; it has no legitimate skip. Every
+build and launch runs in its own process group under a timeout, so a hang fails the battery
+instead of stalling it. The whole output (every command's, every marker and every line the battery
+prints) goes to ``build/rate_tests.log``; run outputs go to ``output/rate-battery/`` (replaced on
 each run).
 
 The caller's generated code (``MODEL``/``SIMULATION`` from the environment, else the Makefile
@@ -181,11 +182,15 @@ FIXTURE_FIELDS = (
     "RateFixtureStarsTracer",
     "RateFixtureFormed",
 )
-# check_central_drained: how far the drain must lower a central's RateFixtureHot below the same
-# run's with no drain, and the most a satellite of that central may lie below its own. The rate
-# drains a central by about 3 per cent per satellite and snapshot interval; a satellite's Hot
-# differs between the two runs only by the integrator's tolerance (1e-4), unless it was itself a
-# drained central before.
+# check_central_drained: a stars threshold for test_rate_jump that no satellite of the fixture
+# reaches, and the merge count it logs. DRAINED_FRACTION is how far the drain must lower a
+# central's RateFixtureHot below the same run's with no drain, and the most a satellite of that
+# central may lie below its own. The rate drains a central by about 3 per cent per satellite and
+# snapshot interval; a satellite's Hot differs between the two runs only by the integrator's
+# tolerance (1e-4), unless it was itself a drained central before.
+JUMP_THRESHOLD_PARAM = "TestRateJumpStarsThreshold"
+NO_MERGE_THRESHOLD = 1.0e30
+JUMP_MERGES_RE = re.compile(r"Test rate jump fixture: (\d+) satellite\(s\) merged")
 DRAINED_FRACTION = 0.01
 ENABLED_MODULES = "RunProperties/EnabledModules"
 
@@ -254,6 +259,10 @@ CONVERT_TIMEOUT = 300  # a phase takes seconds; a hang must cost little
 BAD_MARKER_RE = re.compile(r"^MIMIC_RESULT: (FAIL|ERROR|SKIP|NA)\b.*$", re.MULTILINE)
 RUN_TIMEOUT = 120  # fixture runs take well under a second; a hang must cost little
 REAL_RUN_TIMEOUT = 300  # a tree-file run takes seconds; a hang must cost little
+
+
+# One Galaxies table of a run: (file name, snapshot group, rows).
+GalaxyTable = tuple[str, str, np.ndarray]
 
 
 class Statistics(NamedTuple):
@@ -332,24 +341,46 @@ class RateBattery(Battery):
         )
 
     def check_central_drained(self, label: str, run_dir: Path, config: dict, timeout: int) -> None:
-        """The central drain moved mass out of a central that has satellites: beside the same run
-        file with the drain's rate at zero, run here, some Type 0 row with satellites holds less
-        RateFixtureHot by more than DRAINED_FRACTION while none of its satellites does. A
-        transfer that took from the evaluated satellite instead would lower the satellites'."""
+        """The central drain, as this case runs it, moves hot mass out of a central that has
+        satellites.
+
+        Two more runs of the case's run file, with test_rate_jump's stars threshold too high to
+        merge anything (each must log no merge), one with the drain and one with its rate at zero:
+        drained_centrals() must find a drained central. With no merger in either run, at any
+        snapshot, the two hold the same rows throughout and differ in the drain alone, so a
+        merger one run had and the other had not cannot be what lowered a central. A transfer
+        that took from the evaluated satellite would lower the satellites too, and find none.
+
+        It shows the drain at work under the case's scheme, time-stepping and rates, not in the
+        reference output itself, whose mergers it leaves out, and not how much should move:
+        tests/unit/test_rate_dispatch.c checks the amount against a closed form."""
         base = config["output"]["output_filename"]
-        control = copy.deepcopy(config)
-        control["modules"]["parameters"][CENTRAL_DRAIN_PARAM] = 0.0
-        control_dir = run_dir.with_name(f"{run_dir.name}_no_drain")
-        status, output = self.launch(
-            None, write_run_file(control, control_dir), f"{label} with no central drain", timeout
-        )
-        if not self.run_marker(status, output, f"run_no_drain_{label}"):
-            return
-        drained, multi = drained_centrals(run_dir, control_dir, base)
+        dirs = []
+        for name, drains in (("drain", True), ("no_drain", False)):
+            derived = copy.deepcopy(config)
+            parameters = derived["modules"]["parameters"]
+            parameters[JUMP_THRESHOLD_PARAM] = NO_MERGE_THRESHOLD
+            if not drains:
+                parameters[CENTRAL_DRAIN_PARAM] = 0.0
+            dirs.append(run_dir.with_name(f"{run_dir.name}_unmerged_{name}"))
+            status, output = self.launch(
+                None, write_run_file(derived, dirs[-1]), f"{label}, no merger, {name}", timeout
+            )
+            if not self.run_marker(status, output, f"run_unmerged_{name}_{label}"):
+                return
+            merges = JUMP_MERGES_RE.findall(output)
+            self.marker(
+                merges == ["0"],
+                f"no_merger_{name}_{label}",
+                f"test_rate_jump's logged merge counts are {merges}, not one count of 0",
+            )
+        drained, compared = drained_centrals(*(galaxy_tables(path, base) for path in dirs))
+        self.say(f"  {label}: {drained} of {compared} centrals with satellites drained")
         self.marker(
             drained > 0,
             f"central_drained_{label}",
-            f"{drained} of {multi} centrals with satellites were drained and their satellites not",
+            f"{drained} of {compared} centrals with satellites were drained and their "
+            "satellites not",
         )
 
     def check_statistics(self, label: str, reference: Path, master: Path, scheme: str) -> None:
@@ -849,7 +880,7 @@ def real_config(layout: str, converted: Path | None) -> dict:
 # ---------------------------------------------------------------------- output readers
 
 
-def galaxy_tables(run_dir: Path, base: str) -> list[tuple[str, str, np.ndarray]]:
+def galaxy_tables(run_dir: Path, base: str) -> list[GalaxyTable]:
     """Every ``Galaxies`` table of a run, as (file name, snapshot group, rows).
 
     Files come in ascending (number, task) order and groups in name order, so a vertical run's
@@ -893,20 +924,11 @@ def fof_groups(run_dir: Path, base: str) -> dict[tuple[str, int], tuple[int, ...
     return {key: tuple(rows) for key, rows in groups.items()}
 
 
-def drained_centrals(run_dir: Path, control_dir: Path, base: str) -> tuple[int, int]:
-    """(drained, all) output centrals (Type 0 rows) with satellites. A central is drained when its
-    RateFixtureHot lies more than DRAINED_FRACTION below the control run's and no satellite's of
-    its group does. Rows are matched by ``UniqueGalaxyID``; one only in this run is left out (the
-    drain changes which satellites form the stars test_rate_jump merges them on)."""
-    control = {
-        (group, uid): hot
-        for _, group, table in galaxy_tables(control_dir, base)
-        for uid, hot in zip(
-            table["UniqueGalaxyID"].tolist(), table["RateFixtureHot"].tolist(), strict=True
-        )
-    }
-    groups: dict[tuple[str, int], dict[str, list[bool]]] = {}
-    for _, group, table in galaxy_tables(run_dir, base):
+def group_hot(tables: list[GalaxyTable]) -> dict[tuple[str, int], dict[tuple[int, int], float]]:
+    """Each FoF group's rows, by (snapshot group, ``UniqueCentralGalaxyID``): the
+    ``RateFixtureHot`` of every member, by (``UniqueGalaxyID``, ``Type``)."""
+    groups: dict[tuple[str, int], dict[tuple[int, int], float]] = {}
+    for _, group, table in tables:
         for uid, central, kind, hot in zip(
             table["UniqueGalaxyID"].tolist(),
             table["UniqueCentralGalaxyID"].tolist(),
@@ -914,14 +936,38 @@ def drained_centrals(run_dir: Path, control_dir: Path, base: str) -> tuple[int, 
             table["RateFixtureHot"].tolist(),
             strict=True,
         ):
-            if (group, uid) not in control:
-                continue
-            lowered = hot < (1.0 - DRAINED_FRACTION) * control[(group, uid)]
-            rows = groups.setdefault((group, central), {"central": [], "satellites": []})
-            rows["central" if kind == 0 else "satellites"].append(lowered)
-    multi = [rows for rows in groups.values() if rows["central"] and rows["satellites"]]
-    drained = sum(1 for rows in multi if all(rows["central"]) and not any(rows["satellites"]))
-    return drained, len(multi)
+            groups.setdefault((group, central), {})[(uid, kind)] = hot
+    return groups
+
+
+def drained_centrals(run: list[GalaxyTable], control: list[GalaxyTable]) -> tuple[int, int]:
+    """(drained, compared) centrals with satellites, over the FoF groups both runs hold with
+    the same members (every ``UniqueGalaxyID`` and ``Type``), all satellites holding hot mass.
+
+    A central (Type 0) is drained when its ``RateFixtureHot`` lies more than DRAINED_FRACTION
+    below the control run's and no satellite's of its group does. A group whose members differ
+    is not compared: a satellite merged in one run only changes the central by itself. Equal
+    members do not rule out such a merger at an earlier snapshot, which the caller must
+    (check_central_drained() compares runs that merge nothing). Nor is a group compared in which
+    a satellite holds no ``RateFixtureHot`` in the control: a transfer that wrongly took from it
+    could not lower it, where any other satellite would show at least this interval's loss.
+    """
+    control_groups = group_hot(control)
+    drained = compared = 0
+    for key, members in group_hot(run).items():
+        reference = control_groups.get(key, {})
+        if members.keys() != reference.keys():
+            continue
+        if any(hot == 0.0 for (_, kind), hot in reference.items() if kind != 0):
+            continue
+        lowered: dict[bool, list[bool]] = {True: [], False: []}  # by whether the row is the central
+        for (uid, kind), hot in members.items():
+            limit = (1.0 - DRAINED_FRACTION) * reference[(uid, kind)]
+            lowered[kind == 0].append(hot < limit)
+        if lowered[True] and lowered[False]:
+            compared += 1
+            drained += all(lowered[True]) and not any(lowered[False])
+    return drained, compared
 
 
 def read_run_properties(master: Path) -> dict[str, bytes]:

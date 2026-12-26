@@ -52,13 +52,14 @@
  * transfer out of the central, whichever row evaluates it, runs over the
  * central's Delta, as every transfer runs over its donor's: every outflow of a
  * reservoir shares one interval, which the positivity cap needs, and a law
- * whose rows have another interval rescales by the two. The gather reads each
- * row's reservoir and tracer fields as the start state; an entry that is
- * negative or not finite is fatal before any law or step sees it, naming the
- * phase, the snapshot and substep, the workspace row and its UniqueGalaxyID,
- * the property and the value, and saying that the value was left before the
- * segment, by a discrete phase or by initialisation. It is refused, never
- * clamped.
+ * whose rows have another interval rescales by the two, for which it must also
+ * declare reads_central: without it RateContext.central, and so the central's
+ * dT, is not there to read. The gather reads each row's reservoir and tracer
+ * fields as the start state; an entry that is negative or not finite is fatal
+ * before any law or step sees it, naming the phase, the snapshot and substep,
+ * the workspace row and its UniqueGalaxyID, the property and the value, and
+ * saying that the value was left before the segment, by a discrete phase or by
+ * initialisation. It is refused, never clamped.
  *
  * A law evaluation. Each active row has a scratch copy of its halo whose galaxy
  * pointer addresses a scratch copy of its galaxy, taken at segment start; at
