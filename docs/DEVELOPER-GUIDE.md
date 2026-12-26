@@ -407,6 +407,8 @@ The memory grows in proportion to the rows. Measured for one group of 10,000 row
 | `implicit` | off | 46,680,232 | 4,668 |
 | `implicit` | on | 53,480,232 | 5,348 |
 
+To measure another model's figures, build with `RATE_SCRATCH_LIMIT_BYTES` set to 1 and run: the refusal gives the first component's row count and its tables' bytes, and a second build with exactly that number as the limit is refused at the same component with the bytes of the whole.
+
 At those rates the limit holds a group of about 0.8 million (implicit, probe on) to 1.2 million (explicit, probe off) fixture rows, and a group of 3,000 rows takes under 17 MB. A real model's figures differ: they grow with its reservoirs, tracers, transfers and the size of its galaxy record. A group that would need more is refused and not split, because the rows of a component are coupled (through the central) and integrating parts of it separately would change the system being solved, and so the result.
 
 **Provenance and statistics.** A run with a rate phase records the integrator, its tolerances and budgets, the declared transfers and integer step statistics in `RunProperties` (see the [User Guide](USER-GUIDE.md#reading-hdf5-output)); a run without one writes none of it. Statistics are integer counts and maxima, merged across MPI tasks by sum and maximum, so they are identical for any task count, chunk count or driver.

@@ -149,9 +149,10 @@
  * (constants.h), per task. A component reserves twice, first its tables and then
  * the tables with the integrator's share, and a reservation over the limit is
  * fatal before any memory is requested, naming the phase, the snapshot, the
- * component's row count, the FoF central's UniqueGalaxyID, the bytes needed and
- * the limit. A component is never split, since splitting a coupled group would
- * change the system integrated.
+ * component's row count, the FoF central's UniqueGalaxyID, the bytes needed,
+ * the limit, and the scheme and check_purity in force, with the remedies that
+ * apply to them. A component is never split, since splitting a coupled group
+ * would change the system integrated.
  */
 
 #include <stdbool.h>

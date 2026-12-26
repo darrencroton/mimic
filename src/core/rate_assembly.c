@@ -777,23 +777,36 @@ size_t rate_assembly_scratch_capacity(size_t capacity, size_t bytes, size_t limi
  * @brief   Grow the scratch to at least @p bytes (contents kept, so the caller carves again)
  *
  * Fatal, before any memory is requested, when @p bytes exceeds the scratch's
- * limit. @p what names the part of the component's memory that @p bytes holds.
+ * limit. The message gives the scheme and check_purity in force and offers only
+ * the settings that would lower @p bytes: check_purity off when it is on, and
+ * the explicit scheme when it is implicit and @p bytes includes the
+ * integrator's workspace (the tables do not depend on the scheme).
+ *
+ * @param   with_integrator  Whether @p bytes is the tables and the integrator's workspace,
+ *                           rather than the tables alone
  */
 static void reserve_scratch(const struct RateAssemblyPlan *plan, const struct ModuleContext *ctx,
                             const struct FoFWorkspace *ws, int num_rows,
-                            struct RateAssemblyScratch *scratch, size_t bytes, const char *what) {
+                            struct RateAssemblyScratch *scratch, size_t bytes,
+                            bool with_integrator) {
   const size_t capacity = rate_assembly_scratch_capacity(scratch->capacity, bytes, scratch->limit);
   if (capacity == 0) {
     const int c = ctx->central_index;
     const long long central_id = (c >= 0 && c < ws->count) ? ws->halos[c].UniqueGalaxyID : -1;
+    const bool offer_no_probe = plan->check_purity;
+    const bool offer_explicit = with_integrator && plan->settings.scheme == RATE_SCHEME_IMPLICIT;
     FATAL_ERROR("Rate phase '%s' at snapshot %d: a component of %d row(s) of the FoF group whose "
                 "central has UniqueGalaxyID %lld needs %zu bytes of rate scratch for %s, more "
-                "than the limit of %zu bytes per task. A component is never split: turn "
-                "modules.rate_integration.check_purity off or use the explicit scheme, which need "
-                "less per row, or raise RATE_SCRATCH_LIMIT_BYTES (src/include/constants.h) and "
-                "rebuild",
-                plan->phase_name, ctx->snapshot_number, num_rows, central_id, bytes, what,
-                scratch->limit);
+                "than the limit of %zu bytes per task, with scheme %s and check_purity %s. A "
+                "component is never split: %s%sraise RATE_SCRATCH_LIMIT_BYTES "
+                "(src/include/constants.h) and rebuild",
+                plan->phase_name, ctx->snapshot_number, num_rows, central_id, bytes,
+                with_integrator ? "its tables and the integrator's workspace" : "its tables",
+                scratch->limit, rate_assembly_scheme_name(plan->settings.scheme),
+                plan->check_purity ? "true" : "false",
+                offer_no_probe ? "turn modules.rate_integration.check_purity off, or " : "",
+                offer_explicit ? "use the explicit scheme (modules.rate_integration.scheme), or "
+                               : "");
   }
   if (capacity > scratch->capacity) {
     scratch->bytes = myrealloc_cat(scratch->bytes, capacity, MEM_UTILITY);
@@ -1627,7 +1640,7 @@ static void integrate_component(const struct RateAssemblyPlan *plan,
   struct Segment seg = {.num_rows = num_rows, .central = -1};
   struct Segment measured;
   reserve_scratch(plan, ctx, ws, num_rows, scratch,
-                  carve_segment(plan, num_rows, 0, NULL, &measured), "its tables");
+                  carve_segment(plan, num_rows, 0, NULL, &measured), false);
   carve_segment(plan, num_rows, 0, scratch->bytes, &seg);
 
   /* A one-row component takes its row directly, so a per-galaxy pass over N rows
@@ -1670,8 +1683,7 @@ static void integrate_component(const struct RateAssemblyPlan *plan,
   const size_t integrator_bytes =
       rate_integrator_workspace_bytes(&component, plan->settings.scheme);
   reserve_scratch(plan, ctx, ws, num_rows, scratch,
-                  carve_segment(plan, num_rows, integrator_bytes, NULL, &measured),
-                  "its tables and the integrator's workspace");
+                  carve_segment(plan, num_rows, integrator_bytes, NULL, &measured), true);
   carve_segment(plan, num_rows, integrator_bytes, scratch->bytes, &seg);
   component.entries = seg.entries;
   component.fluxes = seg.fluxes;

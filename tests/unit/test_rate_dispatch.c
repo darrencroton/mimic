@@ -66,8 +66,9 @@
  *   by module_system_cleanup()
  * - The scratch's memory limit: the capacity rule at, just below and just above
  *   the limit, growth capped there; through the assembly with a small limit, both
- *   reservations of a component are refused above it, naming the group, the bytes
- *   and the snapshot, before any memory is requested
+ *   reservations of a component are refused above it, naming the group, the bytes,
+ *   the snapshot and the settings in force, with only the remedies that apply to
+ *   them, before any memory is requested
  * - The discrete-phase ledger: with no rate phase its hook is never entered;
  *   with one, a full-halo unit's change is covered by a per-event consumer that
  *   declares the total and subscribes to that producer, and counted, but the
@@ -2710,6 +2711,9 @@ int test_scratch_capacity_rule(void) {
 
 /** The scratch limit the refusal's child body gives its own scratch */
 static size_t refusal_limit = 0;
+/** The scheme and check_purity the refusal's child body configures */
+static int refusal_scheme = RATE_SCHEME_EXPLICIT;
+static int refusal_purity = 0;
 /** Tracked MEM_UTILITY bytes just before that segment */
 static size_t refusal_utility_before = 0;
 
@@ -2732,6 +2736,8 @@ static void scratch_limit_body(const char *unused) {
   static const double cold[MAX_ROWS] = {2.0, 0.5, 1.0, 0.25, 3.0, 0.75, 1.5, 0.1};
   ensure_probes_registered();
   reset_rate_config();
+  MimicConfig.RateIntegration.scheme = refusal_scheme;
+  MimicConfig.RateIntegration.check_purity = refusal_purity;
   test_phase_add(RATE_PHASE, "central_reader", PROCESSING_MODE_RATES);
   if (module_system_init() != 0) {
     exit(2);
@@ -2749,9 +2755,14 @@ static void scratch_limit_body(const char *unused) {
 /**
  * @brief   Require a refusal under @p limit, and read the bytes it asked for and added
  *
+ * @p settings is the message's account of the scheme and check_purity in force,
+ * and @p remedies everything it offers before the constant to raise, "" when
+ * raising the constant is the only remedy.
+ *
  * @return  true when the child was refused with the whole message
  */
-static bool refused_under(size_t limit, const char *part, size_t *needed, size_t *added) {
+static bool refused_under(size_t limit, const char *part, const char *settings,
+                          const char *remedies, size_t *needed, size_t *added) {
   static char output[CHILD_CAPTURE_BYTES];
   char opening[256];
   char bound[128];
@@ -2766,10 +2777,17 @@ static bool refused_under(size_t limit, const char *part, size_t *needed, size_t
   }
   char wanted[160];
   snprintf(wanted, sizeof(wanted), " bytes of rate scratch for %s, more", part);
+  char advice[512];
+  snprintf(advice, sizeof(advice),
+           "bytes per task, with %s. A component is never split: %sraise "
+           "RATE_SCRATCH_LIMIT_BYTES (src/include/constants.h) and rebuild",
+           settings, remedies);
   const char *count = strstr(output, "needs ");
   const char *report = strstr(output, "utility bytes added: ");
-  if (count == NULL || report == NULL || strstr(output, wanted) == NULL) {
-    fprintf(stderr, "  refusal without the expected part or report:\n%s\n", output);
+  if (count == NULL || report == NULL || strstr(output, wanted) == NULL ||
+      strstr(output, advice) == NULL) {
+    fprintf(stderr, "  refusal without the expected part, advice '%s' or report:\n%s\n", advice,
+            output);
     return false;
   }
   return sscanf(count, "needs %zu", needed) == 1 &&
@@ -2785,28 +2803,55 @@ static bool refused_under(size_t limit, const char *part, size_t *needed, size_t
  * tables' size lets the first reservation through and refuses the second, the
  * limit set to the second's size lets the segment run, and one byte less refuses
  * it. A refusal requests no memory beyond what earlier reservations took.
+ *
+ * Under the default settings the message offers only the constant to raise.
+ * With the implicit scheme and check_purity on, it also offers check_purity off
+ * at both reservations, and the explicit scheme only for the integrator's share.
  */
 int test_scratch_limit_refuses_both_reservations(void) {
+  static const char tables_part[] = "its tables";
+  static const char whole_part[] = "its tables and the integrator's workspace";
+  static const char defaults[] = "scheme explicit and check_purity false";
+  static const char costly[] = "scheme implicit and check_purity true";
+  static const char no_probe[] = "turn modules.rate_integration.check_purity off, or ";
+  static const char no_probe_or_explicit[] =
+      "turn modules.rate_integration.check_purity off, or use the explicit scheme "
+      "(modules.rate_integration.scheme), or ";
   size_t tables = 0;
   size_t whole = 0;
   size_t added = 1;
-  TEST_ASSERT(refused_under(1, "its tables", &tables, &added),
+
+  refusal_scheme = RATE_SCHEME_EXPLICIT;
+  refusal_purity = 0;
+  TEST_ASSERT(refused_under(1, tables_part, defaults, "", &tables, &added),
               "a limit of one byte refuses the tables, naming the group, bytes and limit");
   TEST_ASSERT(tables > 1 && added == 0, "refused before any memory was requested");
 
-  TEST_ASSERT(refused_under(tables, "its tables and the integrator's workspace", &whole, &added),
+  TEST_ASSERT(refused_under(tables, whole_part, defaults, "", &whole, &added),
               "a limit of the tables' size refuses the integrator's share");
   TEST_ASSERT(whole > tables, "the whole component needs more than its tables");
   TEST_ASSERT(added == tables, "only the tables were allocated when the second refusal came");
 
   size_t again = 0;
-  TEST_ASSERT(refused_under(whole - 1, "its tables and the integrator's workspace", &again, &added),
+  TEST_ASSERT(refused_under(whole - 1, whole_part, defaults, "", &again, &added),
               "one byte below the component's size is refused");
   TEST_ASSERT(again == whole, "the refusal names the same bytes");
 
   refusal_limit = whole;
   TEST_ASSERT_EQUAL(expect_success(NULL, scratch_limit_body), 1,
                     "a limit of exactly the component's size runs the segment");
+
+  refusal_scheme = RATE_SCHEME_IMPLICIT;
+  refusal_purity = 1;
+  size_t probed_tables = 0;
+  size_t probed_whole = 0;
+  TEST_ASSERT(refused_under(1, tables_part, costly, no_probe, &probed_tables, &added),
+              "the tables' refusal offers check_purity off, and not the scheme");
+  TEST_ASSERT(probed_tables > tables, "the probe's copies count towards the tables");
+  TEST_ASSERT(
+      refused_under(probed_tables, whole_part, costly, no_probe_or_explicit, &probed_whole, &added),
+      "the workspace's refusal offers check_purity off and the explicit scheme");
+  TEST_ASSERT(probed_whole > whole, "the implicit scheme with the probe needs more");
   return TEST_PASS;
 }
 
