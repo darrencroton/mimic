@@ -22,6 +22,14 @@
  * - The central view: a module declaring reads_central gets the central's
  *   scratch copy at the trial state and makes the group one component; a module
  *   that does not gets NULL; test_rate_stripping makes the group one component
+ * - Transfers out of the central (from_record: central): satellites and the
+ *   central itself draining one central reservoir follow the closed form under
+ *   both schemes, an internal transfer and a sink together, with the tracer,
+ *   the slaved sources and the observer they carry; a demand that would empty the
+ *   reservoir many times over leaves it non-negative; the declaration alone
+ *   makes the group one component and gives the law no central view; the flux runs on
+ *   the central's interval and the law on the evaluated row's clock; a sentinel
+ *   central gives nothing
  * - The row mapping: in a group whose retired row comes ahead of a central that
  *   is not row 0, the central view and a transfer to the central reach the
  *   central, and the retired row is untouched
@@ -34,8 +42,8 @@
  *   fatal, naming the row
  * - A rate law can neither emit an event nor create a record
  * - A law returning NaN is fatal, naming the module, its transfer and the cause;
- *   for a source into the central, the message names the satellite row whose
- *   law returned it as well as the central's recipient entry
+ *   for a source into the central, and for a sink out of it, the message names
+ *   the satellite row whose law returned it as well as the central's entry
  * - A tracer_bound failure names the module and transfer of the tracer's own
  *   source, the total, the tracer and the galaxy
  * - The failure file of a failed segment: written to the output directory before
@@ -140,6 +148,7 @@ struct LawCall {
   int row;                    /* UniqueGalaxyID - ROW_ID_BASE, or -1 for a created row */
   long long id;               /* the row's UniqueGalaxyID */
   double cold;                /* the row's trial RateFixtureCold */
+  double hot;                 /* the row's trial RateFixtureHot */
   const struct Halo *halo;    /* the scratch row the law received */
   const struct Halo *central; /* RateContext.central */
   double central_cold;        /* the central view's RateFixtureCold, or NaN */
@@ -166,8 +175,24 @@ static double galaxy_adds = 0.0;
 static int shuffle_count = 0;
 static double shuffle_amount = 0.0;
 
+/** The central-draining probes' specific rates on the central's Hot, by the evaluated row */
+static double central_drain[MAX_ROWS];
+static double central_vent[MAX_ROWS];
+/** Growth of the vent probe's rate per unit lookback time before the snapshot, by row */
+static double central_vent_slope[MAX_ROWS];
+
+/** What the draining probe's two slaved sources bring per unit of their masters' flux */
+#define CREDIT_SELF 0.1
+#define CREDIT_CENTRAL 0.05
+
+/** Lookback time of every hand-built workspace's snapshot */
+#define BASE_TIME 1.0
+
 static void reset_probes(void) {
   num_calls = 0;
+  memset(central_drain, 0, sizeof(central_drain));
+  memset(central_vent, 0, sizeof(central_vent));
+  memset(central_vent_slope, 0, sizeof(central_vent_slope));
   discrete_phase_calls = 0;
   feed_rate = 0.0;
   drain_rate = 1.0;
@@ -186,6 +211,7 @@ static void record_call(const struct RateContext *ctx, const struct Halo *halo) 
   c->id = halo->UniqueGalaxyID;
   c->row = halo->UniqueGalaxyID >= ROW_ID_BASE ? (int)(halo->UniqueGalaxyID - ROW_ID_BASE) : -1;
   c->cold = halo->galaxy->RateFixtureCold;
+  c->hot = halo->galaxy->RateFixtureHot;
   c->halo = halo;
   c->central = ctx->central;
   c->central_cold = ctx->central != NULL ? ctx->central->galaxy->RateFixtureCold : NAN;
@@ -239,6 +265,29 @@ static int central_reader_rates(const struct RateContext *ctx, const struct Halo
     return 7;
   }
   coefficients[0] = 1.0 + ctx->central->galaxy->RateFixtureCold;
+  return 0;
+}
+
+/** Row of a call's halo in the hand-built workspace */
+static int row_of(const struct Halo *halo) { return (int)(halo->UniqueGalaxyID - ROW_ID_BASE); }
+
+/** Drains the central's Hot at the row's two rates, with a slaved source on each transfer */
+static int central_drain_rates(const struct RateContext *ctx, const struct Halo *halo,
+                               double *coefficients) {
+  record_call(ctx, halo);
+  coefficients[0] = central_drain[row_of(halo)];
+  coefficients[1] = central_vent[row_of(halo)];
+  coefficients[2] = CREDIT_SELF;
+  coefficients[3] = CREDIT_CENTRAL;
+  return 0;
+}
+
+/** Vents the central's Hot at the row's rate, which may grow with the row's own lookback time */
+static int central_vent_rates(const struct RateContext *ctx, const struct Halo *halo,
+                              double *coefficients) {
+  record_call(ctx, halo);
+  const int row = row_of(halo);
+  coefficients[0] = central_vent[row] + central_vent_slope[row] * (ctx->time - BASE_TIME);
   return 0;
 }
 
@@ -440,20 +489,26 @@ static const char *const mass_total[] = {"rate_fixture_mass"};
 /** A changes_totals name no reservoir table holds, as stale generated code would carry */
 static const char *const stale_total[] = {"no_such_total"};
 
-/** A transfer descriptor as the generator emits one */
-#define TRANSFER(NAME, SLOT, GLOBAL, KIND, FROM, TO, RECORD, MASTER, SLAVED_TO)                    \
+/** A transfer descriptor as the generator emits one, with both ends' records */
+#define TRANSFER_BETWEEN(NAME, SLOT, GLOBAL, KIND, FROM, TO, DONOR, RECIPIENT, MASTER, SLAVED_TO)  \
   {.name = (NAME),                                                                                 \
    .coefficient_index = (SLOT),                                                                    \
    .global_index = (GLOBAL),                                                                       \
    .kind = (KIND),                                                                                 \
    .from = (FROM),                                                                                 \
    .to = (TO),                                                                                     \
-   .to_record = (RECORD),                                                                          \
+   .from_record = (DONOR),                                                                         \
+   .to_record = (RECIPIENT),                                                                       \
    .slaved_master = (MASTER),                                                                      \
    .slaved_to = (SLAVED_TO)}
 
+/** A transfer out of the evaluated row's own record, or from external */
+#define TRANSFER(NAME, SLOT, GLOBAL, KIND, FROM, TO, RECIPIENT, MASTER, SLAVED_TO)                 \
+  TRANSFER_BETWEEN(NAME, SLOT, GLOBAL, KIND, FROM, TO, SELF, RECIPIENT, MASTER, SLAVED_TO)
+
 #define EXTERNAL RATE_TRANSFER_EXTERNAL
-#define SELF RATE_TRANSFER_TO_SELF
+#define SELF RATE_RECORD_SELF
+#define CENTRAL RATE_RECORD_CENTRAL
 
 static const struct RateTransfer count_transfers[] = {
     TRANSFER("feed", 0, 100, RATE_TRANSFER_SOURCE, EXTERNAL, RESERVOIR_INDEX_RateFixtureCold, SELF,
@@ -494,6 +549,24 @@ static const struct RateTransfer wrong_kind_transfers[] = {
 static const struct RateTransfer self_move_transfers[] = {
     TRANSFER("spin", 0, 175, RATE_TRANSFER_INTERNAL, RESERVOIR_INDEX_RateFixtureCold,
              RESERVOIR_INDEX_RateFixtureCold, SELF, -1, NULL),
+};
+/* The refused uses of a donor record: an unknown value, a source's, a reservoir of the central
+ * into itself, and the central's reservoir into the evaluated row's. */
+static const struct RateTransfer unknown_donor_transfers[] = {
+    TRANSFER_BETWEEN("stray", 0, 194, RATE_TRANSFER_SINK, RESERVOIR_INDEX_RateFixtureHot, EXTERNAL,
+                     (enum RateTransferRecord)7, SELF, -1, NULL),
+};
+static const struct RateTransfer source_donor_transfers[] = {
+    TRANSFER_BETWEEN("gush", 0, 195, RATE_TRANSFER_SOURCE, EXTERNAL, RESERVOIR_INDEX_RateFixtureHot,
+                     CENTRAL, SELF, -1, NULL),
+};
+static const struct RateTransfer central_self_move_transfers[] = {
+    TRANSFER_BETWEEN("whirl", 0, 196, RATE_TRANSFER_INTERNAL, RESERVOIR_INDEX_RateFixtureHot,
+                     RESERVOIR_INDEX_RateFixtureHot, CENTRAL, CENTRAL, -1, NULL),
+};
+static const struct RateTransfer central_to_row_transfers[] = {
+    TRANSFER_BETWEEN("grab", 0, 197, RATE_TRANSFER_INTERNAL, RESERVOIR_INDEX_RateFixtureHot,
+                     RESERVOIR_INDEX_RateFixtureCold, CENTRAL, SELF, -1, NULL),
 };
 static const struct RateTransfer master_transfers[] = {
     TRANSFER("form", 0, 150, RATE_TRANSFER_INTERNAL, RESERVOIR_INDEX_RateFixtureCold,
@@ -540,6 +613,14 @@ static struct Module wrong_kind_probe =
     RATE_MODULE("wrong_kind_probe", idle_rates, wrong_kind_transfers, false);
 static struct Module self_move_probe =
     RATE_MODULE("self_move_probe", idle_rates, self_move_transfers, false);
+static struct Module unknown_donor_probe =
+    RATE_MODULE("unknown_donor_probe", idle_rates, unknown_donor_transfers, false);
+static struct Module source_donor_probe =
+    RATE_MODULE("source_donor_probe", idle_rates, source_donor_transfers, false);
+static struct Module central_self_move_probe =
+    RATE_MODULE("central_self_move_probe", idle_rates, central_self_move_transfers, false);
+static struct Module central_to_row_probe =
+    RATE_MODULE("central_to_row_probe", idle_rates, central_to_row_transfers, false);
 static struct Module master_probe =
     RATE_MODULE("master_probe", idle_rates, master_transfers, false);
 static struct Module slaved_probe =
@@ -549,7 +630,7 @@ static struct Module cycle_probe = RATE_MODULE("cycle_probe", idle_rates, cycle_
 /* A source into the central's Cold, evaluated on every row. */
 static const struct RateTransfer nan_central_transfers[] = {
     TRANSFER("gift", 0, 180, RATE_TRANSFER_SOURCE, EXTERNAL, RESERVOIR_INDEX_RateFixtureCold,
-             RATE_TRANSFER_TO_CENTRAL, -1, NULL),
+             CENTRAL, -1, NULL),
 };
 static struct Module nan_central_probe =
     RATE_MODULE("nan_central_probe", nan_central_rates, nan_central_transfers, false);
@@ -564,10 +645,45 @@ static struct Module clock_probe = RATE_MODULE("clock_probe", clock_rates, clock
 /* Cold into the central's Cold, at a coefficient read from the central. */
 static const struct RateTransfer central_feed_transfers[] = {
     TRANSFER("fall", 0, 186, RATE_TRANSFER_INTERNAL, RESERVOIR_INDEX_RateFixtureCold,
-             RESERVOIR_INDEX_RateFixtureCold, RATE_TRANSFER_TO_CENTRAL, -1, NULL),
+             RESERVOIR_INDEX_RateFixtureCold, CENTRAL, -1, NULL),
 };
 static struct Module central_feed_probe =
     RATE_MODULE("central_feed_probe", central_feed_rates, central_feed_transfers, true);
+
+/* The central's Hot into its Cold and out of the system, evaluated on every row; a source
+ * slaved to the first enters the evaluated row's Cold tracer, one slaved to the second the
+ * central's Stars tracer; the first is observed. */
+static const struct RateTransfer central_drain_transfers[] = {
+    TRANSFER_BETWEEN("drain", 0, 200, RATE_TRANSFER_INTERNAL, RESERVOIR_INDEX_RateFixtureHot,
+                     RESERVOIR_INDEX_RateFixtureCold, CENTRAL, CENTRAL, -1, NULL),
+    TRANSFER_BETWEEN("vent", 1, 201, RATE_TRANSFER_SINK, RESERVOIR_INDEX_RateFixtureHot, EXTERNAL,
+                     CENTRAL, SELF, -1, NULL),
+    TRANSFER("credit_self", 2, 202, RATE_TRANSFER_SLAVED_SOURCE, EXTERNAL,
+             RESERVOIR_INDEX_RateFixtureColdTracer, SELF, 200, "central_drain_probe.drain"),
+    TRANSFER("credit_central", 3, 203, RATE_TRANSFER_SLAVED_SOURCE, EXTERNAL,
+             RESERVOIR_INDEX_RateFixtureStarsTracer, CENTRAL, 201, "central_drain_probe.vent"),
+};
+static const struct RateObserver central_drain_observers[] = {
+    {.property = RESERVOIR_INDEX_RateFixtureFormed, .transfer = 0},
+};
+static struct Module central_drain_probe = {.name = "central_drain_probe",
+                                            .init = probe_init,
+                                            .cleanup = probe_cleanup,
+                                            .rates = central_drain_rates,
+                                            .supported_processing_modes = rates_modes,
+                                            .num_supported_modes = 1,
+                                            .rate_transfers = central_drain_transfers,
+                                            .num_rate_transfers = 4,
+                                            .rate_observers = central_drain_observers,
+                                            .num_rate_observers = 1};
+
+/* A sink out of the central's Hot: from_record: central is all that couples the group. */
+static const struct RateTransfer central_vent_transfers[] = {
+    TRANSFER_BETWEEN("vent", 0, 205, RATE_TRANSFER_SINK, RESERVOIR_INDEX_RateFixtureHot, EXTERNAL,
+                     CENTRAL, SELF, -1, NULL),
+};
+static struct Module central_vent_probe =
+    RATE_MODULE("central_vent_probe", central_vent_rates, central_vent_transfers, false);
 
 /* A source into the Cold tracer, the tracer's own. */
 static const struct RateTransfer spike_transfers[] = {
@@ -720,7 +836,9 @@ static void ensure_probes_registered(void) {
         &ledger_producer,      &ledger_consumer,        &ledger_other,
         &ledger_galaxy,        &ledger_galaxy_declarer, &stale_declarer,
         &clock_probe,          &central_feed_probe,     &tracer_spike_probe,
-        &twice_observer_probe, &retire_undeclared,      &ledger_shuffler};
+        &twice_observer_probe, &retire_undeclared,      &ledger_shuffler,
+        &unknown_donor_probe,  &source_donor_probe,     &central_self_move_probe,
+        &central_to_row_probe, &central_drain_probe,    &central_vent_probe};
     for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
       module_registry_add(probes[i]);
     }
@@ -791,7 +909,7 @@ static void build_workspace(const int *types, const double *cold, int n) {
 
   memset(&context, 0, sizeof(context));
   context.snapshot_number = 5;
-  context.time = 1.0;
+  context.time = BASE_TIME;
   context.num_substeps = 1;
   context.central_index = 0;
   context.central_galaxy = &workspace.halos[0];
@@ -859,6 +977,18 @@ static void config_master_missing(void) {
 static void config_cycle(void) { test_phase_add(RATE_PHASE, "cycle_probe", PROCESSING_MODE_RATES); }
 static void config_self_move(void) {
   test_phase_add(RATE_PHASE, "self_move_probe", PROCESSING_MODE_RATES);
+}
+static void config_unknown_donor(void) {
+  test_phase_add(RATE_PHASE, "unknown_donor_probe", PROCESSING_MODE_RATES);
+}
+static void config_source_donor(void) {
+  test_phase_add(RATE_PHASE, "source_donor_probe", PROCESSING_MODE_RATES);
+}
+static void config_central_self_move(void) {
+  test_phase_add(RATE_PHASE, "central_self_move_probe", PROCESSING_MODE_RATES);
+}
+static void config_central_to_row(void) {
+  test_phase_add(RATE_PHASE, "central_to_row_probe", PROCESSING_MODE_RATES);
 }
 static void config_wrong_kind(void) {
   test_phase_add(RATE_PHASE, "wrong_kind_probe", PROCESSING_MODE_RATES);
@@ -946,6 +1076,21 @@ int test_rate_phase_startup_rules(void) {
       {"transfer into itself", config_self_move, "Configuration error in phase '" RATE_PHASE "'",
        "Module 'self_move_probe' transfer 'spin' (internal) runs from 'RateFixtureCold' (a "
        "reservoir) into itself on the same record and moves nothing"},
+      {"unknown donor record", config_unknown_donor,
+       "Configuration error in phase '" RATE_PHASE "'",
+       "Module 'unknown_donor_probe' transfer 'stray' (sink) has an unknown donor record value 7"},
+      {"a source from the central's record", config_source_donor,
+       "Configuration error in phase '" RATE_PHASE "'",
+       "Module 'source_donor_probe' transfer 'gush' (source) takes from external on the central's "
+       "record; a source has no donor record"},
+      {"the central's reservoir into itself", config_central_self_move,
+       "Configuration error in phase '" RATE_PHASE "'",
+       "Module 'central_self_move_probe' transfer 'whirl' (internal) runs from 'RateFixtureHot' (a "
+       "reservoir) into itself on the same record and moves nothing"},
+      {"the central into the evaluated row", config_central_to_row,
+       "Configuration error in phase '" RATE_PHASE "'",
+       "Module 'central_to_row_probe' transfer 'grab' (internal) runs from the central's "
+       "'RateFixtureHot' (a reservoir) to the evaluated row's 'RateFixtureCold' (a reservoir)"},
       {"tolerance out of range", config_bad_tolerance,
        "Configuration error in phase '" RATE_PHASE "'", "tolerances (relative 0, absolute"},
       {"check_purity out of range", config_bad_purity,
@@ -1266,6 +1411,7 @@ int test_stripping_couples_the_group(void) {
   reset_probes();
   add_param("TestRateStrippingRate", "2.0");
   add_param("TestRateStrippingEjectionRate", "0.5");
+  add_param("TestRateStrippingCentralDrainRate", "0");
   test_phase_add(RATE_PHASE, "count_probe", PROCESSING_MODE_RATES);
   test_phase_add(RATE_PHASE, "test_rate_stripping", PROCESSING_MODE_RATES);
   TEST_ASSERT_EQUAL(module_system_init(), 0, "with test_rate_stripping the phase initialises");
@@ -1326,6 +1472,320 @@ int test_row_mapping_with_retired_row_ahead_of_central(void) {
   const double end_total = sat_a + central + sat_b;
   TEST_ASSERT(fabs(end_total - start_total) <= 1.0e3 * 0x1p-53 * start_total,
               "the active rows' Cold total closes");
+  release_case();
+  return TEST_PASS;
+}
+
+/* ==========================================================================
+ * Transfers out of the central
+ * ========================================================================== */
+
+/** The draining group: a retired row ahead of a central that is not row 0, and three satellites */
+#define DRAIN_ROWS 5
+#define DRAIN_CENTRAL 2
+static const int drain_types[DRAIN_ROWS] = {1, 3, 0, 1, 2};
+
+/** The relative tolerance of the draining cases; the absolute one is negligible beside it */
+#define DRAIN_RTOL 1.0e-6
+#define DRAIN_ATOL 1.0e-13
+
+/**
+ * @brief   Run central_drain_probe once over the draining group under @p scheme
+ *
+ * Fills @p before with each row's start galaxy. The central holds Hot 4, Cold
+ * 0.5 and Stars 10 with tracers 1, 0.1 and 0.2, and every satellite Hot 0.7
+ * and Cold 5, ample parents for the slaved sources. The central's dT is 0.8
+ * and every other row's differs from it. The caller sets the probe's rates.
+ */
+static int run_central_drain(int scheme, struct GalaxyData before[DRAIN_ROWS]) {
+  static const double cold[DRAIN_ROWS] = {5.0, 5.0, 0.5, 5.0, 5.0};
+  reset_rate_config();
+  MimicConfig.RateIntegration.scheme = scheme;
+  MimicConfig.RateIntegration.relative_tolerance = DRAIN_RTOL;
+  MimicConfig.RateIntegration.absolute_tolerance = DRAIN_ATOL;
+  test_phase_add(RATE_PHASE, "central_drain_probe", PROCESSING_MODE_RATES);
+  if (module_system_init() != 0) {
+    return -1;
+  }
+  build_workspace(drain_types, cold, DRAIN_ROWS);
+  context.central_index = DRAIN_CENTRAL;
+  context.central_galaxy = &workspace.halos[DRAIN_CENTRAL];
+  workspace.halos[DRAIN_CENTRAL].dT = 0.8;
+  for (int i = 0; i < DRAIN_ROWS; i++) {
+    workspace.halos[i].galaxy->RateFixtureHot = 0.7;
+    workspace.halos[i].galaxy->RateFixtureHotTracer = 0.3;
+  }
+  struct GalaxyData *c = workspace.halos[DRAIN_CENTRAL].galaxy;
+  c->RateFixtureHot = 4.0;
+  c->RateFixtureHotTracer = 1.0;
+  c->RateFixtureColdTracer = 0.1;
+  c->RateFixtureStars = 10.0;
+  c->RateFixtureStarsTracer = 0.2;
+  for (int i = 0; i < DRAIN_ROWS; i++) {
+    before[i] = *workspace.halos[i].galaxy;
+  }
+  run_pipeline();
+  return 0;
+}
+
+/** @brief Whether @p got is within @p tolerance of @p want, printing both when it is not */
+static bool near(const char *what, int row, double got, double want, double tolerance) {
+  if (fabs(got - want) <= tolerance) {
+    return true;
+  }
+  fprintf(stderr, "  %s on row %d: %.17g, expected %.17g to %.3g\n", what, row, got, want,
+          tolerance);
+  return false;
+}
+
+/**
+ * @brief   Check the closed form of the draining group under one scheme
+ *
+ * Row r's law drains the central's Hot at the constant rate a_r into its Cold
+ * and vents it at b_r, the central's own row included. With K the sum of every
+ * a_r + b_r and D the central's dT, whatever the other rows' dT,
+ *
+ *   Hot(D) = Hot(0) exp(-K D), and the moved mass M = Hot(0) - Hot(D) splits in
+ *   the ratio of the rates: a_r M / K to row r's drain, b_r M / K to its vent.
+ *
+ * The Hot tracer falls by the same factor and follows the drain into the Cold
+ * tracer. credit_self brings row r's Cold tracer CREDIT_SELF a_r M / K,
+ * credit_central the central's Stars tracer CREDIT_CENTRAL times the whole vent, and
+ * the observer on row r gains a_r M / K.
+ *
+ * Error of Hot(D), which every other quantity carries times a factor below 1:
+ * - explicit: each accepted step's error is at most its weight, DRAIN_RTOL Hot
+ *   (the third-order solution's error is below the estimate's), and errors
+ *   shrink as the reservoir drains, so N steps give at most N DRAIN_RTOL Hot(0);
+ * - implicit: one step of length h multiplies Hot by 1 / (1 + h K), which is
+ *   exp(-h K) (1 + (h K)^2 / 2) to leading order, and the control holds (h K)^2 / 2
+ *   to DRAIN_RTOL, so h K <= sqrt(2 DRAIN_RTOL) and the K D / (h K) steps give a
+ *   relative error of at most K D sqrt(DRAIN_RTOL / 2): first order, and far
+ *   above the tolerance. The bound carries 5% for the higher orders.
+ */
+static int check_drain_closed_form(int scheme) {
+  static const double a[DRAIN_ROWS] = {0.9, 0.0, 0.4, 0.3, 0.2};
+  static const double b[DRAIN_ROWS] = {0.1, 0.0, 0.25, 0.35, 0.05};
+  struct GalaxyData before[DRAIN_ROWS];
+  reset_probes();
+  double sum_a = 0.0;
+  double sum_b = 0.0;
+  for (int i = 0; i < DRAIN_ROWS; i++) {
+    central_drain[i] = a[i];
+    central_vent[i] = b[i];
+    sum_a += a[i];
+    sum_b += b[i];
+  }
+  TEST_ASSERT_EQUAL(run_central_drain(scheme, before), 0, "the draining phase initialises");
+
+  const struct GalaxyData *start = &before[DRAIN_CENTRAL];
+  const struct GalaxyData *end = workspace.halos[DRAIN_CENTRAL].galaxy;
+  const double k = sum_a + sum_b;
+  const double depth = k * workspace.halos[DRAIN_CENTRAL].dT;
+  const double kept = exp(-depth);
+  const double hot0 = start->RateFixtureHot;
+  const double steps = (double)module_rate_statistics()->counts.accepted_steps;
+  const double bound = scheme == RATE_SCHEME_IMPLICIT
+                           ? 1.05 * depth * sqrt(0.5 * DRAIN_RTOL) * hot0 * kept
+                           : steps * DRAIN_RTOL * hot0;
+  printf("  %s: Hot error %.3g, bound %.3g, %g step(s)\n", rate_assembly_scheme_name(scheme),
+         fabs(end->RateFixtureHot - hot0 * kept), bound, steps);
+  TEST_ASSERT(bound < 1.0e-3 * hot0, "the bound separates the solution from any wrong donor's");
+
+  const double moved = hot0 * (1.0 - kept);
+  const double drained_tracer = start->RateFixtureHotTracer * (1.0 - kept) * sum_a / k;
+  bool ok = near("Hot", DRAIN_CENTRAL, end->RateFixtureHot, hot0 * kept, bound);
+  ok &= near("Cold", DRAIN_CENTRAL, end->RateFixtureCold,
+             start->RateFixtureCold + sum_a / k * moved, bound);
+  ok &= near("Hot tracer", DRAIN_CENTRAL, end->RateFixtureHotTracer,
+             start->RateFixtureHotTracer * kept, bound);
+  ok &= near("Stars tracer", DRAIN_CENTRAL, end->RateFixtureStarsTracer,
+             start->RateFixtureStarsTracer + CREDIT_CENTRAL * sum_b / k * moved, bound);
+  TEST_ASSERT(ok, "the central follows the closed form");
+
+  double observed = 0.0;
+  for (int i = 0; i < DRAIN_ROWS; i++) {
+    const struct GalaxyData *g = workspace.halos[i].galaxy;
+    const double share = a[i] / k * moved;
+    ok &= near("Observer", i, g->RateFixtureFormed, share, bound);
+    ok &= near("Cold tracer", i, g->RateFixtureColdTracer,
+               before[i].RateFixtureColdTracer + CREDIT_SELF * share +
+                   (i == DRAIN_CENTRAL ? drained_tracer : 0.0),
+               bound);
+    ok &= i == DRAIN_CENTRAL || (g->RateFixtureHot == before[i].RateFixtureHot &&
+                                 g->RateFixtureHotTracer == before[i].RateFixtureHotTracer &&
+                                 g->RateFixtureCold == before[i].RateFixtureCold);
+    observed += g->RateFixtureFormed;
+  }
+  TEST_ASSERT(ok, "each row records its own share, and no satellite's reservoir moves");
+
+  /* What the scheme's error cannot excuse: the bookkeeping, exact to the rounding of the steps. */
+  const double rounding = 64.0 * 0x1p-53 * steps;
+  const double vented =
+      (end->RateFixtureStarsTracer - start->RateFixtureStarsTracer) / CREDIT_CENTRAL;
+  ok = near("Mass leaving Hot", DRAIN_CENTRAL, observed + vented, hot0 - end->RateFixtureHot,
+            rounding * hot0 / CREDIT_CENTRAL);
+  ok &= near("Mass entering Cold", DRAIN_CENTRAL, end->RateFixtureCold - start->RateFixtureCold,
+             observed, rounding * hot0);
+  ok &= near("Hot tracer per Hot", DRAIN_CENTRAL, end->RateFixtureHotTracer / end->RateFixtureHot,
+             start->RateFixtureHotTracer / hot0, rounding);
+  TEST_ASSERT(ok, "the moved mass closes and the tracer leaves in proportion");
+  release_case();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_rows_draining_the_central_match_the_closed_form
+ * @brief   from_record: central, internal and sink, under each scheme (check_drain_closed_form())
+ */
+int test_rows_draining_the_central_match_the_closed_form(void) {
+  if (check_drain_closed_form(RATE_SCHEME_EXPLICIT) != TEST_PASS) {
+    return TEST_FAIL;
+  }
+  return check_drain_closed_form(RATE_SCHEME_IMPLICIT);
+}
+
+/**
+ * @test    test_overdrained_central_stays_non_negative
+ * @brief   Rows whose summed demand is 2000 times the central's Hot leave it non-negative
+ *
+ * Each of the four active rows asks for 500 times the reservoir over the
+ * segment (rate times the central's dT), under each scheme. No law ever sees a
+ * negative Hot, the end is non-negative and practically empty, and what left is
+ * what the rows moved.
+ */
+int test_overdrained_central_stays_non_negative(void) {
+  static const int schemes[] = {RATE_SCHEME_EXPLICIT, RATE_SCHEME_IMPLICIT};
+  for (size_t s = 0; s < sizeof(schemes) / sizeof(schemes[0]); s++) {
+    struct GalaxyData before[DRAIN_ROWS];
+    reset_probes();
+    for (int i = 0; i < DRAIN_ROWS; i++) {
+      central_drain[i] = 300.0 / 0.8;
+      central_vent[i] = 200.0 / 0.8;
+    }
+    TEST_ASSERT_EQUAL(run_central_drain(schemes[s], before), 0, "the draining phase initialises");
+    TEST_ASSERT(num_calls > 0 && num_calls < MAX_CALLS, "every law call was recorded");
+    double lowest = INFINITY;
+    for (int i = 0; i < num_calls; i++) {
+      lowest = fmin(lowest, calls[i].hot);
+    }
+    const double hot0 = before[DRAIN_CENTRAL].RateFixtureHot;
+    const double hot = workspace.halos[DRAIN_CENTRAL].galaxy->RateFixtureHot;
+    TEST_ASSERT(lowest >= 0.0, "no law sees a negative reservoir");
+    TEST_ASSERT(hot >= 0.0 && hot < 1.0e-6 * hot0, "the central ends empty, not overdrawn");
+    double observed = 0.0;
+    for (int i = 0; i < DRAIN_ROWS; i++) {
+      observed += workspace.halos[i].galaxy->RateFixtureFormed;
+    }
+    TEST_ASSERT(near("Mass moved", DRAIN_CENTRAL, observed, 0.6 * (hot0 - hot), 1.0e-9 * hot0),
+                "the rows moved what the central held, three fifths of it to its Cold");
+    release_case();
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_transfer_out_of_the_central_keeps_both_clocks
+ * @brief   The flux runs over the central's interval; the law sees the evaluated row's time
+ *
+ * central_vent_probe over two substeps of a group whose central has dT 0.8 and
+ * satellites dT 0.5 and 1.25. Row r's rate is c_r (time - snapshot time), which
+ * on its own clock runs from c_r dT_r down to 0, so over the step it averages
+ * c_r dT_r / 2 and, D being the central's dT,
+ *
+ *   Hot(D) = Hot(0) exp(-D sum_r c_r dT_r / 2).
+ *
+ * A law called with the central's time would give exp(-D sum_r c_r D / 2), and
+ * a flux run over the evaluated row's interval exp(-sum_r c_r dT_r^2 / 2); both
+ * lie far outside the bound, N accepted steps at the relative tolerance (see
+ * check_drain_closed_form()). The transfer couples the group on its own, and
+ * its law, which declares no read, is given no central.
+ */
+int test_transfer_out_of_the_central_keeps_both_clocks(void) {
+  static const int types[3] = {1, 0, 1};
+  static const double cold[3] = {0.0, 0.0, 0.0};
+  static const double dT[3] = {0.5, 0.8, 1.25};
+  static const double slope[3] = {1.5, 0.5, 0.7};
+  const int central = 1;
+  const double hot0 = 4.0;
+  reset_rate_config();
+  reset_probes();
+  MimicConfig.SubSteps = 2;
+  MimicConfig.RateIntegration.relative_tolerance = DRAIN_RTOL;
+  MimicConfig.RateIntegration.absolute_tolerance = DRAIN_ATOL;
+  test_phase_add(RATE_PHASE, "central_vent_probe", PROCESSING_MODE_RATES);
+  TEST_ASSERT_EQUAL(module_system_init(), 0, "the phase initialises");
+  build_workspace(types, cold, 3);
+  context.num_substeps = 2;
+  context.central_index = central;
+  context.central_galaxy = &workspace.halos[central];
+  double right = 0.0;
+  double central_time = 0.0;
+  double row_interval = 0.0;
+  for (int r = 0; r < 3; r++) {
+    workspace.halos[r].dT = dT[r];
+    workspace.halos[r].galaxy->RateFixtureHot = hot0;
+    central_vent_slope[r] = slope[r];
+    right += 0.5 * dT[central] * slope[r] * dT[r];
+    central_time += 0.5 * dT[central] * slope[r] * dT[central];
+    row_interval += 0.5 * dT[r] * slope[r] * dT[r];
+  }
+  run_pipeline();
+
+  TEST_ASSERT(calls_interleave_rows(1, 3), "from_record: central alone makes one component");
+  int central_views = 0;
+  for (int i = 0; i < num_calls; i++) {
+    central_views += calls[i].central != NULL;
+  }
+  TEST_ASSERT_EQUAL(central_views, 0, "a law that does not declare reads_central sees no central");
+
+  const double steps = (double)module_rate_statistics()->counts.accepted_steps;
+  const double bound = steps * DRAIN_RTOL * hot0;
+  const double hot = workspace.halos[central].galaxy->RateFixtureHot;
+  TEST_ASSERT(near("Hot", central, hot, hot0 * exp(-right), bound),
+              "the central drains over its own interval at rates of the rows' own times");
+  TEST_ASSERT(fabs(exp(-central_time) - exp(-right)) * hot0 > 100.0 * bound &&
+                  fabs(exp(-row_interval) - exp(-right)) * hot0 > 100.0 * bound,
+              "either wrong clock would lie far outside the bound");
+  TEST_ASSERT(workspace.halos[0].galaxy->RateFixtureHot == hot0 &&
+                  workspace.halos[2].galaxy->RateFixtureHot == hot0,
+              "no satellite's Hot moves");
+  release_case();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_sentinel_central_gives_nothing
+ * @brief   Nothing leaves a central that carries the first-snapshot sentinel
+ *
+ * The satellites have positive intervals, so their laws run and ask for the
+ * central's Hot, but its Delta is 0: no transfer, slaved source or observer
+ * moves, and every galaxy is bitwise unchanged.
+ */
+int test_sentinel_central_gives_nothing(void) {
+  static const int types[2] = {0, 1};
+  static const double cold[2] = {1.0, 1.0};
+  reset_rate_config();
+  reset_probes();
+  test_phase_add(RATE_PHASE, "central_drain_probe", PROCESSING_MODE_RATES);
+  TEST_ASSERT_EQUAL(module_system_init(), 0, "the phase initialises");
+  build_workspace(types, cold, 2);
+  workspace.halos[0].SnapNum = -1;
+  workspace.halos[0].dT = -1.0;
+  struct GalaxyData before[2];
+  for (int i = 0; i < 2; i++) {
+    workspace.halos[i].galaxy->RateFixtureHot = 2.0;
+    workspace.halos[i].galaxy->RateFixtureHotTracer = 0.5;
+    before[i] = *workspace.halos[i].galaxy;
+    central_drain[i] = 1.0;
+    central_vent[i] = 1.0;
+  }
+  run_pipeline();
+  TEST_ASSERT(num_calls > 0, "the laws ran");
+  for (int i = 0; i < 2; i++) {
+    TEST_ASSERT(memcmp(&before[i], workspace.halos[i].galaxy, sizeof(struct GalaxyData)) == 0,
+                "every galaxy is bitwise unchanged");
+  }
   release_case();
   return TEST_PASS;
 }
@@ -2032,6 +2492,40 @@ int test_failure_names_the_evaluating_row(void) {
   return TEST_PASS;
 }
 
+/** @brief Child body: a sink out of the central's Hot whose law returns NaN on satellite rows */
+static void nan_central_donor_body(const char *unused) {
+  (void)unused;
+  static const int types[3] = {0, 1, 2};
+  static const double cold[3] = {1.0, 1.0, 1.0};
+  ensure_probes_registered();
+  reset_rate_config();
+  reset_probes();
+  central_vent[1] = NAN;
+  central_vent[2] = NAN;
+  test_phase_add(RATE_PHASE, "central_vent_probe", PROCESSING_MODE_RATES);
+  if (module_system_init() != 0) {
+    return;
+  }
+  build_workspace(types, cold, 3);
+  run_pipeline();
+}
+
+/**
+ * @test    test_failure_names_the_satellite_and_the_central_donor
+ * @brief   A bad coefficient of a transfer out of the central names the satellite and the donor
+ */
+int test_failure_names_the_satellite_and_the_central_donor(void) {
+  char captured[CHILD_CAPTURE_BYTES];
+  const int ok = expect_fatal_capture(
+      NULL, nan_central_donor_body, "module 'central_vent_probe', transfer 'vent'",
+      "workspace row 1 (UniqueGalaxyID 1001), tau 0", captured, sizeof(captured));
+  TEST_ASSERT_EQUAL(ok, 1, "the fatal line names satellite row 1, whose law returned NaN");
+  TEST_ASSERT(strstr(captured, "its flux names entry 'RateFixtureHot' on row 0 (workspace row 0, "
+                               "UniqueGalaxyID 1000)") != NULL,
+              "the message also names the donor, the central's Hot");
+  return TEST_PASS;
+}
+
 /**
  * @test    test_law_sees_observer_at_segment_start
  * @brief   A law reading an observer sees its segment-start value; write-back adds the amounts
@@ -2666,6 +3160,10 @@ int main(void) {
   TEST_RUN(test_central_view);
   TEST_RUN(test_stripping_couples_the_group);
   TEST_RUN(test_row_mapping_with_retired_row_ahead_of_central);
+  TEST_RUN(test_rows_draining_the_central_match_the_closed_form);
+  TEST_RUN(test_overdrained_central_stays_non_negative);
+  TEST_RUN(test_transfer_out_of_the_central_keeps_both_clocks);
+  TEST_RUN(test_sentinel_central_gives_nothing);
   TEST_RUN(test_law_time_follows_each_rows_clock);
   TEST_RUN(test_sentinel_row_beside_a_positive_delta_row);
   TEST_RUN(test_sentinel_group_is_unchanged);
@@ -2680,6 +3178,7 @@ int main(void) {
   TEST_RUN(test_retired_row_leaves_the_next_segment);
   TEST_RUN(test_created_record_joins_at_zero);
   TEST_RUN(test_failure_names_the_evaluating_row);
+  TEST_RUN(test_failure_names_the_satellite_and_the_central_donor);
   TEST_RUN(test_law_sees_observer_at_segment_start);
   TEST_RUN(test_per_galaxy_rows_match_rows_alone);
   TEST_RUN(test_scratch_is_one_high_water_allocation);

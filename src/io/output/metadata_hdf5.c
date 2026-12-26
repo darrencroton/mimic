@@ -523,6 +523,7 @@ typedef struct {
   char transfer[MAX_STRING_LEN];
   char from[MAX_STRING_LEN];
   char to[MAX_STRING_LEN];
+  char from_record[MAX_STRING_LEN];
   char to_record[MAX_STRING_LEN];
   char kind[MAX_STRING_LEN];
   char master[MAX_STRING_LEN];
@@ -535,10 +536,10 @@ typedef struct {
  *
  * One row per transfer of every module configured in the rate phase, in global
  * transfer order (module name, then declaration order): the module, the
- * transfer, its two ends (a property name or "external"), its recipient record
- * ("self" or "central"), its kind ("internal", "sink", "source" or
- * "slaved_source") and a slaved source's master as <module>.<transfer> (empty
- * otherwise). Nothing is written when no rate phase is configured.
+ * transfer, its two ends (a property name or "external"), its donor and
+ * recipient records ("self" or "central"), its kind ("internal", "sink",
+ * "source" or "slaved_source") and a slaved source's master as
+ * <module>.<transfer> (empty otherwise). Nothing is written when no rate phase is configured.
  */
 static void write_rate_transfers(hid_t parent_group_id) {
   const struct RateAssemblyPlan *plan = module_rate_plan();
@@ -555,6 +556,7 @@ static void write_rate_transfers(hid_t parent_group_id) {
     copy_hdf5_string(entries[i].transfer, record.transfer);
     copy_hdf5_string(entries[i].from, record.from);
     copy_hdf5_string(entries[i].to, record.to);
+    copy_hdf5_string(entries[i].from_record, record.from_record);
     copy_hdf5_string(entries[i].to_record, record.to_record);
     copy_hdf5_string(entries[i].kind, record.kind);
     copy_hdf5_string(entries[i].master, record.master);
@@ -570,6 +572,7 @@ static void write_rate_transfers(hid_t parent_group_id) {
   H5Tinsert(rowtype, "transfer", HOFFSET(RateTransferEntry, transfer), str_type);
   H5Tinsert(rowtype, "from", HOFFSET(RateTransferEntry, from), str_type);
   H5Tinsert(rowtype, "to", HOFFSET(RateTransferEntry, to), str_type);
+  H5Tinsert(rowtype, "from_record", HOFFSET(RateTransferEntry, from_record), str_type);
   H5Tinsert(rowtype, "to_record", HOFFSET(RateTransferEntry, to_record), str_type);
   H5Tinsert(rowtype, "kind", HOFFSET(RateTransferEntry, kind), str_type);
   H5Tinsert(rowtype, "master", HOFFSET(RateTransferEntry, master), str_type);
@@ -577,9 +580,9 @@ static void write_rate_transfers(hid_t parent_group_id) {
                          "Transfers of the modules configured in the rate phase, in global "
                          "transfer order (module name, then declaration order). Each row gives "
                          "the module, the transfer, its from and to ends (a property or "
-                         "external), its recipient record (self or central), its kind "
-                         "(internal, sink, source or slaved_source) and a slaved source's master "
-                         "as module.transfer.");
+                         "external), its donor and recipient records (self or central), its "
+                         "kind (internal, sink, source or slaved_source) and a slaved source's "
+                         "master as module.transfer.");
   H5Tclose(rowtype);
   H5Tclose(str_type);
   myfree(entries);

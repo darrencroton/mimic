@@ -6,9 +6,10 @@
 #
 # Purpose: one of the four process_rates modules of the model-neutral rate
 # fixture. It strips a satellite's hot reservoir onto the FoF central's hot
-# reservoir (the only cross-record end, to_record: central; zero on the central
-# itself) and ejects cold out of every row through a sink. The laws are
-# documented in README.md.
+# reservoir (to_record: central; zero on the central itself), ejects cold out of
+# every row through a sink, and lets each satellite drain the central's hot
+# reservoir into the central's cold one (from_record: central; zero on the
+# central itself). The laws are documented in README.md.
 #
 # For metadata schema documentation, see:
 #   docs/DEVELOPER-GUIDE.md#module-metadata-schema
@@ -20,7 +21,7 @@ module:
 
   name: test_rate_stripping
   display_name: "Test Rate Stripping Fixture"
-  description: "Rate fixture: stripping onto the central and ejection. NOT FOR PRODUCTION."
+  description: "Rate fixture: stripping onto the central, ejection, and a drain of the central. NOT FOR PRODUCTION."
   version: "1.0.0"
   author: "Mimic Development Team"
 
@@ -42,6 +43,11 @@ module:
       - name: ejection        # sink: specific rate
         from: RateFixtureCold
         to: external
+      - name: central_drain   # internal, on the central's record: specific rate, 0 on Type 0
+        from: RateFixtureHot
+        from_record: central
+        to: RateFixtureCold
+        to_record: central
 
   # ===========================================================================
   # Dependencies
@@ -56,6 +62,7 @@ module:
     parameters:
       - TestRateStrippingRate
       - TestRateStrippingEjectionRate
+      - TestRateStrippingCentralDrainRate
 
   # ===========================================================================
   # Tests

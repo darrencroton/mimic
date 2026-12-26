@@ -304,7 +304,14 @@ RATES_MODE = "process_rates"
 
 # Keys of the rates: mapping, of one transfer and of one observer.
 RATES_KEYS: Tuple[str, ...] = ("reads_central", "transfers", "observers")
-TRANSFER_KEYS: Tuple[str, ...] = ("name", "from", "to", "to_record", "slaved_to")
+TRANSFER_KEYS: Tuple[str, ...] = (
+    "name",
+    "from",
+    "to",
+    "from_record",
+    "to_record",
+    "slaved_to",
+)
 OBSERVER_KEYS: Tuple[str, ...] = ("property", "transfer")
 
 # The end of a transfer that is no record's reservoir: a source's donor, a sink's recipient.
@@ -312,8 +319,8 @@ EXTERNAL_END = "external"
 
 # Ordered as enum RateTransferRecord (src/core/module_interface.h).
 TRANSFER_RECORDS: Dict[str, str] = {
-    "self": "RATE_TRANSFER_TO_SELF",
-    "central": "RATE_TRANSFER_TO_CENTRAL",
+    "self": "RATE_RECORD_SELF",
+    "central": "RATE_RECORD_CENTRAL",
 }
 DEFAULT_TRANSFER_RECORD = "self"
 
@@ -716,40 +723,55 @@ def _claim_transfer_name(
     return True
 
 
+def transfer_record(transfer: Dict[str, Any], end: str) -> Any:
+    """Return the declared record of a transfer's end ("from" or "to"), or the default."""
+    return transfer.get(f"{end}_record", DEFAULT_TRANSFER_RECORD)
+
+
 def _record_errors(transfer: Dict[str, Any], label: str) -> List[str]:
-    """Return the refusals of a transfer's to_record."""
-    record = transfer.get("to_record", DEFAULT_TRANSFER_RECORD)
-    if not isinstance(record, str) or record not in TRANSFER_RECORDS:
-        return [
-            f"{label} has to_record {record!r}; it must be one of {list(TRANSFER_RECORDS)} "
-            f"(default {DEFAULT_TRANSFER_RECORD})"
-        ]
-    if record == "central" and transfer.get("to") == EXTERNAL_END:
-        return [
-            f"{label} has to_record: central with to: external; only a transfer into a "
-            "reservoir or tracer has a recipient record"
-        ]
-    return []
-
-
-def _noop_errors(transfer: Dict[str, Any], label: str) -> List[str]:
-    """Return the refusal of an internal transfer that moves nothing.
-
-    An internal transfer whose from and to are one reservoir, into the same record
-    (to_record self, the default), moves nothing; its coefficient is still evaluated and
-    checked. With to_record: central the same pair is a real move between two records and
-    stays legal.
-    """
-    source = transfer.get("from")
-    if (
-        isinstance(source, str)
-        and source != EXTERNAL_END
-        and source == transfer.get("to")
-        and transfer.get("to_record", DEFAULT_TRANSFER_RECORD) == DEFAULT_TRANSFER_RECORD
+    """Return the refusals of a transfer's from_record and to_record, each on its own."""
+    errors: List[str] = []
+    for end, owner in (
+        ("from", "out of a reservoir has a donor"),
+        ("to", "into a reservoir or tracer has a recipient"),
     ):
+        record = transfer_record(transfer, end)
+        if not isinstance(record, str) or record not in TRANSFER_RECORDS:
+            errors.append(
+                f"{label} has {end}_record {record!r}; it must be one of {list(TRANSFER_RECORDS)} "
+                f"(default {DEFAULT_TRANSFER_RECORD})"
+            )
+        elif record == "central" and transfer.get(end) == EXTERNAL_END:
+            errors.append(
+                f"{label} has {end}_record: central with {end}: external; only a transfer {owner} "
+                "record"
+            )
+    return errors
+
+
+def _record_pair_errors(transfer: Dict[str, Any], label: str) -> List[str]:
+    """Return the refusals of an internal transfer's two records together.
+
+    Call it on a transfer whose ends and records are each valid. An internal transfer never
+    runs from the central to the evaluated row: beside a transfer from a satellite to the
+    central that is a cycle among rows, which the implicit scheme cannot solve. One whose from
+    and to are one reservoir of one record moves nothing, though its coefficient would still be
+    evaluated and checked; from the row's own record to the central's the same pair is a real
+    move and stays legal.
+    """
+    if transfer_kind(transfer) != TRANSFER_KIND_INTERNAL:
+        return []
+    donor, recipient = transfer_record(transfer, "from"), transfer_record(transfer, "to")
+    if donor == "central" and recipient == "self":
         return [
-            f"{label} moves '{source}' into itself on the same record; it moves nothing (declare "
-            "to_record: central to move it to the central's reservoir)"
+            f"{label} has from_record: central with to_record: self; an internal transfer out of "
+            "the central stays on the central (declare to_record: central)"
+        ]
+    if transfer["from"] == transfer["to"] and donor == recipient:
+        return [
+            f"{label} moves '{transfer['from']}' into itself on the same record; it moves nothing "
+            "(declare to_record: central, with from_record: self, to move it from the row's own "
+            "record to the central's reservoir)"
         ]
     return []
 
@@ -803,8 +825,9 @@ def _transfer_errors(
     for message, dependency in end_errors:
         scan.refuse(name, message, dependency)
     slaved_errors = _slaved_to_errors(transfer, label)
-    noop_errors = [] if end_errors else _noop_errors(transfer, label)
-    for message in _record_errors(transfer, label) + slaved_errors + noop_errors:
+    record_errors = _record_errors(transfer, label)
+    pair_errors = [] if end_errors or record_errors else _record_pair_errors(transfer, label)
+    for message in record_errors + slaved_errors + pair_errors:
         scan.refuse(name, message)
 
     if valid_name and not end_errors:
@@ -1215,7 +1238,9 @@ def rate_metadata_errors(
     upper-cased; its from is a reservoir or external and its to a reservoir,
     external, or a tracer when the from is external, never both external; every
     reservoir or tracer end names a total, and an internal transfer's reservoirs
-    share one; to_record is self or central, never central with to: external;
+    share one; from_record and to_record are self or central, never central with an
+    external end; an internal transfer runs neither from the central to the evaluated
+    row nor from a reservoir into itself on one record;
     slaved_to appears only on a source and names, as <module>.<transfer>, a transfer
     out of a reservoir whose total differs from the recipient's; an observer names
     a property of kind observer and a transfer of its own module. A slaved source

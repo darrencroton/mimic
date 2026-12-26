@@ -71,8 +71,8 @@ struct RateAssemblyPlan {
   int *entry_slot;    /* [MIMIC_RESERVOIR_COUNT]: row slot of a reservoir or tracer, else -1 */
   int *slot_property; /* [entries_per_row]: reservoir table index of each row slot */
 
-  /* A transfer goes to the central or a module reads it: the FoF group is one component and
-   * its central must be an active row */
+  /* A transfer goes to or takes from the central, or a module reads it: the FoF group is one
+   * component and its central must be an active row */
   bool whole_group;
   bool check_purity; /* run the purity probe at the first evaluation of every segment */
   int max_coefficients;
@@ -82,6 +82,11 @@ struct RateAssemblyPlan {
 /* ---------------------------------------------------------------------------
  * Names for diagnostics
  * ------------------------------------------------------------------------- */
+
+/** @brief A transfer end's record as module_info.yaml spells it, for the output */
+static const char *transfer_record_name(enum RateTransferRecord record) {
+  return record == RATE_RECORD_CENTRAL ? "central" : "self";
+}
 
 /** @brief A transfer kind as module_info.yaml spells it, for diagnostics and the output */
 static const char *transfer_kind_name(enum RateTransferKind kind) {
@@ -153,14 +158,21 @@ static bool end_is(int index, enum ReservoirKind kind) {
   return entry != NULL && entry->kind == kind;
 }
 
+/** @brief Whether @p record is one of enum RateTransferRecord's values */
+static bool record_is_known(enum RateTransferRecord record) {
+  return record == RATE_RECORD_SELF || record == RATE_RECORD_CENTRAL;
+}
+
 /**
  * @brief   The refusal of a transfer's ends against the reservoir table, or NULL when they hold
  *
  * Writes the reason into @p buffer. An internal transfer runs between two
- * reservoirs of one total and is not a reservoir into itself on the same
- * record, which moves nothing; a sink leaves a reservoir for outside and has no
+ * reservoirs of one total, never from the central to the evaluated row (beside a
+ * satellite-to-central transfer that is a cycle among rows, which the implicit
+ * scheme cannot solve) and never from a reservoir into itself on the same record,
+ * which moves nothing; a sink leaves a reservoir for outside and has no
  * recipient record; a source or slaved source enters a reservoir or a tracer
- * from outside.
+ * from outside and has no donor record.
  */
 static const char *transfer_end_refusal(const struct RateTransfer *t, char *buffer, size_t size) {
   char from[160];
@@ -168,7 +180,11 @@ static const char *transfer_end_refusal(const struct RateTransfer *t, char *buff
   describe_end(t->from, from, sizeof(from));
   describe_end(t->to, to, sizeof(to));
 
-  if (t->to_record != RATE_TRANSFER_TO_SELF && t->to_record != RATE_TRANSFER_TO_CENTRAL) {
+  if (!record_is_known(t->from_record)) {
+    snprintf(buffer, size, "has an unknown donor record value %d", (int)t->from_record);
+    return buffer;
+  }
+  if (!record_is_known(t->to_record)) {
     snprintf(buffer, size, "has an unknown recipient record value %d", (int)t->to_record);
     return buffer;
   }
@@ -189,17 +205,24 @@ static const char *transfer_end_refusal(const struct RateTransfer *t, char *buff
                total_name(table_entry(t->to)->total));
       return buffer;
     }
-    if (t->from == t->to && t->to_record == RATE_TRANSFER_TO_SELF) {
+    if (t->from_record == RATE_RECORD_CENTRAL && t->to_record == RATE_RECORD_SELF) {
       snprintf(buffer, size,
-               "runs from %s into itself on the same record and moves nothing; with the central "
-               "as recipient it would be a real move",
+               "runs from the central's %s to the evaluated row's %s; an internal transfer out of "
+               "the central stays on the central",
+               from, to);
+      return buffer;
+    }
+    if (t->from == t->to && t->from_record == t->to_record) {
+      snprintf(buffer, size,
+               "runs from %s into itself on the same record and moves nothing; from the row's own "
+               "record to the central's it would be a real move",
                from);
       return buffer;
     }
     return NULL;
   case RATE_TRANSFER_SINK:
     if (!end_is(t->from, RESERVOIR_KIND_RESERVOIR) || t->to != RATE_TRANSFER_EXTERNAL ||
-        t->to_record != RATE_TRANSFER_TO_SELF) {
+        t->to_record != RATE_RECORD_SELF) {
       snprintf(buffer, size,
                "runs from %s to %s; a sink must leave a reservoir for external, with no "
                "recipient record",
@@ -214,6 +237,11 @@ static const char *transfer_end_refusal(const struct RateTransfer *t, char *buff
       snprintf(buffer, size,
                "runs from %s to %s; a source must enter a reservoir or a tracer from external",
                from, to);
+      return buffer;
+    }
+    if (t->from_record != RATE_RECORD_SELF) {
+      snprintf(buffer, size,
+               "takes from external on the central's record; a source has no donor record");
       return buffer;
     }
     if ((t->kind == RATE_TRANSFER_SLAVED_SOURCE) != (t->slaved_master >= 0)) {
@@ -593,15 +621,17 @@ int rate_assembly_plan_build(const char *phase_name, const struct PhaseModuleCon
   }
   lay_out_row(plan);
 
-  bool to_central = false;
+  bool ends_on_central = false;
   bool reads_central = false;
   for (int t = 0; t < plan->num_transfers; t++) {
-    to_central |= plan->transfers[t].transfer->to_record == RATE_TRANSFER_TO_CENTRAL;
+    const struct RateTransfer *tr = plan->transfers[t].transfer;
+    ends_on_central |=
+        tr->from_record == RATE_RECORD_CENTRAL || tr->to_record == RATE_RECORD_CENTRAL;
   }
   for (int m = 0; m < plan->num_modules; m++) {
     reads_central |= plan->modules[m]->reads_central;
   }
-  plan->whole_group = to_central || reads_central;
+  plan->whole_group = ends_on_central || reads_central;
 
   VERBOSE_LOG("Rate phase '%s': %d module(s), %d transfer(s), %d observer(s); %s; %s scheme",
               phase_name, plan->num_modules, plan->num_transfers, plan->num_observers,
@@ -798,7 +828,12 @@ static void build_entries(const struct RateAssemblyPlan *plan, struct Segment *s
   }
 }
 
-/** @brief Fill the component's fluxes, row by row in global transfer order */
+/**
+ * @brief   Fill the component's fluxes, row by row in global transfer order
+ *
+ * Row r's fluxes are those whose coefficients row r's laws give; a donor or
+ * recipient declared on the central is the central's entry whatever r is.
+ */
 static void build_fluxes(const struct RateAssemblyPlan *plan, struct Segment *seg) {
   const int P = plan->entries_per_row;
   const int T = plan->num_transfers;
@@ -806,7 +841,8 @@ static void build_fluxes(const struct RateAssemblyPlan *plan, struct Segment *se
     for (int t = 0; t < T; t++) {
       const struct PlanTransfer *pt = &plan->transfers[t];
       const struct RateTransfer *tr = pt->transfer;
-      const int recipient = (tr->to_record == RATE_TRANSFER_TO_CENTRAL) ? seg->central : r;
+      const int donor = (tr->from_record == RATE_RECORD_CENTRAL) ? seg->central : r;
+      const int recipient = (tr->to_record == RATE_RECORD_CENTRAL) ? seg->central : r;
       struct RateFlux *f = &seg->fluxes[r * T + t];
       f->global_index = tr->global_index;
       f->master = -1;
@@ -815,12 +851,12 @@ static void build_fluxes(const struct RateAssemblyPlan *plan, struct Segment *se
       switch (tr->kind) {
       case RATE_TRANSFER_INTERNAL:
         f->kind = RATE_FLUX_INTERNAL;
-        f->from = r * P + plan->entry_slot[tr->from];
+        f->from = donor * P + plan->entry_slot[tr->from];
         f->to = recipient * P + plan->entry_slot[tr->to];
         break;
       case RATE_TRANSFER_SINK:
         f->kind = RATE_FLUX_SINK;
-        f->from = r * P + plan->entry_slot[tr->from];
+        f->from = donor * P + plan->entry_slot[tr->from];
         break;
       case RATE_TRANSFER_SOURCE:
         f->kind = RATE_FLUX_SOURCE;
@@ -885,6 +921,9 @@ static void load_row(const struct RateAssemblyPlan *plan, const struct ModuleCon
 
 /**
  * @brief   Add each configured observer's transfer amount on row @p r to its property
+ *
+ * Row r is the evaluated row: what its law moved, out of the central included,
+ * is recorded on row r.
  *
  * Observers are taken in plan order, by property and then by the observed
  * transfer's global index, so several observers of one property add in global
@@ -1301,7 +1340,8 @@ static void report_failure(const struct RateAssemblyPlan *plan, const struct Mod
     module = pt->module->name;
     transfer = pt->transfer->name;
     kind = transfer_kind_name(pt->transfer->kind);
-    row = f->flux / T; /* not f->row, the clock row: a source to the central is clocked there */
+    /* Not f->row: a source into the central, or a transfer out of it, is clocked there */
+    row = f->flux / T;
   } else if (law->failed_module >= 0) {
     module = plan->modules[law->failed_module]->name;
     snprintf(transfer_buffer, sizeof(transfer_buffer), "(none named: the law returned %d)",
@@ -1525,7 +1565,8 @@ void rate_assembly_plan_transfer_record(const struct RateAssemblyPlan *plan, int
   record->transfer = t->name;
   record->from = end_record(t->from);
   record->to = end_record(t->to);
-  record->to_record = t->to_record == RATE_TRANSFER_TO_CENTRAL ? "central" : "self";
+  record->from_record = transfer_record_name(t->from_record);
+  record->to_record = transfer_record_name(t->to_record);
   record->kind = transfer_kind_name(t->kind);
   record->master = t->slaved_to != NULL ? t->slaved_to : "";
 }
@@ -1581,8 +1622,8 @@ static void integrate_component(const struct RateAssemblyPlan *plan,
   }
   if (plan->whole_group && seg.central < 0) {
     FATAL_ERROR("Rate phase '%s': the FoF central (workspace row %d) is not an active row (it "
-                "has no galaxy or is Type 3), but a configured transfer goes to the central or "
-                "a configured module reads it",
+                "has no galaxy or is Type 3), but a configured transfer goes to or takes from the "
+                "central or a configured module reads it",
                 plan->phase_name, ctx->central_index);
   }
   build_entries(plan, &seg);

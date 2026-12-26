@@ -33,9 +33,9 @@
  * order of (clock row, global transfer index), whatever order the caller lists
  * them in, so a permuted flux list gives a bit-identical result; a tracer move
  * follows its master transfer, tracer moves of one transfer in entry order.
- * Fluxes that share a clock row and a global index (one transfer declared as a
- * source into the central, evaluated on several rows) keep the caller's
- * relative order, so the caller lists them canonically.
+ * Fluxes that share a clock row and a global index (one transfer into the
+ * central from outside, or out of the central, evaluated on several rows) keep
+ * the caller's relative order, so the caller lists them canonically.
  *
  * Tracers. A tracer entry names its parent, a reservoir entry of the same row in
  * another total. Tracers move without declaration: for every internal transfer
@@ -167,8 +167,8 @@
  * outflow terms on one entry; under the implicit scheme it is at least the
  * number of reservoir and tracer entries on one row (one galaxy's block), which
  * covers the block solve's rounding. L is a maximum over the whole component,
- * so a central receiving one transfer per satellite has an L of about the
- * satellite count, and the closure tolerance of every total in that component
+ * so a central receiving or giving one transfer per satellite has an L of about
+ * the satellite count, and the closure tolerance of every total in that component
  * grows, and its sensitivity to an imbalance falls, in proportion.
  *
  * Fixed steps. With settings.fixed_steps = n > 0 the segment is n equal steps

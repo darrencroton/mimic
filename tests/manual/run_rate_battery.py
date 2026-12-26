@@ -17,8 +17,10 @@ is not part of the battery: ``tests/manual/run_rate_cost.py`` runs it.
 Every leg runs ``halos-only`` with the four rate fixtures (``test_rate_supply``,
 ``test_rate_formation``, ``test_rate_feedback``, ``test_rate_stripping``) in one rate phase and
 ``test_rate_jump`` in a discrete phase after it, test builds only, with the modules and
-parameters of ``simulations/mini-millennium-horizontal/_tests/input/forest_blocks_rate.yaml``.
-The legs:
+parameters of ``simulations/mini-millennium-horizontal/_tests/input/forest_blocks_rate.yaml``, but
+for one: ``test_rate_stripping``'s ``central_drain``, the transfer a satellite's law takes out of
+the FoF central (``from_record: central``), whose rate that file sets to zero, runs at
+``CENTRAL_DRAIN_RATE`` in every leg. The legs:
 
 ``cross-driver``
     The committed single-file mini-Millennium tree, ``tests/data/input/trees_063.0``, in both
@@ -79,7 +81,9 @@ The legs:
 
 Every leg first asserts that the seven fixture properties (``RateFixture*``) are finite,
 non-negative and non-zero in some rows of its reference output, so no comparison is made over
-zeros. Each leg reports its compared cases against the count its design implies (the cross-driver
+zeros. It also reruns each reference with the central drain's rate at zero and asserts that the
+drain took hot mass out of a central that has satellites, and not out of those satellites, so the
+transfer the leg compares did move mass from the record it names. Each leg reports its compared cases against the count its design implies (the cross-driver
 leg's four pairs and two reordered runs make six). The battery builds
 its own test-build pairs (``halos-only`` on ``mini-millennium``, then on
 ``mini-millennium-horizontal`` without and with ``USE-MPI=yes``), and any FAIL, ERROR, SKIP or NA
@@ -138,6 +142,8 @@ from framework.battery import (  # noqa: E402
 )
 from framework.fs import remove_tree  # noqa: E402
 from framework.rate_fixture import (  # noqa: E402
+    CENTRAL_DRAIN_PARAM,
+    CENTRAL_DRAIN_RATE,
     POSITIVITY_CAP,
     STATISTICS,
     STIFF_FACTOR,
@@ -175,6 +181,12 @@ FIXTURE_FIELDS = (
     "RateFixtureStarsTracer",
     "RateFixtureFormed",
 )
+# check_central_drained: how far the drain must lower a central's RateFixtureHot below the same
+# run's with no drain, and the most a satellite of that central may lie below its own. The rate
+# drains a central by about 3 per cent per satellite and snapshot interval; a satellite's Hot
+# differs between the two runs only by the integrator's tolerance (1e-4), unless it was itself a
+# drained central before.
+DRAINED_FRACTION = 0.01
 ENABLED_MODULES = "RunProperties/EnabledModules"
 
 LEGS = ("cross-driver", "task-chunk", "permutation", "record-creation")
@@ -319,6 +331,27 @@ class RateBattery(Battery):
             f"{count} rows read; {'; '.join(problems) or 'no rows'}",
         )
 
+    def check_central_drained(self, label: str, run_dir: Path, config: dict, timeout: int) -> None:
+        """The central drain moved mass out of a central that has satellites: beside the same run
+        file with the drain's rate at zero, run here, some Type 0 row with satellites holds less
+        RateFixtureHot by more than DRAINED_FRACTION while none of its satellites does. A
+        transfer that took from the evaluated satellite instead would lower the satellites'."""
+        base = config["output"]["output_filename"]
+        control = copy.deepcopy(config)
+        control["modules"]["parameters"][CENTRAL_DRAIN_PARAM] = 0.0
+        control_dir = run_dir.with_name(f"{run_dir.name}_no_drain")
+        status, output = self.launch(
+            None, write_run_file(control, control_dir), f"{label} with no central drain", timeout
+        )
+        if not self.run_marker(status, output, f"run_no_drain_{label}"):
+            return
+        drained, multi = drained_centrals(run_dir, control_dir, base)
+        self.marker(
+            drained > 0,
+            f"central_drained_{label}",
+            f"{drained} of {multi} centrals with satellites were drained and their satellites not",
+        )
+
     def check_statistics(self, label: str, reference: Path, master: Path, scheme: str) -> None:
         """The master's step statistics equal the reference's byte for byte (every attribute and
         dataset of RunProperties/RateIntegration), the run recorded the scheme it was given, and
@@ -445,6 +478,10 @@ class RateBattery(Battery):
             )
             if self.run_marker(status, output, f"run_{layout}_{case.name}"):
                 self.real_outputs[(layout, case.name)] = run_dir
+                if layout == "horizontal":  # the vertical run is compared with this one
+                    self.check_central_drained(
+                        f"cross_{case.name}", run_dir, config, REAL_RUN_TIMEOUT
+                    )
 
     def cross_driver_compare(self) -> None:
         """Per case: the fixture assertion, the comparator, the FoF groups' row order and the
@@ -533,6 +570,7 @@ class RateBattery(Battery):
             raise LegStopped(f"serial_run_{key}")
         base = config["output"]["output_filename"]
         self.check_fixture_nonzero(key, run_dir, base)
+        self.check_central_drained(key, run_dir, config, RUN_TIMEOUT)
         self.references[key] = run_dir
 
     def check_created_rows(self, key: str, config: dict) -> None:
@@ -625,9 +663,10 @@ class RateBattery(Battery):
             for index, order in enumerate(ORDERS):
                 run_dir = WORK_ROOT / "permutation" / scheme / f"order{index:02d}"
                 name = f"{scheme}_order{index:02d}"
+                derived = rate_config(config, scheme=scheme, order=order)
                 status, output = self.launch(
                     None,
-                    write_run_file(rate_config(config, scheme=scheme, order=order), run_dir),
+                    write_run_file(derived, run_dir),
                     f"permutation {scheme} {' '.join(order)}",
                 )
                 if not self.run_marker(status, output, f"run_permutation_{name}"):
@@ -638,6 +677,9 @@ class RateBattery(Battery):
                 if index == 0:
                     reference_dir = run_dir
                     self.check_fixture_nonzero(f"permutation_{scheme}", run_dir, base)
+                    self.check_central_drained(
+                        f"permutation_{scheme}", run_dir, derived, RUN_TIMEOUT
+                    )
                     continue
                 with self.case("permutation"):
                     self.check_permuted(name, reference_dir, run_dir, base, order, scheme)
@@ -757,7 +799,8 @@ def rate_config(
     creation: bool = False,
     scale: float = 1.0,
 ) -> dict:
-    """A copy of a parsed run file whose rate phase runs under ``scheme``.
+    """A copy of a parsed run file whose rate phase runs under ``scheme``, with the central drain,
+    which the committed run file sets to zero, at CENTRAL_DRAIN_RATE.
 
     ``timestep`` ``dynamic`` sets ``TimestepScheme: dynamic`` (fixed leaves the key absent, as the
     committed run files do); ``order`` lists the rate modules in the rate phase in that order;
@@ -766,7 +809,8 @@ def rate_config(
     """
     derived = copy.deepcopy(config)
     modules = derived["modules"]
-    modules["parameters"] = scale_coefficients(modules["parameters"], scale)
+    parameters = {**modules["parameters"], CENTRAL_DRAIN_PARAM: CENTRAL_DRAIN_RATE}
+    modules["parameters"] = scale_coefficients(parameters, scale)
     if timestep == "dynamic":
         derived["TimestepScheme"] = "dynamic"
     modules["rate_integration"] = {"scheme": scheme}
@@ -847,6 +891,37 @@ def fof_groups(run_dir: Path, base: str) -> dict[tuple[str, int], tuple[int, ...
             if uid > 0:
                 groups.setdefault((group, central), []).append(uid)
     return {key: tuple(rows) for key, rows in groups.items()}
+
+
+def drained_centrals(run_dir: Path, control_dir: Path, base: str) -> tuple[int, int]:
+    """(drained, all) output centrals (Type 0 rows) with satellites. A central is drained when its
+    RateFixtureHot lies more than DRAINED_FRACTION below the control run's and no satellite's of
+    its group does. Rows are matched by ``UniqueGalaxyID``; one only in this run is left out (the
+    drain changes which satellites form the stars test_rate_jump merges them on)."""
+    control = {
+        (group, uid): hot
+        for _, group, table in galaxy_tables(control_dir, base)
+        for uid, hot in zip(
+            table["UniqueGalaxyID"].tolist(), table["RateFixtureHot"].tolist(), strict=True
+        )
+    }
+    groups: dict[tuple[str, int], dict[str, list[bool]]] = {}
+    for _, group, table in galaxy_tables(run_dir, base):
+        for uid, central, kind, hot in zip(
+            table["UniqueGalaxyID"].tolist(),
+            table["UniqueCentralGalaxyID"].tolist(),
+            table["Type"].tolist(),
+            table["RateFixtureHot"].tolist(),
+            strict=True,
+        ):
+            if (group, uid) not in control:
+                continue
+            lowered = hot < (1.0 - DRAINED_FRACTION) * control[(group, uid)]
+            rows = groups.setdefault((group, central), {"central": [], "satellites": []})
+            rows["central" if kind == 0 else "satellites"].append(lowered)
+    multi = [rows for rows in groups.values() if rows["central"] and rows["satellites"]]
+    drained = sum(1 for rows in multi if all(rows["central"]) and not any(rows["satellites"]))
+    return drained, len(multi)
 
 
 def read_run_properties(master: Path) -> dict[str, bytes]:

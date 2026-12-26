@@ -58,7 +58,6 @@ from discovery import (
 from generate_properties import load_galaxy_property_metadata, reservoir_index_symbol
 from module_modes import (
     CALLBACK_FAMILIES,
-    DEFAULT_TRANSFER_RECORD,
     EXTERNAL_END,
     PROCESSING_MODES,
     STANDALONE_FALLBACK_MODES,
@@ -80,6 +79,7 @@ from module_modes import (
     snapshot_distribution_enum,
     snapshot_distribution_errors,
     transfer_kind,
+    transfer_record,
 )
 
 # ==============================================================================
@@ -929,7 +929,6 @@ def generate_rate_table_definitions(modules: List[Dict[str, Any]]) -> List[str]:
             else:
                 master_index = str(global_index[tuple(master.split(".", 1))])
                 master_name = f'"{master}"'
-            record = transfer.get("to_record", DEFAULT_TRANSFER_RECORD)
             lines.append("    {")
             lines.append(f'        .name = "{transfer_name}",')
             lines.append(
@@ -939,7 +938,9 @@ def generate_rate_table_definitions(modules: List[Dict[str, Any]]) -> List[str]:
             lines.append(f"        .kind = {TRANSFER_KINDS[transfer_kind(transfer)]},")
             lines.append(f"        .from = {reservoir_end_symbol(transfer['from'])},")
             lines.append(f"        .to = {reservoir_end_symbol(transfer['to'])},")
-            lines.append(f"        .to_record = {TRANSFER_RECORDS[record]},")
+            for end in ("from", "to"):
+                record = TRANSFER_RECORDS[transfer_record(transfer, end)]
+                lines.append(f"        .{end}_record = {record},")
             lines.append(f"        .slaved_master = {master_index},")
             lines.append(f"        .slaved_to = {master_name},")
             lines.append("    },")
