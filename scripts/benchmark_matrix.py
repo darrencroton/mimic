@@ -26,6 +26,13 @@ nothing already measured, and per run its run file, the wrapped script's JSON, r
 console output, and the run's ``metadata/`` record. A run is ``ok`` only when the run succeeded
 and every measurement below was read; otherwise its ``status`` says why, and the matrix goes on.
 
+Rows with the same model, simulation, output mode and file range differ only in their rank count,
+so they must have written the same number of galaxies (``galaxies_written``). Among those that ran
+and were measured, the one with the lowest rank count is the reference, whatever order they ran
+in; a row that differs from it gets a ``mismatch:`` status and counts as failed. A failed row
+keeps its own status and is not compared. Equal counts do not show the galaxies themselves are
+equal.
+
 Where each summary column comes from (a quantity that cannot be read is an empty cell):
 
 * ``benchmark_mimic.sh``'s JSON: ``timestamp``, ``host``, ``hw_model``, ``cpu_cores`` (logical),
@@ -56,8 +63,9 @@ Usage (from the repository root, with the venv's Python, which has PyYAML and h5
     mimic_venv/bin/python3 scripts/benchmark_matrix.py --label studio --ranks "1 4 8 16"
     mimic_venv/bin/python3 scripts/benchmark_matrix.py --label laptop --files 0:63
 
-Exit status: 0 when every run succeeded, 1 when any run failed (the others still run and are
-tabulated), 2 when the matrix is refused before anything runs.
+Exit status: 0 when every run succeeded and every count comparison agreed, 1 when any run failed
+or disagreed (the others still run and are tabulated), 2 when the matrix is refused before
+anything runs.
 """
 
 from __future__ import annotations
@@ -91,6 +99,9 @@ OUTPUT_MODES = ("final", "all")
 # The two inputs the matrix supports: (tree_type, processing_order).
 VERTICAL_LHALO = ("lhalo_binary", "vertical")
 HORIZONTAL_HDF5 = ("horizontal_hdf5", "horizontal")
+
+# The start of the status of a row whose galaxy count differs from its reference row's.
+MISMATCH_PREFIX = "mismatch: "
 
 PEAK_RSS_PATTERN = re.compile(r"Peak process RSS: ([0-9.]+) GB")
 
@@ -593,6 +604,35 @@ def measure_run(
     return row
 
 
+def check_galaxy_counts(rows: list[dict]) -> None:
+    """Set the status of each measured row from its galaxy count, in place.
+
+    Rows with one model, simulation, output mode and file range are compared with the measured
+    row of the lowest rank count. A row is measured when its run succeeded, whether or not an
+    earlier call marked it as a mismatch, so calling this again after more rows gives the same
+    result as one call over them all. A failed row is left alone.
+    """
+    groups: dict[tuple, list[dict]] = {}
+    for row in rows:
+        if row["status"] == "ok" or row["status"].startswith(MISMATCH_PREFIX):
+            key = tuple(
+                row[column]
+                for column in ("model", "simulation", "output_mode", "first_file", "last_file")
+            )
+            groups.setdefault(key, []).append(row)
+    for members in groups.values():
+        reference = min(members, key=lambda row: int(row["ranks"]))
+        expected = int(reference["galaxies_written"])
+        for row in members:
+            if int(row["galaxies_written"]) == expected:
+                row["status"] = "ok"
+            else:
+                row["status"] = (
+                    f"{MISMATCH_PREFIX}galaxies_written {row['galaxies_written']}, "
+                    f"but {expected} at ranks={reference['ranks']}"
+                )
+
+
 def write_summary(path: Path, rows: list[dict]) -> None:
     """Rewrite the whole summary table, replacing the previous file in one step."""
     partial = path.with_suffix(".csv.partial")
@@ -790,6 +830,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\n[{index}/{len(runs)}] {run.run_id} (started {started})")
             row = measure_run(run, args, paths, facts, halos_cache)
             rows.append(row)
+            check_galaxy_counts(rows)
             write_summary(summary, rows)
             print(
                 f"  {row['status']}: wall {row['wall_time_s'] or '-'} s, galaxies "
@@ -806,6 +847,9 @@ def main(argv: list[str] | None = None) -> int:
             paths["scratch"].rmdir()  # created by this invocation and emptied run by run
         except OSError:
             print(f"Scratch directory {paths['scratch']} is not empty and was left in place")
+    for row in rows:
+        if row["status"].startswith(MISMATCH_PREFIX):
+            print(f"{row['run_id']}: {row['status']}")
     failures = sum(1 for row in rows if row["status"] != "ok")
     print(f"\nSummary: {rel(summary)} ({len(rows) - failures} ok, {failures} failed)")
     return 1 if failures else 0

@@ -245,22 +245,30 @@ static LogLevel parse_cli(int *argc, char **argv) {
 
   for (int i = 1; i < *argc; i++) {
     if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-      /* Initialize error handling early for proper message formatting */
-      initialize_error_handling(log_level, NULL);
+      /* Display help and exit. Only the first task prints, so an MPI launcher shows it once
+       * (ThisTask is 0 in a serial run). */
+      if (ThisTask == 0) {
+        /* Initialize error handling early for proper message formatting */
+        initialize_error_handling(log_level, NULL);
 
-      /* Display help and exit */
-      printf("\nMimic - Physics-Agnostic Galaxy Evolution Framework\n");
-      printf("Usage: mimic [options] <parameterfile>\n\n");
-      printf("Options:\n");
-      printf("  -h, --help       Display this help message and exit\n");
-      printf("  --build-info     Print the model and simulation built for, as JSON, and exit\n");
-      printf("  -v, --verbose    Add context (timestamp, file:line) to messages\n");
-      printf("  -d, --debug      Enable debug output with context (most verbose)\n");
-      printf("  -q, --quiet      Show only warnings and errors (least verbose)\n");
-      printf("  --skip           Skip existing output files instead of "
-             "overwriting\n");
-      printf("  --compress       Compress HDF5 galaxy output with gzip "
-             "(off by default)\n\n");
+        printf("\nMimic - Physics-Agnostic Galaxy Evolution Framework\n");
+        printf("Usage: mimic [options] <parameterfile>\n\n");
+        printf("Options:\n");
+        printf("  -h, --help       Display this help message and exit\n");
+        printf("  --build-info     Print the model and simulation built for, as JSON, and exit\n");
+        printf("  -v, --verbose    Add context (timestamp, file:line) to messages\n");
+        printf("  -d, --debug      Enable debug output with context (most verbose)\n");
+        printf("  -q, --quiet      Show only warnings and errors (least verbose)\n");
+        printf("  --skip           Skip existing output files instead of "
+               "overwriting\n");
+        printf("  --compress       Compress HDF5 galaxy output with gzip "
+               "(off by default)\n\n");
+      }
+#ifdef MPI
+      /* Every task has initialised MPI, so every task must finalise it before exiting. */
+      MPI_Finalize();
+      free(ThisNode);
+#endif
       exit(0);
     } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--verbose") == 0) {
       set_verbose_format(1);

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Build identity query
+Build identity and help queries
 
 Validates: ``./mimic --build-info`` prints one JSON object naming the model and simulation the
 executable was built for, with the version, commit and build date Mimic records for output
 provenance, and exits 0 without a run file. Tools use it instead of parsing the refusal
-message a mismatched run file gets (src/util/version.c).
+message a mismatched run file gets (src/util/version.c). ``--help`` and ``-h`` print the help
+text once and exit 0 (src/core/main.c).
 """
 
 import json
@@ -66,10 +67,61 @@ def test_build_info_names_the_built_pair():
     print(f"  ✓ Reports {info['model']} on {info['simulation']} ({info['version']})")
 
 
+# What a serial build prints for --help and -h; the first line is the logger's own.
+HELP_TEXT = """Error handling system initialized: log level INFO
+
+Mimic - Physics-Agnostic Galaxy Evolution Framework
+Usage: mimic [options] <parameterfile>
+
+Options:
+  -h, --help       Display this help message and exit
+  --build-info     Print the model and simulation built for, as JSON, and exit
+  -v, --verbose    Add context (timestamp, file:line) to messages
+  -d, --debug      Enable debug output with context (most verbose)
+  -q, --quiet      Show only warnings and errors (least verbose)
+  --skip           Skip existing output files instead of overwriting
+  --compress       Compress HDF5 galaxy output with gzip (off by default)
+
+"""
+
+
+def test_help_prints_the_help_text():
+    """
+    Test that --help and -h print the help text and nothing else, without a run file.
+
+    Expected: exit 0, stdout exactly HELP_TEXT, no output on stderr.
+    Validates: the help branch of parse_cli() (src/core/main.c) in a serial build.
+    """
+    print("Testing --help and -h...")
+
+    # ===== SETUP =====
+    if not MIMIC_EXE.exists():
+        raise TestSkipped("Mimic not built")
+
+    for flag in ("--help", "-h"):
+        # ===== EXECUTE =====
+        with tempfile.TemporaryDirectory() as empty_dir:
+            result = subprocess.run(
+                [str(MIMIC_EXE), flag],
+                cwd=empty_dir,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+
+        # ===== VALIDATE =====
+        assert result.returncode == 0, f"{flag} failed (rc={result.returncode}): {result.stderr}"
+        assert result.stderr == "", f"{flag} should be silent on stderr: {result.stderr}"
+        assert result.stdout == HELP_TEXT, f"{flag} printed:\n{result.stdout}"
+
+    print("  ✓ Prints the help text and exits 0")
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     return run_test_suite(
-        [test_build_info_names_the_built_pair],
+        [test_build_info_names_the_built_pair, test_help_prints_the_help_text],
         "Build Info (test_build_info.py)",
     )
 

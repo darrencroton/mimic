@@ -87,6 +87,8 @@ This release reissues the mini-Uchuu and micro-Uchuu data, adds the converter to
 
 ### Fixes
 
+- **`mpirun ./mimic --help` (and `-h`) exits 0 and prints the help once.** In an MPI build every task used to print it and exit without `MPI_Finalize`, which `mpirun` reported as a failure.
+- **The benchmark matrix compares galaxy counts across rank counts.** `scripts/benchmark_matrix.py` marks a row whose `galaxies_written` differs from the successful row of the lowest rank count with the same model, simulation, output mode and file range, and exits 1.
 - **The `sham` README gives number densities as comoving.** It called the densities of its target and of a rank physical; they are comoving, at the simulation's `h`, as the code has always computed them. Masses are physical `Msun`.
 - **The `compiler` field of `metadata/version_info.json` names clang when clang built the executable.** Clang defines the GCC version macros for compatibility, so every clang build recorded `gcc 4.2.1`; it now records `clang` followed by the compiler's own version string (for example `clang 21.0.0 (clang-2100.5.3.3)`), and a GCC build still records `gcc X.Y.Z`. Output from a clang build made before this change carries the old text. A script that matched `gcc` in the field on a macOS or clang build needs to match `clang` (`tests/unit/test_version_metadata.c`).
 - **The mini-Uchuu L-Halo files were regenerated and `mini-uchuu-horizontal` was remade from them, superseding the 2022 files.** The 2022 files carried a flyby defect at each forest's last snapshot that demoted FoF centrals to satellites, and gave halos in later trees of a multi-tree forest another row's `MostBoundID`, so halos shared identifiers.

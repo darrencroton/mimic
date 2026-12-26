@@ -53,7 +53,9 @@ Steps, each reported as ``MIMIC_RESULT:`` markers and gated:
    ``models/sham/modules/_tests/test_mpi_sham_population.c`` is compiled as in step 1, with the
    package's catalogue selection, and run at ``-np 3``: the completeness floor must be found from
    the rows of all tasks, which the fixture run file, with its fixed floor, cannot show
-   (``sham_floor_mpi_test``).
+   (``sham_floor_mpi_test``). After the ``halos-only`` leg's MPI build, ``./mimic --help`` and
+   ``-h`` under ``$MPIRUN -np 2`` must exit 0 and print the help text once
+   (``mpi_help_help``, ``mpi_help_h``).
 3. Chunked legs (``input.forest_chunks``, set by editing the parsed run file) for ``halos-only``,
    ``sage16``, ``sage26`` and ``hod``: with the non-MPI binary, serial runs at ``forest_chunks`` 2,
    3 and 8 (run directories ``chunks<G>``), and with the MPI binary, ``-np 2`` at
@@ -187,6 +189,11 @@ VIOLATIONS_SHOWN = 10
 WORK_ROOT = REPO_ROOT / "output" / "distributed-identity" / "gate"
 LOG_PATH = REPO_ROOT / "build" / "distributed_tests.log"
 
+# The model leg that also checks --help under the launcher (the help text is the same for every
+# model), the rank count it runs at, and a line the help text holds once.
+HELP_LEG = "halos-only"
+HELP_TASKS = 2
+HELP_LINE = "Usage: mimic [options] <parameterfile>"
 CONTROL_SOURCE = Path("tests") / "mpi" / "test_snapshot_collectives_mpi.c"
 CONTROL_BINARY = REPO_ROOT / "build" / "test_snapshot_collectives_mpi"
 CONTROL_TASKS = 3
@@ -380,6 +387,8 @@ class Gate(Battery):
 
         if not self.build_pair(spec, mpi=True):
             return
+        if model == HELP_LEG:
+            self.check_mpi_help()
         if model == "sham":
             self.mpi_c_test(
                 "sham_floor_mpi_test",
@@ -402,6 +411,22 @@ class Gate(Battery):
             self.compare_run(spec, name, serial_dir / base, run_dir / base)
         if chunked is not None:
             self.chunked_mpi(spec, *chunked)
+
+    def check_mpi_help(self) -> None:
+        """--help and -h under the launcher exit 0 and print the help text once, not per task."""
+        for flag in ("--help", "-h"):
+            status, output = self.run(
+                [*self.mpirun, "-np", str(HELP_TASKS), "./mimic", flag],
+                f"{flag} at -np {HELP_TASKS}",
+            )
+            count = output.count(HELP_LINE)
+            self.marker(
+                status == 0 and count == 1,
+                f"mpi_help_{flag.lstrip('-')}",
+                f"exit {status}, help text printed {count} time(s)",
+            )
+            if status == TIMEOUT_STATUS:
+                raise LegStopped(f"mpi_help_{flag.lstrip('-')}")
 
     def build_pair(self, spec: LegSpec, mpi: bool) -> bool:
         """Build one binary of a leg's model on the fixture package: a production build for a
@@ -657,7 +682,8 @@ def main(argv=None) -> int:
         f"{ARRAY_FIELD} and created rows) at -np {', '.join(map(str, NP_COUNTS))}, "
         f"chunked legs ({', '.join(CHUNKED_MODELS)}, {ARRAY_LEG}) at forest_chunks "
         f"{', '.join(map(str, CHUNK_COUNTS))} serial and {pairs}, "
-        f"chunked refusal ({', '.join(CHUNK_REFUSED_MODELS)}); "
+        f"chunked refusal ({', '.join(CHUNK_REFUSED_MODELS)}), "
+        f"--help at -np {HELP_TASKS} ({HELP_LEG}); "
         f"no skips; log: {LOG_PATH})"
     )
     return 0
