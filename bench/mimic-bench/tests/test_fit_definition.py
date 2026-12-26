@@ -11,7 +11,8 @@ identity only when declared, and are refused naming their key when malformed; so
 The shipped Baldry fit, ``specs/sage16-fit-core.yaml``, and the shipped Driver fit,
 ``specs/sage16-fit-driver.yaml``, load against the shipped spec, and they and the shipped check keep
 their identities against ``specs/sage16-substeps-calibration.yaml``; the shipped spec's four
-held-back statistics cannot enter a fit.
+held-back statistics cannot enter a fit. The held-out numbers the two sage26 fits on Millennium
+state in their comment are recomputed from ``specs/sage26-millennium-calibration.yaml``.
 
 Check definitions (:func:`~mimic_bench.fit_definition.load_check_definition`) are shown keeping
 every matched row as its own point, refusing a fitted statistic, a weight, a cut, a validation block
@@ -25,6 +26,7 @@ import os
 import shutil
 import sys
 import unittest
+from itertools import pairwise
 from unittest import mock
 
 import numpy as np
@@ -90,6 +92,14 @@ REAL_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 
 SUBSTEPS_SPEC = BENCH_DIR / "specs" / "sage16-substeps-calibration.yaml"
 """The shipped sage16 calibration spec over a SubSteps range."""
+
+SAGE26_SPEC = BENCH_DIR / "specs" / "sage26-millennium-calibration.yaml"
+"""The shipped sage26 calibration spec on Millennium, over the same SubSteps range."""
+
+SAGE26_FITS = tuple(
+    BENCH_DIR / "specs" / f"sage26-millennium-fit-{survey}.yaml" for survey in ("core", "driver")
+)
+"""The shipped sage26 fits on Millennium, against Baldry et al. and Driver et al."""
 
 REAL_FIT = BENCH_DIR / "specs" / "sage16-fit-core.yaml"
 """The shipped Baldry fit."""
@@ -1080,6 +1090,57 @@ class TestShippedDefinitions(unittest.TestCase):
                 for k in range(most + 1)
             )
             self.assertEqual(round(chance, 2), stated, fraction)
+
+    def test_the_sage26_fits_state_their_held_out_sets_numbers(self):
+        """The numbers in the comment above the sage26 fits' ``validation``, for the spec's 512
+        held-out runs. SubSteps rounds a draw over [0.5, 200.5) in log10, so the least-filled of
+        four bins expects 512 log10(53.5 / 14.5) / log10(200.5 / 0.5) = 111.6 runs (15 to 53
+        substeps). An exact emulator's coverage 0.9545 over 111 runs has the binomial standard
+        deviation 0.020, and 0.88 lies 3.8 of those below. The limit 0.05 allows 25 false exclusions
+        and 0.075 allows 38: a true fraction of 0.05 exceeds them with probability 0.50 and 0.01,
+        and a true fraction of 0.08 stays within 38 with probability 0.35."""
+        spec = load_calibration_spec(SAGE26_SPEC, REPO_ROOT)
+        runs = next(entry.size for entry in spec.design.sets if entry.name == "validation")
+        self.assertEqual((runs, spec.substeps.range), (512, (1, 200)))
+        edges = [0.5, 3.5, 14.5, 53.5, 200.5]  # integers 1-3, 4-14, 15-53 and 54-200
+        for integer, unit_edge in ((3, 0.25), (14, 0.5), (53, 0.75)):
+            self.assertLess(math.log(integer, 200), unit_edge)
+            self.assertGreater(math.log(integer + 1, 200), unit_edge)
+        shares = [math.log(b / a, edges[-1] / edges[0]) for a, b in pairwise(edges)]
+        smallest = math.floor(runs * min(shares))
+        spread = math.sqrt(0.9545 * (1 - 0.9545) / smallest)
+
+        def at_most(count, fraction):
+            return sum(
+                math.comb(runs, k) * fraction**k * (1 - fraction) ** (runs - k)
+                for k in range(count + 1)
+            )
+
+        self.assertEqual((smallest, round(spread, 3)), (111, 0.020))
+        for path, columns, pairs in zip(SAGE26_FITS, (23, 9), ("2,600", "1,000"), strict=True):
+            with self.subTest(path=path.name):
+                fit = load_fit_definition(path, spec)
+                block = fit.validation
+                self.assertEqual(len(fit.statistics[0].mask), columns)
+                self.assertEqual(round(columns * smallest, -2), int(pairs.replace(",", "")))
+                self.assertEqual(round((0.9545 - block.coverage_min) / spread, 1), 3.8)
+                most = math.floor(runs * block.false_exclusion_max)
+                self.assertEqual((math.floor(runs * 0.05), most), (25, 38))
+                self.assertEqual(round(1 - at_most(25, 0.05), 2), 0.50)
+                self.assertEqual(round(1 - at_most(38, 0.05), 2), 0.01)
+                self.assertEqual(round(at_most(38, 0.08), 2), 0.35)
+                words = " ".join(path.read_text().replace("#", " ").split())
+                for stated in (
+                    f"{columns} columns on 512",
+                    "at least about 111 runs each",
+                    f"{columns} columns give up to about {pairs} pairs",
+                    "standard deviation is about 0.020",
+                    "0.88 lies about 3.8 of those below it",
+                    "more than 25 (the most that 0.05 allows) about half the time",
+                    "more than 38 (the most that 0.075 allows) about once in 100",
+                    "0.08 excludes at most 38 about 35 times in 100",
+                ):
+                    self.assertIn(stated, words)
 
     def test_the_held_back_statistics_are_marked(self):
         held = [s.name for s in self.spec.statistics if s.held_back]

@@ -2,6 +2,8 @@
 
 * A known-good control reproduces, under design mapping 1, the one point a stored points file
   holds for the shipped ``sage16`` spec, the example rule and one seed.
+* The two rules for a ``SubSteps`` range are the example rule but for the points' count and substeps,
+  ``identifiable`` and the containment level, and ``plant points`` plants both.
 * The selection function is checked on hand-built candidates: each rule rejects a candidate for its
   own reason and accepts a neighbour just on the other side of its threshold.
 * The rule file is strict, the output is one set of bytes per seed, and the command refuses what it
@@ -69,7 +71,12 @@ from mimic_bench.plant import (  # noqa: E402
     read_point,
     select_points,
 )
-from mimic_bench.posterior import TRUTH_SUBSTEPS, PosteriorError, read_truth  # noqa: E402
+from mimic_bench.posterior import (  # noqa: E402
+    DEFAULT_LEVELS,
+    TRUTH_SUBSTEPS,
+    PosteriorError,
+    read_truth,
+)
 from mimic_bench.reduction import reducer_set_identity  # noqa: E402
 from mimic_bench.region import emulator_training, implausibility  # noqa: E402
 from mimic_bench.runfile import parse_template  # noqa: E402
@@ -85,6 +92,12 @@ SAGE16_SPEC = BENCH_DIR / "specs" / "sage16-calibration.yaml"
 SAGE26_SPEC = BENCH_DIR / "specs" / "sage26-calibration.yaml"
 SHAM_SPEC = BENCH_DIR / "specs" / "sham-calibration.yaml"
 EXAMPLE_RULE = BENCH_DIR / "specs" / "sage16-plant-rule.yaml"
+RANGE_RULES = (
+    # (the rule, the spec with a SubSteps range it is for)
+    ("sage16-substeps-plant-rule.yaml", "sage16-substeps-calibration.yaml"),
+    ("sage26-millennium-plant-rule.yaml", "sage26-millennium-calibration.yaml"),
+)
+"""The shipped plant rules over a SubSteps range, under ``specs/``."""
 SEED = 1327570842907815265938988023227171616451694205381
 """Fixed integer seed for the mapping-1 control."""
 
@@ -182,6 +195,75 @@ class TestControl(unittest.TestCase):
         rule, _ = load_rule(EXAMPLE_RULE, spec)
         self.assertEqual((rule.count, rule.numerics, rule.fixed), (1, (), None))
         self.assertEqual(rule.identifiable, ("SfrEfficiency", "BlackHoleGrowthRate"))
+
+
+class TestRangeRules(unittest.TestCase):
+    """The shipped rules over a SubSteps range, against the example rule and their specs."""
+
+    @classmethod
+    def setUpClass(cls):
+        specs = BENCH_DIR / "specs"
+        with mock.patch.dict(os.environ):
+            os.environ.pop(STORE_ENV, None)
+            cls.rules = [
+                (specs / rule, load_calibration_spec(specs / spec, REPO_ROOT))
+                for rule, spec in RANGE_RULES
+            ]
+
+    def test_only_the_points_identifiable_and_the_level_differ_from_the_example_rule(self):
+        """The declared differences have their stated values, and with them set to the example
+        rule's the two files are equal, so the domain, distances and every other bound are too."""
+        example = yaml.safe_load(EXAMPLE_RULE.read_text())
+        for path, _ in self.rules:
+            with self.subTest(path.name):
+                raw = yaml.safe_load(path.read_text())
+                points, recovery = raw["points"], raw["gates"]["recovery"]
+                self.assertEqual(raw["identifiable"], ["SfrEfficiency", "QuasarModeEfficiency"])
+                self.assertEqual((points["count"], points.pop("numerics")), (2, [1, 200]))
+                self.assertEqual(recovery["containment_level"], 0.9974)
+                raw["identifiable"] = example["identifiable"]
+                points["count"] = example["points"]["count"]
+                recovery["containment_level"] = example["gates"]["recovery"]["containment_level"]
+                self.assertEqual(raw, example)
+
+    def test_the_level_is_the_posteriors_and_its_comment_states_these_chances(self):
+        """With n searched parameters placed independently at two points, all pass a level p with
+        probability p^(2n): 0.08 at 0.90 and 0.94 at 0.9974 for n = 12, and 0.92 at 0.9974 for
+        n = 15."""
+        counts = [len(spec.parameters.searched) for _, spec in self.rules]
+        self.assertEqual(counts, [12, 15])
+        chances = [round(p ** (2 * n), 2) for p, n in ((0.90, 12), (0.9974, 12), (0.9974, 15))]
+        self.assertEqual(chances, [0.08, 0.94, 0.92])
+        stated = (
+            "all twelve of sage16's would pass 0.90 at both points about 8% of the time and 0.9974 "
+            "about 94% (92% for sage26's fifteen)"
+        )
+        for path, _ in self.rules:
+            with self.subTest(path.name):
+                words = " ".join(path.read_text().replace("#", " ").split())
+                self.assertIn(stated, words)
+                level = plant.parse_gates(yaml.safe_load(path.read_text())["gates"])
+                self.assertIn(level.containment_level, DEFAULT_LEVELS)
+
+    def test_plant_points_accepts_each_rule_and_plants_inside_its_domain(self):
+        for path, spec in self.rules:
+            with self.subTest(path.name):
+                out = tmp_path(self) / "points.json"
+                status, err = run(points_arguments(out, 7, rule=path, spec=spec.source))
+                self.assertEqual(status, 0, err)
+                points = json.loads(out.read_text())["points"]
+                self.assertEqual([point["numerics"] for point in points], [1, 200])
+                searched = {p.name: p.range for p in spec.parameters.searched}
+                for point in points:
+                    self.assertEqual(list(point["unit"]), list(searched))
+                    for name, (low, high) in searched.items():
+                        self.assertTrue(0.1 <= point["unit"][name] <= 0.9, name)
+                        self.assertTrue(low <= point["physical"][name] <= high, name)
+
+    def test_the_example_rule_is_refused_against_a_spec_with_a_range(self):
+        for _, spec in self.rules:
+            with self.assertRaisesRegex(PlantError, "points.numerics: missing"):
+                load_rule(EXAMPLE_RULE, spec)
 
 
 NAMES = ["a", "b", "c"]

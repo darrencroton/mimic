@@ -322,7 +322,7 @@ What `posterior-agree` prints after its verdict line, and what `plant-score.json
 
 ### The plant rule file
 
-A YAML file read by the strict loader: a missing or unknown key is refused, naming it. Every key is required but `points.fixed`, `gates` (which `plant points` ignores) and `gates.recovery.containment_level` (default 0.90); `points.numerics` is required exactly when the spec has a SubSteps range. `specs/sage16-plant-rule.yaml` is the rule for the shipped `sage16` spec, not a default.
+A YAML file read by the strict loader: a missing or unknown key is refused, naming it. Every key is required but `points.fixed`, `gates` (which `plant points` ignores) and `gates.recovery.containment_level` (default 0.90); `points.numerics` is required exactly when the spec has a SubSteps range. Three rules are shipped, each for one spec and none a default: `specs/sage16-plant-rule.yaml` for `sage16-calibration.yaml` (one point), `specs/sage16-substeps-plant-rule.yaml` for `sage16-substeps-calibration.yaml` and `specs/sage26-millennium-plant-rule.yaml` for `sage26-millennium-calibration.yaml` (each two points, at 1 and 200 substeps, with `containment_level: 0.9974`). The fits and the check that go with each spec, among them `specs/sage26-millennium-fit-core.yaml`, `specs/sage26-millennium-fit-driver.yaml` and `specs/sage26-millennium-check-heldback.yaml`, are listed in the manual's [The calibration spec](README.md#the-calibration-spec).
 
 | Key | Meaning |
 |---|---|

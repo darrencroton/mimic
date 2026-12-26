@@ -19,16 +19,22 @@ the sage26 spec end to end against the fake Mimic of ``tests/common.py``.
 ``specs/templates/sage26_millennium-fixed.yaml`` are checked against what they declare: the
 template is the package's ``sage26_millennium.yaml`` but for the fixed time-step scheme, and the
 spec's statistics, box, substep range and set sizes are those of
-``specs/sage16-substeps-calibration.yaml``.
+``specs/sage16-substeps-calibration.yaml``. Its fits and check (``sage26-millennium-fit-core.yaml``,
+``sage26-millennium-fit-driver.yaml``, ``sage26-millennium-check-heldback.yaml``) are the ``sage16``
+ones but for their names and ``sigma_disc``, and each ``sigma_disc`` is the root of the sum of the
+squares of the terms its comment lists.
 """
 
 import contextlib
+import copy
+import dataclasses
 import importlib.util
 import inspect
 import io
 import json
 import math
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -60,7 +66,10 @@ from mimic_bench.calibration_spec import (  # noqa: E402
     load_calibration_spec,
     with_box,
 )
-from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
+from mimic_bench.fit_definition import (  # noqa: E402
+    load_check_definition,
+    load_fit_definition,
+)
 from mimic_bench.metadata import read_parameter_ranges  # noqa: E402
 from mimic_bench.target_kinds import RESERVED_PARAMETERS  # noqa: E402
 
@@ -73,6 +82,20 @@ SAGE16_SUBSTEPS_SPEC = SPECS / "sage16-substeps-calibration.yaml"
 MILLENNIUM_SPEC = SPECS / "sage26-millennium-calibration.yaml"
 MILLENNIUM_TEMPLATE = SPECS / "templates" / "sage26_millennium-fixed.yaml"
 MILLENNIUM_SHIPPED = REPO_ROOT / "models/sage26/input/sage26_millennium.yaml"
+MILLENNIUM_DEFINITIONS = (
+    # (loader, the sage16 file, the sage26 file)
+    (load_fit_definition, SAGE16_FIT, SPECS / "sage26-millennium-fit-core.yaml"),
+    (
+        load_fit_definition,
+        SPECS / "sage16-fit-driver.yaml",
+        SPECS / "sage26-millennium-fit-driver.yaml",
+    ),
+    (
+        load_check_definition,
+        SPECS / "sage16-check-heldback.yaml",
+        SPECS / "sage26-millennium-check-heldback.yaml",
+    ),
+)
 SHAM_SPEC = SPECS / "sham-calibration.yaml"
 SHAM_FIT = SPECS / "sham-fit.yaml"
 EXTENSION = SPECS / "extensions" / "double_schechter.py"
@@ -493,6 +516,107 @@ class TestSage26MillenniumSpec(unittest.TestCase):
     def test_the_store_is_null(self):
         self.assertIsNone(self.raw["store"])
         self.assertIsNone(self.spec.declared_store)
+
+
+SURVEYS = "the scatter between surveys"
+BOX_OFFSET = "the partial-box offset"
+COSMOLOGY = "the cosmology residual"
+
+MILLENNIUM_TERMS = {
+    "smf_z0": ((0.010693, BOX_OFFSET), (0.030460, SURVEYS)),
+    "smf_z0_driver": ((0.010795, BOX_OFFSET), (0.030460, SURVEYS)),
+    "smf_z1p25": ((0.008471, BOX_OFFSET), (0.060243, COSMOLOGY), (0.0, SURVEYS)),
+    "smf_z2p25": ((0.0, BOX_OFFSET), (0.065393, COSMOLOGY), (0.0, SURVEYS)),
+    "sfrd": ((0.009052, BOX_OFFSET), (0.0381722, SURVEYS)),
+    "bhbm_z0": ((0.0, BOX_OFFSET),),
+}
+"""The measured terms of each sage26 discrepancy on Millennium, in dex, in their comment's order: the
+offsets measured for sage26, and the other terms the sage16 files'."""
+
+
+def discrepancy_comment(path: Path, statistic: str) -> tuple[str, list[tuple[float, str]], float]:
+    """What a definition file's comment states of one statistic's ``sigma_disc``.
+
+    Returns:
+        The terms inside its ``sqrt(...)``, as written; the ``(value, words)`` of each bullet
+        ``* value, words``; and the value the ``sqrt(...)`` is said to equal.
+    """
+    lines = path.read_text().splitlines()
+    block = []
+    for line in lines[lines.index(f"  - name: {statistic}") + 1 :]:
+        if line.startswith("    sigma_disc:"):
+            break
+        if line.startswith("    # "):
+            block.append(line.removeprefix("    # "))
+    root, stated = re.search(r"sqrt\((.*?)\) = ([0-9.]+[0-9]|0)\.", " ".join(block)).groups()
+    bullets = [re.fullmatch(r"\* ([0-9.]+), (.*)", line) for line in block]
+    return root, [(float(b[1]), b[2]) for b in bullets if b], float(stated)
+
+
+class TestSage26MillenniumDefinitions(unittest.TestCase):
+    """The sage26 fits and check on Millennium, against the sage16 ones over the same range."""
+
+    @classmethod
+    def setUpClass(cls):
+        with mock.patch.dict(os.environ):
+            os.environ.pop(STORE_ENV, None)
+            spec = load_calibration_spec(MILLENNIUM_SPEC, REPO_ROOT)
+            sage16 = load_calibration_spec(SAGE16_SUBSTEPS_SPEC, REPO_ROOT)
+        cls.pairs = [
+            (loader(mine, spec), loader(theirs, sage16))
+            for loader, theirs, mine in MILLENNIUM_DEFINITIONS
+        ]
+
+    def test_only_the_names_and_discrepancies_differ_from_the_sage16_ones(self):
+        """Every field of the loaded definitions, observed values and sigmas included, is equal
+        once ``name`` and ``sigma_disc`` are set aside, and so is all that their identities hash;
+        ``source``, ``spec`` and the identity follow from which files were read. Statistics are
+        compared by ``repr``, exact for a float, since a column outside the mask that the table
+        does not reach holds NaN."""
+
+        def without_discrepancy(statistics):
+            return [repr(dataclasses.replace(s, sigma_disc=0.0)) for s in statistics]
+
+        def hashed(definition):
+            document = copy.deepcopy(definition.identity_document)
+            del document["definition"]["name"]
+            for statistic in document["definition"]["statistics"]:
+                del statistic["sigma_disc"]
+            return document
+
+        apart = {"source", "spec", "identity", "identity_document", "name", "statistics"}
+        for mine, theirs in self.pairs:
+            with self.subTest(definition=mine.name):
+                self.assertEqual(mine.name, mine.source.stem)
+                for field in dataclasses.fields(mine):
+                    if field.name not in apart:
+                        ours, others = getattr(mine, field.name), getattr(theirs, field.name)
+                        self.assertEqual(ours, others, field.name)
+                self.assertEqual(
+                    without_discrepancy(mine.statistics), without_discrepancy(theirs.statistics)
+                )
+                self.assertEqual(hashed(mine), hashed(theirs))
+
+    def test_each_discrepancy_is_the_root_of_the_terms_its_comment_lists(self):
+        """The comment's ``sqrt(...)`` and its bullets hold the same terms, those of
+        :data:`MILLENNIUM_TERMS`, each bullet naming its source, and their root sum of squares, to
+        the six decimals written, is the value the comment states and the file declares."""
+        seen = []
+        for mine, _ in self.pairs:
+            for statistic in mine.statistics:
+                with self.subTest(statistic=statistic.name):
+                    seen.append(statistic.name)
+                    root, bullets, stated = discrepancy_comment(mine.source, statistic.name)
+                    terms = MILLENNIUM_TERMS[statistic.name]
+                    values = [value for value, _ in terms]
+                    written = [float(term.removesuffix("^2")) for term in root.split(" + ")]
+                    self.assertEqual(written, values)
+                    self.assertEqual([value for value, _ in bullets], values)
+                    for (_, words), (_, source) in zip(bullets, terms, strict=True):
+                        self.assertTrue(words.startswith(source), words)
+                    self.assertEqual(round(math.hypot(*values), 6), statistic.sigma_disc)
+                    self.assertEqual(stated, statistic.sigma_disc)
+        self.assertEqual(sorted(seen), sorted(MILLENNIUM_TERMS))
 
 
 class TestShamRanges(unittest.TestCase):
