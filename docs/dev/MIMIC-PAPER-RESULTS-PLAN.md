@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** Define the three results the Mimic paper rests on: for each, the question, the runs, the data and figures, the checks, and what counts as done.
-**Status:** Active, revised 2026-12-27. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: Mimic and the toolkits are made ready, v1.8 is released, and the owner then starts one campaign per result.
+**Status:** Active, revised 2026-12-27. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: Mimic and the toolkits are made ready, v1.8 is released, and the owner then starts the results one at a time. Results 1 and 2 are run from their definitions here; Result 3 is a campaign.
 
 | Result | Tools | Data today |
 |---|---|---|
@@ -11,7 +11,7 @@
 
 *Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `/Users/dcroton/Local/git-repos/campaigns/phase-g` on the Mac Studio.
 
-All three are run on the v1.8 release. Each ends as data on disk that one command can remake, so a figure can change without a new campaign.
+All three are run on the v1.8 release. Each ends as data on disk that one command can remake, so a figure can change without new runs.
 
 ---
 
@@ -27,7 +27,7 @@ All three are run on the v1.8 release. Each ends as data on disk that one comman
 | Boxes | mini-Millennium, micro-Uchuu, Millennium, mini-Uchuu, each whole |
 | Models | `halos-only`, `sage16`, `sage26` |
 | Output | The final snapshot only; every snapshot |
-| Ranks | Serial, and MPI at rank counts the brief sets for each machine |
+| Ranks | Serial, and MPI at rank counts agreed with the owner for each machine before the run |
 
 With serial and one MPI count that is 48 runs on each machine.
 
@@ -45,7 +45,7 @@ With serial and one MPI count that is 48 runs on each machine.
 **Practical.**
 - mini-Uchuu with every snapshot written is hundreds of GB, so `--scratch` points at a large volume.
 - Under MPI only rank 0's peak memory is recorded, and the table says so.
-- With the L-Halo readers, ranks share out whole tree files, so ranks beyond the file count sit idle (mini-Millennium has 8 files, micro-Uchuu 4). The brief's rank counts respect that.
+- With the L-Halo readers, ranks share out whole tree files, so ranks beyond the file count sit idle (mini-Millennium has 8 files, micro-Uchuu 4). The rank counts respect that.
 - `sage26` is the slow one: on the Mac Studio the full model took about 2 hours on Millennium and 3.8 on mini-Uchuu in the ladder, with up to three runs side by side.
 - The script clean-builds in its checkout, so nothing else is built there meanwhile.
 
@@ -75,7 +75,7 @@ With serial and one MPI count that is 48 runs on each machine.
 
 **Practical.** Use a fresh work directory: the driver refuses complete runs made by another executable. Compress the whole-box output and allow 1.6 TB (about 1.2 TB was used). The last run took 24.5 hours, of which the reduction, limited by the disk, took about 10.5: size the reducers by the disk, not the processors.
 
-**Done when** all 59 runs are made at the release commit, every check passes, the tables and figures are in the dossier, and the findings are read into the paper's claims.
+**Done when** all 59 runs are made at the release commit, every check passes, the tables and figures are in one results directory the paper can name, and the findings are read into the paper's claims.
 
 ---
 
@@ -149,9 +149,9 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 
 ---
 
-## What Every Brief Carries
+## What a Campaign Brief Carries
 
-Rules earlier campaigns paid for. Each brief states them or says why one does not apply.
+Rules earlier campaigns paid for. The brief states them or says why one does not apply.
 
 **Before launch**
 - Write each excluded product path exactly as `- product: <path>`, and check that `campaign-preflight` counts as many as were meant. Write the no-delete rule as one more bullet of the same section. The toolkit carries the Exclusions to every seat, so do not tell the Campaign Manager to copy them into node plans, as older briefs do. What a `product:` line cannot cover (git history, other checkouts, absolute paths) is a prompt rule unless a sandbox policy denies it.

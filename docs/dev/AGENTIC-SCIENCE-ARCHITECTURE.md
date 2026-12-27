@@ -265,7 +265,7 @@ Two facts to design around:
 
 ## The Road
 
-1. **Now: the Mimic paper.** Mimic and the toolkits are made ready, v1.8 is released, and three campaigns produce the results ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
+1. **Now: the Mimic paper.** Mimic and the toolkits are made ready, v1.8 is released, and the three results are run on it, the third as a campaign ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
 2. **Then:** a published paper the owner wants reproduced, then an open question.
 
 ### Designing a campaign that tests judgement
