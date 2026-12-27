@@ -1252,7 +1252,6 @@ JOIN_DIFFERENCES = {
     "mini-uchuu": [
         ("FeedbackReheatingEpsilon", "2.9", "3.0"),
         ("ReIncorporationFactor", "0.19", "0.15"),
-        ("RadioModeEfficiency", "0.0584", "0.054192"),
     ],
 }
 
@@ -1302,6 +1301,23 @@ class JoinControlTests(LadderCase):
                     ],
                 )
 
+    def test_join_that_differs_in_all_three_parameters_reports_each(self) -> None:
+        replace_text(
+            self.rung(JOIN, "mini-uchuu"),
+            "RadioModeEfficiency: 0.054192",
+            "RadioModeEfficiency: 0.0584",
+        )
+        result = self.judge("mini-uchuu")
+        self.passes(result)
+        self.assertEqual(
+            [item["parameter"] for item in result.differences],
+            ["FeedbackReheatingEpsilon", "ReIncorporationFactor", "RadioModeEfficiency"],
+        )
+        self.assertEqual(
+            result.differences[2],
+            {"parameter": "RadioModeEfficiency", "join": "0.0584", "join_control": "0.054192"},
+        )
+
     def test_fourth_parameter_changed_fails(self) -> None:
         replace_text(self.control(), "SfrEfficiency: 0.05", "SfrEfficiency: 0.06")
         self.fails(self.judge(), r"modules\.parameters\.SfrEfficiency is 0\.06 in the join cont", 1)
@@ -1342,7 +1358,7 @@ class JoinControlTests(LadderCase):
             1,
         )
         self.assertIn(
-            {"parameter": "RadioModeEfficiency", "join": "0.0584", "join_control": "0.08"},
+            {"parameter": "RadioModeEfficiency", "join": "0.054192", "join_control": "0.08"},
             result.differences,
         )
 

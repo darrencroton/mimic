@@ -10,6 +10,9 @@ Validates: each of the package's run files (models/sage26/input/sage26_*.yaml), 
            parameters with the same values and the same timestep keys (TIMESTEP_KEYS) as the
            mini-Millennium run file of its driver: sage26_mini-millennium.yaml for a vertical
            simulation package, sage26_mini-millennium-horizontal.yaml for a horizontal one.
+           Where a simulation package sets a parameter differently (PARAMETERS_BY_SIMULATION: the
+           mini-Uchuu values of SAGE26 Paper I), its run files must carry that value and every
+           other file the reference's.
            The driver is the file's simulation package's input.processing_order, read by
            scripts/discovery.py (package_processing_order), never inferred from a name.
            The model parameters are the keys the package's module_info.yaml files declare under
@@ -43,6 +46,8 @@ Test cases:
     - test_known_bad_horizontal_reference_is_caught: a copy of the horizontal reference with
       SfrEfficiency changed fails against the vertical reference, naming the copy, the vertical
       reference and the key
+    - test_known_bad_simulation_value_is_caught: a mini-Uchuu copy with GlobalBaryonFraction 0.17
+      instead of its package's 0.15 fails naming the copy and modules.parameters.GlobalBaryonFraction
     - test_known_bad_module_removed_is_caught: a copy with sage26_disk_instability removed from
       the galaxy_physics phase fails naming the copy and modules.phases.galaxy_physics
     - test_known_bad_scheme_removed_is_caught: a copy with the TimestepScheme line removed fails
@@ -90,6 +95,16 @@ NOT_COMPARED = {
     "output": "the output directory path and the output snapshots, which differ by simulation, "
     "and the output file's name and format, which say where and how a run writes, not what the "
     "model computes",
+}
+
+# The parameters a simulation package sets differently from the references, which every other run
+# file takes. SAGE26 Paper I (Bradley et al. 2026, Table 2) uses a cosmic baryon fraction of 0.15
+# and a radio-mode efficiency of 0.08 on mini-Uchuu; sage26 normalises the Bondi-Hoyle rate by
+# RadioModeEfficiency / h, so that is 0.08 x 0.6774.
+MINI_UCHUU_PARAMETERS = {"GlobalBaryonFraction": 0.15, "RadioModeEfficiency": 0.054192}
+PARAMETERS_BY_SIMULATION = {
+    "mini-uchuu": MINI_UCHUU_PARAMETERS,
+    "mini-uchuu-horizontal": MINI_UCHUU_PARAMETERS,
 }
 
 # The modules block's parameter section, compared key by key over the declared parameters so a
@@ -150,13 +165,14 @@ def as_value(value):
     return (type(value).__name__, value)
 
 
-def differences_from(document, reference, parameters):
+def differences_from(document, reference, parameters, overrides=None):
     """The keys at which a run file's timestep keys, modules block and parameters differ.
 
     Args:
         document: the run file's contents
         reference: the contents of the file it is compared with
         parameters: the declared model parameters (declared_parameters())
+        overrides: parameter values expected of the document in place of the reference's
 
     Returns:
         A list of (key, detail), empty when the two agree.
@@ -189,6 +205,7 @@ def differences_from(document, reference, parameters):
 
     values = modules.get(PARAMETERS_SECTION) or {}
     reference_values = reference_modules.get(PARAMETERS_SECTION) or {}
+    reference_values = {**reference_values, **(overrides or {})}
     for key in sorted(set(values) - parameters):
         found.append((f"modules.parameters.{key}", "declared by no module_info.yaml"))
     for key in sorted(parameters):
@@ -225,7 +242,8 @@ def differences(run_file, parameters):
         if key not in compared and key not in NOT_COMPARED:
             found.append((key, "a top-level key neither compared nor listed in NOT_COMPARED"))
 
-    found.extend(differences_from(document, load_yaml(reference_file), parameters))
+    overrides = PARAMETERS_BY_SIMULATION.get(simulation)
+    found.extend(differences_from(document, load_yaml(reference_file), parameters, overrides))
     return reference_file, found
 
 
@@ -348,6 +366,18 @@ def test_known_bad_parameter_value_is_caught():
     assert_caught(copy, "modules.parameters.SfrEfficiency")
 
 
+def test_known_bad_simulation_value_is_caught():
+    """A copy of the mini-Uchuu run file with the reference's baryon fraction, not the one its
+    simulation package sets, fails naming the key."""
+    copy = known_bad_copy(
+        "simulation",
+        INPUT_DIR / "sage26_mini-uchuu.yaml",
+        "    GlobalBaryonFraction: 0.15 ",
+        "    GlobalBaryonFraction: 0.17 ",
+    )
+    assert_caught(copy, "modules.parameters.GlobalBaryonFraction")
+
+
 def test_known_bad_module_removed_is_caught():
     """A copy of the horizontal Millennium run file with sage26_disk_instability removed from
     galaxy_physics fails, naming the phase."""
@@ -383,6 +413,7 @@ def main():
                 test_known_bad_parameter_value_is_caught,
                 test_known_bad_parameter_type_is_caught,
                 test_known_bad_horizontal_reference_is_caught,
+                test_known_bad_simulation_value_is_caught,
                 test_known_bad_module_removed_is_caught,
                 test_known_bad_scheme_removed_is_caught,
             ],

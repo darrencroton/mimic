@@ -427,10 +427,7 @@ class GeneratedOnce(unittest.TestCase):
                 for key, value in control["modules"]["parameters"].items()
                 if value != join["modules"]["parameters"][key]
             }
-            expected = {"FeedbackReheatingEpsilon", "ReIncorporationFactor"}
-            if box == "mini-uchuu":
-                expected.add("RadioModeEfficiency")
-            self.assertEqual(changed, expected, box)
+            self.assertEqual(changed, {"FeedbackReheatingEpsilon", "ReIncorporationFactor"}, box)
             self.assertEqual(
                 control["output"]["output_directory"],
                 f"experiments/lab-ladder/work/runs/{box}/{JOIN_CONTROL}/output",

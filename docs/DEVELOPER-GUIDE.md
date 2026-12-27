@@ -2341,7 +2341,7 @@ Required fields:
 | Field | Description |
 | --- | --- |
 | `name` | Generated C field name |
-| `type` | C/Python type: `int`, `float`, `double`, `long long`, the vector types `vec3_float` and `vec3_int`, or the per-snapshot array types `float_per_snapshot` and `double_per_snapshot`, one element per entry of the compiled simulation's snapshot list (see [Per-Snapshot Array Properties](#per-snapshot-array-properties)). Only a galaxy property may be per-snapshot; generation refuses the type on a core or simulation halo property. A per-snapshot property may not declare `init_repeat`, `output_convert`, `output_transform`, `sentinels` or `reservoir`, takes `init_source` `default` only and `output_source` `galaxy_property` only (each may be omitted), and, when written, is refused if its `units` need an output conversion from the reference basis (for example `1e10 Msun` rather than `1e10 Msun/h`), since it is written as held; each refusal names the property and the key or the units. Its `range`, when given, applies to every element |
+| `type` | C/Python type: `int`, `float`, `double`, `long long`, the vector types `vec3_float` and `vec3_int` (halo properties only), or the per-snapshot array types `float_per_snapshot` and `double_per_snapshot`, one element per entry of the compiled simulation's snapshot list (see [Per-Snapshot Array Properties](#per-snapshot-array-properties)). Only a galaxy property may be per-snapshot; generation refuses the type on a core or simulation halo property. A per-snapshot property may not declare `init_repeat`, `output_convert`, `output_transform`, `sentinels` or `reservoir`, takes `init_source` `default` only and `output_source` `galaxy_property` only (each may be omitted), and, when written, is refused if its `units` need an output conversion from the reference basis (for example `1e10 Msun` rather than `1e10 Msun/h`), since it is written as held; each refusal names the property and the key or the units. Its `range`, when given, applies to every element |
 | `units` | Output unit label; the property's in-memory unit is the reference basis unless a module stores it otherwise, and an `output_convert` or `output_transform` can make the written value differ from the held one (see [Units and the Reference Basis](#units-and-the-reference-basis)) |
 | `description` | Human-readable meaning |
 | `output` | Whether the property is written to output |
@@ -2390,7 +2390,7 @@ Common fields:
 | `snapshot_number` | Current snapshot index |
 | `substep_number` | Zero-based substep index |
 | `num_substeps` | Active substep count for this timestep; fixed from `SubSteps` or scheme-derived |
-| `time_interval` | Full snapshot interval |
+| `time_interval` | Full snapshot interval, in internal units; a halo's own interval, `dT`, is held in the same units, whatever its output label says |
 | `substep_dt` | Shared substep duration; model packages may provide per-object helpers for integration |
 | `central_index` | Index of Type 0 central in the FoF workspace |
 | `central_galaxy` | Pointer to Type 0 central |

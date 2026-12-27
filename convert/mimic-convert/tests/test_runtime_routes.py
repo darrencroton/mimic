@@ -30,7 +30,8 @@ class RuntimeRoutesTests(unittest.TestCase):
             for route in runtime_routes.ROUTES:
                 self.assertIn(route.source_format, text)
                 self.assertIn("{} {}, {}".format(*route[:3]), text)
-                self.assertIn(" and ".join(route.models), text)
+            self.assertIn("complete, halos-only, sage16 and sage26; ", text)
+            self.assertIn("consistent_trees_ascii, complete, halos-only and sage16; ", text)
             self.assertIn(runtime_routes.SPEC_ANCHOR, text)
             self.assertIn(runtime_routes.FULL_UCHUU_NOT_CLAIMED, text)
         self.assertIn("a conversion is not a validated route", notice)

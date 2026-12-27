@@ -55,7 +55,7 @@ modules:
     - sage26_record_transition_state: process_full_halo
   parameters:
     ReionizationOn: 1
-    GlobalBaryonFraction: 0.17
+    GlobalBaryonFraction: 0.15
     Reionization_z0: 8.0
     Reionization_zr: 7.0
     CGMrecipeOn: 0
@@ -79,7 +79,7 @@ modules:
     ReIncorporationFactor: 0.19
     RamPressureStrippingOn: 0
     AGNrecipe: 2
-    RadioModeEfficiency: 0.0584
+    RadioModeEfficiency: 0.054192
     BlackHoleGrowthRate: 0.015
     QuasarModeEfficiency: 0.005
     RecycleFraction: 0.43

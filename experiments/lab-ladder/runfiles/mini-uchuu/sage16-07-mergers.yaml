@@ -37,7 +37,7 @@ modules:
       - sage_starburst_feedback: process_per_event
   post_timestep:
   parameters:
-    GlobalBaryonFraction: 0.17
+    GlobalBaryonFraction: 0.15
     SfrEfficiency: 0.05
     StarFormingDiskFactor: 3.0
     FeedbackReheatingEpsilon: 3.0

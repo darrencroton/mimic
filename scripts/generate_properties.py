@@ -363,6 +363,12 @@ def validate_property(prop: Dict[str, Any], category: str) -> None:
             )
         validate_reservoir_mapping(prop)
 
+    if category == "galaxy" and TYPE_MAP[prop["type"]]["is_array"] and not is_per_snapshot(prop):
+        raise ValueError(
+            f"Property '{name}' has type '{prop['type']}', which only a halo property may use; "
+            "declare a galaxy vector as three scalar properties"
+        )
+
 
 # Keys a per-snapshot property may not declare. Its array is held, inherited and
 # written as it is: no per-snapshot reset, no conversion or transform on output, no

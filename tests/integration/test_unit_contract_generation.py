@@ -849,6 +849,17 @@ def test_per_snapshot_type_is_refused_on_halo_and_catalogue_properties():
         )
 
 
+def test_vector_type_is_refused_on_galaxy_properties():
+    for prop_type in ("vec3_float", "vec3_int"):
+        _expect_refusal(
+            ["'Vector'", f"'{prop_type}'", "only a halo property"],
+            f"galaxy {prop_type}",
+            validate_property,
+            _galaxy_prop("Vector", prop_type),
+            "galaxy",
+        )
+
+
 _GENERATED_PROGRAM = r"""
 #include <stdio.h>
 #include <string.h>
@@ -1140,6 +1151,7 @@ def main():
             test_per_snapshot_refused_keys_and_values_are_named,
             test_per_snapshot_units_must_need_no_output_conversion,
             test_per_snapshot_type_is_refused_on_halo_and_catalogue_properties,
+            test_vector_type_is_refused_on_galaxy_properties,
             test_generated_per_snapshot_code_compiles_and_runs,
             test_length_helper_counts_the_packages_snapshot_lists,
             test_length_helper_counts_as_read_snap_list_does,

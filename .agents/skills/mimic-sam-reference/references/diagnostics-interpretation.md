@@ -29,7 +29,7 @@ These four use only halo properties and must look right with *any* model, even `
 | `halo_occupation` | Galaxies per halo vs halo mass | Monotonic rise; 1 galaxy at low Mvir, tens–hundreds in clusters | `ThresholdSatDisruption`, merger clock physics |
 | `cold_gas_function` / `gas_mass_function` | Number density vs ColdGas | Schechter-like; massive gas disks rarer than massive stellar systems | `SfrEfficiency` (drains cold gas), cooling/AGN balance |
 | `baryonic_mass_function` | Number density vs StellarMass+ColdGas | Schechter-like, slightly above the SMF | Same as SMF |
-| `baryon_fraction` | Total baryons / Mvir vs Mvir | Approaches `GlobalBaryonFraction` (0.17) in clusters; strongly suppressed below ~10^11 Msun (SN ejection + reionization) | `GlobalBaryonFraction` sets the ceiling; SN parameters set the low-mass dip |
+| `baryon_fraction` | Total baryons / Mvir vs Mvir | Approaches `GlobalBaryonFraction` (0.17; 0.15 on mini-Uchuu) in clusters; strongly suppressed below ~10^11 Msun (SN ejection + reionization) | `GlobalBaryonFraction` sets the ceiling; SN parameters set the low-mass dip |
 | `baryonic_tully_fisher` | Baryonic mass vs Vmax | Tight power law (slope ~4 in log-log) | Gross offsets indicate unit/h errors before physics errors |
 | `specific_sfr` | sSFR vs StellarMass | Bimodal: star-forming ridge near sSFR ~ 10^-10 yr^-1 plus a quiescent cloud at high mass | AGN parameters grow the quiescent cloud; `SfrEfficiency` moves the ridge |
 | `quiescent_fraction` | Fraction of low-sSFR galaxies vs StellarMass | Rises from ~0 at low mass to ~1 at high mass | `RadioModeEfficiency`, `AGNrecipe` — AGN feedback is what quenches massive galaxies |
@@ -37,7 +37,7 @@ These four use only halo properties and must look right with *any* model, even `
 | `bulge_mass_fraction` | BulgeMass/StellarMass vs StellarMass | Disk-dominated at low mass → bulge-dominated at high mass | `ThresholdMajorMerger`, disk-instability chain |
 | `gas_fraction` | ColdGas/(ColdGas+StellarMass) vs StellarMass | Falls with mass; dwarfs gas-rich, giants gas-poor | `SfrEfficiency`, SN reheating |
 | `metallicity` | Gas metallicity vs StellarMass | Rises with mass, flattens near ~solar at high mass | `Yield` sets the normalization (metallicity ∝ Yield to first order); SN ejection sets the low-mass slope; `RecycleFraction`, `FracZleaveDisk` secondary |
-| `mass_reservoir_scatter` | All reservoirs vs Mvir per galaxy | Each reservoir occupies its expected band; no negatives, no reservoir exceeding 0.17×Mvir | Everything — this is the best single-glance accounting check |
+| `mass_reservoir_scatter` | All reservoirs vs Mvir per galaxy | Each reservoir occupies its expected band; no negatives, no reservoir exceeding `GlobalBaryonFraction`×Mvir | Everything — this is the best single-glance accounting check |
 
 ## Evolution figures (multiple snapshots)
 

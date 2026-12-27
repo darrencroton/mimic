@@ -265,7 +265,7 @@ Two facts to design around:
 
 ## The Road
 
-1. **Now: the Mimic paper.** Mimic and the toolkits are made ready, v1.8 is released, and the three results are run on it, the third as a campaign ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
+1. **Now: the Mimic paper.** Mimic and the toolkits are made ready, v1.8 is released, and the three results follow, the third first and as a campaign ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
 2. **Then:** a published paper the owner wants reproduced, then an open question.
 
 ### Designing a campaign that tests judgement
@@ -302,10 +302,10 @@ Smaller campaigns to slot in where a gap needs one:
 6. `sage16` and `sage26` are published models and stay so. Forks are not released as new published models.
 7. The Campaign Manager defines the standard of a fit where the owner delegates it, records it before the runs it governs and never loosens it. The owner writes none in advance and judges it with the results (2026-12-17). The brief grants this in so many words.
 8. The paper is its own run, bound to its workspace, and not a node of a science campaign.
+9. The model-builder plan is retired to `archive/dev-plans/MIMIC-MODEL-BUILDER-PLAN.md`; its eight requirements become, word for word, the clauses of the next build brief (2026-12-27). The campaigns `sage26` and `lab-build` have exercised that class.
 
 **Open:**
 
 1. **Where the bench lives.** Inside Mimic (2026-11-12), reopened if a second simulator becomes a named consumer. Recommended: stay, with new bench work behind the adapter seam, so that a move to a library of its own is a relocation.
-2. **Retiring the model-builder plan.** Recommended: retire [it](MIMIC-MODEL-BUILDER-PLAN.md), with its eight requirements carried, word for word, as the clauses of a build brief. The campaigns `sage26` and `lab-build` have exercised that class.
-3. **A catalogue of evidence clauses.** Whether ai-agent-science keeps one, seeded from the table under [The Standard of Evidence](#the-standard-of-evidence).
-4. **Where this document lives** once a second subject exists.
+2. **A catalogue of evidence clauses.** Whether ai-agent-science keeps one, seeded from the table under [The Standard of Evidence](#the-standard-of-evidence).
+3. **Where this document lives** once a second subject exists.

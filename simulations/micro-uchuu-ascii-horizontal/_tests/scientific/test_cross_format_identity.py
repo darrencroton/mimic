@@ -139,8 +139,9 @@ PROVENANCE_ATTR_PATHS = {
 #:
 #: "<field> description", one per PINNED_DESCRIPTIONS entry: the FieldMetadata row of every
 #: HDF5 file and the run-local output_schema.json field carry the HEAD text instead of the
-#: baseline's. UniqueGalaxyID's gained the created-record namespace (strictly negative IDs) and
-#: Mvir's now says which mass each row holds. Nothing else about either property changed.
+#: baseline's. UniqueGalaxyID's gained the created-record namespace (strictly negative IDs),
+#: Mvir's says which mass each row holds and dT's states its unit in memory and in output. Nothing
+#: else about these properties changed.
 #: "MinDynamicSubsteps attribute": run metadata recorded under /RunProperties that
 #: the baseline does not carry; the galaxies do not depend on its presence.
 #: field name -> the exact description text (at BASELINE_COMMIT, at HEAD).
@@ -158,6 +159,10 @@ PINNED_DESCRIPTIONS = {
         "Virial mass (M200c definition)",
         "Virial mass: the catalogue's halo mass for a FoF central where non-negative, "
         "else particle count times particle mass",
+    ),
+    "dT": (
+        "Time elapsed since progenitor snapshot (lookback time difference)",
+        "Lookback time since progenitor; (Mpc/h)/(km/s) in memory, Myr/h in output",
     ),
 }
 PERMITTED_DELTAS = (

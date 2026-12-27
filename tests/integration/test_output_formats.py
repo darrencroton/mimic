@@ -995,6 +995,52 @@ def test_format_equivalence():
     print(f"  Size ratio (HDF5/binary): {size_ratio:.2f}x")
 
 
+def test_output_snapshots_sharing_a_redshift_name():
+    """
+    Test that two output snapshots whose redshifts agree to three decimals are refused
+    for binary output, which names its files by that text, and accepted for HDF5
+
+    Expected: binary exits non-zero naming both snapshots; hdf5 runs
+    """
+    print("Testing output snapshots that share a redshift file name...")
+
+    if not MIMIC_EXE.exists():
+        raise TestSkipped("Mimic not built")
+    not_applicable_if_selected_package_is_horizontal("binary galaxy output")
+
+    param_file = core_input_file("test_binary.yaml")
+    with open(param_file) as handle:
+        config = yaml.safe_load(handle)
+    with open(resolve_sim_config_path(config["simulation"]["config"], param_file)) as handle:
+        a_list_path = REPO_ROOT / yaml.safe_load(handle)["input"]["snapshot_list_file"]
+    a_list = a_list_path.read_text().split()
+    a_list[-2:] = ["0.9999", "1.0"]  # z = 0.0001 and 0, both "0.000"
+    pair = [len(a_list) - 2, len(a_list) - 1]
+
+    with tempfile.TemporaryDirectory() as temp:
+        temp_dir = Path(temp)
+        (temp_dir / "shared.a_list").write_text("\n".join(a_list) + "\n")
+        config["input"]["snapshot_list_file"] = str(temp_dir / "shared.a_list")
+        config["output"]["snapshot_list"] = pair
+        config["output"]["output_directory"] = str(temp_dir)
+        for output_format in ("binary", "hdf5"):
+            if output_format == "hdf5" and not check_hdf5_support():
+                continue
+            config["output"]["output_format"] = output_format
+            run_file = temp_dir / f"{output_format}.yaml"
+            run_file.write_text(yaml.safe_dump(config))
+            returncode, stdout, stderr = run_mimic(run_file)
+            output = stdout + stderr
+            if output_format == "binary":
+                assert returncode != 0, "binary output sharing a file name must be refused"
+                expected = f"Output snapshots {pair[0]} and {pair[1]} both have redshift 0.000"
+                assert expected in output, output
+            else:
+                assert returncode == 0, output
+
+    print("  ✓ Refused for binary output, accepted for HDF5")
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     print(f"Repository root: {REPO_ROOT}")
@@ -1018,6 +1064,7 @@ def main():
             test_unique_id_contract,
             test_hdf5_unique_galaxy_id_multiplier_provenance,
             test_format_equivalence,
+            test_output_snapshots_sharing_a_redshift_name,
         ],
         "Output Formats (test_output_formats.py)",
     )

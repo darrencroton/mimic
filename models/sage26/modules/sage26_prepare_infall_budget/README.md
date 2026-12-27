@@ -31,7 +31,7 @@ Prepares the baryon infall budget for each FoF system, following SAGE26's `infal
 
 ## Parameters
 
-- `GlobalBaryonFraction` (required, in (0, 1]): the cosmic baryon fraction, used for a central whose `HaloBaryonFraction` is unset. The shipped run files use 0.17.
+- `GlobalBaryonFraction` (required, in (0, 1]): the cosmic baryon fraction, used for a central whose `HaloBaryonFraction` is unset. The shipped run files use 0.17, and the mini-Uchuu files 0.15.
 - `CGMrecipeOn` (required, 0 or 1; any other value or a missing key fails initialisation): 1 enables the CGM reservoir and the regime-dependent migration; 0 folds all CGM into the central's hot gas. The shipped run files use 1.
 
 ## Notes

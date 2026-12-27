@@ -36,7 +36,7 @@ Because the FoF central is normally processed earlier in the galaxy loop, it has
 
 ## Parameters
 
-- `GlobalBaryonFraction` (required, in (0, 1]): used where the satellite's `HaloBaryonFraction` is unset. The shipped run files use 0.17.
+- `GlobalBaryonFraction` (required, in (0, 1]): used where the satellite's `HaloBaryonFraction` is unset. The shipped run files use 0.17, and the mini-Uchuu files 0.15.
 - `CGMrecipeOn` (required, 0 or 1): 1 (the shipped value) selects source and destination by regime; 0 strips hot gas to hot gas.
 
 A missing key or a value outside the accepted range fails initialisation naming the parameter.

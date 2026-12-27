@@ -48,7 +48,7 @@ class Route(NamedTuple):
 
 #: The evidenced routes, in the spec table's order.
 ROUTES: Tuple[Route, ...] = (
-    Route("mini-Millennium", "lhalo_binary", COMPLETE, ("halos-only", "sage16")),
+    Route("mini-Millennium", "lhalo_binary", COMPLETE, ("halos-only", "sage16", "sage26")),
     Route("micro-Uchuu", "lhalo_binary", COMPLETE, ("halos-only",)),
     Route("micro-Uchuu", "consistent_trees_hdf5", COMPLETE, ("halos-only",)),
     Route("Millennium", "lhalo_binary", COMPLETE, ("halos-only",)),
@@ -60,9 +60,9 @@ ROUTES: Tuple[Route, ...] = (
 
 def _route_clause(route: Route) -> str:
     """One route as ``<simulation> <format>, <coverage>, <models>``."""
-    return "{} {}, {}, {}".format(
-        route.simulation, route.source_format, route.coverage, " and ".join(route.models)
-    )
+    *others, last = route.models
+    models = "{} and {}".format(", ".join(others), last) if others else last
+    return "{} {}, {}, {}".format(route.simulation, route.source_format, route.coverage, models)
 
 
 def runtime_notice() -> str:

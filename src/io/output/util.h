@@ -17,6 +17,9 @@
  * here rather than relying on every includer reaching types.h first. */
 #include "types.h"
 
+/** printf format of the redshift in a binary output file name */
+#define BINARY_REDSHIFT_FORMAT "%1.3f"
+
 /**
  * @brief   Build the path of one binary output file (one file per snapshot per filenr)
  *

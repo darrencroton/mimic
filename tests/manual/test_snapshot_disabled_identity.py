@@ -127,12 +127,13 @@ EMPTY_LIST_LABEL = f"metadata/{RUN_FILE_NAME}: added 'post_snapshot: []' line"
 
 #: The pinned content deltas against the current reference, field name -> (reference text, HEAD
 #: text). The core UniqueGalaxyID property's description gained the created-record namespace
-#: (strictly negative IDs), and Mvir's now says which mass each row holds. Every HDF5 file's
-#: FieldMetadata row and the run-local output_schema.json field carry the second text where the
-#: reference carries the first, and output_schema.json's ``source_md5`` (the digest of the property
-#: metadata) follows them. Nothing else about either property, the table or the schema may differ.
-#: Separately, this reference predates the ``RunProperties/MinDynamicSubsteps`` attribute, which
-#: only HEAD's master file holds; the shared comparison names it (``CANDIDATE_ONLY_ATTRIBUTES``).
+#: (strictly negative IDs), Mvir's now says which mass each row holds, and dT's states its unit in
+#: memory and in output. Every HDF5 file's FieldMetadata row and the run-local output_schema.json
+#: field carry the second text where the reference carries the first, and output_schema.json's
+#: ``source_md5`` (the digest of the property metadata) follows them. Nothing else about these
+#: properties, the table or the schema may differ. Separately, this reference predates the
+#: ``RunProperties/MinDynamicSubsteps`` attribute, which only HEAD's master file holds; the shared
+#: comparison names it (``CANDIDATE_ONLY_ATTRIBUTES``).
 PINNED_DESCRIPTIONS = {
     "UniqueGalaxyID": (
         "Persistent run-scoped unique galaxy identifier across all snapshots "
@@ -147,6 +148,10 @@ PINNED_DESCRIPTIONS = {
         "Virial mass (M200c definition)",
         "Virial mass: the catalogue's halo mass for a FoF central where non-negative, "
         "else particle count times particle mass",
+    ),
+    "dT": (
+        "Time elapsed since progenitor snapshot (lookback time difference)",
+        "Lookback time since progenitor; (Mpc/h)/(km/s) in memory, Myr/h in output",
     ),
 }
 DESCRIPTION_LABEL = "RunProperties/FieldMetadata: pinned descriptions"

@@ -44,10 +44,11 @@
 static hid_t hdf5_snapshot_array_tids[HDF5_SNAPSHOT_ARRAY_TID_CAPACITY];
 static int hdf5_snapshot_array_tid_count = 0;
 
-/* HDF5 array type of the three-float vector properties (the generated field definitions name it
- * for every such field). Created by calc_hdf5_props() and closed by free_hdf5_ids(), for the same
- * reason as the per-snapshot array types; negative while none is open. */
+/* HDF5 array types of the three-element vector properties (the generated field definitions name
+ * one for every such field). Created by calc_hdf5_props() and closed by free_hdf5_ids(), for the
+ * same reason as the per-snapshot array types; negative while none is open. */
 static hid_t array3f_tid = -1;
+static hid_t array3i_tid = -1;
 
 /* Records per Galaxies chunk: at most HDF5_CHUNK_MAX_RECORDS, and no more than fit in
  * HDF5_CHUNK_TARGET_BYTES, so a chunk of a wide record still fits HDF5's default 1 MiB
@@ -93,8 +94,9 @@ void calc_hdf5_props(void) {
   HDF5_dst_size = sizeof(struct HaloOutput);
 
   array3f_tid = H5Tarray_create(H5T_NATIVE_FLOAT, 1, (hsize_t[]){3});
-  if (array3f_tid < 0) {
-    FATAL_ERROR("Failed to create the HDF5 array type of three-float vector properties");
+  array3i_tid = H5Tarray_create(H5T_NATIVE_INT, 1, (hsize_t[]){3});
+  if (array3f_tid < 0 || array3i_tid < 0) {
+    FATAL_ERROR("Failed to create the HDF5 array types of three-element vector properties");
   }
 
 /* AUTO-GENERATED: Set property count and allocate arrays */
@@ -464,6 +466,10 @@ void free_hdf5_ids(void) {
   if (array3f_tid >= 0) {
     H5Tclose(array3f_tid);
     array3f_tid = -1;
+  }
+  if (array3i_tid >= 0) {
+    H5Tclose(array3i_tid);
+    array3i_tid = -1;
   }
 
   myfree(HDF5_field_types);

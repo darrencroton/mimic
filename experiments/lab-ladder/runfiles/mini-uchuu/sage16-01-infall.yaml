@@ -24,4 +24,4 @@ modules:
       - sage_satellite_stripping: process_by_galaxy
   post_timestep:
   parameters:
-    GlobalBaryonFraction: 0.17
+    GlobalBaryonFraction: 0.15

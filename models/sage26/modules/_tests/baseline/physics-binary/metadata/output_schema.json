@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "905be5ad853effcb46fbfca252e19660",
+  "source_md5": "bcd0849b7ad4714383bf08baadf1430d",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -75,7 +75,7 @@
       "offset": 24,
       "size": 8,
       "units": "Myr/h",
-      "description": "Time elapsed since progenitor snapshot (lookback time difference)"
+      "description": "Lookback time since progenitor; (Mpc/h)/(km/s) in memory, Myr/h in output"
     },
     {
       "name": "Len",

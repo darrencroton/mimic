@@ -24,9 +24,9 @@
 #include "vertical/reader.h" /* enum InputProcessingOrder only (the ProcessingOrder field), never the active reader pointer */
 
 void output_path_binary(char *buf, size_t size, int filenr, int snap_index) {
-  int written =
-      snprintf(buf, size, "%s/%s_z%1.3f_%d", MimicConfig.OutputDir, MimicConfig.OutputFileBaseName,
-               MimicConfig.ZZ[MimicConfig.ListOutputSnaps[snap_index]], filenr);
+  int written = snprintf(buf, size, "%s/%s_z" BINARY_REDSHIFT_FORMAT "_%d", MimicConfig.OutputDir,
+                         MimicConfig.OutputFileBaseName,
+                         MimicConfig.ZZ[MimicConfig.ListOutputSnaps[snap_index]], filenr);
   if (written < 0 || (size_t)written >= size) {
     FATAL_ERROR("Binary output path too long (filenr %d, snapshot index %d)", filenr, snap_index);
   }

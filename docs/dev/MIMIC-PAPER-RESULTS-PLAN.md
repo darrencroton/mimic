@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** Define the three results the Mimic paper rests on: for each, the question, the runs, the data and figures, the checks, and what counts as done.
-**Status:** Active, revised 2026-12-27. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: Mimic and the toolkits are made ready, v1.8 is released, and the owner then starts the results one at a time. Results 1 and 2 are run from their definitions here; Result 3 is a campaign.
+**Status:** Active, revised 2026-12-27. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: Mimic and the toolkits are made ready, v1.8 is released, and the owner then starts the results one at a time, in the order 3, 2, 1. Results 1 and 2 are run from their definitions here; Result 3 is a campaign.
 
 | Result | Tools | Data today |
 |---|---|---|
@@ -11,7 +11,7 @@
 
 *Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `/Users/dcroton/Local/git-repos/campaigns/phase-g` on the Mac Studio.
 
-All three are run on the v1.8 release. Each ends as data on disk that one command can remake, so a figure can change without new runs.
+Result 3 runs first, on v1.8. Results 2 and 1 follow, in that order, on *the final version*: v1.8, or the release that closes Result 3 if it changed Mimic ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#phase-5-the-three-results) says why). Each ends as data on disk that one command can remake, so a figure can change without new runs.
 
 ---
 
@@ -68,8 +68,10 @@ With serial and one MPI count that is 48 runs on each machine.
 **Checks.** The ladder's own (79 in the last run), all passing, from one commit.
 
 **What the text must say.**
+- The boxes' parameters are those of SAGE26 Paper I: the baryon fraction is 0.17 on the Millennium boxes and 0.15 on mini-Uchuu, for both packages. The tables of 2026-12-24 used 0.17 on mini-Uchuu.
+- `sage26` is the SAGE26 code at v1.1.2, not the model as Paper I ran it: v1.1.x added ram-pressure stripping, which the last rung isolates, and corrected factors of h and conservation.
 - This is one path through the physics, and the order of the steps matters.
-- The first `sage26` rung differs from the last `sage16` rung in parameter values as well as in code: `FeedbackReheatingEpsilon` (2.9 against 3.0) and `ReIncorporationFactor` (0.19 against 0.15) on every box, and on mini-Uchuu also `RadioModeEfficiency`, where 0.0584 equals `sage16`'s 0.08 times h on the Millennium boxes but not on mini-Uchuu, which would need 0.0542. The join control, at `sage16`'s values, separates parameters from code.
+- The first `sage26` rung differs from the last `sage16` rung in parameter values as well as in code: `FeedbackReheatingEpsilon` (2.9 against 3.0) and `ReIncorporationFactor` (0.19 against 0.15) on every box. `RadioModeEfficiency` is the same in effect, `sage26`'s being `sage16`'s 0.08 times the box's h. The join control, at `sage16`'s values, separates parameters from code.
 - Where the star formation rung lies above the baryon line, the excess is satellites: with centrals alone no bin does.
 - By eye, the shipped `sage26` lies above Baldry et al. (2008) at the high-mass end on Millennium. Quantify this before it is written.
 

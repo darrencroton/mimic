@@ -27,9 +27,11 @@
 #include "globals.h"
 #include "memory.h"          /* For mymalloc_cat, myfree */
 #include "module_registry.h" /* PhaseModuleConfig and processing-mode helpers */
+#include "numeric.h"
 #include "proto.h"
 #include "rate_integrator.h"   /* enum RateScheme, RATE_DEFAULT_*, RATE_MIN_REJECTIONS_PER_STEP */
 #include "horizontal/reader.h" /* horizontal_reader_lookup, struct HorizontalReader */
+#include "output/util.h"       /* BINARY_REDSHIFT_FORMAT */
 #include "vertical/forest_distribution.h" /* forest_distribution_scheme_from_string */
 #include "vertical/reader.h"              /* vertical_reader_lookup, struct VerticalReader */
 #include "types.h"
@@ -84,6 +86,7 @@ static void parse_modules_section(yaml_document_t *doc, yaml_node_t *section);
 static void validate_and_postprocess(void);
 static void parse_simulation_config_file(const char *fname);
 static void validate_output_snapshots(void);
+static void validate_binary_output_names(void);
 static enum InputProcessingOrder parse_processing_order(const char *value);
 static enum TimestepScheme parse_timestep_scheme(const char *value);
 static void validate_substep_count(const char *key, int value);
@@ -2061,6 +2064,7 @@ static void validate_and_postprocess(void) {
 
   read_snap_list();
   validate_output_snapshots();
+  validate_binary_output_names();
 
   /* Log summary */
   int total_modules =
@@ -2108,6 +2112,38 @@ static void validate_output_snapshots(void) {
     for (int j = 0; j < i; j++) {
       if (MimicConfig.ListOutputSnaps[j] == snap) {
         FATAL_ERROR("output.snapshot_list contains duplicate snapshot %d", snap);
+      }
+    }
+  }
+}
+
+/**
+ * @brief   Refuse binary output of two snapshots that would be written to one file.
+ *
+ * A binary output file is named by its snapshot's redshift as formatted text, so two requested
+ * snapshots sharing that text would leave only the second on disk.
+ */
+static void validate_binary_output_names(void) {
+  if (MimicConfig.OutputFormat != output_binary) {
+    return;
+  }
+
+  for (int i = 1; i < MimicConfig.NOUT; i++) {
+    const int snap = MimicConfig.ListOutputSnaps[i];
+    char name[32];
+    /* The redshift as init() will compute ZZ, which is not filled yet */
+    snprintf(name, sizeof(name), BINARY_REDSHIFT_FORMAT,
+             safe_div(1.0, MimicConfig.AA[snap], 0.0) - 1);
+    for (int j = 0; j < i; j++) {
+      const int other = MimicConfig.ListOutputSnaps[j];
+      char other_name[32];
+      snprintf(other_name, sizeof(other_name), BINARY_REDSHIFT_FORMAT,
+               safe_div(1.0, MimicConfig.AA[other], 0.0) - 1);
+      if (strcmp(name, other_name) == 0) {
+        FATAL_ERROR("Output snapshots %d and %d both have redshift %s to three decimals, so their "
+                    "binary output files would share a name; drop one from output.snapshot_list "
+                    "or set output.output_format to hdf5",
+                    other, snap, name);
       }
     }
   }
