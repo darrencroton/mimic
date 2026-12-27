@@ -9,7 +9,7 @@
 | [2. The module ladder](#result-2-the-module-ladder) | Ready | A complete set from 2026-12-24, made before v1.8 and not yet read into the paper |
 | [3. Recalibration](#result-3-recalibration-when-the-numerics-change) | The core changes and the definitions are in; the campaign's first milestone makes the instrument precise enough | The `sage16` baseline at 10 substeps only |
 
-*Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `/Users/dcroton/Local/git-repos/campaigns/phase-g` on the Mac Studio.
+*Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `/Users/dcroton/Local/campaigns/phase-g` on the Mac Studio.
 
 Result 3 runs first, on v1.8. Results 2 and 1 follow, in that order, on *the final version*: v1.8, or the release that closes Result 3 if it changed Mimic ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#phase-5-the-three-results) says why). Each ends as data on disk that one command can remake, so a figure can change without new runs.
 
@@ -144,7 +144,7 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 - **Give `sage26` a larger `--timeout-s`** than the default 900 s, which it passes at roughly 115 to 125 substeps.
 - **Expect `plant run` to stop when a posterior does not converge.** All three planted posteriors kept from phase G stopped short by the bench's own rule, one after 1,000,000 steps, and the control passed by comparing independent posteriors (`plant score --independent-region`). Plan for that route at both points.
 - A benchmark is about 1,750 runs, and a posterior takes hours (4.9 measured). Phase G's exit test, one calibration from signed definitions to parameters, took about four and a half days.
-- Put the run store on the internal SSD, or on LaCie Big when space matters, never on Scratch (`--store` or `MIMIC_BENCH_STORE`). Eight `sage16` runs at once on Millennium files 0 to 7 at 10 substeps took 143 to 159 s each on Scratch in phase G, 26 s on LaCie Big and 19 to 23 s on the SSD (2026-12-26; Mimic's own time, without the bench's reduction).
+- Put the run store on the internal SSD, or on LaCieBig when space matters, never on Scratch (`--store` or `MIMIC_BENCH_STORE`). Eight `sage16` runs at once on Millennium files 0 to 7 at 10 substeps took 143 to 159 s each on Scratch in phase G, 26 s on LaCieBig and 19 to 23 s on the SSD (2026-12-26; Mimic's own time, without the bench's reduction).
 - Literature access is allowed, through ai-agent-science's `literature`, `frame` and `readers` skills, to re-derive the fork's laws for example. The frozen targets are not reopened.
 
 **Done when** every milestone has banked its result or been refused with its reasons, the findings are signed off, and they are read into the paper's claims.
