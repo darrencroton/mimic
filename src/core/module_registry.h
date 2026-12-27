@@ -210,7 +210,7 @@ int module_system_refuse_unread_parameters(void);
  * 0. In the rate phase (a phase under modules.phases whose entries are all
  *    PROCESSING_MODE_RATES; at most one per run), the substep's rate segment:
  *    each component of the workspace (the whole group when a configured
- *    transfer goes to the central or a module reads it, else each galaxy) is
+ *    transfer takes from or goes to the central or a module reads it, else each galaxy) is
  *    gathered, integrated and written back on success (rate_assembly.h), every
  *    law running as RUNNING_CALLBACK_RATE inside the phase's event-dispatch
  *    window. A failed segment is fatal. The rate phase runs no other pass.

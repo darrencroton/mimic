@@ -530,8 +530,8 @@ MILLENNIUM_TERMS = {
     "sfrd": ((0.009052, BOX_OFFSET), (0.0381722, SURVEYS)),
     "bhbm_z0": ((0.0, BOX_OFFSET),),
 }
-"""The measured terms of each sage26 discrepancy on Millennium, in dex, in their comment's order: the
-offsets measured for sage26, and the other terms, which do not depend on the model, those of the
+"""The measured terms of each sage26 discrepancy on Millennium, in dex, in their comment's order:
+the offsets measured for sage26, and the other terms, which do not depend on the model, those of the
 sage16 files."""
 
 

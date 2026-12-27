@@ -2,8 +2,8 @@
 
 * A known-good control reproduces, under design mapping 1, the one point a stored points file
   holds for the shipped ``sage16`` spec, the example rule and one seed.
-* The two rules for a ``SubSteps`` range are the example rule but for the points' count and substeps,
-  ``identifiable`` and the containment level, and ``plant points`` plants both.
+* The two rules for a ``SubSteps`` range are the example rule but for the points' count and
+  substeps, ``identifiable`` and the containment level, and ``plant points`` plants both.
 * The selection function is checked on hand-built candidates: each rule rejects a candidate for its
   own reason and accepts a neighbour just on the other side of its threshold.
 * The rule file is strict, the output is one set of bytes per seed, and the command refuses what it
