@@ -1,7 +1,7 @@
 # Mimic Development Pathway
 
 **Purpose:** The entry point for the work still to do: the goal, what is next, and what remains, in order.
-**Status:** Active · last revised 2026-12-27 · **Phase 4, the release of v1.8, is next**.
+**Status:** Active · last revised 2026-12-27 · v1.8 is released; **Phase 5, the three results, is next**, starting with Result 3.
 
 Finished work is not described here. What Mimic is and does is in the guides, the package READMEs and `CHANGELOG.md`; how it got there is in git history and, on the owner's machines, `archive/dev-plans/`.
 
@@ -25,7 +25,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 ## What Is Next
 
-**[Phase 4](#phase-4-release-v18), the release of v1.8, is next.** Everything it needs is on `main`. The owner may first run one pass over the [backlog](MIMIC-BACKLOG.md) for anything obvious or valuable to put in the release; nothing there blocks it.
+**[Phase 5](#phase-5-the-three-results), the three results, is next, and Result 3 is the first.** v1.8 was released on 2026-12-27 (tag `v1.8`, commit `4c7d62a4`), and Zenodo archived it. The owner starts each result.
 
 | Phase | Work | State |
 |---|---|---|
@@ -33,20 +33,13 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 | 1 | Mimic: the general capabilities the results need | Done (2026-12-27) |
 | 2 | The toolkits: ai-agent-coder and ai-agent-science | Done (2026-12-27) |
 | 3 | A brief and rehearsal for every result | Dropped as a phase (2026-12-27): only Result 3 needs them, and they open it in Phase 5 |
-| [4](#phase-4-release-v18) | Release v1.8 | **Next** |
-| [5](#phase-5-the-three-results) | The three results, in the order 3, 2, 1, each started by the owner | After 4 |
+| 4 | Release v1.8 | Done (2026-12-27) |
+| [5](#phase-5-the-three-results) | The three results, in the order 3, 2, 1, each started by the owner | **Next** |
 | [6](#phase-6-the-paper) | The paper: results in, figures, text, submission | After each result |
 
 ---
 
 ## Remaining Work
-
-### Phase 4: Release v1.8
-
-1. **Optional, the owner's choice: one backlog pass.** Take only what is obvious or valuable, and leave the rest where it is.
-2. **Release,** by the recipe in the backlog's [Release](MIMIC-BACKLOG.md#release) section.
-
-Done when the tag is published, Zenodo has archived it, and the concept DOI is in `CITATION.cff` and the README.
 
 ### Phase 5: The three results
 

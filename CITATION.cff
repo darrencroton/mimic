@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you use Mimic in your research, please cite it as below, together with the papers of the model package you use (each package's README lists them)."
 title: "Mimic"
 type: software
+doi: 10.5281/zenodo.25675803
 authors:
   - family-names: Croton
     given-names: Darren
