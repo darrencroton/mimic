@@ -19,6 +19,9 @@ Validates:
     transfers by module name, then declaration order, and the emitted tables and
     header are byte-identical when the modules are discovered in reverse or another
     order, or alongside a module without rates:
+  - test_record_defaults_and_central_sink: an omitted from_record or to_record generates the
+    same tables as self, and a sink with from_record: central is accepted by both tools and
+    changes that member of its descriptor alone
   - test_removed_property_fails_generation: removing a property a transfer names
     makes the generator's validation fail, naming the transfer
   - test_tables_name_reservoirs_by_symbol: every transfer end and observer property
@@ -185,6 +188,26 @@ def _central_to_external(m, p):
 
 def _bad_to_record(m, p):
     find_transfer(m, "test_rate_stripping", "ejection")["to_record"] = "neighbour"
+
+
+def _bad_from_record(m, p):
+    find_transfer(m, "test_rate_stripping", "ejection")["from_record"] = "neighbour"
+
+
+def _from_record_list(m, p):
+    find_transfer(m, "test_rate_stripping", "ejection")["from_record"] = ["central"]
+
+
+def _external_from_central(m, p):
+    find_transfer(m, "test_rate_supply", "infall")["from_record"] = "central"
+
+
+def _central_into_itself(m, p):
+    find_transfer(m, "test_rate_stripping", "central_drain")["to"] = "RateFixtureHot"
+
+
+def _central_to_row(m, p):
+    del find_transfer(m, "test_rate_stripping", "central_drain")["to_record"]
 
 
 def _duplicate_name(m, p):
@@ -455,6 +478,46 @@ REFUSALS = [
         "test_rate_stripping",
         "ejection",
         "has to_record 'neighbour'",
+        1,
+    ),
+    (
+        "from_record not self or central",
+        _bad_from_record,
+        "test_rate_stripping",
+        "ejection",
+        "has from_record 'neighbour'",
+        1,
+    ),
+    (
+        "from_record a list",
+        _from_record_list,
+        "test_rate_stripping",
+        "ejection",
+        "has from_record ['central']",
+        1,
+    ),
+    (
+        "from_record central with from external",
+        _external_from_central,
+        "test_rate_supply",
+        "infall",
+        "from_record: central with from: external",
+        1,
+    ),
+    (
+        "the central's reservoir into itself",
+        _central_into_itself,
+        "test_rate_stripping",
+        "central_drain",
+        "moves 'RateFixtureHot' into itself on the same record",
+        1,
+    ),
+    (
+        "from the central to the evaluated row",
+        _central_to_row,
+        "test_rate_stripping",
+        "central_drain",
+        "has from_record: central with to_record: self",
         1,
     ),
     (
@@ -775,6 +838,7 @@ RAW_RATE_FIELDS = [
     ("test_rate_supply", ("transfers", 2, "name")),
     ("test_rate_supply", ("transfers", 2, "from")),
     ("test_rate_supply", ("transfers", 2, "to")),
+    ("test_rate_supply", ("transfers", 2, "from_record")),
     ("test_rate_supply", ("transfers", 2, "to_record")),
     ("test_rate_feedback", ("transfers", 1, "slaved_to")),
     ("test_rate_formation", ("observers",)),
@@ -851,6 +915,7 @@ def test_global_index_order():
         ("test_rate_formation", "star_formation"),
         ("test_rate_stripping", "stripping"),
         ("test_rate_stripping", "ejection"),
+        ("test_rate_stripping", "central_drain"),
         ("test_rate_supply", "infall"),
         ("test_rate_supply", "infall_tracer"),
         ("test_rate_supply", "cooling"),
@@ -875,6 +940,39 @@ def test_global_index_order():
             render_rate_contracts_h(order, "0" * 32) == reference_header
         ), f"{label}: emitted rate_contracts.h changed with discovery order"
     print(f"  ✓ global index and emitted text identical over {len(orders)} discovery orders")
+
+
+def test_record_defaults_and_central_sink():
+    """An omitted from_record or to_record generates what self does; a sink may leave the central.
+
+    The tables of the fixtures are byte-identical with every omitted record spelt out as self,
+    and an ejection given from_record: central passes both tools and changes that member alone.
+    """
+    omitted = fixture_modules()
+    explicit = copy.deepcopy(omitted)
+    for module in explicit.values():
+        for transfer in module["rates"]["transfers"]:
+            transfer.setdefault("from_record", "self")
+            transfer.setdefault("to_record", "self")
+    tables = generate_rate_table_definitions(list(omitted.values()))
+    assert tables == generate_rate_table_definitions(list(explicit.values()))
+
+    central = copy.deepcopy(omitted)
+    find_transfer(central, "test_rate_stripping", "ejection")["from_record"] = "central"
+    props = fixture_properties()
+    assert generator_errors(central, props) == [], generator_errors(central, props)
+    assert validator_errors(central, props) == [], validator_errors(central, props)
+    changed = [
+        (old.strip(), new.strip())
+        for old, new in zip(
+            tables, generate_rate_table_definitions(list(central.values())), strict=True
+        )
+        if old != new
+    ]
+    assert changed == [
+        (".from_record = RATE_RECORD_SELF,", ".from_record = RATE_RECORD_CENTRAL,")
+    ], changed
+    print("  ✓ omitted records generate self; a sink out of the central changes from_record only")
 
 
 def test_removed_property_fails_generation():
@@ -1260,6 +1358,7 @@ def main():
             test_unknown_keys_refused,
             test_validator_exit_codes,
             test_global_index_order,
+            test_record_defaults_and_central_sink,
             test_removed_property_fails_generation,
             test_tables_name_reservoirs_by_symbol,
             test_production_generation_has_no_rate_table,

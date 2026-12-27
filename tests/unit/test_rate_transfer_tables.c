@@ -7,7 +7,7 @@
  * test_rate_stripping):
  * - Each module's generated registration carries every declared transfer in
  *   declaration order, with its name, kind, reservoir table indices for both
- *   ends, recipient record and coefficient index constant; every declared
+ *   ends, donor and recipient records and coefficient index constant; every declared
  *   observer; a reads_central flag that is false; and the rates callback bound
  *   with no FoF or snapshot callback
  * - The slaved source test_rate_feedback.yield resolves to the global index of
@@ -75,39 +75,43 @@ struct ExpectedTransfer {
   enum RateTransferKind kind;
   int from; /**< Reservoir index symbol or RATE_TRANSFER_EXTERNAL */
   int to;   /**< Reservoir index symbol or RATE_TRANSFER_EXTERNAL */
+  enum RateTransferRecord from_record;
   enum RateTransferRecord to_record;
   const char *slaved_to; /**< Declared master, or NULL */
 };
 
+#define SELF RATE_RECORD_SELF
+#define CENTRAL RATE_RECORD_CENTRAL
+
 static const struct ExpectedTransfer SUPPLY[] = {
     {"infall", TEST_RATE_SUPPLY_TRANSFER_INFALL, RATE_TRANSFER_SOURCE, RATE_TRANSFER_EXTERNAL,
-     RESERVOIR_INDEX_RateFixtureHot, RATE_TRANSFER_TO_SELF, NULL},
+     RESERVOIR_INDEX_RateFixtureHot, SELF, SELF, NULL},
     {"infall_tracer", TEST_RATE_SUPPLY_TRANSFER_INFALL_TRACER, RATE_TRANSFER_SOURCE,
-     RATE_TRANSFER_EXTERNAL, RESERVOIR_INDEX_RateFixtureHotTracer, RATE_TRANSFER_TO_SELF, NULL},
+     RATE_TRANSFER_EXTERNAL, RESERVOIR_INDEX_RateFixtureHotTracer, SELF, SELF, NULL},
     {"cooling", TEST_RATE_SUPPLY_TRANSFER_COOLING, RATE_TRANSFER_INTERNAL,
-     RESERVOIR_INDEX_RateFixtureHot, RESERVOIR_INDEX_RateFixtureCold, RATE_TRANSFER_TO_SELF, NULL},
+     RESERVOIR_INDEX_RateFixtureHot, RESERVOIR_INDEX_RateFixtureCold, SELF, SELF, NULL},
 };
 
 static const struct ExpectedTransfer FORMATION[] = {
     {"star_formation", TEST_RATE_FORMATION_TRANSFER_STAR_FORMATION, RATE_TRANSFER_INTERNAL,
-     RESERVOIR_INDEX_RateFixtureCold, RESERVOIR_INDEX_RateFixtureStars, RATE_TRANSFER_TO_SELF,
-     NULL},
+     RESERVOIR_INDEX_RateFixtureCold, RESERVOIR_INDEX_RateFixtureStars, SELF, SELF, NULL},
 };
 
 static const struct ExpectedTransfer FEEDBACK[] = {
     {"reheating", TEST_RATE_FEEDBACK_TRANSFER_REHEATING, RATE_TRANSFER_INTERNAL,
-     RESERVOIR_INDEX_RateFixtureCold, RESERVOIR_INDEX_RateFixtureHot, RATE_TRANSFER_TO_SELF, NULL},
+     RESERVOIR_INDEX_RateFixtureCold, RESERVOIR_INDEX_RateFixtureHot, SELF, SELF, NULL},
     {"yield", TEST_RATE_FEEDBACK_TRANSFER_YIELD, RATE_TRANSFER_SLAVED_SOURCE,
-     RATE_TRANSFER_EXTERNAL, RESERVOIR_INDEX_RateFixtureColdTracer, RATE_TRANSFER_TO_SELF,
+     RATE_TRANSFER_EXTERNAL, RESERVOIR_INDEX_RateFixtureColdTracer, SELF, SELF,
      "test_rate_formation.star_formation"},
 };
 
 static const struct ExpectedTransfer STRIPPING[] = {
     {"stripping", TEST_RATE_STRIPPING_TRANSFER_STRIPPING, RATE_TRANSFER_INTERNAL,
-     RESERVOIR_INDEX_RateFixtureHot, RESERVOIR_INDEX_RateFixtureHot, RATE_TRANSFER_TO_CENTRAL,
-     NULL},
+     RESERVOIR_INDEX_RateFixtureHot, RESERVOIR_INDEX_RateFixtureHot, SELF, CENTRAL, NULL},
     {"ejection", TEST_RATE_STRIPPING_TRANSFER_EJECTION, RATE_TRANSFER_SINK,
-     RESERVOIR_INDEX_RateFixtureCold, RATE_TRANSFER_EXTERNAL, RATE_TRANSFER_TO_SELF, NULL},
+     RESERVOIR_INDEX_RateFixtureCold, RATE_TRANSFER_EXTERNAL, SELF, SELF, NULL},
+    {"central_drain", TEST_RATE_STRIPPING_TRANSFER_CENTRAL_DRAIN, RATE_TRANSFER_INTERNAL,
+     RESERVOIR_INDEX_RateFixtureHot, RESERVOIR_INDEX_RateFixtureCold, CENTRAL, CENTRAL, NULL},
 };
 
 #define COUNT_OF(array) ((int)(sizeof(array) / sizeof((array)[0])))
@@ -164,6 +168,8 @@ static int check_module_table(const struct Module *module, const char *name,
     TEST_ASSERT_EQUAL(got->from, exp->from, msg);
     snprintf(msg, sizeof(msg), "%s.%s: to is the declared reservoir index", name, exp->name);
     TEST_ASSERT_EQUAL(got->to, exp->to, msg);
+    snprintf(msg, sizeof(msg), "%s.%s: from_record", name, exp->name);
+    TEST_ASSERT_EQUAL(got->from_record, exp->from_record, msg);
     snprintf(msg, sizeof(msg), "%s.%s: to_record", name, exp->name);
     TEST_ASSERT_EQUAL(got->to_record, exp->to_record, msg);
     snprintf(msg, sizeof(msg), "%s.%s: global index lies in the global transfer index", name,
@@ -260,7 +266,7 @@ int test_feedback_table(void) {
 
 /**
  * @test    test_stripping_table
- * @brief   test_rate_stripping: a transfer onto the central's record and a sink
+ * @brief   test_rate_stripping: a transfer onto the central's record, a sink and one out of it
  */
 int test_stripping_table(void) {
   return check_module_table(&test_rate_stripping_module, "test_rate_stripping", STRIPPING,
@@ -310,7 +316,7 @@ int test_global_order_by_module_then_declaration(void) {
     TEST_ASSERT(transfers[0].global_index > previous_last, msg);
     previous_last = transfers[module->num_rate_transfers - 1].global_index;
   }
-  TEST_ASSERT(MIMIC_RATE_TRANSFER_COUNT >= 8, "the global index holds at least the eight fixture "
+  TEST_ASSERT(MIMIC_RATE_TRANSFER_COUNT >= 9, "the global index holds at least the nine fixture "
                                               "transfers");
   return TEST_PASS;
 }
@@ -471,24 +477,29 @@ int test_feedback_law(void) {
 
 /**
  * @test    test_stripping_law
- * @brief   Stripping zero on a Type 0 row and constant elsewhere; constant ejection
+ * @brief   Stripping and the central's drain zero on a Type 0 row; constant ejection
  *
- * Parameters: stripping 0.7, ejection 0.15.
+ * Parameters: stripping 0.7, ejection 0.15, central drain 0.5. Elsewhere the
+ * stripping is constant and the drain is 0.5 times the row's hot fraction.
  */
 int test_stripping_law(void) {
-  static const char *const names[] = {"TestRateStrippingRate", "TestRateStrippingEjectionRate"};
-  static const double values[] = {0.7, 0.15};
+  static const char *const names[] = {"TestRateStrippingRate", "TestRateStrippingEjectionRate",
+                                      "TestRateStrippingCentralDrainRate"};
+  static const double values[] = {0.7, 0.15, 0.5};
   set_params(names, values, COUNT_OF(names));
-  TEST_ASSERT_EQUAL(test_rate_stripping_init(), 0, "init reads the two parameters");
+  TEST_ASSERT_EQUAL(test_rate_stripping_init(), 0, "init reads the three parameters");
 
-  /* Type -> {stripping, ejection} */
+  /* {Type, Hot, Cold} -> {stripping, ejection, central_drain} */
   static const struct {
     int type;
-    double want[2];
+    double hot;
+    double cold;
+    double want[3];
   } rows[] = {
-      {0, {0.0, 0.15}}, /* central: nothing to strip onto itself */
-      {1, {0.7, 0.15}}, /* satellite */
-      {2, {0.7, 0.15}}, /* orphan */
+      {0, 3.0, 2.0, {0.0, 0.15, 0.0}},   /* central: neither strips nor drains itself */
+      {1, 3.0, 2.0, {0.7, 0.15, 0.3}},   /* satellite: 0.5 * 3 / (3 + 2) */
+      {2, 1.0, 3.0, {0.7, 0.15, 0.125}}, /* orphan: 0.5 * 1 / (1 + 3) */
+      {1, 0.0, 0.0, {0.7, 0.15, 0.0}},   /* a satellite with no gas has no hot fraction */
   };
   struct RateContext ctx = make_context();
   char msg[200];
@@ -496,8 +507,8 @@ int test_stripping_law(void) {
     struct Halo halo;
     struct GalaxyData galaxy;
     make_row(&halo, &galaxy, rows[r].type, 10.0);
-    galaxy.RateFixtureHot = 3.0;
-    galaxy.RateFixtureCold = 2.0;
+    galaxy.RateFixtureHot = rows[r].hot;
+    galaxy.RateFixtureCold = rows[r].cold;
     double coefficients[TEST_RATE_STRIPPING_NUM_TRANSFERS] = {0.0};
     snprintf(msg, sizeof(msg), "row %d: the law succeeds", r);
     TEST_ASSERT_EQUAL(test_rate_stripping_rates(&ctx, &halo, coefficients), 0, msg);

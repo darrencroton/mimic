@@ -371,7 +371,8 @@ struct RateContext {
    *
    * Non-NULL only for a module that declares `reads_central: true`; for every
    * other module it is NULL, so a law that did not declare the read cannot
-   * depend on another record. The pointee is core-owned scratch: read it, never
+   * depend on another record; a transfer to or from the central does not
+   * declare it. The pointee is core-owned scratch: read it, never
    * write it, and never retain the pointer past the callback.
    */
   const struct Halo *central;
@@ -398,14 +399,17 @@ enum RateTransferKind {
 };
 
 /**
- * @brief   Which record receives a transfer
+ * @brief   Which record holds one end of a transfer
  *
- * Declared as `to_record` (`self`, the default, or `central`); a transfer to
- * external has no recipient record and is always RATE_TRANSFER_TO_SELF.
+ * Declared as `from_record` for the donor and `to_record` for the recipient
+ * (`self`, the default, or `central`); an external end has no record and is
+ * always RATE_RECORD_SELF. An internal transfer never runs from the central to
+ * the evaluated row. scripts/module_modes.py mirrors the names
+ * (TRANSFER_RECORDS).
  */
 enum RateTransferRecord {
-  RATE_TRANSFER_TO_SELF,    /**< The evaluated row's own record */
-  RATE_TRANSFER_TO_CENTRAL, /**< The FoF central's record (on the central, its own) */
+  RATE_RECORD_SELF,    /**< The evaluated row's own record */
+  RATE_RECORD_CENTRAL, /**< The FoF central's record (on the central, its own) */
 };
 
 /**
@@ -438,6 +442,13 @@ struct RateTransfer {
   /** Recipient: a reservoir table index (a tracer only for a source), or RATE_TRANSFER_EXTERNAL */
   int to;
 
+  /**
+   * Record the transfer takes from. With RATE_RECORD_CENTRAL the law is still
+   * evaluated on every row, and its coefficient is a specific rate on the
+   * central's reservoir, over the central's time interval
+   */
+  enum RateTransferRecord from_record;
+
   /** Record that receives the transfer */
   enum RateTransferRecord to_record;
 
@@ -452,7 +463,8 @@ struct RateTransfer {
  * @brief   One observer a process_rates module declares (generated, read-only)
  *
  * An observer accumulates the committed amount of one of its module's
- * transfers into a property of reservoir kind `observer`.
+ * transfers into a property of reservoir kind `observer`, on the row whose law
+ * was evaluated, also when the transfer took from the central.
  */
 struct RateObserver {
   /** Reservoir table index of the observer property */

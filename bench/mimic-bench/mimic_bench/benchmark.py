@@ -127,7 +127,13 @@ from mimic_bench.searches import (
     search_settings,
 )
 from mimic_bench.sensitivity import SensitivityError
-from mimic_bench.store import KEY_FAILED, KEY_REUSED, KEY_VERIFIED, RUN_TIMEOUT_S
+from mimic_bench.store import (
+    KEY_FAILED,
+    KEY_REUSED,
+    KEY_VERIFIED,
+    RUN_TIMEOUT_S,
+    check_run_arguments,
+)
 from mimic_bench.store_files import StoreError, StoreLock, write_atomic
 from mimic_bench.store_inputs import run_time_inputs
 from mimic_bench.swarm import START_RULE_VERSION
@@ -629,7 +635,8 @@ def benchmark_command(
         ValidationError: If the fit declares a validation criterion and the emulator has no
             passing record or a failed one under it, and ``allow_unvalidated`` is not given, or a
             record is refused (before any run).
-        StoreError: If the executable is missing or an input cannot be read (before any run).
+        StoreError: If ``timeout_s`` is not positive, the executable is missing or an input cannot
+            be read (before any run).
         StoreLockedError: If the store is locked before any set is stored.
         BenchmarkStopped: If a round stops (a refusal of the store or a reader, a fatal error of
             the run, or run keys or run-time inputs that changed), or a step after the searches is
@@ -640,6 +647,7 @@ def benchmark_command(
     seeds = check_seeds(seeds)
     check_swarm_settings(0, 1 if size is None else size, generations)
     check_search_settings(starts, start_separation, polish_max_iterations, polish_max_runs)
+    check_run_arguments(workers, timeout_s, None)
     thresholds = check_thresholds(score_null_fraction, width_threshold, r_threshold)
     spec = load_calibration_spec(Path(spec_path), Path(repo_root))
     fit = load_fit_definition(Path(fit_path), spec)

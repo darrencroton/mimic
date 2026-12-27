@@ -851,7 +851,10 @@ class TestBenchmarkCommand(BenchmarkCase):
         round's message."""
         real = searches_module.run_round
 
+        limits = []
+
         def fatal(spec, sets, **keywords):
+            limits.append(keywords["timeout_s"])
             result = real(spec, sets, **keywords)
             changed = {
                 name: dataclasses.replace(ran, status=2, errors=("simulated input change",))
@@ -860,8 +863,9 @@ class TestBenchmarkCommand(BenchmarkCase):
             return dataclasses.replace(result, sets=changed, errors=("simulated input change",))
 
         with mock.patch.object(searches_module, "run_round", fatal):
-            status, out, err = self.main(*self.QUICK)
+            status, out, err = self.main(*self.QUICK, "--timeout-s", "60")
         self.assertEqual(status, 2, err + out)
+        self.assertEqual(limits, [60.0])
         for named in ("seed 1", "generation 1", "simulated input change"):
             self.assertIn(named, err)
         self.assertEqual(self.benchmark_files(), [])
@@ -1020,6 +1024,9 @@ class TestBenchmarkCommand(BenchmarkCase):
                 status, _, err = self.main(*arguments, region=region)
                 self.assertEqual(status, 1, err)
                 self.assertRegex(err, named)
+        status, _, err = self.main("--timeout-s", "0")
+        self.assertEqual(status, 2, err)
+        self.assertRegex(err, "--timeout-s.*0")
         usage = io.StringIO()
         with contextlib.redirect_stderr(usage), self.assertRaises(SystemExit) as caught:
             cli.main(["benchmark", "--spec", str(self.spec_path), "--starts", "two"])

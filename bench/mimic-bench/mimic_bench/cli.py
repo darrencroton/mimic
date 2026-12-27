@@ -303,6 +303,7 @@ def _run_benchmark(args: argparse.Namespace) -> int:
         polish_max_iterations=args.polish_max_iterations,
         polish_max_runs=args.polish_max_runs,
         workers=args.workers,
+        timeout_s=args.timeout_s,
         width_threshold=args.width_threshold,
         r_threshold=args.r_threshold,
         score_null_fraction=args.score_null_fraction,
@@ -849,6 +850,7 @@ def build_parser() -> argparse.ArgumentParser:
         f"{DEFAULT_POLISH_MAX_RUNS})",
     )
     bench.add_argument("--workers", type=_count(1), default=8, help="runs at once (default 8)")
+    _add_timeout(bench, "one run")
     bench.add_argument(
         "--score-null-fraction",
         type=float,

@@ -10,8 +10,8 @@ tests/framework/rate_fixture.py):
     master file only; with no rate phase neither is written anywhere
   - test_rate_transfers_rows: RateTransfers holds one row per configured transfer in global
     transfer order (module name, then declaration order), each row's module, transfer, ends,
-    recipient record, kind and slaved master as the fixtures' module_info.yaml declare them, and
-    every partition file holds the master's rows
+    donor and recipient records, kind and slaved master as the fixtures' module_info.yaml
+    declare them, and every partition file holds the master's rows
   - test_rate_integration_settings: RateIntegration's attributes record the scheme, the four
     numeric keys, check_purity and the method string as the run file set them, under both
     schemes
@@ -150,6 +150,7 @@ def _expected_transfer_rows():
                     transfer["name"],
                     transfer["from"],
                     transfer["to"],
+                    transfer.get("from_record", "self"),
                     transfer.get("to_record", "self"),
                     kind,
                     transfer.get("slaved_to", ""),
@@ -161,7 +162,7 @@ def _expected_transfer_rows():
 def _transfer_rows(path):
     with h5py.File(path, "r") as handle:
         data = handle[RATE_TRANSFERS][:]
-    fields = ("module", "transfer", "from", "to", "to_record", "kind", "master")
+    fields = ("module", "transfer", "from", "to", "from_record", "to_record", "kind", "master")
     return [tuple(row[field].decode() for field in fields) for row in data]
 
 

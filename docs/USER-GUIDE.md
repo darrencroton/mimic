@@ -744,7 +744,7 @@ A per-snapshot array property is one member of the `Galaxies` table, so h5py giv
 Per-file HDF5 output contains:
 
 ```text
-/RunProperties/
+/RunProperties/           # @UniqueGalaxyIDMultiplier (and @SeedAllSubhalos = 1 when on)
   Version/                # @version (git describe: the release tag, e.g. v1.2), @git_commit,
                           # @git_branch, @git_date, @build_date, @hdf5_format_version
   EnabledModules
@@ -764,7 +764,7 @@ The master HDF5 file, `model.hdf5`, contains run metadata plus external links to
 
 ```text
 /RunProperties/
-  FieldMetadata
+  ...                     # the records above, RateIntegration and the run's settings (see below)
 /Snap063/
   File000/Galaxies -> model_000.hdf5:/Snap063/Galaxies
   File000/TreeHalosPerSnap -> model_000.hdf5:/Snap063/TreeHalosPerSnap
@@ -774,7 +774,7 @@ A horizontal run's master links one partition file per requested output snapshot
 
 ```text
 /RunProperties/
-  FieldMetadata
+  ...                     # the records above, RateIntegration and the run's settings (see below)
 /Snap000/
   File000/Galaxies -> model_000.hdf5:/Snap000/Galaxies
 /Snap001/
@@ -783,11 +783,13 @@ A horizontal run's master links one partition file per requested output snapshot
   File005/Galaxies -> model_005.hdf5:/Snap005/Galaxies
 ```
 
-`RunProperties/EnabledModules`, `RunProperties/Parameters`, and `RunProperties/EventContracts` are the main reproducibility datasets: months later, you can recover exactly which physics pipeline and parameter values produced a file without finding the original run YAML. The master file's `RunProperties` group also carries the run's settings as attributes, among them the substep rule: `SubSteps`, `TimestepScheme`, `MinDynamicSubsteps` and `MaxDynamicSubsteps` (a file written by an earlier build lacks `MinDynamicSubsteps`). `SeedAllSubhalos` = 1 is there, and in every per-file output, only when `model.seed_all_subhalos` is on.
+In every output file, the master and each per-file output, `RunProperties` records `Version`, `Redshifts`, `FieldMetadata` and the `UniqueGalaxyIDMultiplier` attribute, and, where there is something to record, `EnabledModules`, `Parameters` (the `modules.parameters` the run file set), `EventContracts` and `RateTransfers`; `SeedAllSubhalos` = 1 is added when `model.seed_all_subhalos` is on. So any one file tells you which pipeline and which `modules.parameters` values produced it. The run's other settings are attributes of the master file's `RunProperties` only, among them the substep rule (`SubSteps`, `TimestepScheme`, `MinDynamicSubsteps` and `MaxDynamicSubsteps`; a file written by an earlier build lacks `MinDynamicSubsteps`), the input it read (`SimulationDir`, `TreeName`, `TreeType`, `FirstFile`, `LastFile`), the cosmology, box size and particle mass, and `TargetFileSize` and `ForestsPerFile`. The rate phase's `RateIntegration` group, below, is also in the master only.
+
+These run-file keys are not recorded in any `RunProperties`: `output.output_directory`, `output.output_format`, `input.processing_order` (`TreeType` implies it), `input.max_tree_depth`, `input.forest_distribution_scheme`, `input.exponent_forest_dist_scheme`, `input.retention_memory_ceiling_mb` and `input.forest_chunks`. Of `output.snapshot_list` the master records only the count, `NumOutputs`, although its `Snap<NNN>` groups show which snapshots were selected. The `metadata/` folder of the output directory holds copies of the run file and the simulation's configuration, so keep it with the output.
 
 **Rate phase records.** When the run file configures a rate phase (a phase of `process_rates` modules, integrated under `modules.rate_integration`), and only then, two more records are written; a run without one carries neither, and `hdf5_format_version` is the same either way.
 
-- `RunProperties/RateTransfers`, in the master file and every per-file output: one row per transfer of every module configured in the rate phase, in global transfer order (module name, then the order the module declares its transfers). Its fields are `module`, `transfer`, `from` and `to` (a property name, or `external`), `to_record` (`self` or `central`), `kind` (`internal`, `sink`, `source` or `slaved_source`) and `master` (a slaved source's master as `<module>.<transfer>`, empty otherwise).
+- `RunProperties/RateTransfers`, in the master file and every per-file output: one row per transfer of every module configured in the rate phase, in global transfer order (module name, then the order the module declares its transfers). Its fields are `module`, `transfer`, `from` and `to` (a property name, or `external`), `from_record` and `to_record` (the record each end is on: `self`, the galaxy whose law was evaluated, or `central`, its FoF central; `self` for an `external` end), `kind` (`internal`, `sink`, `source` or `slaved_source`) and `master` (a slaved source's master as `<module>.<transfer>`, empty otherwise).
 - `RunProperties/RateIntegration`, in the master file only: a group whose attributes record the settings the run used — `scheme`, `relative_tolerance`, `absolute_tolerance`, `max_steps_per_segment`, `max_rejections_per_step`, `check_purity` (`true` or `false`) and `method` (one sentence naming the scheme's method and its fixed controller constants) — and whose datasets hold the run's step statistics, merged over every MPI task:
 
 | Dataset | Contents |
@@ -947,6 +949,8 @@ make clean && make
 - `step_budget` means the system is stiff for the explicit scheme at the configured tolerances (raise `max_steps_per_segment` or loosen the tolerances only after confirming the law is right).
 - `tracer_bound` means a tracer grew above its parent by more than rounding allows. A tracer a rounding error above its parent when the segment starts passes. A tracer with sources of its own (a yield) that overtakes its parent fails by design; the law that feeds it must vanish as the pristine part of its parent is exhausted, and the two schemes can differ in when such a law fails.
 - `ledger` means the segment's change in a conserved total did not match its external inflows and outflows to rounding, which points at a law whose declared transfers do not conserve.
+
+**Rate scratch over the memory limit**: A message `Rate phase '<phase>' at snapshot <n>: a component of <N> row(s) of the FoF group whose central has UniqueGalaxyID <id> needs <b> bytes of rate scratch for <part>, more than the limit of <L> bytes per task, with scheme <scheme> and check_purity <true|false>` ends the run before the memory is requested. The limit is 4 GiB per task, fixed when Mimic is built. `<part>` is `its tables`, in which case the integrator's workspace would be needed on top of `<b>`, or `its tables and the integrator's workspace`. A group is never split, and neither more MPI tasks nor `input.forest_chunks` makes one group smaller. The message ends with the remedies that apply to the run: turning `modules.rate_integration.check_purity` off when it is on, the `explicit` scheme when the run is `implicit` and `<part>` includes the integrator's workspace (the tables do not depend on the scheme), and raising `RATE_SCRATCH_LIMIT_BYTES` in `src/include/constants.h` and rebuilding, which always applies. A raised limit covers the rate scratch only: each task needs that much memory on top of its other allocations, and more while the buffer grows, when the allocator may hold the old and the new block together. The [Rate Callback Contract](DEVELOPER-GUIDE.md#rate-callback-contract) gives what counts towards the limit and the measured bytes per row.
 
 **Reservoir not valid when a rate segment starts**: A message `Rate phase '<phase>' at snapshot <n>, substep <i> of <m>: workspace row <w> (UniqueGalaxyID <id>, Type <t>) enters the rate segment with <Property> = <value>; a reservoir or tracer must be finite and not negative when a segment starts` ends the run before any law runs. The message names the phase, snapshot, substep, row, `UniqueGalaxyID`, `Type`, property and value, and does not name a module; it tells you to check the module that last wrote that property. The value was left before the segment by a discrete phase or by initialisation. Do not leave a negative rounding residue (for example from `x -= f * x`). Nothing is clamped.
 

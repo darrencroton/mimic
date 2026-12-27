@@ -18,7 +18,10 @@
  * - every transfer's ends are what its kind allows, read against the
  *   reservoir table: an internal transfer runs between two reservoirs of one
  *   total; a sink leaves a reservoir; a source or slaved source enters a
- *   reservoir or a tracer; only a transfer into a record may go to the central;
+ *   reservoir or a tracer; only a transfer into a record may go to the central
+ *   and only one out of a record may take from it; an internal transfer runs
+ *   neither from a reservoir into itself on one record nor from the central to
+ *   the evaluated row;
  * - every observer names a property of kind observer and a transfer of its module,
  *   and no module observes one transfer into one property twice (the
  *   property would receive the amount twice);
@@ -31,25 +34,32 @@
  *   is 0 or 1; max_rejections_per_step is at least RATE_MIN_REJECTIONS_PER_STEP).
  *
  * Domain. The whole FoF workspace is one component when a configured transfer
- * has to_record: central or a configured module declares reads_central;
- * otherwise every row is its own component. The domain is fixed at startup
- * from declared metadata only.
+ * has from_record: central or to_record: central, or a configured module
+ * declares reads_central; otherwise every row is its own component. The domain
+ * is fixed at startup from declared metadata only.
  *
  * A segment. The active rows are those with a galaxy and Type != 3, in
  * workspace order. A component's entries are, row by row (row index among its
  * active rows, then reservoir table index): one entry per reservoir and tracer
  * of the table; an observer is not integrator state and has no entry. Its
  * fluxes are, row by row, one per configured transfer in global transfer
- * order, so the entry and flux order is decision-free and never depends on
- * run-file order, registration order, IDs or pointers. Row r's segment length is
- * Delta_r = dT_r / num_substeps; a row carrying the first-snapshot sentinel
- * (SnapNum < 0 and dT <= 0) has Delta_r = 0, and any other row whose dT is not
- * positive and finite is fatal, naming the row. The gather reads each row's
- * reservoir and tracer fields as the start state; an entry that is negative or
- * not finite is fatal before any law or step sees it, naming the phase, the
- * snapshot and substep, the workspace row and its UniqueGalaxyID, the property
- * and the value, and saying that the value was left before the segment, by a
- * discrete phase or by initialisation. It is refused, never clamped.
+ * order: the row is the one whose law gives the coefficient, whichever record
+ * the transfer's ends are on. So the entry and flux order is decision-free and
+ * never depends on run-file order, registration order, IDs or pointers. Row
+ * r's segment length is Delta_r = dT_r / num_substeps; a row carrying the
+ * first-snapshot sentinel (SnapNum < 0 and dT <= 0) has Delta_r = 0, and any
+ * other row whose dT is not positive and finite is fatal, naming the row. A
+ * transfer out of the central, whichever row evaluates it, runs over the
+ * central's Delta, as every transfer runs over its donor's: every outflow of a
+ * reservoir shares one interval, which the positivity cap needs, and a law
+ * whose rows have another interval rescales by the two, for which it must also
+ * declare reads_central: without it RateContext.central, and so the central's
+ * dT, is not there to read. The gather reads each row's reservoir and tracer
+ * fields as the start state; an entry that is negative or not finite is fatal
+ * before any law or step sees it, naming the phase, the snapshot and substep,
+ * the workspace row and its UniqueGalaxyID, the property and the value, and
+ * saying that the value was left before the segment, by a discrete phase or by
+ * initialisation. It is refused, never clamped.
  *
  * A law evaluation. Each active row has a scratch copy of its halo whose galaxy
  * pointer addresses a scratch copy of its galaxy, taken at segment start; at
@@ -61,7 +71,8 @@
  * receives the central's scratch copy (at the same trial state) as
  * RateContext.central; every other module receives NULL. RateContext.time is
  * the row's own lookback time at the evaluation point, ctx->time + dT_r -
- * (substep + tau) Delta_r, with dT_r taken as 0 for a sentinel row.
+ * (substep + tau) Delta_r, with dT_r taken as 0 for a sentinel row; that holds
+ * for a transfer out of the central too, whose flux runs on the central's Delta.
  *
  * Purity probe. With settings->check_purity set, a segment's first law
  * evaluation also snapshots the scratch rows and evaluates every law a second
@@ -76,7 +87,8 @@
  * Write-back. On success the reservoir and tracer fields of each row's galaxy
  * take the end state, and each configured observer's property gains the amount
  * its transfer moved on that row over the segment (the integrator's flux
- * amount; several observers of one property add in global transfer order);
+ * amount; several observers of one property add in global transfer order), that
+ * row being the evaluated one even when the transfer took from the central;
  * nothing else of the scratch copies is written back. On failure the run ends
  * through FATAL_ERROR and the workspace is left as it was. The message always
  * names the cause and tau, and each of these only where the cause has it: the
@@ -132,6 +144,15 @@
  * RateAssemblyScratch), grown to the high water of the largest component and
  * released by rate_assembly_scratch_release(). The plan is one tracked
  * MEM_UTILITY allocation of its own, released by rate_assembly_plan_free().
+ *
+ * Memory limit. The scratch may hold at most its limit, RATE_SCRATCH_LIMIT_BYTES
+ * (constants.h), per task. A component reserves twice, first its tables and then
+ * the tables with the integrator's share, and a reservation over the limit is
+ * fatal before any memory is requested, naming the phase, the snapshot, the
+ * component's row count, the FoF central's UniqueGalaxyID, the bytes needed,
+ * the limit, and the scheme and check_purity in force, with the remedies that
+ * apply to them. A component is never split, since splitting a coupled group
+ * would change the system integrated.
  */
 
 #include <stdbool.h>
@@ -201,13 +222,14 @@ _Static_assert(sizeof(struct RateStatisticsMaxima) == RATE_STATS_MAXIMA_WORDS * 
 
 /** One configured transfer as the output records it (rate_assembly_plan_transfer_record()). */
 struct RateTransferRow {
-  const char *module;    /* the rate module's name */
-  const char *transfer;  /* the transfer's name */
-  const char *from;      /* a property name, or "external" */
-  const char *to;        /* a property name, or "external" */
-  const char *to_record; /* "self" or "central" */
-  const char *kind;      /* "internal", "sink", "source" or "slaved_source" */
-  const char *master;    /* a slaved source's master as <module>.<transfer>, else "" */
+  const char *module;      /* the rate module's name */
+  const char *transfer;    /* the transfer's name */
+  const char *from;        /* a property name, or "external" */
+  const char *to;          /* a property name, or "external" */
+  const char *from_record; /* "self" or "central" */
+  const char *to_record;   /* "self" or "central" */
+  const char *kind;        /* "internal", "sink", "source" or "slaved_source" */
+  const char *master;      /* a slaved source's master as <module>.<transfer>, else "" */
 };
 
 /**
@@ -218,10 +240,11 @@ struct RateTransferRow {
 typedef int (*RateLawInvoker)(const struct Module *module, const struct RateContext *ctx,
                               const struct Halo *halo, double *coefficients);
 
-/** The grow-to-high-water scratch of rate_assembly_run(); zero-initialise before first use. */
+/** The grow-to-high-water scratch of rate_assembly_run(). */
 struct RateAssemblyScratch {
   void *bytes;     /* one tracked MEM_UTILITY allocation, or NULL */
-  size_t capacity; /* bytes allocated; only ever grows */
+  size_t capacity; /* bytes allocated; only ever grows, never above limit */
+  size_t limit;    /* the most bytes it may hold (RATE_SCRATCH_LIMIT_BYTES); initialise with it */
 };
 
 /**
@@ -251,8 +274,9 @@ void rate_assembly_plan_free(struct RateAssemblyPlan *plan);
  * @param   invoke    Calls one module's law
  * @param   stats     Receives every integrated segment's step statistics
  *
- * Fatal on a failed segment and on a non-sentinel row whose dT is not
- * positive and finite.
+ * Fatal on a failed segment, on a non-sentinel row whose dT is not
+ * positive and finite, and on a component whose scratch would exceed the
+ * scratch's limit (before any memory is requested).
  */
 void rate_assembly_run(const struct RateAssemblyPlan *plan, const struct ModuleContext *ctx,
                        struct FoFWorkspace *ws, struct RateAssemblyScratch *scratch,
@@ -298,7 +322,22 @@ void rate_statistics_log_summary(const struct RateStatistics *stats);
  */
 bool rate_append_list_item(char *buffer, size_t size, size_t *used, const char *item);
 
-/** @brief Release the scratch and zero its descriptor (safe when empty). */
+/**
+ * @brief   The capacity the scratch takes to hold @p bytes, never above @p limit
+ *
+ * A scratch that already holds @p bytes keeps its capacity. Otherwise it grows
+ * to half as much again, or to @p bytes when that is more, rounded up to the
+ * alignment of the arrays carved from it, and capped at @p limit, so that a
+ * request within the limit is always met within the limit.
+ *
+ * @param   capacity  Bytes the scratch holds now (at most @p limit)
+ * @param   bytes     Bytes requested (> 0)
+ * @param   limit     The most bytes the scratch may hold
+ * @return  The new capacity (at least @p bytes), or 0 when @p bytes exceeds @p limit
+ */
+size_t rate_assembly_scratch_capacity(size_t capacity, size_t bytes, size_t limit);
+
+/** @brief Release the scratch, keeping its limit (safe when empty). */
 void rate_assembly_scratch_release(struct RateAssemblyScratch *scratch);
 
 /**

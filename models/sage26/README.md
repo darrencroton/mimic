@@ -261,6 +261,12 @@ make MODEL=sage26 SIMULATION=mini-millennium tests-scientific
 
 The scientific tier compares a run of the complete pipeline on the committed test trees with the package's baseline under `modules/_tests/baseline/`, and checks that the fresh output holds only finite values inside the ranges its property metadata declares; it belongs to the `mini-millennium` pair and reports not-applicable elsewhere. Model tests register in the default tiers only for the simulations in `FULL_MODEL_TEST_SIMULATIONS` (`scripts/discovery.py`); the horizontal packages' guard is the cross-format identity gate of `simulations/mini-millennium-horizontal/`, which runs `sage26` as one of its models.
 
+## Memory Under the Horizontal Driver
+
+On whole micro-Uchuu (50 snapshots, 100 Mpc/h box), [`input/sage26_micro-uchuu-horizontal.yaml`](input/sage26_micro-uchuu-horizontal.yaml), with only its output directory changed, peaked at 3.32 GB resident: the `Peak process RSS` line of the run's own memory profile, in GB of 1e9 bytes (a repeat read 3.36 GB). The run was unchunked (no `input.forest_chunks`), serial (no MPI), and used the default macOS allocator, on an Apple M3 Ultra with 512 GB of memory under macOS 27.3, built from commit `8cf73c60`.
+
+`input.forest_chunks` bounds the working set by sweeping the forests in contiguous chunks; see the User Guide's [Chunked Horizontal Runs](../../docs/USER-GUIDE.md#chunked-horizontal-runs). What it saves for `sage26` has not been measured.
+
 ## Extending sage26
 
 To add or change a module:

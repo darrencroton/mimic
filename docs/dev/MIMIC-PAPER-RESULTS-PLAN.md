@@ -1,13 +1,13 @@
 # Mimic Paper Results Plan
 
 **Purpose:** Define the three results the Mimic paper rests on: for each, the question, the runs, the data and figures, the checks, and what counts as done.
-**Status:** Active, 2026-12-26. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: Mimic and the toolkits are made ready, v1.8 is released, and the owner then starts one campaign per result.
+**Status:** Active, revised 2026-12-27. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: Mimic and the toolkits are made ready, v1.8 is released, and the owner then starts one campaign per result.
 
 | Result | Tools | Data today |
 |---|---|---|
-| [1. The benchmark](#result-1-the-benchmark) | Ready once Phase 1 has tried it under MPI and measured `sage26`'s memory | None. Every `benchmarks/matrix_*` directory is a test from before the wall-time fix `f71608c2` and cannot be cited |
+| [1. The benchmark](#result-1-the-benchmark) | Ready: the matrix has run through `mpirun`, and `sage26` peaks at 3.3 GB on whole micro-Uchuu under the horizontal driver | None. Every `benchmarks/matrix_*` directory is a test from before the wall-time fix `f71608c2` and cannot be cited |
 | [2. The module ladder](#result-2-the-module-ladder) | Ready | A complete set from 2026-12-24, made before v1.8 and not yet read into the paper |
-| [3. Recalibration](#result-3-recalibration-when-the-numerics-change) | Phase 1 of the pathway supplies the core changes and the definitions; the campaign's first milestone makes the instrument precise enough | The `sage16` baseline at 10 substeps only |
+| [3. Recalibration](#result-3-recalibration-when-the-numerics-change) | The core changes and the definitions are in; the campaign's first milestone makes the instrument precise enough | The `sage16` baseline at 10 substeps only |
 
 *Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `/Users/dcroton/Local/git-repos/campaigns/phase-g` on the Mac Studio.
 
@@ -106,9 +106,9 @@ Each banks a result the paper can use alone. The campaign stops at a gate that d
 **Milestone 1, item by item.**
 1. **Refine the emulator inside the fitted region** until its error there is below the floor. It is now about 2.3 times the floor (median 0.075 dex) and supplies about 79% of the posterior variance, so a shift of a few hundredths of a dex would be hidden. Look hardest at low `SfrEfficiency`, where the 13 wrongly excluded held-out runs concentrate (p = 0.002). Report the in-region emulator variance with the baseline.
 2. **Run a fresh, blind planted control:** a new point and seed, distinct posterior seeds, and truths never shown to any seat. Phase G's was not blind.
-3. **Keep the validation limit fixed in advance.** The range specs from Phase 1 state it: 0.075 on 512 held-out runs, with its pass probabilities. When the signed calibration used it, it had been set after the result, on 256 runs.
+3. **Keep the validation limit fixed in advance.** The range specs state it: 0.075 on 512 held-out runs, with its pass probabilities. When the signed calibration used it, it had been set after the result, on 256 runs.
 4. **Recompute the baseline posterior** on the present sampler (`posterior.json` format 4).
-5. **Use the planted-control rule for a range of substeps** from Phase 1; the signed rule covers 10 only.
+5. **Use the planted-control rules for a range of substeps** (`sage16-substeps-plant-rule.yaml`, `sage26-millennium-plant-rule.yaml`): one point at 1 substep and one at 200, with containment judged at 99.74%. The rule signed first covers 10 substeps only.
 
 The evidence behind this list and the reading rules is phase G's post-campaign review, `docs/post-campaign-review.md` in its dossier (sections 4.3 and 7.2).
 
@@ -116,8 +116,8 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 
 - **Parameters:** `bench/calibrations/sage16-millennium-ss10-r2.yaml`, `sage16` at 10 substeps on Millennium tree files 0 to 7. It agrees with Baldry et al. (2008) by the standard recorded before its runs, with a validation limit loosened after the result was seen.
 - **Frozen definitions:** the fits, check and ranges in `bench/mimic-bench/specs/` and the packages' `parameter_ranges.yaml`. The campaign never changes its own target.
-- **Floors (`sigma_disc`), measured for `sage16`:** `smf_z0` 0.032638, `smf_z0_driver` 0.032657, `smf_z1p25` 0.060957, `smf_z2p25` 0.128389, `sfrd` 0.039639, `bhbm_z0` 0. They leave out the substep residual, because that is what this result measures.
-- **`sage26` has no floors of its own and no baseline calibration yet.** Phase 1 of the pathway measures the floors; Milestone 3 makes the baseline at 10 substeps.
+- **Floors (`sigma_disc`), in dex, for `sage16` and `sage26`:** `smf_z0` 0.032638 and 0.032282, `smf_z0_driver` 0.032657 and 0.032316, `smf_z1p25` 0.060957 and 0.060836, `smf_z2p25` 0.128389 and 0.065393, `sfrd` 0.039639 and 0.039231, `bhbm_z0` 0 for both. At z = 2.25 `sage26`'s partial-box offset is lost in counting noise and entered as 0, while `sage16`'s rests on one point with 6 galaxies, so compare the two models there in dex and never by pass or fail. The floors leave out the substep residual, because that is what this result measures.
+- **`sage26` has no baseline calibration yet;** Milestone 3 makes it at 10 substeps. Its range spec, fits, check and plant rule are the `specs/sage26-millennium-*` files. The owner signed the two fits, the check and the plant rule on 2026-12-27, with `sage16-substeps-plant-rule.yaml`. The measurements behind the floors, the identifiable parameters and the prices below are in `archive/dev-plans/BENCH-DEFINITION-MEASUREMENTS.md`.
 
 ### Rules for reading the results
 
@@ -137,8 +137,11 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 **In the paper.** The convergence curve; each parameter against step count with its allowed region; the parent's and the fork's regions side by side. Sections 9 and 10.
 
 **Practical.**
+- **Run times on the Mac Studio,** Millennium files 0 to 7, one run alone at 1, 10 and 200 substeps: `sage16` 4.8, 17 and 274 s; `sage26` 21, 86 and 1,420 s. At eight workers the range design and held-out set (3,072 runs) are priced at 5.6 hours for `sage16` and 29.4 for `sage26`, from 128-run pilots in which no run failed (2026-12-26). A whole-box `sage26` run at 10 substeps takes just under 2 hours with three at once.
+- **Benchmarks at 200 substeps come on top of that price.** At about 1,750 runs each and eight workers, one is about 18 hours for `sage16` and 3.9 days for `sage26`. A planted control needs its own benchmark at each of its points. Whether more workers shorten this is not measured.
+- **Give `sage26` a larger `--timeout-s`** than the default 900 s, which it passes at roughly 115 to 125 substeps.
+- **Expect `plant run` to stop when a posterior does not converge.** All three planted posteriors kept from phase G stopped short by the bench's own rule, one after 1,000,000 steps, and the control passed by comparing independent posteriors (`plant score --independent-region`). Plan for that route at both points.
 - A benchmark is about 1,750 runs, and a posterior takes hours (4.9 measured). Phase G's exit test, one calibration from signed definitions to parameters, took about four and a half days.
-- Runs at 200 substeps cost more: in one probe on a shared machine a mini-Millennium run went from about 13 s at 10 substeps to 48 s at 200. Much of the 13 s was writing output, so the ratio grows on larger boxes or if less is written. The pilots decide the budget.
 - Put the run store on the internal SSD, or on LaCie Big when space matters, never on Scratch (`--store` or `MIMIC_BENCH_STORE`). Eight `sage16` runs at once on Millennium files 0 to 7 at 10 substeps took 143 to 159 s each on Scratch in phase G, 26 s on LaCie Big and 19 to 23 s on the SSD (2026-12-26; Mimic's own time, without the bench's reduction).
 - Literature access is allowed, through ai-agent-science's `literature`, `frame` and `readers` skills, to re-derive the fork's laws for example. The frozen targets are not reopened.
 
@@ -151,6 +154,7 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 Rules earlier campaigns paid for. Each brief states them or says why one does not apply.
 
 **Before launch**
+- Write each excluded product path exactly as `- product: <path>`, and check that `campaign-preflight` counts as many as were meant. Write the no-delete rule as one more bullet of the same section. The toolkit carries the Exclusions to every seat, so do not tell the Campaign Manager to copy them into node plans, as older briefs do. What a `product:` line cannot cover (git history, other checkouts, absolute paths) is a prompt rule unless a sandbox policy denies it.
 - Name the ledger directory (`- Ledger directory:`), the per-target and campaign budgets, and the toolkit commit.
 - Price the work from a pilot of the whole sequence, not from one run's time. Phase G's exit test was estimated at three hours of runs and took four and a half days.
 - State the pass probability of every gate judged on a sample, at its planned size, before sign-off.
@@ -161,7 +165,6 @@ Rules earlier campaigns paid for. Each brief states them or says why one does no
 
 **While it runs**
 - Build each node's `policy.json` as an allowlist from the brief's allowed paths.
-- Put the no-delete rule and the exclusions in every Developer's own prompt.
 - Order comment, docstring and test-only fixes before the runs of record, with a rule for when style rounds stop. A later comment-only change is proven by identical object code and a byte-identical regenerated baseline, not by re-measuring.
 - An instrument restored byte for byte gets controls for the rules that changed, not for the whole instrument.
 - Compare outputs by content; executables are not an object of proof.

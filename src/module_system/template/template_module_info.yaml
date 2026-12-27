@@ -31,8 +31,11 @@ module:
   #   from: external             source, absolute rate (content/time)
   #   from: external + slaved_to slaved source, dimensionless multiple of <module>.<transfer>'s flux
   # to_record: central puts the recipient on the FoF central; reads_central: true lets the law read it.
-  # An internal transfer whose from and to are one reservoir needs to_record: central (with self it
-  # moves nothing and is refused). An observer is a reservoir kind observer property that gains the
+  # from_record: central puts the donor there: the law, evaluated on every row, returns a specific rate
+  # on the central's reservoir, over the central's time interval. An internal transfer out of the
+  # central needs to_record: central too (never the central to the evaluated row), and one whose from
+  # and to are one reservoir needs to_record: central alone (on one record it moves nothing); the
+  # others are refused. An observer is a reservoir kind observer property that gains the
   # amount its transfer moved over the segment, once the segment succeeds; a repeated
   # (property, transfer) pair in one module is refused.
   # rates:
@@ -41,6 +44,7 @@ module:
   #     - name: cooling                    # C identifier; the coefficient slot is <MODULE>_TRANSFER_<NAME>
   #       from: MyHotReservoir
   #       to: MyColdReservoir
+  #       from_record: self                # self (default) | central
   #       to_record: self                  # self (default) | central
   #   observers:
   #     - property: MyObserverProperty     # a property of reservoir kind observer

@@ -1,0 +1,61 @@
+# Plant rule for the `plant` stages on specs/sage26-millennium-calibration.yaml:
+# two planted points, one at 1 substep and one at 200, the two ends of the spec's SubSteps range,
+# with no coordinate fixed beforehand. It is specs/sage16-plant-rule.yaml with a second point, a
+# substep count for each, `identifiable` measured over the range and a higher `containment_level`;
+# the domain, the distances and every other bound are that file's.
+#
+# `identifiable` and `points` are read by `plant points`; `plant score` also reads `gates` and
+# `identifiable` (a non-empty list). Every key is required except `points.fixed`, `gates` (which
+# `plant points` ignores and `plant score` requires) and `gates.recovery.containment_level`;
+# `points.numerics` is required because the spec has a SubSteps range.
+#
+# Read by mimic_bench.plant.load_rule. Unit coordinates run over [0, 1] along each searched
+# parameter's range, linear in its scale; distances are Euclidean over the searched ones.
+
+# Searched parameters whose coordinate must also differ from the shipped one (min_distance below):
+# the two of highest score. A parameter's score is the smaller of two means, at SubSteps 1 and at
+# 200, of its total Sobol index over the 23 masked columns of
+# specs/sage26-millennium-fit-core.yaml, all of smf_z0. The emulator analysed was fitted, with each
+# empty mass-function bin at its count floored at one, on the 128 runs of the spec's pilot set on
+# tree files 0-7. This ranks the parameters of that emulator; it does not prove that a calibration
+# recovers them.
+# A total index counts a parameter's interactions: the two score 0.460 and 0.283, and the
+# next, BlackHoleGrowthRate, 0.121.
+identifiable: [SfrEfficiency, QuasarModeEfficiency]
+
+points:
+  count: 2
+  # SubSteps of each point, in order.
+  numerics: [1, 200]
+  # Bounds the searched coordinates of a point; the inert coordinate is drawn over [0, 1].
+  domain: [0.1, 0.9]
+  min_distance:
+    shipped: 0.5        # from the shipped point
+    identifiable: 0.15  # from the shipped value, in each identifiable coordinate
+    pair: 0.6           # between two chosen points
+  candidates_log2: 16     # 2**16 scrambled Sobol candidates
+
+# The tolerances `plant score` judges a planted calibration by; each one's comment states the
+# condition it passes on. The recovery gate also needs the planted point non-implausible under the
+# fit's cut and the posterior converged (with `--independent-region`, the posterior agreement rule
+# passed instead), which take no tolerance here.
+gates:
+  # Each identifiable parameter's 90% width, as a fraction of its searched range, is at most this.
+  width_bound: 0.80
+  recovery:
+    chi2_per_bin: 1.5  # the best run's score per masked column is at most this
+    sigma: 3.0         # the best run's largest standardised residual magnitude is at most this
+    # Every searched parameter's truth has its CDF value on the whole chain (the fraction of draws
+    # below it) inside this level's central bounds, and the chain's two halves place it alike.
+    # The level is 0.9974 because every searched parameter must pass, at both points. If the
+    # placements were perfectly calibrated, and independent across parameters and points, all
+    # twelve of sage16's would pass 0.90 at both points about 8% of the time and 0.9974 about 94%
+    # (92% for sage26's fifteen). Those chances cover the placement only and are not the pass rate
+    # of a real calibration, whose placements need be neither exact nor independent and which must
+    # also meet every other clause. The level is fixed before any planted run.
+    containment_level: 0.9974
+  inert:
+    # The inert coordinate's total index is below this in every supported column.
+    total_index: 0.01
+    unconstrained_width: 0.80  # the inert coordinate's 90% width exceeds this
+# The agreement gate takes no tolerance: it reads the benchmark's own judgement of its scores.

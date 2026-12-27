@@ -51,6 +51,10 @@
 #define INITIAL_FOF_HALOS 1000          /* Initial size for FOF halo arrays */
 #define MEMORY_REPORT_THRESHOLD_MB 10.0 /* Report if > 10 MB allocated */
 
+/* Rate mode: the most scratch memory one task holds for a component's tables and integrator
+ * workspace (rate_assembly.h, Memory limit). A larger group is refused, never split. */
+#define RATE_SCRATCH_LIMIT_BYTES (4ULL << 30) /* 4 GiB */
+
 /* Data type IDs */
 #define DOUBLE 1
 #define STRING 2
