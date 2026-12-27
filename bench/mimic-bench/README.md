@@ -581,7 +581,7 @@ An empty mass-function bin is scored at its count floored at 1; any other column
 
 **Limits.** A search may leave the region and its bounding box. A parameter is judged in the agreement only when the posterior constrains it (its 90% width at most `--width-threshold` of its range). The posterior's convergence is recorded, not enforced. The benchmark refuses an emulator whose training runs were made under other tree files or scale-factor list than the current ones, before any run. After a rebuild or changed tree files, the same `--seeds` reuse the stored sets and stop where a batch diverges, so such a benchmark needs new `--seeds`; after a change to the reducer set or the scoring code, refit the emulator and recompute the region with its posterior, since new seeds alone would reuse the stale region. An edit to a run-time input file between rounds stops the benchmark before the next round runs. A run that timed out counts as failed, and a rerun reuses that failure whatever `--timeout-s` it is given, so a benchmark that lost runs to the limit also needs new `--seeds`. A rerun with the same settings makes no run and reports `unchanged (already written)`; one whose content would differ in anything but provenance is refused (exit 1). [REFERENCE.md](REFERENCE.md#benchmarkjson) lists what is compared.
 
-**Exceptions.** A failed run exits 2 but still writes `benchmark.json`, listing it. A binary the lineage does not list exits 2 before anything is stored.
+**Exceptions.** A failed run exits 2 but still writes `benchmark.json`, listing it. A non-positive `--timeout-s` or a binary the lineage does not list exits 2 before anything is stored.
 
 ### check
 
