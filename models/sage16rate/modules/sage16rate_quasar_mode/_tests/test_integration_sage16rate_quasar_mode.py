@@ -64,11 +64,9 @@ GAS_PHASES = {
     ],
     "flows": [
         ("sage16rate_infall", "process_rates"),
+        ("sage16rate_cooling", "process_rates"),
     ],
     "galaxy_physics": [
-        ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage16rate_radio_mode_heating", "process_by_galaxy"),
-        ("sage16rate_apply_cooling", "process_by_galaxy"),
         ("sage16rate_calculate_star_formation", "process_by_galaxy"),
         ("sage16rate_calculate_supernova_feedback", "process_by_galaxy"),
         ("sage16rate_apply_star_formation_supernova", "process_by_galaxy"),

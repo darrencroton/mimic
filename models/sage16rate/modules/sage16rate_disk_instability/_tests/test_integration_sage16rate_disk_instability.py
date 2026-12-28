@@ -51,10 +51,9 @@ SUPPLY_PHASES = {
     ],
     "flows": [
         ("sage16rate_infall", "process_rates"),
+        ("sage16rate_cooling", "process_rates"),
     ],
     "galaxy_physics": [
-        ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage16rate_apply_cooling", "process_by_galaxy"),
         ("sage16rate_calculate_star_formation", "process_by_galaxy"),
         ("sage16rate_calculate_supernova_feedback", "process_by_galaxy"),
         ("sage16rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -67,6 +66,7 @@ SUPPLY_PHASES = {
 SUPPLY_PARAMS = {
     "StarFormingDiskFactor": 3.0,
     "GlobalBaryonFraction": 0.17,
+    "RadioModeEfficiency": 0.0,
     "SfrEfficiency": 0.02,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,

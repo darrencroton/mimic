@@ -44,17 +44,18 @@ galaxy_properties:
     range: [-100000.0, 100000.0]  # Can be negative for mass loss
     sentinels: [0.0]  # Can be zero if no infall (e.g., satellites)
 
-  - name: CoolingGas
-    type: double  # SAGE parity: coolingGas is a double local through SAGE's cooling chain
+  - name: CooledGas
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Gas mass cooling from hot to cold this substep
-    notes: Transport scratch buffer written by sage16rate_calculate_cooling_budget; read/modified by sage16rate_radio_mode_heating; consumed by sage16rate_apply_cooling
+    description: Hot gas that cooled onto the cold gas this snapshot
+    notes: Gathered by the rate phase from the transfer cooling of sage16rate_cooling; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
-    init_repeat: true
-    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (cannot be negative)
-    sentinels: [0.0]  # Can legitimately be zero (no cooling)
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when nothing has cooled
 
   - name: ColdGas
     type: double
@@ -315,39 +316,18 @@ galaxy_properties:
     range: [0.0, 1000000.0]  # Energy can accumulate to very large values
     sentinels: [0.0]  # Can be zero if no AGN heating has occurred
 
-  - name: Rcool
-    type: double  # SAGE parity: rcool is a double local passed into do_AGN_heating
-    units: Mpc/h
-    description: Cooling radius calculated this substep
-    notes: Transport scratch buffer written by sage16rate_calculate_cooling_budget; read by sage16rate_apply_cooling
+  - name: RadioModeAccretedGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Hot gas the black hole accreted in the radio mode this snapshot
+    notes: Gathered by the rate phase from the transfer accretion of sage16rate_cooling; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
-    init_repeat: true
-    range: [0.0, 10.0]  # 0 to 10 Mpc/h (cannot be negative)
-    sentinels: [0.0]  # Can be zero if no cooling
-
-  - name: CoolingLambda
-    type: double  # SAGE parity: lambda is a double local in SAGE's cooling_recipe
-    units: erg cm^3/s
-    description: Metallicity-dependent cooling function Lambda(T,Z) from Sutherland & Dopita (1993)
-    notes: Transport scratch buffer written by sage16rate_calculate_cooling_budget; diagnostic only, never written to output
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true
-    range: [0.0, 1.0e-20]  # Cooling function range (cannot be negative)
-    sentinels: [0.0]  # Can be zero if no cooling or primordial gas
-
-  - name: Rheat
-    type: float
-    units: Mpc/h
-    description: Heating radius from past AGN feedback events
-    output: false
-    init_source: default
-    init_value: 0.0
-    range: [0.0, 10.0]  # Comparable to virial radius
-    sentinels: [0.0]  # Can be zero if no AGN heating has occurred
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero without a black hole or cooling gas
 
   - name: SupernovaOutflowRate
     type: float

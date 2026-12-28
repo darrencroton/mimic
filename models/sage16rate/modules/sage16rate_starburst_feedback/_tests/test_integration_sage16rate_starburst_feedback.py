@@ -51,11 +51,9 @@ FULL_PIPELINE_PHASES = {
     "flows": [
         ("sage16rate_infall", "process_rates"),
         ("sage16rate_reincorporation", "process_rates"),
+        ("sage16rate_cooling", "process_rates"),
     ],
     "galaxy_physics": [
-        # Cooling chain
-        ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage16rate_apply_cooling", "process_by_galaxy"),
         # Disk instability sets UnstableDiskGasFraction; the burst consumes it
         ("sage16rate_disk_instability", "process_by_galaxy"),
         ("sage16rate_starburst_feedback", "process_by_galaxy"),
@@ -69,6 +67,8 @@ FULL_PIPELINE_PARAMS = {
     "GlobalBaryonFraction": 0.17,
     # Reincorporation
     "ReIncorporationFactor": 0.15,
+    # Cooling, with the radio mode off
+    "RadioModeEfficiency": 0.0,
     # Disk instability
     "StarFormingDiskFactor": 3.0,
     # The burst

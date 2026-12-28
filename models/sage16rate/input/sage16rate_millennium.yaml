@@ -37,13 +37,9 @@ modules:
       - sage16rate_infall:                    process_rates
       - sage16rate_reincorporation:           process_rates
       - sage16rate_stripping:                 process_rates
+      - sage16rate_cooling:                   process_rates   # with the radio mode
 
     galaxy_physics:
-      # Cooling and AGN suppression
-      - sage16rate_calculate_cooling_budget:  process_by_galaxy
-      - sage16rate_radio_mode_heating:        process_by_galaxy
-      - sage16rate_apply_cooling:             process_by_galaxy
-
       # Star formation and supernova feedback
       - sage16rate_calculate_star_formation:          process_by_galaxy
       - sage16rate_calculate_supernova_feedback:      process_by_galaxy
@@ -65,6 +61,8 @@ modules:
       - sage16rate_starburst_feedback:        process_per_event   # merger event consumer
 
   post_timestep:
+    # The masses the rate laws moved, as output rates
+    - sage16rate_record_rates:              process_by_galaxy
 
   parameters:
     # Reionisation

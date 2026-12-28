@@ -37,8 +37,8 @@
  * FracZleaveDisk is attenuated by exp(-central Mvir / this scale). */
 #define SAGE_METAL_EJECTION_MVIR_SCALE 30.0
 
-/* Virial temperature coefficient: T_vir[K] = 35.9 * (Vvir[km/s])^2,
- * i.e. T = mu * m_p * Vvir^2 / (2 k_B) with mu = 0.59 for ionized gas. */
-#define SAGE_TVIR_K_PER_SQKMS 35.9
+/* Radio-mode accretion energy as a velocity [km/s]: a unit of accreted mass releases
+ * 0.5 * (this)^2, which is eta * c^2 with a radiative efficiency eta of 0.1. */
+#define SAGE_RADIO_MODE_VELOCITY 1.34e5
 
 #endif /* MIMIC_SHARED_SAGE_CONSTANTS_H */

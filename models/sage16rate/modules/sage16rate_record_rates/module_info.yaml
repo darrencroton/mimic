@@ -1,0 +1,25 @@
+module:
+  name: sage16rate_record_rates
+  description: >-
+    Adds the masses that the rate laws moved in a snapshot to the output rates of cooling and
+    radio-mode heating
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - Vvir
+      - dT
+      - CooledGas
+      - RadioModeAccretedGas
+      - Cooling
+      - Heating
+    parameters: []
+
+  tests:
+    unit: _tests/test_unit_sage16rate_record_rates.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md
