@@ -443,7 +443,8 @@ int test_orphan_of_a_live_satellite(void) {
     place_in_group(&halos[0], &gal[0], 0, 0, 0.0f, &GROUP_CENTRAL);
     place_in_group(&halos[1], &gal[1], 1, 1, STAYS, &GROUP_SATELLITE);
     place_in_group(&halos[2], &gal[2], 2, 1, rows[r].orphan_merg_time, &GROUP_ORPHAN);
-    const struct GalaxyData central_before = gal[0];
+    struct GalaxyData central_before;
+    memcpy(&central_before, &gal[0], sizeof(central_before)); /* keeps the padding, for memcmp */
     const double baryons = live_baryons(halos, 3);
     const double metals = live_metals(halos, 3);
 

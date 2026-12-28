@@ -823,7 +823,7 @@ int test_yield_needs_a_carrier(void) {
 int test_exhausted_cold_gas_leaves_nothing_negative(void) {
   const struct {
     double cold_gas, metals_cold;
-  } rows[] = {{0.7, 0.007}, {0.7, 0.014}, {10.2, 0.102}, {10.2, 1.122}};
+  } rows[] = {{0.7, 0.007}, {0.7, 0.014}, {11.1, 0.111}, {11.1, 1.11}};
 
   init_memory_system(0);
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {

@@ -4,7 +4,7 @@
 
 Galaxies differ from the parent's for two reasons:
 
-- **Corrected events.** The merger, disruption, quasar and starburst events conserve baryons, and a burst puts new metals only where there is gas to carry them. The largest effect is that a disrupted satellite's black hole goes to its target, where the parent loses it: on mini-Millennium at z = 0 this raises the summed black hole mass by about a third and lowers the summed stellar mass by about 3%.
+- **Corrected events.** A merger and a disruption conserve baryons and metals, where the parent loses a disrupted satellite's black hole and an orphan whose target has been consumed. The quasar and starburst events conserve baryons in the parent as they do here; what changes in a burst is that new metals go only where there is gas to carry them. The largest effect is that of the black hole: on mini-Millennium at z = 0 this raises the summed black hole mass by about a third and lowers the summed stellar mass by about 3%.
 - **Precision.** The baryon and metal reservoirs are `double`, where the parent holds them in `float`, which changes rounding.
 
 The stepped disc yield, `sage16rate_apply_metal_enrichment`, does not follow the carrier rule of the burst, so it can still leave metals in hot gas that has been emptied. The six baryon reservoirs are declared as the conserved total `baryons` and their metals as tracers in `metals`.
