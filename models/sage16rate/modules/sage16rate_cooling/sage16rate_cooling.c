@@ -24,7 +24,7 @@
  *     b = (1.34e5 km/s / Vvir)^2
  *     A = min(Bondi, Eddington, c * Hot / b)
  *     Bondi     = RadioModeEfficiency * 2.5 pi G * (0.375 * 0.6 x) * BlackHole
- *     Eddington = 1.3e38 erg/s per Msun * BlackHole / (0.1 * (speed of light)^2)
+ *     Eddington = 1.3e38 erg/s per Msun * BlackHole / (0.1 * 9e10 (km/s)^2)
  *
  * Symbols, in internal units unless given in others:
  *     Hot, Cold       HotGas and ColdGas of the galaxy [1e10 Msun/h]
@@ -34,7 +34,7 @@
  *     c               specific rate at which the hot gas would cool without heating [1 / time]
  *     rcool           radius inside which the gas cools within t_dyn [Mpc/h]
  *     rho0            normalisation of the hot gas profile [1e10 Msun/h per Mpc/h]
- *     rho_cool        [1e10 Msun/h per (Mpc/h)^3]
+ *     rho_cool        density at which the gas cools within t_dyn [1e10 Msun/h per (Mpc/h)^3]
  *     T, Z            virial temperature [K] and metal fraction of the hot gas
  *     Lambda          cooling function of Sutherland & Dopita (1993) [erg cm^3 / s]
  *     m_p, k          proton mass [g] and Boltzmann constant [erg / K]
@@ -43,6 +43,12 @@
  *     0.885           3/2 of the mean molecular weight 0.59 of ionised gas
  *     b               mass kept from cooling per mass accreted [dimensionless]
  *     A               accretion rate of the black hole [1e10 Msun/h per time]
+ *     Bondi           Bondi rate, from gas that cools as fast as it falls in [1e10 Msun/h per time]
+ *     Eddington       rate that powers the Eddington luminosity, 1.3e38 erg/s per Msun of black
+ *                     hole, at an efficiency of 0.1 [1e10 Msun/h per time]
+ *     RadioModeEfficiency   scales the Bondi rate [dimensionless, from 0 to 10]
+ *     G               gravitational constant [(km/s)^2 Mpc/h per 1e10 Msun/h]
+ *     9e10 (km/s)^2   speed of light squared
  *     1.34e5 km/s     sqrt(2 * 0.1) times the speed of light: accretion releases a tenth of the
  *                     rest-mass energy, and 0.5 Vvir^2 per unit mass keeps the gas hot
  *

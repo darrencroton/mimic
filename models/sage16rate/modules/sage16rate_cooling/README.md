@@ -43,9 +43,10 @@ The top of `sage16rate_cooling.c` gives every symbol with its unit. The gas that
 ## Differences from the Parent
 
 - **Heating offsets cooling as it happens.** The parent keeps a heating radius, which only grows, and suppresses the cooling by its ratio to the cooling radius. Here there is no memory of past heating: the cooling at any moment is reduced by the accretion at that moment.
+- **The black hole goes on accreting while it holds the cooling back.** In the parent, accretion and heating stop once the heating radius reaches the cooling radius, and the cooling stays off without them. Here the black hole goes on accreting what it takes to offset the cooling. `Heating` is therefore larger than the parent's, and so are the black holes in total.
 - **The cooling rate is continuous.** The parent's rate doubles suddenly when `rcool` passes `Rvir`. Here it rises steadily to the free-fall rate, which it reaches at `rcool = 2 Rvir`. Below `Rvir` and above `2 Rvir` the two agree.
 - **There is no cap.** Both rates are proportional to the hot gas, so it cannot be overdrawn. The parent limits the gas that cools and the gas accreted in a step to what is there.
-- **One accretion recipe.** The parent offers three through `AGNrecipe`; this is the Bondi recipe, which its run files select.
+- **One accretion recipe.** The parent offers a choice of three; this is the Bondi recipe, the one its run files select.
 
 ## References
 
