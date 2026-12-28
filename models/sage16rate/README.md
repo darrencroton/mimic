@@ -18,7 +18,7 @@ The package follows the same reservoirs as the parent (hot, cold and ejected gas
 
 What goes on through the interval is a rate law. What happens at a moment, an instability or a merger, is an event, as in the parent. The comment at the top of each rate module's source file states its law as an equation, with every symbol and its unit.
 
-The core checks conservation as the model runs. The six baryon reservoirs form the conserved total `baryons`, and their metals the total `metals` (a black hole has none). In every substep each total must change by what the laws bring in from outside or send out, to rounding, or the run stops. No event changes `baryons`. The quasar mode and the starbursts change `metals`, and declare it: metals that fall into a black hole leave the total, and a burst makes new ones.
+The core checks conservation as the model runs. The six baryon reservoirs form the conserved total `baryons`, and their metals the total `metals`. A black hole keeps no record of metals, so those that fall into one leave the total, in the radio mode as in the quasar mode. In the rate phase each total must change by what comes in from outside or leaves it, to rounding, or the run stops. The core also sums the totals around the events, and stops if one changes undeclared. None declares a change to `baryons`. The quasar mode and the starbursts, which make new metals, declare one to `metals`. The check covers events in units, not one by one; [`ADAPTING.md`](ADAPTING.md#conservation) says what that leaves open.
 
 ## Build, Run and Plot
 
@@ -43,9 +43,10 @@ python plot/mimic-plot/mimic-plot.py --param-file=models/sage16rate/input/sage16
 
 That run file reads the first 16 of the simulation's 512 tree files; set `last_file: 511` for all of them. You need the Millennium trees in `simulations/millennium/snapshots`; see [that package's README](../../simulations/millennium/README.md).
 
-To check the package after a change:
+To check the package after a change, build it for mini-Millennium again first, because `check-generated` compares with the last build:
 
 ```bash
+make MODEL=sage16rate SIMULATION=mini-millennium
 make MODEL=sage16rate SIMULATION=mini-millennium validate-modules lint-parameters check-generated
 make MODEL=sage16rate SIMULATION=mini-millennium tests
 ```
@@ -58,7 +59,7 @@ The tests leave a test build behind, so build again before the next run.
 
 - The flow fades as the reservoir empties: reincorporation, which is proportional to what is left, and cooling and the radio mode, which together never drain the hot gas faster than the halo's dynamical time.
 - The flow stops before the reservoir is empty: star formation and the gas it reheats, which vanish as the cold gas falls to the critical mass.
-- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which lets what is left drain on a chosen time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae.
+- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which lets what is left drain on a chosen time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
 
 New metals have no reservoir to empty. The law limits them to what metal-free gas can carry.
 
@@ -94,6 +95,6 @@ The scientific scope, the parameters and the papers to cite are those of the par
 
 ## What It Does Not Claim
 
-- The model has not been calibrated or compared with observations. The parent's calibration does not carry over, as the ratios above show.
+- The model has not been calibrated or compared with observations. The parent's parameter values give different masses here.
 - That a run conserves mass says that the bookkeeping is right, not that the physics is.
 - How the results depend on `SubSteps` and how long a run takes are not stated here. `ADAPTING.md` shows how to look at the first for the quantity you care about.

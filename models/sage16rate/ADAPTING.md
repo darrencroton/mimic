@@ -22,7 +22,7 @@ In a rate model a module moves nothing. It says how fast gas flows, and Mimic's 
 - A **reservoir** is a galaxy property that holds mass, such as `HotGas`. The reservoirs whose sum should be conserved belong to a **conserved total**; this package has two, `baryons` and `metals`.
 - A **tracer** is mass that is part of a reservoir and moves with it. `MetalsHotGas` is a tracer of `HotGas`.
 - A **transfer** is a flow from one reservoir to another, or to or from the outside, which is called `external`.
-- A **rate law** is the C function that returns one number per transfer, its **coefficient**. For a flow out of a reservoir the coefficient is a **specific rate**: the fraction of what the reservoir holds that leaves per unit time.
+- A **rate law** is the C function that works out one number per transfer, its **coefficient**. For a flow out of a reservoir the coefficient is a **specific rate**: the fraction of what the reservoir holds that leaves per unit time.
 - The **rate phase** is the part of the run file that lists the rate modules. It runs once per substep.
 - An **event** happens at a moment, such as a merger. It stays an ordinary module, which changes the galaxy directly.
 - Haloes come in friends-of-friends groups. The **central** is the group's main galaxy (`Type` 0). A `Type` 1 satellite still has a subhalo, and a `Type` 2, an orphan, has lost it.
@@ -71,7 +71,7 @@ Its metals are a tracer, so they name the reservoir they are part of:
     reservoir: {kind: tracer, total: metals, parent: EjectedGas}
 ```
 
-`HotGas` and `MetalsHotGas` are declared in the same way. From here on the metals take care of themselves: whatever fraction of the gas moves, the same fraction of its metals moves with it.
+`HotGas` and `MetalsHotGas` are declared in the same way. From here on the metals take care of themselves: whatever fraction of the gas moves, the same fraction of its metals moves with it. If the reservoir they move into has no tracer, they leave the total `metals`. That happens to the metals of gas that falls into a black hole.
 
 ### 2. Declare the transfer
 
@@ -88,7 +88,7 @@ The module's metadata says what flows where. From `models/sage16rate/modules/sag
         to: HotGas
 ```
 
-What the law must return depends on the two ends:
+What the coefficient means depends on the two ends:
 
 | Transfer | Kind | Coefficient |
 |---|---|---|
@@ -97,11 +97,11 @@ What the law must return depends on the two ends:
 | `external` to reservoir or tracer | Source | Mass per time |
 | The same, with `slaved_to: <module>.<transfer>` | Slaved source: it runs in step with a transfer of another conserved total, as new metals do with new stars | Mass per unit of mass that the other transfer moves |
 
-Both ends are on the galaxy whose law is evaluated, unless the entry adds `to_record: central` (or `from_record: central`), which puts that end on the group's central. Stripping uses the first, below.
+Both ends are on the galaxy whose law is evaluated, unless the entry says otherwise. `to_record: central` puts the receiving end on the group's central; stripping uses it, below. A flow between two reservoirs of the central that any galaxy of the group can drive needs `from_record: central` and `to_record: central` together, as the transfer `ejection` of `sage16rate_star_formation` has. A flow from the central to another galaxy is refused.
 
 ### 3. Write the law
 
-The function returns the coefficient. From `models/sage16rate/modules/sage16rate_reincorporation/sage16rate_reincorporation.c`:
+The function stores the coefficient of each transfer in the array `coefficients`. From `models/sage16rate/modules/sage16rate_reincorporation/sage16rate_reincorporation.c`:
 
 ```c
 int sage16rate_reincorporation_rates(const struct RateContext *ctx, const struct Halo *halo,
@@ -121,9 +121,9 @@ int sage16rate_reincorporation_rates(const struct RateContext *ctx, const struct
 }
 ```
 
-The index is a constant that `make` writes for you, `<MODULE>_TRANSFER_<TRANSFER>` in capitals. The array holds zeros when the function is called, so an early `return 0` means "no flow"; the `0` itself means "no error". There is no `dt` and no metallicity, and `EjectedGas` does not appear, because the core multiplies the coefficient by what the reservoir holds.
+The index is a constant that `make` writes for you, `<MODULE>_TRANSFER_<TRANSFER>` in capitals. The array holds zeros when the function is called, so leaving early means "no flow". The function's own return value is not a rate: `0` means "no error", and anything else stops the run. If you wrote `return rate;`, C would cut a rate below 1 to 0, and the core would read "no error, no flow". There is no `dt` and no metallicity, and `EjectedGas` does not appear, because the core multiplies the coefficient by what the reservoir holds.
 
-The core calls the function many times, for galaxies whose reservoirs hold trial values, and may throw a trial away. So a law must be **pure**: the answer depends only on what it is given, and it changes nothing. It must return a finite number that is not negative.
+The core calls the function many times, for galaxies whose reservoirs hold trial values, and may throw a trial away. So a law must be **pure**: the answer depends only on what it is given, and it changes nothing. Every number it stores must be finite and not negative.
 
 ### 4. Put it in the rate phase
 
@@ -205,7 +205,7 @@ This is a jump set off by a merger or a disc instability, so `sage16rate_quasar_
 2. **Check the reservoirs** in `models/sage16rate/model_properties.yaml`. A new one needs `type: double` and a `reservoir:` entry, and so do its metals.
 3. **Make the module's directory**, `models/sage16rate/modules/<name>/`, with `<name>.c`, `module_info.yaml` and a `README.md`. The easiest start is a copy of `models/sage16rate/modules/sage16rate_reincorporation/` without its `_tests/`. The directory, the `.c` file, `name:` in `module_info.yaml` and the three functions `<name>_init`, `<name>_rates` and `<name>_cleanup` must all carry the same name.
 4. **Edit `module_info.yaml`**: the name, the transfers, and under `dependencies:` every property the law reads or moves and every parameter it loads. Set `unit: []` under `tests:` until you have a test. Add `reads_central: true` under `rates:` if the law reads the central's halo or gas, which it then finds in `ctx->central`.
-5. **Write the law.** It reads the halo as `halo->Vvir` and the galaxy's reservoirs as `halo->galaxy->ColdGas`, and it is called for every galaxy of the group, so return early for the types it does not apply to. The index of each coefficient carries the new names, `<MODULE>_TRANSFER_<TRANSFER>`. Return 0 wherever something you divide by is not positive. `dT` is one such thing: a galaxy at the first snapshot has no interval behind it. If the flow does not vanish as its donor empties, use `limited_rate` (`#include "shared/limited_rate.h"`).
+5. **Write the law.** It reads the halo as `halo->Vvir` and the galaxy's reservoirs as `halo->galaxy->ColdGas`, and it is called for every galaxy of the group, so return early for the types it does not apply to. The index of each coefficient carries the new names, `<MODULE>_TRANSFER_<TRANSFER>`. Leave with `return 0`, storing nothing, wherever something you divide by is not positive. `dT` is one such thing: a galaxy at the first snapshot has no interval behind it. If the flow does not vanish as its donor empties, use `limited_rate` (`#include "shared/limited_rate.h"`).
 6. **Load each parameter** in `<name>_init` with a range check, as the reincorporation module does, and give it a value under `modules.parameters` in the run file. There are no defaults, and a run file may not set a parameter that no module reads. To calibrate it with Mimic's bench, give it a range in `models/sage16rate/parameter_ranges.yaml` as well.
 7. **Add the module to `flows`** in the run file, in any position, as `process_rates`.
 8. **Check the metadata, build and run:**
@@ -216,7 +216,7 @@ make MODEL=sage16rate SIMULATION=mini-millennium
 ./mimic models/sage16rate/input/sage16rate_mini-millennium.yaml
 ```
 
-9. **Run the checks below**, purity first. They pass whether or not your law does anything, so also compare the galaxies with those of a run made before you added it (keep a copy of that run's output, because the next run overwrites it).
+9. **Run the checks below** in the order they are printed, and again from the first one whenever you change a law: the later ones compare with the run that the first one makes. They pass whether or not your law does anything, so also compare the galaxies with those of a run made before you added it (keep a copy of that run's output, because the next run overwrites it).
 10. **Add a unit test** that compares the coefficient with values worked out by hand; `models/sage16rate/modules/sage16rate_reincorporation/_tests/` holds one to copy. Name it under `tests:` in `module_info.yaml`, as that module does. The test of the whole model, `models/sage16rate/modules/_tests/test_integration_sage16rate_rate_model.py`, expects six rate modules, so change that number too.
 
 For a package of your own rather than a change to this one, see [Creating Physics Modules](../../docs/DEVELOPER-GUIDE.md#creating-physics-modules). The full rules for a law are in the [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract).
@@ -290,10 +290,14 @@ EOF
 
 ### Conservation
 
-The core keeps a **ledger**. In every substep each conserved total must change by exactly what came in from `external` less what went out, to rounding, or the run stops. It also sums the totals around every event, and stops if one changes a total it did not declare. So a run that finishes has passed. Run it, and read what was recorded:
+The core keeps a **ledger**. In every rate phase each conserved total must change by what came in from outside less what went out, to rounding, or the run stops. The core also sums the totals around the events, and stops if a total changed that no module there declares. A run that finishes has passed both checks.
+
+The second check does not look at each module alone. It works in **units**: one `process_full_halo` module with the event modules it triggers, or all the `process_by_galaxy` modules of a phase together. A declaration by one module covers its whole unit. In `disk_instability`, for example, the quasar mode and the starburst declare `metals`, so metals lost by the instability itself would pass unseen. To check one module, give it a unit test that sums the totals before and after.
+
+Run it, and read what was recorded:
 
 ```bash
-./mimic output/checks/reference.yaml > output/checks/reference.log && echo passed
+./mimic output/checks/reference.yaml > output/checks/reference.log && echo passed &&
 python - <<'EOF'
 import h5py
 
@@ -301,14 +305,14 @@ with h5py.File("output/checks/reference/model.hdf5") as f:
     rates = f["RunProperties/RateIntegration"]
     print("substeps integrated, over all groups:", rates["StepTotals"][0]["segments"])
     for row in rates["DeclaredDiscreteChanges"][:]:
-        print(row["total"].decode(), "changed by events:", row["count"], "times")
+        print(row["total"].decode(), "changed in", row["count"], "event units")
     for t in f["RunProperties/RateTransfers"][:]:
         if b"external" in (t["from"], t["to"]):
             print(*(t[k].decode() for k in ("module", "transfer", "from", "to")))
 EOF
 ```
 
-A pass prints `passed`, a number of substeps above zero, and `baryons changed by events: 0 times`. The count for `metals` is not zero, because the quasar mode and the starbursts declare that they change them. The last lines list every transfer to or from the outside. Gas should enter and leave there only through infall, and metals enter through the yield; if a law of yours is listed, it creates or destroys mass, and you should have meant it to. A failure ends the run with a message that starts `Rate segment failed: cause ledger` or `Undeclared change to conserved total`.
+A pass prints `passed`, a number of substeps above zero, and `baryons changed in 0 event units`. The count is of units in which a declared total changed by more than rounding. For `metals` it is not zero, because of the quasar mode and the starbursts. The last lines list every transfer declared to or from `external`. Gas should enter and leave there only through infall, and new metals enter through the yield; if a law of yours is listed, it creates or destroys mass, and you should have meant it to. The list leaves out metals that move into a reservoir without a tracer. In this package the radio mode does that: its transfer `accretion` takes hot gas to the black hole, and the metals of that gas leave `metals`. A failure ends the run with a message that starts `Rate segment failed: cause ledger` or `Undeclared change to conserved total`.
 
 The ledger checks the bookkeeping, not the physics: a law that is wrong by a factor of ten conserves mass too.
 
@@ -317,7 +321,7 @@ The ledger checks the bookkeeping, not the physics: a law that is wrong by a fac
 With `check_purity: true` the core evaluates every law a second time in each substep, in the opposite order, and stops if an answer changed or a law wrote to the galaxy it was given.
 
 ```bash
-./mimic output/checks/purity.yaml > output/checks/purity.log && echo passed
+./mimic output/checks/purity.yaml > output/checks/purity.log && echo passed &&
 python output/checks/compare.py reference purity
 ```
 
@@ -328,7 +332,7 @@ A pass prints `passed`, and `identical` on the line of `purity`. A failure ends 
 The rate modules must give the same answer in any order.
 
 ```bash
-./mimic output/checks/reversed.yaml > output/checks/reversed.log && echo passed
+./mimic output/checks/reversed.yaml > output/checks/reversed.log && echo passed &&
 python output/checks/compare.py reference reversed
 ```
 
@@ -341,21 +345,27 @@ Two settings limit how closely a run follows the equations, and you look at them
 **The tolerance** sets the error the core allows as it follows the flows through a substep. These runs tighten it by a factor of ten at a time; `tolerance-4` holds the default values.
 
 ```bash
-for t in 3 4 5 6; do
-  ./mimic output/checks/tolerance-$t.yaml > output/checks/tolerance-$t.log || echo "tolerance-$t failed"
-done
-python output/checks/compare.py tolerance-3 tolerance-4 tolerance-5 tolerance-6
+(
+  set -e
+  for t in 3 4 5 6; do
+    ./mimic output/checks/tolerance-$t.yaml > output/checks/tolerance-$t.log
+  done
+  python output/checks/compare.py tolerance-3 tolerance-4 tolerance-5 tolerance-6
+)
 ```
 
-Read each column downwards. The change from line to line should shrink. Find the line of the tolerance you use: the change on the line after it is about the integration error of that sum. If it is far smaller than the differences you want to study, the tolerance is tight enough. A change that stops shrinking can come from an event that a tiny difference sets off or holds back, since an event happens or does not.
+If a run fails, the block stops there and prints no table. Otherwise read each column downwards. The change from line to line should shrink. Find the line of the tolerance you use: the change on the line after it is about the integration error of that sum. If it is far smaller than the differences you want to study, the tolerance is tight enough. A change that stops shrinking can come from an event that a tiny difference sets off or holds back, since an event happens or does not.
 
 **`SubSteps`** sets how often events are looked for. The laws do not contain it, but an event acts only at the end of a substep, on what the flows have made by then.
 
 ```bash
-for n in 5 10 20 40; do
-  ./mimic output/checks/substeps-$n.yaml > output/checks/substeps-$n.log || echo "substeps-$n failed"
-done
-python output/checks/compare.py substeps-5 substeps-10 substeps-20 substeps-40
+(
+  set -e
+  for n in 5 10 20 40; do
+    ./mimic output/checks/substeps-$n.yaml > output/checks/substeps-$n.log
+  done
+  python output/checks/compare.py substeps-5 substeps-10 substeps-20 substeps-40
+)
 ```
 
 Read it in the same way, beside the first table. A change no larger than the one from the tolerance says nothing about `SubSteps`. If the changes are larger and shrink with each doubling, the sum approaches a limit, and the last change tells you about how far off it still is. If they do not shrink, the sum still depends on how often events are looked for, and no number of substeps you have tried can be called enough. Look at the quantity you will use, not only at these sums: a total can settle while the galaxies in it do not.
