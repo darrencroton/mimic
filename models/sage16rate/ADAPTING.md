@@ -244,7 +244,7 @@ def write(name, substeps=None, reverse=False, **integration):
     if reverse:
         run["modules"]["phases"]["flows"].reverse()
     if integration:
-        run["modules"]["rate_integration"] = integration
+        run["modules"].setdefault("rate_integration", {}).update(integration)
     with open(f"output/checks/{name}.yaml", "w") as f:
         yaml.safe_dump(run, f, sort_keys=False)
 
@@ -276,8 +276,10 @@ for name in sys.argv[1:]:
     run = f"output/checks/{name}"
     last_written = f"{run}/model.hdf5"
     before = (f"{run}.yaml", "mimic", f"{run}/model_000.hdf5")
-    if not os.path.exists(last_written) or any(
-        os.path.getmtime(p) > os.path.getmtime(last_written) for p in before
+    if (
+        not os.path.exists(last_written)
+        or "Mimic completed successfully" not in open(f"{run}.log").read()
+        or any(os.path.getmtime(p) > os.path.getmtime(last_written) for p in before)
     ):
         sys.exit(f"{name}: no finished output newer than its run file and ./mimic; run it again")
 
@@ -302,7 +304,7 @@ EOF
 
 The core keeps a **ledger**. In the rate phase each conserved total must change by what came in from outside less what went out, to rounding, or the run stops. The core also sums the totals around the events, and stops if a total changed that no module there declares. A run that finishes has passed both checks.
 
-The second check does not look at each module alone. It works in **units**. The run file lists a module that is not a rate module in one of three ways: `process_full_halo` hands it the whole group at once, `process_by_galaxy` one galaxy at a time, and `process_per_event` calls it when a full-halo module of the same phase emits an event, such as a merger. One unit is a full-halo module with every per-event module set up to listen to it; another is all the by-galaxy modules of a phase together. A declaration by one module covers its whole unit, even when no event is emitted. The three modules of `disk_instability` are all `process_by_galaxy`, and the quasar mode and the starburst declare `metals`, so metals lost by the instability itself would pass unseen. To check one module, give it a unit test that sums the totals before and after.
+The second check does not look at each module alone. It works in **units**. In the phases that work group by group, the run file lists a module that is not a rate module in one of three ways: `process_full_halo` hands it the whole group at once, `process_by_galaxy` one galaxy at a time, and `process_per_event` calls it when a full-halo module of the same phase emits an event, such as a merger. (A run that goes through the box snapshot by snapshot can also have `process_snapshot` modules, in `post_snapshot`, which the ledger does not cover.) One unit is a full-halo module with every per-event module set up to listen to it; another is all the by-galaxy modules of a phase together. A declaration by one module covers its whole unit, even when no event is emitted. The three modules of `disk_instability` are all `process_by_galaxy`, and the quasar mode and the starburst declare `metals`, so metals lost by the instability itself would pass unseen. To check one module, give it a unit test that sums the totals before and after.
 
 Run it, and read what was recorded:
 
