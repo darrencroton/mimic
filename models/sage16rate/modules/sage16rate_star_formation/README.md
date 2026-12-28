@@ -30,7 +30,7 @@ with
 
 **Two clocks.** Gas leaves the central over the central's snapshot interval `dT_c`, and stars form over the galaxy's own `dT`. The ratio `r` turns the demand of a satellite into one on the central's clock, so that the amount ejected matches the stars formed.
 
-All transfers are 0 where `Vvir` or `DiskScaleRadius` is not positive, or the cold gas is not above `crit`. Ejection is also 0 where `Vvir`, `Rvir` or `dT` of the central is not positive. The laws hold for every galaxy, satellites and orphans included. All gas takes its metals with it.
+All transfers are 0 where `Vvir` or `DiskScaleRadius` is not positive, or the cold gas is not above `crit`. Ejection is also 0 where `Vvir`, `Rvir` or `dT` of the central is not positive, and where the galaxy's own `dT` is not positive, because `r` scales the demand by it. The laws hold for every galaxy, satellites and orphans included. All gas takes its metals with it.
 
 The top of `sage16rate_star_formation.c` gives every symbol with its unit. The metals that the new stars make are the work of [`sage16rate_metal_yield`](../sage16rate_metal_yield/README.md).
 

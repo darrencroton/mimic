@@ -18,7 +18,8 @@
  *                            interval, after recycling [1e10 Msun/h]
  *     R                      RecycleFraction, the fraction of the mass of stars formed that
  *                            returns to the cold gas [dimensionless, below 1]
- *     ReheatedGas            cold gas that its supernovae reheated in the interval [1e10 Msun/h]
+ *     ReheatedGas            cold gas that the supernovae of star formation in the disc reheated in
+ *                            the interval [1e10 Msun/h]
  *     CooledGas              hot gas that cooled in the interval [1e10 Msun/h]
  *     RadioModeAccretedGas   hot gas the black hole accreted in the interval [1e10 Msun/h]
  *     Vvir                   virial velocity of the galaxy's halo [km/s]

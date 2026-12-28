@@ -4,7 +4,7 @@ Rate laws of the metal yield. The stars that form in the disc make new metals. M
 
 ## Transfers and Laws
 
-`Z` is the metal fraction of the galaxy's cold gas, `R` is `RecycleFraction`, `eps` is `FeedbackReheatingEpsilon`, and `f` is the fraction of the new metals that leaves the disc, which falls with the virial mass of the central's halo, in 1e10 Msun/h:
+`Z` is the metal fraction of the galaxy's cold gas, `R` is `RecycleFraction`, `eps` is `FeedbackReheatingEpsilon`, and `f` is the share of the new metals that would leave the disc before the two limits below act, which falls with the virial mass of the central's halo, in 1e10 Msun/h:
 
     f = FracZleaveDisk * exp(-Mvir_c / 30)
 
@@ -33,7 +33,7 @@ Both are 0 where there is no cold gas.
 ## Parameters
 
 - `Yield`, from 0 to 1: metals made per unit of stars formed when the gas can carry them all
-- `FracZleaveDisk`, from 0 to 1: fraction of the new metals that leaves the disc of a galaxy in a halo of low mass
+- `FracZleaveDisk`, from 0 to 1: the value of `f` in a halo of low mass
 - `RecycleFraction`, from 0 to below 1; `init()` refuses 1
 - `FeedbackReheatingEpsilon`, from 0 to 100
 

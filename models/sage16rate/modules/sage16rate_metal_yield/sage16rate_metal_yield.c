@@ -4,8 +4,8 @@
  *          the disc with the reheated gas
  *
  * Every unit of stars formed makes Yield units of metals when the gas can carry them, and fewer
- * when it cannot. A fraction f leaves the disc for the hot gas of the FoF central, and the rest
- * stays in the cold gas.
+ * when it cannot. A share f of them would leave the disc for the hot gas of the FoF central and the
+ * rest would stay in the cold gas, before the limits below act on each.
  *
  *     to the cold gas:      dZcold/dt  = Yield * (1 - f) * max(0, 1 - Z) * SFR
  *     to the central:       dZhot_c/dt = min(Yield * f, eps * max(0, 1 - Z)) * SFR
@@ -34,10 +34,11 @@
  *                       [1e10 Msun/h per time]
  *     Yield             metals made per unit of stars formed when the gas can carry them all; the
  *                       limits above can lower it [dimensionless]
- *     f                 fraction of the new metals that leaves the disc [dimensionless]
- *     FracZleaveDisk    that fraction in a halo of low mass [dimensionless]
+ *     f                 share of the new metals that would leave the disc before the two limits act
+ *                       [dimensionless]
+ *     FracZleaveDisk    that share in a halo of low mass [dimensionless]
  *     Mvir_c            virial mass of the central's halo [1e10 Msun/h]
- *     30                halo mass over which the fraction falls by a factor e, Krumholz & Dekel
+ *     30                halo mass over which the share falls by a factor e, Krumholz & Dekel
  *                       (2012) [1e10 Msun/h]
  *     eps               FeedbackReheatingEpsilon, gas reheated per unit of stars formed
  *                       [dimensionless]
