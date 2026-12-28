@@ -1,3 +1,4 @@
+// clang-format off: the equations below keep their lines
 /**
  * @file    test_unit_sage26rate_disk_history.c
  * @brief   Unit tests for the star formation histories of the disc: the note before the rate phase
@@ -8,8 +9,11 @@
  * 128 / 3 = 853.333. With RecycleFraction 0.43, a loading of 1.74 and a Yield of 0.025, all of it
  * kept in the disc,
  *
- *     a = 0.57 * 853.333 = 486.4,   k = a + 1.74 * 853.333 = 1971.2,   y = 0.025 * 853.333
- * = 21.3333 Cold(t)  = Cold(0) * exp(-k t) 1 - Z(t) = (1 - Z(0)) * exp(-y t)
+ *     a = 0.57 * 853.333 = 486.4
+ *     k = a + 1.74 * 853.333 = 1971.2
+ *     y = 0.025 * 853.333 = 21.3333
+ *     Cold(t)  = Cold(0) * exp(-k t)
+ *     1 - Z(t) = (1 - Z(0)) * exp(-y t)
  *
  * and over a segment dt that starts with cold gas C and metallicity Z
  *
@@ -21,9 +25,10 @@
  *     its interval, both with stars and metals from before: every bin of the per-substep histories
  *     and the column of the per-snapshot ones against those values, each sample counted once
  *   - test_no_interval: a galaxy at the first snapshot of the list is given no sample
- *   - test_placement: start-up refuses every other arrangement of the three phases, and a
- *     RecycleFraction of 1
+ *   - test_placement: start-up refuses every other arrangement of the three phases, a further note
+ *     or sample before or after the substeps, and a RecycleFraction of 1
  */
+// clang-format on
 
 #include "../../../../tests/framework/test_framework.h"
 #include "core/module_interface.h"
@@ -44,12 +49,17 @@
 
 #define NOTE "sage26rate_note_segment_start"
 #define SAMPLE "sage26rate_sample_disk_history"
+#define PRE "pre_timestep"
+#define POST "post_timestep"
 
 #define SEGMENTS 3
 
-/* The integrator holds each step's error to 1e-4 of the reservoir; three segments follow each
- * other, and the floats of the histories add 1e-7 */
-#define TOLERANCE (SEGMENTS * RATE_DEFAULT_RELATIVE_TOLERANCE)
+/* This test is of the bookkeeping, so test_three_segments() integrates with these in place of the
+ * default tolerances, 1e-4 and 1e-7. The scheme's error is then below the rounding of the
+ * histories, which are floats: at most 6e-8 for each of the three additions to an element. */
+#define TIGHT_RELATIVE_TOLERANCE 1e-10
+#define TIGHT_ABSOLUTE_TOLERANCE 1e-13
+#define TOLERANCE 1e-6
 
 static int near(const double value, const double expected) {
   return fabs(value - expected) <= TOLERANCE * fabs(expected);
@@ -102,6 +112,8 @@ int test_three_segments(void) {
                    0.002593860265851}};
 
   configure("0.43");
+  MimicConfig.RateIntegration.relative_tolerance = TIGHT_RELATIVE_TOLERANCE;
+  MimicConfig.RateIntegration.absolute_tolerance = TIGHT_ABSOLUTE_TOLERANCE;
   test_phase_add("segment_start", NOTE, PROCESSING_MODE_BY_GALAXY);
   test_phase_add("flows", "sage26rate_star_formation", PROCESSING_MODE_RATES);
   test_phase_add("flows", "sage26rate_metal_yield", PROCESSING_MODE_RATES);
@@ -221,33 +233,52 @@ int test_placement(void) {
        "0.43",
        {{"x", event, galaxy}, {"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}},
        NULL},
-      {"no star formation law", "0.43", {{"a", NOTE, galaxy}, {"c", SAMPLE, galaxy}}, "alone"},
-      {"no note", "0.43", {{"b", law, rates}, {"c", SAMPLE, galaxy}}, "alone"},
+      {"no star formation law",
+       "0.43",
+       {{"a", NOTE, galaxy}, {"c", SAMPLE, galaxy}},
+       "nowhere else"},
+      {"no note", "0.43", {{"b", law, rates}, {"c", SAMPLE, galaxy}}, "nowhere else"},
       {"no sample", "0.43", {{"a", NOTE, galaxy}, {"b", law, rates}}, SAMPLE},
       {"the sample first",
        "0.43",
        {{"c", SAMPLE, galaxy}, {"b", law, rates}, {"a", NOTE, galaxy}},
-       "alone"},
+       "nowhere else"},
       {"both after the laws",
        "0.43",
        {{"b", law, rates}, {"a", NOTE, galaxy}, {"c", SAMPLE, galaxy}},
-       "alone"},
+       "nowhere else"},
       {"an event between the laws and the sample",
        "0.43",
        {{"a", NOTE, galaxy}, {"b", law, rates}, {"x", event, galaxy}, {"c", SAMPLE, galaxy}},
-       "alone"},
+       "nowhere else"},
       {"an event beside the sample",
        "0.43",
        {{"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}, {"c", event, galaxy}},
-       "alone"},
+       "nowhere else"},
       {"an event beside the note",
        "0.43",
        {{"a", event, galaxy}, {"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}},
-       "alone"},
+       "nowhere else"},
       {"a second sample",
        "0.43",
        {{"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}, {"d", SAMPLE, galaxy}},
-       "alone"},
+       "nowhere else"},
+      {"a sample before the substeps too",
+       "0.43",
+       {{PRE, SAMPLE, galaxy}, {"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}},
+       "nowhere else"},
+      {"a sample after the substeps too",
+       "0.43",
+       {{"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}, {POST, SAMPLE, galaxy}},
+       "nowhere else"},
+      {"a note before the substeps too",
+       "0.43",
+       {{PRE, NOTE, galaxy}, {"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}},
+       "nowhere else"},
+      {"a note after the substeps too",
+       "0.43",
+       {{"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}, {POST, NOTE, galaxy}},
+       "nowhere else"},
       {"a RecycleFraction of 1",
        "1",
        {{"a", NOTE, galaxy}, {"b", law, rates}, {"c", SAMPLE, galaxy}},
@@ -255,11 +286,17 @@ int test_placement(void) {
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     configure(rows[i].recycled);
-    /* The event of these rows asks for the disc's radius, so that only the arrangement is at fault
-     */
+    /* The event of these rows asks for the disc's radius, so only the arrangement is at fault */
     test_pre_timestep_add("sage26rate_set_disk_scale_radius", PROCESSING_MODE_FULL_HALO);
     for (int e = 0; e < MAX_ENTRIES && rows[i].entries[e].phase != NULL; e++) {
-      test_phase_add(rows[i].entries[e].phase, rows[i].entries[e].module, rows[i].entries[e].mode);
+      const struct Entry *entry = &rows[i].entries[e];
+      if (strcmp(entry->phase, PRE) == 0) {
+        test_pre_timestep_add(entry->module, entry->mode);
+      } else if (strcmp(entry->phase, POST) == 0) {
+        test_post_timestep_add(entry->module, entry->mode);
+      } else {
+        test_phase_add(entry->phase, entry->module, entry->mode);
+      }
     }
     FILE *capture = tmpfile();
     TEST_ASSERT(capture != NULL, "a temporary file should open");
@@ -276,6 +313,7 @@ int test_placement(void) {
                   "start-up should refuse it and say why");
       test_free_substep_phases();
       test_free_pre_timestep();
+      test_free_post_timestep();
     }
     check_memory_leaks();
   }

@@ -19,10 +19,15 @@ The top of `sage26rate_metal_yield.c` gives every equation and every symbol with
 
 ## Processing Contract
 
-- Supported mode: `process_rates`, in the run's one rate phase, with `sage26rate_star_formation`, which `init()` requires; it reads the FoF central
+- Supported mode: `process_rates`, in the run's one rate phase, with `sage26rate_star_formation`: the core refuses a slaved source whose master is not there. It reads the FoF central
 - The core checks at the end of every segment that no metals exceed their gas, and stops the run if any do
 
-**A limit on the parameters.** The default integrator lets a step be as long as 1.8 times the shortest time on which a reservoir drains, and the metal-free part of the cold gas shrinks faster than the gas, because new metals fill it. In a disc that is being drained to nothing, a step can then carry the metals past the gas if `Yield (1 - f) / (1 - R + eta)` is above 0.11, and the core stops the run with the cause `tracer_bound`. Within the ranges of [`parameter_ranges.yaml`](../../parameter_ranges.yaml) that ratio is at most 0.1.
+**Where the core can stop a run.** The bound holds in the exact solution, and nearly always in the integrated one. New metals fill the cold gas while it drains, so its metal-free part shrinks a little faster than the gas. The default integrator limits a step by the fastest drain of a reservoir, at 1.8 times its time, and does not count the filling. In a step near that limit, in gas so scarce that the error control does not shorten it, the metals can pass the gas.
+
+- **A drain whose specific rate does not rise within a step**, as in a feedback-free burst, is safe while `Yield (1 - f) / (1 - R + eta)` is below 0.11. Within the ranges of [`parameter_ranges.yaml`](../../parameter_ranges.yaml) that ratio is at most 0.1.
+- **A drain that speeds up within a step is not covered**, whatever the parameters. Star formation from molecular gas can do that: the stars that form raise the pressure on the gas that is left, and with it the molecular fraction. It is rare, and known in a halo whose trace of cold gas, 2.5e-5 in 1e10 Msun/h, triples its drain rate within one step at the run files' parameters.
+
+In either case the core stops the run with the cause `tracer_bound` at the end of the segment, and writes no galaxy in which metals exceed their gas. The second case was found on a synthetic merger tree. In real ones it has not been met: 13,654,710 segments ran through on mini-Millennium in each of three settings, the run file's and two at the ends of the parameter ranges, and 102,960,270 on Millennium tree files 0 to 7.
 
 ## Properties
 

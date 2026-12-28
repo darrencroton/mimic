@@ -93,7 +93,7 @@
 /** Whether the run has the cooling law. Without it neither reservoir cools. */
 static int COOLING_CONFIGURED;
 
-/** Whether the run has the star formation law. Without it no supernovae reheat gas. */
+/** Whether the run has the star formation law, which defines the mass loading */
 static int STAR_FORMATION_CONFIGURED;
 
 static double RECYCLE_FRACTION;

@@ -69,9 +69,13 @@ static int holds_only(const int p, const char *name) {
          strcmp(phase->modules[0].module_name, name) == 0;
 }
 
-/** The number of entries of a module in the substep phases */
-static int substep_entries(const char *name) {
-  int entries = 0;
+/** The number of by-galaxy entries of a module in the whole pipeline */
+static int entries_of(const char *name) {
+  int entries =
+      module_count_phase_entries(name, MimicConfig.pre_timestep, MimicConfig.num_pre_timestep,
+                                 PROCESSING_MODE_BY_GALAXY, NULL) +
+      module_count_phase_entries(name, MimicConfig.post_timestep, MimicConfig.num_post_timestep,
+                                 PROCESSING_MODE_BY_GALAXY, NULL);
   for (int p = 0; p < MimicConfig.num_substep_phases; p++) {
     const struct ModulePhaseConfig *phase = &MimicConfig.substep_phases[p];
     entries += module_count_phase_entries(name, phase->modules, phase->num_modules,
@@ -84,7 +88,8 @@ static int substep_entries(const char *name) {
  * @brief Require the note, the rate phase that forms stars, and this module, one after the other
  *
  * An event between them, or beside them in their phases, would change the stars or the cold gas of
- * a galaxy before its sample is taken.
+ * a galaxy before its sample is taken. A second sample anywhere, before or after the substeps
+ * included, would count stars again.
  */
 static int check_placement(void) {
   int rate_phase = -1;
@@ -96,11 +101,11 @@ static int check_placement(void) {
     }
   }
   if (rate_phase < 0 || !holds_only(rate_phase - 1, NOTE_NAME) ||
-      !holds_only(rate_phase + 1, MODULE_NAME) || substep_entries(NOTE_NAME) != 1 ||
-      substep_entries(MODULE_NAME) != 1) {
+      !holds_only(rate_phase + 1, MODULE_NAME) || entries_of(NOTE_NAME) != 1 ||
+      entries_of(MODULE_NAME) != 1) {
     ERROR_LOG("%s must be alone in the substep phase directly after the rate phase that holds %s, "
-              "and %s alone in the one directly before it, each once and as process_by_galaxy: the "
-              "samples are what the rate phase added",
+              "and %s alone in the one directly before it, each as process_by_galaxy and nowhere "
+              "else in the pipeline: the samples are what the rate phase added, counted once",
               MODULE_NAME, STAR_FORMATION_NAME, NOTE_NAME);
     return -1;
   }

@@ -22,7 +22,7 @@ A galaxy at the first snapshot of the list has no interval behind it and is not 
 ## Processing Contract
 
 - Supported mode: `process_by_galaxy`
-- Required phase: a substep phase of its own, directly after the rate phase that holds `sage26rate_star_formation`, with `sage26rate_note_segment_start` alone in the phase directly before it, each once. `init()` refuses any other arrangement: an event in between would change the stars or the cold gas before the sample is taken
+- Required phase: a substep phase of its own, directly after the rate phase that holds `sage26rate_star_formation`, with `sage26rate_note_segment_start` alone in the phase directly before it, each once. `init()` refuses any other arrangement, a further entry of either module in `pre_timestep` or `post_timestep` included: an event in between would change the stars or the cold gas before the sample is taken, and a second sample would count stars again
 
 ## Properties
 

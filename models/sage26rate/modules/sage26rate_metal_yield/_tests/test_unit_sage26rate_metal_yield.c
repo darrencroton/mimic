@@ -15,8 +15,8 @@
  *   - test_metals_made: through the rate phase, the metals made are Yield times the gross mass of
  *     stars formed while the gas is nearly metal-free and the yield that escapes is within its
  * limit
- *   - test_metals_never_exceed_their_gas: with every limit at work, from metal-free, half and
- * wholly metal gas, no tracer exceeds its parent, also in a disc drained to nothing
+ *   - test_metals_never_exceed_their_gas: with every limit at work, from metal-free, half metal
+ *     and wholly metal gas, no tracer exceeds its parent, also in discs that are drained
  *   - test_nearly_empty_central: nor does it where the central has next to no diffuse gas while a
  *     satellite forms stars and half of its yield leaves the disc
  *   - test_startup_checks: a RecycleFraction of 1, a value outside its range and a run without the
@@ -53,35 +53,32 @@ extern int sage26rate_star_formation_init(void);
 #define SCALE_RADIUS 0.0078125f
 #define LOCKED_FRACTION 0.57
 
-/** The run files' parameters with a Yield, a FracZleaveDisk and a RecycleFraction */
+/** The run files' parameters, but for those listed as pairs of name and value */
+static void configure_with(const char *const (*overrides)[2], const size_t count) {
+  rate_pipeline_reset();
+  set_test_units(0.73);
+  sage26rate_test_load_run_file_parameters(overrides, count);
+}
+
+/** The same with a Yield, a FracZleaveDisk and a RecycleFraction */
 static void configure(const char *yield, const char *leaving, const char *recycled) {
   const char *const overrides[][2] = {
       {"Yield", yield}, {"FracZleaveDisk", leaving}, {"RecycleFraction", recycled}};
-  static const char *const names[] = {
-      "SfrEfficiency", "EnhancedSFEfficiency",     "StarFormingDiskFactor",     "EnergySN",
-      "EtaSN",         "FeedbackReheatingEpsilon", "FeedbackEjectionEfficiency"};
-  static const char *const values[] = {"0.05", "0.2", "3.0", "1.0e51", "5.0e-3", "2.9", "0.3"};
-  rate_pipeline_reset();
-  set_test_units(0.73);
-  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-    sage26rate_test_append_model_parameter(names[i], values[i]);
-  }
-  for (size_t i = 0; i < sizeof(overrides) / sizeof(overrides[0]); i++) {
-    sage26rate_test_append_model_parameter(overrides[i][0], overrides[i][1]);
-  }
+  configure_with(overrides, sizeof(overrides) / sizeof(overrides[0]));
 }
 
 /** Both modules in the rate phase, started */
-static int start_pipeline_with(const char *yield, const char *leaving, const char *recycled) {
-  configure(yield, leaving, recycled);
+static int start_pipeline_with(const char *const (*overrides)[2], const size_t count) {
+  configure_with(overrides, count);
   test_phase_add("flows", "sage26rate_star_formation", PROCESSING_MODE_RATES);
   test_phase_add("flows", "sage26rate_metal_yield", PROCESSING_MODE_RATES);
   return module_system_init();
 }
 
-/** The same with the run files' RecycleFraction */
+/** The same with a Yield and a FracZleaveDisk */
 static int start_pipeline(const char *yield, const char *leaving) {
-  return start_pipeline_with(yield, leaving, "0.43");
+  const char *const overrides[][2] = {{"Yield", yield}, {"FracZleaveDisk", leaving}};
+  return start_pipeline_with(overrides, 2);
 }
 
 /** Relative agreement to 1e-9; an expected 0 is exact */
@@ -221,32 +218,72 @@ int test_metals_made(void) {
   return TEST_PASS;
 }
 
-/* Gas that starts metal-free, half metal and wholly metal. In the first two cases the disc still
- * holds gas at the end. In the third a burst drains it by 25 powers of ten and more.
+/* Gas that starts metal-free, half metal and wholly metal, 10 units of it. In the first two cases
+ * the disc still holds much of it at the end; the last two drain it.
  *
- * The third is the hardest case parameter_ranges.yaml allows. The gas drains at the specific rate
- * k = (1 - R + eta) SFR / Cold and its metal-free part, which new metals fill, at k + y, with
- * y = Yield (1 - f) SFR / Cold. The integrator limits a step h to 1.8 / k, and its scheme keeps the
- * sign of a reservoir that drains at a rate q while q h is below 2. So the bound holds while y / k
- * is below 2 / 1.8 - 1 = 0.111. With the largest Yield and R, no metals leaving the disc and next
- * to no gas reheated, y / k is 0.04 / (0.4 + 0.058) = 0.087. */
+ * Those two take the ends of the ranges in parameter_ranges.yaml at which new metals fill the gas
+ * fastest for the rate at which it drains: the largest Yield and R, no metals leaving the disc, and
+ * the least gas reheated, in a deep potential. For a drain whose specific rate does not rise within
+ * a step, the README of the module gives the limit on that ratio, 0.11:
+ *
+ *     Yield (1 - f) / (1 - R + eta) = 0.04 / (0.4 + 0.58 * 60 / 3000) = 0.097
+ *
+ * The burst is such a drain, and leaves nothing. Star formation from molecular gas is not: its
+ * specific rate changes with the gas and the stars, and the limit does not cover it. It falls with
+ * the gas here, so the drain slows down and leaves a little. */
 int test_metals_never_exceed_their_gas(void) {
+  enum { MAX_OVERRIDES = 6 };
   static const struct {
-    const char *name, *yield, *leaving, *recycled;
+    const char *name;
     int burst;
     double vvir, dT;
-    int drained;
+    double least, most; /* the gas left */
+    size_t count;
+    const char *overrides[MAX_OVERRIDES][2];
   } rows[] = {
-      {"star formation, Yield 1", "1.0", "0.5", "0.43", 0, 100.0, 0.01, 0},
-      {"a burst, Yield 1", "1.0", "0.5", "0.43", 1, 100.0, 0.001, 0},
-      {"a drained burst, the ends of the ranges", "0.04", "0.0", "0.6", 1, 3000.0, 0.01, 1}};
+      {"star formation, Yield 1",
+       0,
+       100.0,
+       0.01,
+       0.1,
+       10.0,
+       2,
+       {{"Yield", "1.0"}, {"FracZleaveDisk", "0.5"}}},
+      {"a burst, Yield 1",
+       1,
+       100.0,
+       0.001,
+       0.1,
+       10.0,
+       2,
+       {{"Yield", "1.0"}, {"FracZleaveDisk", "0.5"}}},
+      {"a drained burst",
+       1,
+       3000.0,
+       0.01,
+       0.0,
+       1.0e-24,
+       3,
+       {{"Yield", "0.04"}, {"RecycleFraction", "0.6"}, {"FeedbackReheatingEpsilon", "0.58"}}},
+      {"a drained disc of molecular gas",
+       0,
+       3000.0,
+       0.01,
+       0.0,
+       0.1,
+       5,
+       {{"Yield", "0.04"},
+        {"RecycleFraction", "0.6"},
+        {"FeedbackReheatingEpsilon", "0.58"},
+        {"SfrEfficiency", "0.25"},
+        {"StarFormingDiskFactor", "0.6"}}}};
   static const double metallicities[] = {0.0, 0.5, 1.0};
-  for (int n = 0; n < 9; n++) {
+  for (int n = 0; n < 12; n++) {
     const int k = n / 3;
     const double initial = metallicities[n % 3];
     char name[96];
     snprintf(name, sizeof(name), "%s, from Z = %.1f", rows[k].name, initial);
-    TEST_ASSERT(start_pipeline_with(rows[k].yield, rows[k].leaving, rows[k].recycled) == 0,
+    TEST_ASSERT(start_pipeline_with(rows[k].overrides, rows[k].count) == 0,
                 "start-up should succeed");
     struct RateGroup group;
     rate_group_create(&group, 1, 4);
@@ -261,7 +298,7 @@ int test_metals_never_exceed_their_gas(void) {
            name, g->ColdGas, g->MetalsColdGas / g->ColdGas, g->MetalsStellarMass / g->StellarMass,
            g->MetalsHotGas / g->HotGas);
     CASE_ASSERT(g->StellarMass > 0.5 && g->HotGas > 0.0, name, "stars form and gas is reheated");
-    CASE_ASSERT(rows[k].drained ? g->ColdGas < 1.0e-24 : g->ColdGas > 0.1, name,
+    CASE_ASSERT(g->ColdGas > rows[k].least && g->ColdGas < rows[k].most, name,
                 "the disc is drained only where it should be");
     CASE_ASSERT(tracers_within_parents(g), name, "no tracer exceeds its parent");
     rate_group_destroy(&group);

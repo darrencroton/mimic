@@ -28,7 +28,7 @@ These come from the state after the last substep. The first three use the functi
 | `H2gas` | the molecular gas `M_H2` of the disc, in a feedback-free burst too | 1e10 Msun/h |
 | `H1gas` | `max(0, 0.74 ColdGas - M_H2) (1 - f_ion)`, `f_ion` the ionised fraction of the disc's atomic gas | 1e10 Msun/h |
 
-In a run without `sage26rate_star_formation` no supernovae reheat gas and `MassLoading` is 0. The others use the functions of `sage26rate_cooling`:
+In a run without `sage26rate_star_formation` `MassLoading` is 0, because the law that defines it is absent; a starburst still reheats gas, with a loading of its own. The others use the functions of `sage26rate_cooling`:
 
 | Output | Value | Written in |
 |---|---|---|

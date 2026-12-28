@@ -391,6 +391,9 @@ int test_cold_gas_state(void) {
  *     reheated = 1.74 * formed = 1.428178436581,    over dT: 952.1189577209 */
 int test_star_formation_of_a_disc(void) {
   configure_with_star_formation();
+  /* Tight enough that the scheme's error is below the rounding of the outputs, which are floats */
+  MimicConfig.RateIntegration.relative_tolerance = 1e-10;
+  MimicConfig.RateIntegration.absolute_tolerance = 1e-13;
   TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
   struct RateGroup group;
   rate_group_create(&group, 1, 3);
@@ -407,8 +410,7 @@ int test_star_formation_of_a_disc(void) {
   printf("  StarFormationRate off by %.1e, SupernovaOutflowRate by %.1e, the locked mass by %.1e\n",
          g->StarFormationRate / 547.1948032879 - 1.0,
          g->SupernovaOutflowRate / 952.1189577209 - 1.0, g->StellarMass / 0.4678515568111 - 1.0);
-  /* Three segments, each within the integrator's tolerance */
-  const double tolerance = 3.0 * RATE_DEFAULT_RELATIVE_TOLERANCE;
+  const double tolerance = 1e-6;
   TEST_ASSERT(fabs(g->StarFormationRate - 547.1948032879) <= tolerance * 547.1948032879,
               "StarFormationRate is the locked mass over (1 - R) dT");
   TEST_ASSERT(fabs(g->SupernovaOutflowRate - 952.1189577209) <= tolerance * 952.1189577209,
