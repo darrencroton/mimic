@@ -107,7 +107,7 @@ All of these except the mid-run rows (the callback-failure row and the `module_c
 
 ### Rate phase failures
 
-The run-file parser, startup checks, assembly and integrator are in every build; only the `test_rate_*` modules and the `RateFixture*` properties exist in test builds alone (`make TEST_BUILD=yes`), and no model package declares a reservoir or a rate module. A run file that configures no rate phase is unaffected. Startup rejections name the phase and the module, key or totals; a failed segment names its cause and segment time, and the module, transfer, galaxy and entry only where the cause has them, and leaves `<output_directory>/rate_failure_task<N>.txt`. Message, file and triage by cause: `docs/USER-GUIDE.md`, Troubleshooting, "Rate-phase failure".
+The run-file parser, startup checks, assembly and integrator are in every build; only the `test_rate_*` modules and the `RateFixture*` properties exist in test builds alone (`make TEST_BUILD=yes`); one model package, `sage16rate`, declares reservoirs and rate modules (`models/sage16rate/ADAPTING.md` shows how to check a law). A run file that configures no rate phase is unaffected. Startup rejections name the phase and the module, key or totals; a failed segment names its cause and segment time, and the module, transfer, galaxy and entry only where the cause has them, and leaves `<output_directory>/rate_failure_task<N>.txt`. Message, file and triage by cause: `docs/USER-GUIDE.md`, Troubleshooting, "Rate-phase failure".
 
 | Symptom | Likely cause | First command |
 |---|---|---|

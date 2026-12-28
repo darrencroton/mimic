@@ -6,6 +6,25 @@ Versions are git tags; `RunProperties/Version` in every HDF5 output and `metadat
 
 ---
 
+## Unreleased
+
+This section records what has been added since v1.8 by the `sage16rate` model package, a worked example of the rate mode.
+
+### New capabilities
+
+- **`sage16rate` is a model package written in the rate mode.** It is built from `sage16`: the continuous processes are six rate modules that the core integrates together, and instabilities and mergers stay events. It has run files for mini-Millennium, Millennium and mini-Millennium in horizontal form, figures, parameter ranges for the calibration bench, module and package tests, a [README](models/sage16rate/README.md) that lists how it differs from `sage16`, and [From a Stepped Model to a Rate Model](models/sage16rate/ADAPTING.md), which takes one process from the parent's code to a rate law and shows how to add and check one.
+
+### Claims and limits
+
+- **`sage16rate` is an example, not a published or calibrated model.** Its parameter values are those of `sage16`, chosen for the parent's equations, its galaxies differ from the parent's, and it has not been compared with observations.
+- **What has been shown for it is what its tests assert.** On one mini-Millennium tree file under the vertical driver and the explicit scheme: rate module order and the purity probe change no bit, summed stellar and cold mass settle as the tolerance tightens, reservoirs and tracers stay in bounds and baryons are conserved. Nothing is claimed about identity across drivers, MPI task or chunk counts, about convergence with `SubSteps` or about run time.
+
+### Developer-facing changes
+
+- **CI builds and tests `sage16rate`** on mini-Millennium in its own job.
+
+---
+
 ## v1.8 (2026-12-27)
 
 Mimic v1.8 rebuilds the calibration bench, `bench/mimic-bench/`, moves `sage26` to SAGE26 v1.1.2, gives the `sham` package halo histories and black hole matching, and adds per-snapshot array properties and the galaxy-formation ladder. It also reissues the mini-Uchuu and micro-Uchuu data and adds the converter tools that make it. Read "Upgrading" before running a run file of your own, using either of those simulations, or using the bench: the v1.7 bench commands and files are removed, and Mimic now refuses run files that it used to accept in silence.
