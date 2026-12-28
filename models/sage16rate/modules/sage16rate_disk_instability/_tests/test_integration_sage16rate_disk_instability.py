@@ -91,9 +91,9 @@ def test_property_values_physical():
     carry no rounding allowance. The run's own leak report is clean.
 
     MetalsHotGas is not negative on any row. sage16rate_apply_star_formation_supernova ejects all
-    of a central's hot gas on some rows here, and no yield reaches the hot gas (FracZleaveDisk 0),
-    so its clamp is what holds this. The residue it removes arises where the compiler fuses the
-    multiply and subtract (as on arm64).
+    of a central's hot gas on some rows here, and no yield reaches the hot gas while a galaxy's
+    ColdGas is above the metal enrichment's threshold (FracZleaveDisk 0). With that module's
+    clamp removed this test fails on arm64.
     """
     run = supply_run()
     assert check_no_memory_leaks(run.stdout, run.stderr), "Should not have memory leaks"

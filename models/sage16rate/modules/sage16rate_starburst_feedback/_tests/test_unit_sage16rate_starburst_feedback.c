@@ -884,9 +884,8 @@ int test_no_burst_leaves_state(void) {
  *
  * The cold gas holds no metals and there is no yield, so the reheating of 7.5 adds mass alone to
  * the hot gas and nothing reaches it after the ejection. The ejection then sees HotGas 11 with
- * MetalsHotGas 0.1, a pair for which M - (M / H) * H is below zero when the compiler fuses the
- * multiply and subtract (as on arm64); unfused it is exactly zero, so only a fused build
- * exercises the module's clamp.
+ * MetalsHotGas 0.1, a pair for which M - (M / H) * H is below zero in double whether or not the
+ * compiler fuses the multiply and subtract, so it exercises the module's clamp on either build.
  */
 int test_ejection_of_all_hot_gas(void) {
   init_memory_system(0);
