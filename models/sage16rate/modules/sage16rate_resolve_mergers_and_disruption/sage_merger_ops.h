@@ -19,8 +19,8 @@
  */
 static inline double mimic_sage_calculate_merger_mass_ratio(const struct GalaxyData *satellite,
                                                             const struct GalaxyData *target) {
-  const double sat_mass = (double)satellite->StellarMass + (double)satellite->ColdGas;
-  const double target_mass = (double)target->StellarMass + (double)target->ColdGas;
+  const double sat_mass = satellite->StellarMass + satellite->ColdGas;
+  const double target_mass = target->StellarMass + target->ColdGas;
   const double smaller = (sat_mass < target_mass) ? sat_mass : target_mass;
   const double larger = (sat_mass < target_mass) ? target_mass : sat_mass;
 

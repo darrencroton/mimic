@@ -24,7 +24,7 @@
  *
  * SAGE parity (model_misc.c get_metallicity): double-precision arithmetic,
  * returns 0 unless both gas > 0 and metals > 0, caps at 1.0. Negative metal
- * reservoirs (possible from float cancellation) must yield Z = 0, not Z < 0.
+ * reservoirs (possible from rounding in a subtraction) must yield Z = 0, not Z < 0.
  *
  * @param gas     Total gas mass (e.g., HotGas, ColdGas, EjectedGas)
  * @param metals  Metal mass in the gas (e.g., MetalsHotGas)

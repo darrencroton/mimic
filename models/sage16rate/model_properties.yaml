@@ -4,9 +4,10 @@
 # These properties are created and modified by physics modules.
 #
 # Reservoir fields (HotGas, ColdGas, EjectedGas, StellarMass, Metals*,
-# BlackHoleMass, BulgeMass, ICS) are `float` only for byte-for-byte parity with
-# sage-model's struct GALAXY (see docs/DEVELOPER-GUIDE.md#property-precision).
-# New models without that constraint should prefer `double`.
+# BlackHoleMass, BulgeMass, ICS) are `double`. The six baryon reservoirs are
+# declared as the conserved total `baryons` and their metals as tracers in
+# `metals` (see `reservoir:`); BulgeMass and MetalsBulgeMass are parts of the
+# stellar mass and are not declared.
 #
 # See: docs/DEVELOPER-GUIDE.md for complete schema documentation
 
@@ -56,7 +57,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can legitimately be zero (no cooling)
 
   - name: ColdGas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Cold gas mass available for star formation
     output: true
@@ -67,7 +69,8 @@ galaxy_properties:
     sentinels: [0.0]  # Legitimate to have no cold gas
 
   - name: HotGas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Hot gas mass in halo atmosphere
     output: true
@@ -78,7 +81,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can legitimately be zero (all gas cooled or ejected)
 
   - name: EjectedGas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Mass of gas ejected from galaxy by feedback
     output: true
@@ -93,7 +97,8 @@ galaxy_properties:
   # =============================================================================
 
   - name: StellarMass
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Total stellar mass
     output: true
@@ -104,7 +109,7 @@ galaxy_properties:
     sentinels: [0.0]  # Legitimate to have no stars yet
 
   - name: BulgeMass
-    type: float
+    type: double
     units: 1e10 Msun/h
     description: Stellar mass in bulge component
     output: true
@@ -115,7 +120,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can be zero for pure disk galaxies
 
   - name: ICS
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Intracluster stellar mass
     output: true
@@ -155,7 +161,8 @@ galaxy_properties:
   # =============================================================================
 
   - name: MetalsStellarMass
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: StellarMass}
     units: 1e10 Msun/h
     description: Metal mass in stellar component
     output: true
@@ -166,7 +173,7 @@ galaxy_properties:
     sentinels: [0.0]  # Primordial stars (Pop III) would have zero metals
 
   - name: MetalsBulgeMass
-    type: float
+    type: double
     units: 1e10 Msun/h
     description: Metal mass in bulge component
     output: true
@@ -177,7 +184,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can be zero
 
   - name: MetalsColdGas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: ColdGas}
     units: 1e10 Msun/h
     description: Metal mass in cold gas reservoir
     output: true
@@ -188,7 +196,8 @@ galaxy_properties:
     sentinels: [0.0]  # Primordial gas has zero metals
 
   - name: MetalsHotGas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: HotGas}
     units: 1e10 Msun/h
     description: Metal mass in hot gas reservoir
     output: true
@@ -199,7 +208,8 @@ galaxy_properties:
     sentinels: [0.0]  # Primordial gas has zero metals
 
   - name: MetalsICS
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: ICS}
     units: 1e10 Msun/h
     description: Metal mass in intracluster stars
     output: true
@@ -210,7 +220,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can be zero
 
   - name: MetalsEjectedGas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: EjectedGas}
     units: 1e10 Msun/h
     description: Metal mass in ejected gas reservoir
     output: true
@@ -225,7 +236,8 @@ galaxy_properties:
   # =============================================================================
 
   - name: BlackHoleMass
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Central supermassive black hole mass
     output: true

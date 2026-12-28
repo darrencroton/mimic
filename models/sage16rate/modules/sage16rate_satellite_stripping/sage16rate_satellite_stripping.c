@@ -53,7 +53,7 @@ int sage16rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
   struct Halo *halo = &halos[0];
 
   // Only Type 1 satellites with hot gas are stripped (SAGE: Type == 1 && HotGas > 0).
-  if (halo->galaxy == NULL || halo->Type != 1 || halo->galaxy->HotGas <= 0.0f) {
+  if (halo->galaxy == NULL || halo->Type != 1 || halo->galaxy->HotGas <= 0.0) {
     return 0;
   }
 
@@ -67,7 +67,7 @@ int sage16rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
 
   /* HaloBaryonFraction set by sage16rate_reionization; fall back to global parameter if unset. */
   const double halo_baryon_frac =
-      (sat_gal->HaloBaryonFraction > 0.0f) ? sat_gal->HaloBaryonFraction : GLOBAL_BARYON_FRAC;
+      (sat_gal->HaloBaryonFraction > 0.0) ? sat_gal->HaloBaryonFraction : GLOBAL_BARYON_FRAC;
 
   const double total_baryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
                                sat_gal->EjectedGas + sat_gal->BlackHoleMass + sat_gal->ICS;
@@ -102,7 +102,7 @@ int sage16rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
       strippedMetals = sat_gal->MetalsHotGas;
 
     // Transfer the same gas and metal quantities out of the satellite and into
-    // the central (double-precision values accumulated into float reservoirs).
+    // the central.
     sat_gal->HotGas -= strippedGas;
     sat_gal->MetalsHotGas -= strippedMetals;
     cen_gal->HotGas += strippedGas;

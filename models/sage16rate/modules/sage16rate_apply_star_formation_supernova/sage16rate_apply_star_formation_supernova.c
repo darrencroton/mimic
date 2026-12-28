@@ -186,6 +186,10 @@ int sage16rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
   // Remove ejected gas from central's hot phase
   central_gal->HotGas -= ejected_mass;
   central_gal->MetalsHotGas -= metallicity_hot * ejected_mass;
+  /* Ejecting all the hot gas can leave a rounding residue below zero. */
+  if (central_gal->MetalsHotGas < 0.0) {
+    central_gal->MetalsHotGas = 0.0;
+  }
 
   // Add ejected gas to central's ejected reservoir
   central_gal->EjectedGas += ejected_mass;

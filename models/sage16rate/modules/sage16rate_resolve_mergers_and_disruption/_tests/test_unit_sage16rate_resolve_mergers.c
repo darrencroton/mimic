@@ -49,17 +49,17 @@ extern void sage16rate_resolve_mergers_and_disruption_set_action_hook(
 
 /** One galaxy's reservoirs; a field a fixture does not name is zero */
 struct Body {
-  float stellar, hot, bulge, ics;
+  double stellar, hot, bulge, ics;
 };
 
 /* A central of m stars, b of them in its bulge */
-#define CENTRAL(m, b) {.stellar = (m), .hot = 1.0f, .bulge = (b), .ics = 0.5f}
+#define CENTRAL(m, b) {.stellar = (m), .hot = 1.0, .bulge = (b), .ics = 0.5}
 /* A central with no stars or cold gas */
-#define EMPTY_CENTRAL {.hot = 1.0f, .ics = 0.5f}
+#define EMPTY_CENTRAL {.hot = 1.0, .ics = 0.5}
 /* A satellite of m stars */
-#define SAT(m) {.stellar = (m), .hot = 0.5f, .ics = 0.25f}
+#define SAT(m) {.stellar = (m), .hot = 0.5, .ics = 0.25}
 /* A satellite with no stars or cold gas */
-#define EMPTY_SAT {.hot = 0.5f, .ics = 0.25f}
+#define EMPTY_SAT {.hot = 0.5, .ics = 0.25}
 
 /* What the pass did to the satellite: 'm' merged, 'd' disrupted, 0 nothing; the merger's ratio */
 static struct {
@@ -109,8 +109,8 @@ static void place(struct Halo *halo, struct GalaxyData *gal, int type, double mv
   gal->TimeOfLastMinorMerger = NEVER;
 }
 
-/** Equal floats, or both NaN */
-static int same(float actual, float expected) {
+/** Equal values, or both NaN */
+static int same(double actual, double expected) {
   return (isnan(actual) && isnan(expected)) || actual == expected;
 }
 
@@ -124,8 +124,8 @@ static int same(float actual, float expected) {
  * stars, 0.5 + 0.25 + 1); one at or below 0 merges it (stars and bulge + 1, hot gas 1.5, ICS
  * 0.75). TimeOfLastMinorMerger is set for a ratio strictly above 0.1, and a ratio strictly above
  * ThresholdMajorMerger also makes the whole stellar mass a bulge and sets TimeOfLastMajorMerger.
- * The ratio rows sit at one float either side of 1 / 4, where the float sums round to the same
- * target state. Two empty galaxies merge with ratio 1. A clock not below 999 aborts the pass.
+ * The ratio rows sit at one double either side of 1 / 4, where the sums round to the same target
+ * state. Two empty galaxies merge with ratio 1. A clock not below 999 aborts the pass.
  */
 int test_pass_end_state(void) {
   const struct {
@@ -137,34 +137,35 @@ int test_pass_end_state(void) {
     float merg_time_after;
     char action;
     double ratio;
-    float stellar, bulge, hot, ics, major, minor;
+    double stellar, bulge, hot, ics;
+    float major, minor;
   } rows[] = {
       {"halo above ThresholdSatDisruption times its baryons: stays", 0.3, 1.5, 0.25f,
-       CENTRAL(4.0f, 1.0f), SAT(1.0f), 0, 1, -0.25f, 0, NAN, 4.0f, 1.0f, 1.0f, 0.5f, NEVER, NEVER},
-      {"halo at the threshold, clock expired: merges", 0.3, 1.0, 0.25f, CENTRAL(4.0f, 1.0f),
-       SAT(1.0f), 0, 3, -0.25f, 'm', 0.25, 5.0f, 2.0f, 1.5f, 0.75f, NEVER, EVENT_TIME},
-      {"clock reaching exactly 0: merges", 0.3, 0.0, 0.5f, CENTRAL(4.0f, 1.0f), SAT(1.0f), 0, 3,
-       0.0f, 'm', 0.25, 5.0f, 2.0f, 1.5f, 0.75f, NEVER, EVENT_TIME},
-      {"clock still positive: disrupted", 0.3, 0.0, 1.0f, CENTRAL(4.0f, 1.0f), SAT(1.0f), 0, 3,
-       0.5f, 'd', 0.0, 4.0f, 1.0f, 1.5f, 1.75f, NEVER, NEVER},
-      {"MergTime 999: the pass aborts", 0.3, 0.0, 999.0f, CENTRAL(4.0f, 1.0f), SAT(1.0f), -1, 1,
-       999.0f, 0, NAN, 4.0f, 1.0f, 1.0f, 0.5f, NEVER, NEVER},
-      {"NaN MergTime: left in place, no abort", 0.3, 0.0, NAN, CENTRAL(4.0f, 1.0f), SAT(1.0f), 0, 1,
-       NAN, 0, NAN, 4.0f, 1.0f, 1.0f, 0.5f, NEVER, NEVER},
-      {"no baryons: merges at ratio 0 with no merger time", 0.3, 50.0, 0.25f, CENTRAL(4.0f, 1.0f),
-       EMPTY_SAT, 0, 3, -0.25f, 'm', 0.0, 4.0f, 1.0f, 1.5f, 0.75f, NEVER, NEVER},
+       CENTRAL(4.0, 1.0), SAT(1.0), 0, 1, -0.25f, 0, NAN, 4.0, 1.0, 1.0, 0.5, NEVER, NEVER},
+      {"halo at the threshold, clock expired: merges", 0.3, 1.0, 0.25f, CENTRAL(4.0, 1.0), SAT(1.0),
+       0, 3, -0.25f, 'm', 0.25, 5.0, 2.0, 1.5, 0.75, NEVER, EVENT_TIME},
+      {"clock reaching exactly 0: merges", 0.3, 0.0, 0.5f, CENTRAL(4.0, 1.0), SAT(1.0), 0, 3, 0.0f,
+       'm', 0.25, 5.0, 2.0, 1.5, 0.75, NEVER, EVENT_TIME},
+      {"clock still positive: disrupted", 0.3, 0.0, 1.0f, CENTRAL(4.0, 1.0), SAT(1.0), 0, 3, 0.5f,
+       'd', 0.0, 4.0, 1.0, 1.5, 1.75, NEVER, NEVER},
+      {"MergTime 999: the pass aborts", 0.3, 0.0, 999.0f, CENTRAL(4.0, 1.0), SAT(1.0), -1, 1,
+       999.0f, 0, NAN, 4.0, 1.0, 1.0, 0.5, NEVER, NEVER},
+      {"NaN MergTime: left in place, no abort", 0.3, 0.0, NAN, CENTRAL(4.0, 1.0), SAT(1.0), 0, 1,
+       NAN, 0, NAN, 4.0, 1.0, 1.0, 0.5, NEVER, NEVER},
+      {"no baryons: merges at ratio 0 with no merger time", 0.3, 50.0, 0.25f, CENTRAL(4.0, 1.0),
+       EMPTY_SAT, 0, 3, -0.25f, 'm', 0.0, 4.0, 1.0, 1.5, 0.75, NEVER, NEVER},
       {"both baryon sums zero: ratio 1, a major merger", 0.3, 0.0, 0.25f, EMPTY_CENTRAL, EMPTY_SAT,
-       0, 3, -0.25f, 'm', 1.0, 0.0f, 0.0f, 1.5f, 0.75f, EVENT_TIME, EVENT_TIME},
-      {"ratio exactly 0.1: no minor-merger time", 0.3, 0.0, 0.25f, CENTRAL(5.0f, 1.0f), SAT(0.5f),
-       0, 3, -0.25f, 'm', 0.1, 5.5f, 1.5f, 1.5f, 0.75f, NEVER, NEVER},
-      {"ratio just below the threshold: minor", 0.25, 0.0, 0.25f, CENTRAL(4.0f, 1.0f),
-       SAT(0x1.fffffep-1f), 0, 3, -0.25f, 'm', 0x1.fffffep-3, 5.0f, 2.0f, 1.5f, 0.75f, NEVER,
-       EVENT_TIME},
-      {"ratio equal to the threshold: minor", 0.25, 0.0, 0.25f, CENTRAL(4.0f, 1.0f), SAT(1.0f), 0,
-       3, -0.25f, 'm', 0.25, 5.0f, 2.0f, 1.5f, 0.75f, NEVER, EVENT_TIME},
-      {"ratio just above the threshold: major", 0.25, 0.0, 0.25f, CENTRAL(4.0f, 1.0f),
-       SAT(0x1.000002p+0f), 0, 3, -0.25f, 'm', 0x1.000002p-2, 5.0f, 5.0f, 1.5f, 0.75f, EVENT_TIME,
-       EVENT_TIME},
+       0, 3, -0.25f, 'm', 1.0, 0.0, 0.0, 1.5, 0.75, EVENT_TIME, EVENT_TIME},
+      {"ratio exactly 0.1: no minor-merger time", 0.3, 0.0, 0.25f, CENTRAL(5.0, 1.0), SAT(0.5), 0,
+       3, -0.25f, 'm', 0.1, 5.5, 1.5, 1.5, 0.75, NEVER, NEVER},
+      {"ratio just below the threshold: minor", 0.25, 0.0, 0.25f, CENTRAL(4.0, 1.0),
+       SAT(0x1.fffffffffffffp-1), 0, 3, -0.25f, 'm', 0x1.fffffffffffffp-3, 5.0, 2.0, 1.5, 0.75,
+       NEVER, EVENT_TIME},
+      {"ratio equal to the threshold: minor", 0.25, 0.0, 0.25f, CENTRAL(4.0, 1.0), SAT(1.0), 0, 3,
+       -0.25f, 'm', 0.25, 5.0, 2.0, 1.5, 0.75, NEVER, EVENT_TIME},
+      {"ratio just above the threshold: major", 0.25, 0.0, 0.25f, CENTRAL(4.0, 1.0),
+       SAT(0x1.0000000000001p+0), 0, 3, -0.25f, 'm', 0x1.0000000000001p-2, 5.0, 5.0, 1.5, 0.75,
+       EVENT_TIME, EVENT_TIME},
   };
   int ok = 1;
   init_memory_system(0);

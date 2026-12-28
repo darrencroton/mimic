@@ -59,37 +59,36 @@ int sage16rate_apply_infall_process(struct ModuleContext *ctx, struct Halo *halo
   // Calculate infall amount for this substep
   double infallingGas = galaxy->InfallingGas / (double)ctx->num_substeps;
 
-  // SAGE parity: add_infall_to_hot removes from ejected first, then hot; uses a float
-  // metallicity with double products accumulated into float reservoirs (no intermediate rounding)
-  if (infallingGas < 0.0 && galaxy->EjectedGas > 0.0f) {
-    const float metallicity = mimic_get_metallicity(galaxy->EjectedGas, galaxy->MetalsEjectedGas);
+  // SAGE parity: add_infall_to_hot removes from ejected first, then hot
+  if (infallingGas < 0.0 && galaxy->EjectedGas > 0.0) {
+    const double metallicity = mimic_get_metallicity(galaxy->EjectedGas, galaxy->MetalsEjectedGas);
     galaxy->MetalsEjectedGas += infallingGas * metallicity;
-    if (galaxy->MetalsEjectedGas < 0.0f) {
-      galaxy->MetalsEjectedGas = 0.0f;
+    if (galaxy->MetalsEjectedGas < 0.0) {
+      galaxy->MetalsEjectedGas = 0.0;
     }
 
     galaxy->EjectedGas += infallingGas;
-    if (galaxy->EjectedGas < 0.0f) {
+    if (galaxy->EjectedGas < 0.0) {
       infallingGas = galaxy->EjectedGas;
-      galaxy->EjectedGas = 0.0f;
-      galaxy->MetalsEjectedGas = 0.0f;
+      galaxy->EjectedGas = 0.0;
+      galaxy->MetalsEjectedGas = 0.0;
     } else {
       infallingGas = 0.0;
     }
   }
 
-  if (infallingGas < 0.0 && galaxy->MetalsHotGas > 0.0f) {
-    const float metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
+  if (infallingGas < 0.0 && galaxy->MetalsHotGas > 0.0) {
+    const double metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
     galaxy->MetalsHotGas += infallingGas * metallicity;
-    if (galaxy->MetalsHotGas < 0.0f) {
-      galaxy->MetalsHotGas = 0.0f;
+    if (galaxy->MetalsHotGas < 0.0) {
+      galaxy->MetalsHotGas = 0.0;
     }
   }
 
   galaxy->HotGas += infallingGas;
-  if (galaxy->HotGas < 0.0f) {
-    galaxy->HotGas = 0.0f;
-    galaxy->MetalsHotGas = 0.0f;
+  if (galaxy->HotGas < 0.0) {
+    galaxy->HotGas = 0.0;
+    galaxy->MetalsHotGas = 0.0;
   }
 
   DEBUG_LOG("AddInfall: Mvir=%.3e, InfallingGas/step=%.3e, HotGas=%.3e, substep=%d/%d",

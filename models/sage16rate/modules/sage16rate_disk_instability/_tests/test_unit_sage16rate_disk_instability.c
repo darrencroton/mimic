@@ -21,7 +21,7 @@
  *     their metals and the unstable gas fraction
  *   - test_full_disk_transfer_clamps_to_available_mass: a full-disk transfer leaves the bulge and
  *     its metals at the stellar totals
- *   - test_transfer_clamps_to_stellar_totals: float bit patterns whose unclamped sum rounds above
+ *   - test_transfer_clamps_to_stellar_totals: double values whose unclamped sum rounds above
  *     the stellar total, for the stars and for the metals, are clamped to it
  *
  */
@@ -39,8 +39,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-#include <float.h>
-#include <stdint.h>
 
 /* Shared SAGE16RATE test fixture boilerplate (counters, config reset, module registration) */
 #include "modules/_tests/sage_test_fixtures.h"
@@ -86,8 +84,8 @@ static void setup_module_for_physics_test(double disk_factor) {
 }
 
 /* Test fixture: Create test halo with specified properties */
-static struct Halo create_test_halo(float vmax, float cold_gas, float stellar_mass,
-                                    float bulge_mass, float disk_radius) {
+static struct Halo create_test_halo(float vmax, double cold_gas, double stellar_mass,
+                                    double bulge_mass, float disk_radius) {
   struct Halo halo;
   memset(&halo, 0, sizeof(halo));
 
@@ -103,8 +101,8 @@ static struct Halo create_test_halo(float vmax, float cold_gas, float stellar_ma
   halo.galaxy->StellarMass = stellar_mass;
   halo.galaxy->BulgeMass = bulge_mass;
   halo.galaxy->DiskScaleRadius = disk_radius;
-  halo.galaxy->MetalsStellarMass = stellar_mass * 0.02f; /* 2% metallicity */
-  halo.galaxy->MetalsBulgeMass = bulge_mass * 0.02f;
+  halo.galaxy->MetalsStellarMass = stellar_mass * 0.02; /* 2% metallicity */
+  halo.galaxy->MetalsBulgeMass = bulge_mass * 0.02;
   halo.galaxy->UnstableDiskGasFraction = 0.0f;
 
   return halo;
@@ -199,9 +197,9 @@ struct disk_row {
   const char *name;
   double disk_factor; /**< StarFormingDiskFactor */
   float vmax;
-  float cold_gas;
-  float stellar_mass;
-  float bulge_mass;
+  double cold_gas;
+  double stellar_mass;
+  double bulge_mass;
   float disk_radius;
   double stars;        /**< expected stars moved to the bulge */
   double gas_fraction; /**< expected UnstableDiskGasFraction */
@@ -220,10 +218,10 @@ struct disk_row {
  */
 int test_stable_disk_no_transfer(void) {
   static const struct disk_row rows[] = {
-      {"mcrit_above_disk", 3.0, 700.0f, 5.0f, 10.0f, 2.0f, 0.5f, 0.0, 0.0},
-      {"mcrit_just_above_disk", 3.0, 500.0f, 5.0f, 10.0f, 2.0f, 0.746029828f, 0.0, 0.0},
-      {"zero_disk_mass", 3.0, 200.0f, 0.0f, 10.0f, 10.0f, 0.03f, 0.0, 0.0},
-      {"negative_disk_mass", 3.0, 200.0f, 1.0f, 8.0f, 10.0f, 0.03f, 0.0, 0.0},
+      {"mcrit_above_disk", 3.0, 700.0f, 5.0, 10.0, 2.0, 0.5f, 0.0, 0.0},
+      {"mcrit_just_above_disk", 3.0, 500.0f, 5.0, 10.0, 2.0, 0.746029828f, 0.0, 0.0},
+      {"zero_disk_mass", 3.0, 200.0f, 0.0, 10.0, 10.0, 0.03f, 0.0, 0.0},
+      {"negative_disk_mass", 3.0, 200.0f, 1.0, 8.0, 10.0, 0.03f, 0.0, 0.0},
   };
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     const struct disk_row *r = &rows[k];
@@ -267,20 +265,20 @@ int test_stable_disk_no_transfer(void) {
 int test_unstable_disk_transfer(void) {
   static const struct disk_row rows[] = {
       /* diskmass 13, Mcrit 0.0837071 */
-      {"stars_and_gas", 3.0, 200.0f, 5.0f, 10.0f, 2.0f, 0.03f, 7.948487934, 0.9935609918},
+      {"stars_and_gas", 3.0, 200.0f, 5.0, 10.0, 2.0, 0.03f, 7.948487934, 0.9935609918},
       /* a gas-only disk (StellarMass = BulgeMass): no stars move, the gas fraction is
        * 1 - Mcrit / ColdGas */
-      {"gas_only", 3.0, 200.0f, 10.0f, 2.0f, 2.0f, 0.03f, 0.0, 0.9916292893},
+      {"gas_only", 3.0, 200.0f, 10.0, 2.0, 2.0, 0.03f, 0.0, 0.9916292893},
       /* a stars-only disk: the stars move and there is no gas to hand on */
-      {"stars_only", 3.0, 200.0f, 0.0f, 10.0f, 2.0f, 0.03f, 7.916292893, 0.0},
+      {"stars_only", 3.0, 200.0f, 0.0, 10.0, 2.0, 0.03f, 7.916292893, 0.0},
       /* Mcrit 0: the whole stellar disk (8) moves and all the gas is unstable */
-      {"zero_vmax", 3.0, 0.0f, 5.0f, 10.0f, 2.0f, 0.03f, 8.0, 1.0},
-      {"zero_disk_radius", 3.0, 200.0f, 5.0f, 10.0f, 2.0f, 0.0f, 8.0, 1.0},
+      {"zero_vmax", 3.0, 0.0f, 5.0, 10.0, 2.0, 0.03f, 8.0, 1.0},
+      {"zero_disk_radius", 3.0, 200.0f, 5.0, 10.0, 2.0, 0.0f, 8.0, 1.0},
       /* the factor scales Mcrit: 0.0279024 at 1.0 and 0.279024 at 10.0 (3.0 is the first row) */
-      {"factor_1", 1.0, 200.0f, 5.0f, 10.0f, 2.0f, 0.03f, 7.982829311, 0.9978536639},
-      {"factor_10", 10.0, 200.0f, 5.0f, 10.0f, 2.0f, 0.03f, 7.828293114, 0.9785366392},
+      {"factor_1", 1.0, 200.0f, 5.0, 10.0, 2.0, 0.03f, 7.982829311, 0.9978536639},
+      {"factor_10", 10.0, 200.0f, 5.0, 10.0, 2.0, 0.03f, 7.828293114, 0.9785366392},
       /* Mcrit 12.9903 just below the disk's 13: only (8 / 13)(0.0097033) moves */
-      {"mcrit_just_below_disk", 3.0, 500.0f, 5.0f, 10.0f, 2.0f, 0.7449f, 0.005971234004,
+      {"mcrit_just_below_disk", 3.0, 500.0f, 5.0, 10.0, 2.0, 0.7449f, 0.005971234004,
        0.0007464042506},
   };
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
@@ -290,13 +288,11 @@ int test_unstable_disk_transfer(void) {
         create_test_halo(r->vmax, r->cold_gas, r->stellar_mass, r->bulge_mass, r->disk_radius);
     struct GalaxyData *gal = test_halo.galaxy;
     const double bulge0 = gal->BulgeMass, metals_bulge0 = gal->MetalsBulgeMass;
-    /* the stellar disk's metallicity, from the fixture's float metals (no disk stars, no stars to
+    /* the stellar disk's metallicity, from the fixture's metals (no disk stars, no stars to
      * move) */
-    const double disk_stars = (double)gal->StellarMass - (double)gal->BulgeMass;
+    const double disk_stars = gal->StellarMass - gal->BulgeMass;
     const double metallicity =
-        disk_stars > 0.0
-            ? ((double)gal->MetalsStellarMass - (double)gal->MetalsBulgeMass) / disk_stars
-            : 0.0;
+        disk_stars > 0.0 ? (gal->MetalsStellarMass - gal->MetalsBulgeMass) / disk_stars : 0.0;
 
     struct ModuleContext ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -305,16 +301,14 @@ int test_unstable_disk_transfer(void) {
 
     ROW_ASSERT(sage16rate_disk_instability_process(&ctx, &test_halo, 1) == 0, r,
                "process succeeds");
-    /* the bulge fields are floats: a tolerance of a few float steps of the result */
-    ROW_ASSERT(fabs(gal->BulgeMass - (bulge0 + r->stars)) <=
-                   2.0 * FLT_EPSILON * (bulge0 + r->stars),
-               r, "BulgeMass gains the stars moved");
+    /* the expected literals carry ten digits and DiskScaleRadius is a float input */
+    ROW_ASSERT(fabs(gal->BulgeMass - (bulge0 + r->stars)) <= 1e-8 * (bulge0 + r->stars), r,
+               "BulgeMass gains the stars moved");
     const double metals_expected = metals_bulge0 + metallicity * r->stars;
-    ROW_ASSERT(fabs(gal->MetalsBulgeMass - metals_expected) <= 4.0 * FLT_EPSILON * metals_expected,
-               r, "MetalsBulgeMass gains the disk metallicity times the stars moved");
-    ROW_ASSERT(fabs(gal->UnstableDiskGasFraction - r->gas_fraction) <=
-                   2.0 * FLT_EPSILON * r->gas_fraction,
-               r, "UnstableDiskGasFraction");
+    ROW_ASSERT(fabs(gal->MetalsBulgeMass - metals_expected) <= 1e-8 * metals_expected, r,
+               "MetalsBulgeMass gains the disk metallicity times the stars moved");
+    ROW_ASSERT(fabs(gal->UnstableDiskGasFraction - r->gas_fraction) <= 1e-8 * r->gas_fraction, r,
+               "UnstableDiskGasFraction");
 
     free_test_halo(&test_halo);
     module_system_cleanup();
@@ -334,9 +328,9 @@ int test_full_disk_transfer_clamps_to_available_mass(void) {
   /* ===== SETUP ===== */
   setup_module_for_physics_test(3.0);
 
-  struct Halo test_halo = create_test_halo(0.0, 5.0e-4f, 1.3544e-4f, 5.0e-5f, 0.03f);
-  test_halo.galaxy->MetalsStellarMass = 2.8763e-8f;
-  test_halo.galaxy->MetalsBulgeMass = 1.0e-8f;
+  struct Halo test_halo = create_test_halo(0.0, 5.0e-4, 1.3544e-4, 5.0e-5, 0.03f);
+  test_halo.galaxy->MetalsStellarMass = 2.8763e-8;
+  test_halo.galaxy->MetalsBulgeMass = 1.0e-8;
 
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
@@ -368,79 +362,66 @@ int test_full_disk_transfer_clamps_to_available_mass(void) {
 /* ---------------------------------------------------------------------------
  * The clamps of the bulge to the stellar totals
  *
- * The transfer adds the double unstable stars into the float BulgeMass, and the metals into the
- * float MetalsBulgeMass, so a full-disk transfer can leave either one float rounding above its
- * total; SAGE16RATE then clamps the bulge to the total (the overshoot is within the warning
- * tolerance, so nothing is logged). With Vmax = 0 (Mcrit = 0) and ColdGas = 0 the whole float disk
- * difference is transferred. The inputs below are float bit patterns for which the unclamped
- * float sum is one float above the total, for the stars in the first two rows and for the
- * metals in the third.
+ * The transfer adds the unstable stars into BulgeMass, and the metals into MetalsBulgeMass, so a
+ * full-disk transfer can leave either one a rounding step above its total; SAGE16RATE then clamps
+ * the bulge to the total (the overshoot is within the warning tolerance, so nothing is logged).
+ * With Vmax = 0 (Mcrit = 0) and ColdGas = 0 the whole disk difference is transferred. The inputs
+ * below are double values for which the unclamped sum is above the total, for the stars in the
+ * first two rows and for the metals in the third.
  * --------------------------------------------------------------------------- */
 
-static float f32_from_bits(const uint32_t bits) {
-  float value;
-  memcpy(&value, &bits, sizeof(value));
-  return value;
-}
-
-static uint32_t f32_bits(const float value) {
-  uint32_t bits;
-  memcpy(&bits, &value, sizeof(bits));
-  return bits;
-}
-
-/** @brief A full-disk transfer's inputs (float bit patterns) and the total that is clamped */
+/** @brief A full-disk transfer's inputs and the total that is clamped */
 struct clamp_row {
   const char *name;
-  uint32_t stellar_mass;
-  uint32_t bulge_mass;
-  uint32_t metals_stellar_mass;
-  uint32_t metals_bulge_mass;
+  double stellar_mass;
+  double bulge_mass;
+  double metals_stellar_mass;
+  double metals_bulge_mass;
   int clamps_stars;  /**< the unclamped BulgeMass would exceed StellarMass */
   int clamps_metals; /**< the unclamped MetalsBulgeMass would exceed MetalsStellarMass */
 };
 
 /**
  * @test    test_transfer_clamps_to_stellar_totals
- * @brief   A full-disk transfer whose float sum rounds above the stellar total is clamped to it
+ * @brief   A full-disk transfer whose sum rounds above the stellar total is clamped to it
  *
- * Expected: BulgeMass is bit for bit StellarMass, and MetalsBulgeMass bit for bit
- *           MetalsStellarMass, where the unclamped float sum exceeds the total (the first two
- *           rows for the stars, the third for the metals)
+ * Expected: BulgeMass is exactly StellarMass, and MetalsBulgeMass exactly MetalsStellarMass, where
+ *           the unclamped sum exceeds the total (the first two rows for the stars, the third for
+ *           the metals)
  * Validates: the clamp of the bulge and of the bulge metals to the stellar totals
  */
 int test_transfer_clamps_to_stellar_totals(void) {
   static const struct clamp_row rows[] = {
-      {"bulge_rounds_above_stellar_mass", 0x423aed91u /* 46.7320 */, 0x412b39deu /* 10.7016 */,
-       0x3ee721fau /* 0.451431 */, 0x3ec7b2dcu /* 0.390036 */, 1, 0},
-      {"bulge_rounds_above_stellar_mass_2", 0x4222b53fu /* 40.6770 */, 0x4102d136u /* 8.17607 */,
-       0x3dc644fau /* 0.0968112 */, 0x3cb27148u /* 0.0217903 */, 1, 0},
-      {"metals_round_above_stellar_metals", 0x42079893u /* 33.8990 */, 0x419b649du /* 19.4241 */,
-       0x3eb9b657u /* 0.362719 */, 0x3db5ff7eu /* 0.0888662 */, 0, 1},
+      {"bulge_rounds_above_stellar_mass", 0x1.e8f1a9fbe76c9p+4 /* 30.559 */,
+       0x1.0e353f7ced917p+3 /* 8.444 */, 0x1.09b7bf1e8e608p-3 /* 0.129745 */,
+       0x1.28900c521dda0p-4 /* 0.072403 */, 1, 0},
+      {"bulge_rounds_above_stellar_mass_2", 0x1.84020c49ba5e3p+5 /* 48.501 */,
+       0x1.7bbe76c8b4396p+3 /* 11.867 */, 0x1.65d9e40c8472cp-3 /* 0.174732 */,
+       0x1.01d53cddd6e05p-3 /* 0.125895 */, 1, 0},
+      {"metals_round_above_stellar_metals", 0x1.2c872b020c49cp+5 /* 37.566 */,
+       0x1.38dd2f1a9fbe7p+4 /* 19.554 */, 0x1.d62b6ae7d566dp-2 /* 0.45915 */,
+       0x1.074afd5454153p-3 /* 0.128561 */, 0, 1},
   };
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     const struct clamp_row *r = &rows[k];
     setup_module_for_physics_test(3.0);
-    const float stellar = f32_from_bits(r->stellar_mass), bulge = f32_from_bits(r->bulge_mass);
-    struct Halo test_halo = create_test_halo(0.0f, 0.0f, stellar, bulge, 0.01f);
+    struct Halo test_halo = create_test_halo(0.0f, 0.0, r->stellar_mass, r->bulge_mass, 0.01f);
     struct GalaxyData *gal = test_halo.galaxy;
-    gal->MetalsStellarMass = f32_from_bits(r->metals_stellar_mass);
-    gal->MetalsBulgeMass = f32_from_bits(r->metals_bulge_mass);
+    gal->MetalsStellarMass = r->metals_stellar_mass;
+    gal->MetalsBulgeMass = r->metals_bulge_mass;
 
-    /* the row's premise: adding the disk (a float difference) into the float bulge overshoots */
-    const float unclamped_bulge = (float)((double)bulge + (double)(stellar - bulge));
-    ROW_ASSERT((unclamped_bulge > stellar) == (r->clamps_stars != 0), r,
-               "the unclamped float bulge overshoots the stellar mass exactly where the row says");
-    /* and the same for the metals: the disk metals (a float difference) at the disk's metallicity
-     */
-    const float metals_stellar = gal->MetalsStellarMass, metals_bulge = gal->MetalsBulgeMass;
-    const double disk_metals = metals_stellar - metals_bulge;
-    const double moved_metals =
-        (disk_metals / (double)(stellar - bulge)) * (double)(stellar - bulge);
-    const float unclamped_metals =
-        (float)((double)metals_bulge + (moved_metals > disk_metals ? disk_metals : moved_metals));
-    ROW_ASSERT((unclamped_metals > metals_stellar) == (r->clamps_metals != 0), r,
-               "the unclamped float bulge metals overshoot exactly where the row says");
+    /* the row's premise: adding the disk (a difference) into the bulge overshoots */
+    const double unclamped_bulge = r->bulge_mass + (r->stellar_mass - r->bulge_mass);
+    ROW_ASSERT((unclamped_bulge > r->stellar_mass) == (r->clamps_stars != 0), r,
+               "the unclamped bulge overshoots the stellar mass exactly where the row says");
+    /* and the same for the metals: the disk metals (a difference) at the disk's metallicity */
+    const double disk_stars = r->stellar_mass - r->bulge_mass;
+    const double disk_metals = r->metals_stellar_mass - r->metals_bulge_mass;
+    const double moved_metals = (disk_metals / disk_stars) * disk_stars;
+    const double unclamped_metals =
+        r->metals_bulge_mass + (moved_metals > disk_metals ? disk_metals : moved_metals);
+    ROW_ASSERT((unclamped_metals > r->metals_stellar_mass) == (r->clamps_metals != 0), r,
+               "the unclamped bulge metals overshoot exactly where the row says");
 
     struct ModuleContext ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -449,10 +430,10 @@ int test_transfer_clamps_to_stellar_totals(void) {
 
     ROW_ASSERT(sage16rate_disk_instability_process(&ctx, &test_halo, 1) == 0, r,
                "process succeeds");
-    ROW_ASSERT(f32_bits(gal->BulgeMass) == r->stellar_mass, r,
-               "the whole disk moves and the bulge equals StellarMass bit for bit");
-    ROW_ASSERT(f32_bits(gal->MetalsBulgeMass) == r->metals_stellar_mass, r,
-               "the bulge metals equal MetalsStellarMass bit for bit");
+    ROW_ASSERT(gal->BulgeMass == r->stellar_mass, r,
+               "the whole disk moves and the bulge equals StellarMass exactly");
+    ROW_ASSERT(gal->MetalsBulgeMass == r->metals_stellar_mass, r,
+               "the bulge metals equal MetalsStellarMass exactly");
     ROW_ASSERT(gal->UnstableDiskGasFraction == 0.0, r, "No cold gas: no unstable gas");
 
     free_test_halo(&test_halo);

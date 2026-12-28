@@ -7,8 +7,8 @@
  * process_per_event), its feedback and yield arithmetic, and the guards on bad state.
  *
  * Expected values are hand-computed from SAGE's recipe, never obtained by calling the module's
- * own helpers. Reservoirs are floats, so exact-arithmetic expectations are compared at one part
- * in a million of the value (close_to()).
+ * own helpers. Reservoirs are doubles; expectations are compared at one part in 1e9 of the value
+ * (close_to()); the two rate diagnostics are floats and use rate_close_to().
  *
  * Test cases:
  *   - test_disk_instability_starburst: a disk-instability burst of four galaxies (feedback
@@ -141,14 +141,14 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   halo->galaxy = gal;
 
   const double metallicity = cold_gas > 0.0 ? metals_cold / cold_gas : 0.0;
-  gal->ColdGas = (float)cold_gas;
-  gal->MetalsColdGas = (float)metals_cold;
-  gal->StellarMass = (float)stellar_mass;
-  gal->MetalsStellarMass = (float)(metallicity * stellar_mass);
-  gal->BulgeMass = (float)bulge_mass;
-  gal->MetalsBulgeMass = (float)(metallicity * bulge_mass);
-  gal->HotGas = (float)hot_gas;
-  gal->MetalsHotGas = (float)metals_hot;
+  gal->ColdGas = cold_gas;
+  gal->MetalsColdGas = metals_cold;
+  gal->StellarMass = stellar_mass;
+  gal->MetalsStellarMass = (metallicity * stellar_mass);
+  gal->BulgeMass = bulge_mass;
+  gal->MetalsBulgeMass = (metallicity * bulge_mass);
+  gal->HotGas = hot_gas;
+  gal->MetalsHotGas = metals_hot;
   gal->EjectedGas = 0.0;
   gal->MetalsEjectedGas = 0.0;
   gal->StarFormationRate = 0.0;
@@ -250,12 +250,17 @@ static void setup_test_context(struct ModuleContext *ctx, struct Halo *central_h
   } while (0)
 
 /**
- * @brief Whether a float reservoir equals its exact-arithmetic expectation
+ * @brief Whether a reservoir equals its exact-arithmetic expectation
  *
- * The module narrows every reservoir to float (one part in 1.7e7), so a hand-computed expectation
- * is matched to one part in 1e6 of its value, and to 1e-6 absolute for a value below 1.
+ * A hand-computed expectation is matched to one part in 1e9 of its value (the literals carry about
+ * ten digits), and to 1e-9 absolute for a value below 1.
  */
 static int close_to(const double actual, const double expected) {
+  return fabs(actual - expected) <= 1e-9 * fmax(1.0, fabs(expected));
+}
+
+/** @brief As close_to() for StarFormationRate and SupernovaOutflowRate, which are floats */
+static int rate_close_to(const double actual, const double expected) {
   return fabs(actual - expected) <= 1e-6 * fmax(1.0, fabs(expected));
 }
 
@@ -432,9 +437,9 @@ int test_disk_instability_starburst(void) {
     ROW_ASSERT(close_to(gal.MetalsHotGas, rows[k].metals_hot), name, "MetalsHotGas");
     ROW_ASSERT(close_to(gal.EjectedGas, rows[k].ejected), name, "EjectedGas");
     ROW_ASSERT(close_to(gal.MetalsEjectedGas, rows[k].metals_ejected), name, "MetalsEjectedGas");
-    ROW_ASSERT(close_to(gal.SupernovaOutflowRate, rows[k].outflow), name,
+    ROW_ASSERT(rate_close_to(gal.SupernovaOutflowRate, rows[k].outflow), name,
                "SupernovaOutflowRate is the reheated mass / dT");
-    ROW_ASSERT(close_to(gal.StarFormationRate, rows[k].sfr), name,
+    ROW_ASSERT(rate_close_to(gal.StarFormationRate, rows[k].sfr), name,
                "StarFormationRate is stars / dT");
 
     /* Conservation, independently of the expected end state */
@@ -530,13 +535,13 @@ int test_burst_rates_use_full_interval(void) {
     run_rate_burst(rows[k].merger, rows[k].dt_b, rows[k].substeps_b, rows[k].event_dt_b,
                    rows[k].central_dt_b, &b);
 
-    ROW_ASSERT(close_to(a.StarFormationRate, rows[k].stars / rows[k].dt_a), name,
+    ROW_ASSERT(rate_close_to(a.StarFormationRate, rows[k].stars / rows[k].dt_a), name,
                "StarFormationRate is stars / the full interval (first run)");
-    ROW_ASSERT(close_to(b.StarFormationRate, rows[k].stars / rows[k].dt_b), name,
+    ROW_ASSERT(rate_close_to(b.StarFormationRate, rows[k].stars / rows[k].dt_b), name,
                "StarFormationRate is stars / the full interval (second run)");
-    ROW_ASSERT(close_to(a.SupernovaOutflowRate, rows[k].reheated / rows[k].dt_a), name,
+    ROW_ASSERT(rate_close_to(a.SupernovaOutflowRate, rows[k].reheated / rows[k].dt_a), name,
                "SupernovaOutflowRate is the reheated mass / the full interval (first run)");
-    ROW_ASSERT(close_to(b.SupernovaOutflowRate, rows[k].reheated / rows[k].dt_b), name,
+    ROW_ASSERT(rate_close_to(b.SupernovaOutflowRate, rows[k].reheated / rows[k].dt_b), name,
                "SupernovaOutflowRate is the reheated mass / the full interval (second run)");
     ROW_ASSERT(a.StellarMass == b.StellarMass && a.ColdGas == b.ColdGas, name,
                "The masses are independent of the intervals");
@@ -582,18 +587,18 @@ int test_per_event_merger_feedback_destination(void) {
   TEST_ASSERT(close_to(target_gal.BulgeMass, 1.599354473), "target BulgeMass");
   TEST_ASSERT(close_to(target_gal.MetalsStellarMass, 0.061987089), "target MetalsStellarMass");
   TEST_ASSERT(close_to(target_gal.MetalsBulgeMass, 0.031987089), "target MetalsBulgeMass");
-  TEST_ASSERT(close_to(target_gal.StarFormationRate, 19.28692059), "target StarFormationRate");
-  TEST_ASSERT(close_to(target_gal.SupernovaOutflowRate, 57.86076176), "target outflow");
-  TEST_ASSERT(target_gal.HotGas == 5.0f && target_gal.MetalsHotGas == 0.1f &&
-                  target_gal.EjectedGas == 0.0f,
+  TEST_ASSERT(rate_close_to(target_gal.StarFormationRate, 19.28692059), "target StarFormationRate");
+  TEST_ASSERT(rate_close_to(target_gal.SupernovaOutflowRate, 57.86076176), "target outflow");
+  TEST_ASSERT(target_gal.HotGas == 5.0 && target_gal.MetalsHotGas == 0.1 &&
+                  target_gal.EjectedGas == 0.0,
               "the target's own hot and ejected gas receive nothing");
 
   TEST_ASSERT(close_to(central_gal.HotGas, 45.78607618), "central HotGas gets the reheated gas");
   TEST_ASSERT(close_to(central_gal.MetalsHotGas, 0.973582285),
               "central MetalsHotGas gets the reheated metals and the yield");
-  TEST_ASSERT(central_gal.EjectedGas == 0.0f, "no ejection at FeedbackEjectionEfficiency 0");
-  TEST_ASSERT(central_gal.ColdGas == 4.0f && central_gal.StellarMass == 6.0f &&
-                  central_gal.BulgeMass == 1.5f,
+  TEST_ASSERT(central_gal.EjectedGas == 0.0, "no ejection at FeedbackEjectionEfficiency 0");
+  TEST_ASSERT(central_gal.ColdGas == 4.0 && central_gal.StellarMass == 6.0 &&
+                  central_gal.BulgeMass == 1.5,
               "the central forms no stars");
 
   sage16rate_starburst_feedback_cleanup();
@@ -637,10 +642,9 @@ int test_per_event_recheck_black_hole_gating(void) {
     cfg.ratio = rows[k].ratio;
     struct GalaxyData target;
     ROW_ASSERT(run_minor_merger(&cfg, &target, NULL) == 0, name, "init and process succeed");
-    ROW_ASSERT(target.StellarMass > (float)MINOR_TARGET_STELLAR, name,
-               "The merger burst forms stars");
+    ROW_ASSERT(target.StellarMass > MINOR_TARGET_STELLAR, name, "The merger burst forms stars");
     if (rows[k].grows) {
-      ROW_ASSERT(target.BlackHoleMass > (float)MINOR_TARGET_BLACK_HOLE, name,
+      ROW_ASSERT(target.BlackHoleMass > MINOR_TARGET_BLACK_HOLE, name,
                  "The recheck grows the black hole");
       ROW_ASSERT(target.QuasarModeBHaccretionMass > 0.0f, name, "The recheck records accretion");
     } else {

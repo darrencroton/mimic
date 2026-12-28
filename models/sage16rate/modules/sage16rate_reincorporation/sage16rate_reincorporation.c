@@ -69,7 +69,7 @@ int sage16rate_reincorporation_process(struct ModuleContext *ctx, struct Halo *h
 
   // Skip if no ejected gas to reincorporate (no-op in SAGE too: the
   // reincorporated mass scales with EjectedMass, so zero stays zero)
-  if (gal->EjectedGas <= 0.0f) {
+  if (gal->EjectedGas <= 0.0) {
     return 0;
   }
 

@@ -124,6 +124,10 @@ mimic_apply_collisional_starburst(double efficiency_factor, struct GalaxyData *g
   metallicity_hot = mimic_get_metallicity(central_gal->HotGas, central_gal->MetalsHotGas);
   central_gal->HotGas -= ejected_mass;
   central_gal->MetalsHotGas -= metallicity_hot * ejected_mass;
+  /* Ejecting all the hot gas can leave a rounding residue below zero. */
+  if (central_gal->MetalsHotGas < 0.0) {
+    central_gal->MetalsHotGas = 0.0;
+  }
   central_gal->EjectedGas += ejected_mass;
   central_gal->MetalsEjectedGas += metallicity_hot * ejected_mass;
 

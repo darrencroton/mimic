@@ -24,7 +24,7 @@
 /**
  * @brief Transfers cooled gas from hot halo to cold disk
  */
-static void cool_gas_onto_galaxy(struct Halo *halo, const double coolingGas, const float vvir) {
+static void cool_gas_onto_galaxy(struct Halo *halo, const double coolingGas, const double vvir) {
   if (coolingGas > 0.0) {
     if (coolingGas < halo->galaxy->HotGas) {
       const double metallicity =

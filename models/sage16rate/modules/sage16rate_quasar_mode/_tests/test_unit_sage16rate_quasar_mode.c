@@ -85,11 +85,11 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   halo->SnapNum = 63;
   halo->galaxy = gal;
 
-  gal->ColdGas = (float)cold_gas;
-  gal->MetalsColdGas = (float)metals_cold;
-  gal->HotGas = (float)hot_gas;
-  gal->MetalsHotGas = (float)metals_hot;
-  gal->BlackHoleMass = (float)black_hole_mass;
+  gal->ColdGas = cold_gas;
+  gal->MetalsColdGas = metals_cold;
+  gal->HotGas = hot_gas;
+  gal->MetalsHotGas = metals_hot;
+  gal->BlackHoleMass = black_hole_mass;
   gal->EjectedGas = 0.0;
   gal->MetalsEjectedGas = 0.0;
   gal->QuasarModeBHaccretionMass = 0.0;
@@ -183,8 +183,8 @@ static int is_close(const double got, const double want, const double tol) {
  * 0.001 * 0.1 * 0.0267 * (C / UnitVelocity)^2 is about 2.4e5, below the cold binding energy
  * 0.5 * 9.97 * 300^2 of about 4.5e5, so nothing is ejected.
  *
- * The tolerances are the float storage of the reservoirs: about 1e-8 at the black-hole mass and
- * tracker (0.01 to 0.04), 1e-6 at ColdGas (10) and 1e-7 at the cold metals (0.2).
+ * The reservoirs are doubles, compared to 1e-12; the tracker QuasarModeBHaccretionMass is a float,
+ * good to about 1e-8 at its values (0.01 to 0.04).
  *
  * Expected: the exact accretion in BlackHoleMass, ColdGas, MetalsColdGas and the tracker; the
  *           trigger unchanged
@@ -217,19 +217,19 @@ int test_bh_growth_disk_instability(void) {
   /* ===== VALIDATE ===== */
   TEST_ASSERT(result == 0, "Process function should succeed");
 
-  TEST_ASSERT_DOUBLE_EQUAL(gal.BlackHoleMass - initial_bh_mass, want_accrete, 1e-8,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.BlackHoleMass - initial_bh_mass, want_accrete, 1e-12,
                            "BlackHoleMass should grow by the Kauffmann & Haehnelt accretion");
-  TEST_ASSERT_DOUBLE_EQUAL(gal.ColdGas, 10.0 - want_accrete, 1e-6,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.ColdGas, 10.0 - want_accrete, 1e-12,
                            "ColdGas should fall by exactly the accretion");
   TEST_ASSERT_DOUBLE_EQUAL(gal.BlackHoleMass - initial_bh_mass, initial_cold_gas - gal.ColdGas,
-                           1e-6, "Accreted mass should equal consumed cold gas");
+                           1e-12, "Accreted mass should equal consumed cold gas");
   TEST_ASSERT_DOUBLE_EQUAL(gal.QuasarModeBHaccretionMass, want_accrete, 1e-8,
                            "QuasarModeBHaccretionMass should track the accretion");
-  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas, 0.19946555819477435, 1e-7,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas, 0.19946555819477435, 1e-12,
                            "MetalsColdGas should fall by the cold metallicity times the accretion");
-  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas / gal.ColdGas, 0.02, 1e-7,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas / gal.ColdGas, 0.02, 1e-12,
                            "The cold-gas metallicity should be preserved");
-  TEST_ASSERT(gal.EjectedGas == 0.0f && gal.HotGas == 0.0f,
+  TEST_ASSERT(gal.EjectedGas == 0.0 && gal.HotGas == 0.0,
               "A wind below the cold binding energy ejects nothing");
 
   /* Trigger lifecycle is owned by clear modules, not quasar_mode */
@@ -260,8 +260,8 @@ int test_bh_growth_disk_instability(void) {
  *              accretion is the whole 10 and the cold gas and cold metals reach 0
  * Cold metals fall by the cold metallicity 0.02 times the accretion: 0.2 * (1 - accretion / 10).
  *
- * The tolerances are the float storage of the reservoirs: 1e-5 relative at the accretion, 2e-6 at
- * ColdGas (10) and 1e-7 at the cold metals (0.2).
+ * The reservoirs are doubles, compared to 1e-12; the tracker QuasarModeBHaccretionMass is a float,
+ * compared to 1e-6 relative.
  *
  * Expected: every row's accretion, ColdGas and MetalsColdGas, and nothing ejected
  */
@@ -269,15 +269,15 @@ int test_accretion_formula(void) {
   const struct {
     const char *name;
     double rate, trigger, vvir;
-    double want_accrete, want_metals, metals_tol;
+    double want_accrete, want_metals;
   } rows[] = {
-      {"Vvir 300", 0.01, 0.5, 300.0, 0.02672209026128266, 0.19946555819477435, 1e-7},
-      {"Vvir 280", 0.01, 0.5, 280.0, 0.025, 0.1995, 1e-7},
-      {"Vvir 100", 0.01, 0.5, 100.0, 0.005656108597285069, 0.1998868778280543, 1e-7},
-      {"Vvir 400", 0.01, 0.5, 400.0, 0.03355704697986577, 0.19932885906040268, 1e-7},
-      {"rate 0.005", 0.005, 0.5, 300.0, 0.01336104513064133, 0.19973277909738718, 1e-7},
-      {"rate 0.02", 0.02, 0.5, 300.0, 0.05344418052256532, 0.19893111638954872, 1e-7},
-      {"cap at ColdGas", 0.5, 4.0, 1000.0, 10.0, 0.0, 1e-6},
+      {"Vvir 300", 0.01, 0.5, 300.0, 0.02672209026128266, 0.19946555819477435},
+      {"Vvir 280", 0.01, 0.5, 280.0, 0.025, 0.1995},
+      {"Vvir 100", 0.01, 0.5, 100.0, 0.005656108597285069, 0.1998868778280543},
+      {"Vvir 400", 0.01, 0.5, 400.0, 0.03355704697986577, 0.19932885906040268},
+      {"rate 0.005", 0.005, 0.5, 300.0, 0.01336104513064133, 0.19973277909738718},
+      {"rate 0.02", 0.02, 0.5, 300.0, 0.05344418052256532, 0.19893111638954872},
+      {"cap at ColdGas", 0.5, 4.0, 1000.0, 10.0, 0.0},
   };
   int ok = 1;
   init_memory_system(0);
@@ -296,19 +296,18 @@ int test_accretion_formula(void) {
 
     const int status = sage16rate_quasar_mode_process(&ctx, &halo, 1);
 
-    const double tol = 1e-5 * rows[r].want_accrete;
-    const int row_ok = status == 0 &&
-                       is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tol) &&
-                       is_close(gal.BlackHoleMass - initial_bh_mass, rows[r].want_accrete, tol) &&
-                       is_close(gal.ColdGas, 10.0 - rows[r].want_accrete, 2e-6) &&
-                       is_close(gal.MetalsColdGas, rows[r].want_metals, rows[r].metals_tol) &&
-                       gal.EjectedGas == 0.0f;
+    const double tracker_tol = 1e-6 * rows[r].want_accrete;
+    const int row_ok =
+        status == 0 && is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tracker_tol) &&
+        is_close(gal.BlackHoleMass - initial_bh_mass, rows[r].want_accrete, 1e-12) &&
+        is_close(gal.ColdGas, 10.0 - rows[r].want_accrete, 1e-12) &&
+        is_close(gal.MetalsColdGas, rows[r].want_metals, 1e-12) && gal.EjectedGas == 0.0;
     if (!row_ok) {
       printf("\n  %s: status %d, accretion %.9g (want %.9g), BlackHoleMass growth %.9g, ColdGas "
              "%.9g, MetalsColdGas %.9g (want %.9g), EjectedGas %.9g",
              rows[r].name, status, (double)gal.QuasarModeBHaccretionMass, rows[r].want_accrete,
-             gal.BlackHoleMass - initial_bh_mass, (double)gal.ColdGas, (double)gal.MetalsColdGas,
-             rows[r].want_metals, (double)gal.EjectedGas);
+             gal.BlackHoleMass - initial_bh_mass, gal.ColdGas, gal.MetalsColdGas,
+             rows[r].want_metals, gal.EjectedGas);
       ok = 0;
     }
     sage16rate_quasar_mode_cleanup();
@@ -346,11 +345,11 @@ int test_quasar_wind(void) {
   const struct {
     const char *name;
     double efficiency;
-    float hot_gas, hot_metals;
+    double hot_gas, hot_metals;
     int ejects_cold, ejects_hot;
-  } rows[] = {{"eject both", 1.0e-3, 1.0f, 0.125f, 1, 1},
-              {"cold only", 1.0e-3, 28.2f, 0.25f, 1, 0},
-              {"neither", 1.0e-5, 1.0f, 0.125f, 0, 0}};
+  } rows[] = {{"eject both", 1.0e-3, 1.0, 0.125, 1, 1},
+              {"cold only", 1.0e-3, 28.2, 0.25, 1, 0},
+              {"neither", 1.0e-5, 1.0, 0.125, 0, 0}};
   const double c_over_unit_velocity = 2.9979e10 / 1.0e5;
   int ok = 1;
   init_memory_system(0);
@@ -374,8 +373,8 @@ int test_quasar_wind(void) {
       struct GalaxyData gal;
       setup_test_galaxy(&halo, &gal, 1, 20.0, 280.0, 1.0, 0.0, rows[r].hot_gas, rows[r].hot_metals,
                         0.0);
-      gal.EjectedGas = 0.5f;
-      gal.MetalsEjectedGas = 0.0625f;
+      gal.EjectedGas = 0.5;
+      gal.MetalsEjectedGas = 0.0625;
 
       struct ModuleContext ctx;
       setup_test_context(&ctx);
@@ -388,23 +387,22 @@ int test_quasar_wind(void) {
 
       const int status = sage16rate_quasar_mode_process(&ctx, &halo, 1);
 
-      const float cold_out = rows[r].ejects_cold ? 0.0f : 0.875f;
-      const float hot_out = rows[r].ejects_hot ? 0.0f : rows[r].hot_gas;
-      const float hot_metals_out = rows[r].ejects_hot ? 0.0f : rows[r].hot_metals;
-      const float ejected_out = 0.5f + (rows[r].ejects_cold ? 0.875f : 0.0f) +
-                                (rows[r].ejects_hot ? rows[r].hot_gas : 0.0f);
-      const float ejected_metals_out = 0.0625f + (rows[r].ejects_hot ? rows[r].hot_metals : 0.0f);
-      const int row_ok = status == 0 && gal.BlackHoleMass == 0.125f &&
-                         gal.QuasarModeBHaccretionMass == 0.125f && gal.ColdGas == cold_out &&
-                         gal.MetalsColdGas == 0.0f && gal.HotGas == hot_out &&
+      const double cold_out = rows[r].ejects_cold ? 0.0 : 0.875;
+      const double hot_out = rows[r].ejects_hot ? 0.0 : rows[r].hot_gas;
+      const double hot_metals_out = rows[r].ejects_hot ? 0.0 : rows[r].hot_metals;
+      const double ejected_out =
+          0.5 + (rows[r].ejects_cold ? 0.875 : 0.0) + (rows[r].ejects_hot ? rows[r].hot_gas : 0.0);
+      const double ejected_metals_out = 0.0625 + (rows[r].ejects_hot ? rows[r].hot_metals : 0.0);
+      const int row_ok = status == 0 && gal.BlackHoleMass == 0.125 &&
+                         gal.QuasarModeBHaccretionMass == 0.125 && gal.ColdGas == cold_out &&
+                         gal.MetalsColdGas == 0.0 && gal.HotGas == hot_out &&
                          gal.MetalsHotGas == hot_metals_out && gal.EjectedGas == ejected_out &&
                          gal.MetalsEjectedGas == ejected_metals_out;
       if (!row_ok) {
         printf("\n  %s, channel %d: status %d, BlackHoleMass %.9g, cold %.9g, hot %.9g/%.9g, "
                "ejected %.9g/%.9g",
-               rows[r].name, channel, status, (double)gal.BlackHoleMass, (double)gal.ColdGas,
-               (double)gal.HotGas, (double)gal.MetalsHotGas, (double)gal.EjectedGas,
-               (double)gal.MetalsEjectedGas);
+               rows[r].name, channel, status, gal.BlackHoleMass, gal.ColdGas, (double)gal.HotGas,
+               (double)gal.MetalsHotGas, gal.EjectedGas, (double)gal.MetalsEjectedGas);
         ok = 0;
       }
       sage16rate_quasar_mode_cleanup();
@@ -437,21 +435,21 @@ int test_process_guards(void) {
   const struct {
     const char *name;
     int per_event, ngal, null_galaxy;
-    float cold_gas;
+    double cold_gas;
     double trigger;
     int want_error;
   } rows[] = {
-      {"by-galaxy, NULL galaxy", 0, 1, 1, 10.0f, 0.5, 0},
-      {"per-event, NULL galaxy", 1, 1, 1, 10.0f, 0.5, 0},
-      {"by-galaxy, ngal 2", 0, 2, 0, 10.0f, 0.5, 1},
-      {"per-event, ngal 2", 1, 2, 0, 10.0f, 0.5, 1},
-      {"by-galaxy, zero ColdGas", 0, 1, 0, 0.0f, 0.5, 0},
-      {"by-galaxy, negative ColdGas", 0, 1, 0, -1.0f, 0.5, 0},
-      {"per-event, zero ColdGas", 1, 1, 0, 0.0f, 0.5, 0},
-      {"per-event, negative ColdGas", 1, 1, 0, -1.0f, 0.5, 0},
-      {"by-galaxy, zero trigger", 0, 1, 0, 10.0f, 0.0, 0},
-      {"per-event, zero ratio", 1, 1, 0, 10.0f, 0.0, 0},
-      {"per-event, negative ratio", 1, 1, 0, 10.0f, -0.5, 0},
+      {"by-galaxy, NULL galaxy", 0, 1, 1, 10.0, 0.5, 0},
+      {"per-event, NULL galaxy", 1, 1, 1, 10.0, 0.5, 0},
+      {"by-galaxy, ngal 2", 0, 2, 0, 10.0, 0.5, 1},
+      {"per-event, ngal 2", 1, 2, 0, 10.0, 0.5, 1},
+      {"by-galaxy, zero ColdGas", 0, 1, 0, 0.0, 0.5, 0},
+      {"by-galaxy, negative ColdGas", 0, 1, 0, -1.0, 0.5, 0},
+      {"per-event, zero ColdGas", 1, 1, 0, 0.0, 0.5, 0},
+      {"per-event, negative ColdGas", 1, 1, 0, -1.0, 0.5, 0},
+      {"by-galaxy, zero trigger", 0, 1, 0, 10.0, 0.0, 0},
+      {"per-event, zero ratio", 1, 1, 0, 10.0, 0.0, 0},
+      {"per-event, negative ratio", 1, 1, 0, 10.0, -0.5, 0},
   };
   int ok = 1;
   init_memory_system(0);
@@ -542,9 +540,9 @@ int test_agn_recipe_channels(void) {
     } else {
       gal.UnstableDiskGasFraction = 0.5;
     }
-    const float initial_bh = gal.BlackHoleMass;
-    const float initial_cold = gal.ColdGas;
-    const float initial_metals = gal.MetalsColdGas;
+    const double initial_bh = gal.BlackHoleMass;
+    const double initial_cold = gal.ColdGas;
+    const double initial_metals = gal.MetalsColdGas;
 
     const int status = sage16rate_quasar_mode_process(&ctx, &halo, 1);
 
@@ -553,17 +551,17 @@ int test_agn_recipe_channels(void) {
       row_ok = row_ok && gal.BlackHoleMass == initial_bh && gal.ColdGas == initial_cold &&
                gal.MetalsColdGas == initial_metals && gal.QuasarModeBHaccretionMass == 0.0f;
     } else {
-      const double tol = 1e-5 * rows[r].want_accrete;
-      row_ok = row_ok && is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tol) &&
-               is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, tol) &&
-               is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 2e-6);
+      const double tracker_tol = 1e-6 * rows[r].want_accrete;
+      row_ok = row_ok &&
+               is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tracker_tol) &&
+               is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, 1e-12) &&
+               is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 1e-12);
     }
     if (!row_ok) {
       printf("\n  %s: status %d, BlackHoleMass growth %.9g, ColdGas %.9g, MetalsColdGas %.9g, "
              "tracker %.9g (accretion wanted %.9g)",
-             rows[r].name, status, (double)gal.BlackHoleMass - initial_bh, (double)gal.ColdGas,
-             (double)gal.MetalsColdGas, (double)gal.QuasarModeBHaccretionMass,
-             rows[r].want_accrete);
+             rows[r].name, status, gal.BlackHoleMass - initial_bh, gal.ColdGas, gal.MetalsColdGas,
+             (double)gal.QuasarModeBHaccretionMass, rows[r].want_accrete);
       ok = 0;
     }
     sage16rate_quasar_mode_cleanup();

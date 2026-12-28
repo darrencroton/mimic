@@ -35,13 +35,13 @@ static double GLOBAL_BARYON_FRAC;
 /**
  * @brief Clamp mass and metal components to ensure conservation and non-negativity
  */
-static inline void validate_mass_metals(float *mass, float *metals) {
-  if (*mass < 0.0f) {
-    *mass = 0.0f;
-    *metals = 0.0f;
+static inline void validate_mass_metals(double *mass, double *metals) {
+  if (*mass < 0.0) {
+    *mass = 0.0;
+    *metals = 0.0;
   } else {
-    if (*metals < 0.0f)
-      *metals = 0.0f;
+    if (*metals < 0.0)
+      *metals = 0.0;
     if (*metals > *mass)
       *metals = *mass;
   }
@@ -86,24 +86,24 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       // only their ejected gas and ICS to the central. Hot gas is NOT
       // consolidated — Type 2 orphans keep their hot reservoir and cool it
       // independently until they merge.
-      gal->EjectedGas = 0.0f;
-      gal->MetalsEjectedGas = 0.0f;
+      gal->EjectedGas = 0.0;
+      gal->MetalsEjectedGas = 0.0;
 
-      gal->ICS = 0.0f;
-      gal->MetalsICS = 0.0f;
+      gal->ICS = 0.0;
+      gal->MetalsICS = 0.0;
     }
   }
 
   struct GalaxyData *central = halos[central_idx].galaxy;
 
   // The central galaxy keeps all the ejected mass
-  central->EjectedGas = (float)tot_ejected;
-  central->MetalsEjectedGas = (float)tot_ejectedMetals;
+  central->EjectedGas = tot_ejected;
+  central->MetalsEjectedGas = tot_ejectedMetals;
   validate_mass_metals(&central->EjectedGas, &central->MetalsEjectedGas);
 
   // The central galaxy keeps all the ICS (mostly for numerical convenience)
-  central->ICS = (float)tot_ICS;
-  central->MetalsICS = (float)tot_ICSMetals;
+  central->ICS = tot_ICS;
+  central->MetalsICS = tot_ICSMetals;
   validate_mass_metals(&central->ICS, &central->MetalsICS);
 
   const double infallingMass =

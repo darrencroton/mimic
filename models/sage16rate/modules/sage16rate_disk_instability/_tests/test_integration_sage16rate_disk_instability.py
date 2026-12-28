@@ -95,8 +95,8 @@ def test_property_values_physical():
     halos, _metadata = load_binary_halos(run.output_dir / "model_z0.000_0")
     assert len(halos) > 0, "Should have output halos"
 
-    bulge = np.asarray(halos["BulgeMass"], dtype=np.float32)
-    metals_bulge = np.asarray(halos["MetalsBulgeMass"], dtype=np.float32)
+    bulge = halos["BulgeMass"]
+    metals_bulge = halos["MetalsBulgeMass"]
     print(f"  {int(np.sum(bulge > 0))} of {len(halos)} rows hold a bulge")
     assert np.sum(bulge > 0) > 0, "unstable disks should move stars to the bulge on some rows"
     assert np.sum(metals_bulge > 0) > 0, "the moved stars should carry metals to the bulge"

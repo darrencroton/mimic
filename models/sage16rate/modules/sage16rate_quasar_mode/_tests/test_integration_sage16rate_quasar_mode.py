@@ -121,8 +121,9 @@ def test_quasar_physics_correctness():
     - Black holes in massive halos stay below 1e-3 of the halo mass, the upper end of the
       observed M_BH / M_halo relation; a growth rate or Vvir suppression that is off by orders of
       magnitude exceeds it (the largest value here is about 5e-5)
-    - Quasar accretion never exceeds the black-hole mass it is part of; the bound holds exactly
-      (the module adds the accretion to the black-hole mass), so it carries no tolerance
+    - Quasar accretion never exceeds the black-hole mass it is part of (the module adds the
+      accretion to both). The black-hole mass is a double and the accretion accumulator a float,
+      which can round up by one part in 2^24 on its single addition (SubSteps 1, no mergers)
     - The run exits 0 and its own leak report is clean
     """
     run, halos = gas_run("gas_mid", GAS_MID)
@@ -147,7 +148,7 @@ def test_quasar_physics_correctness():
     assert max_fraction < 1e-3, f"M_BH / M_halo should stay below 1e-3 (largest {max_fraction:.2e})"
 
     assert np.all(
-        quasar_accretion <= bh_mass
+        quasar_accretion.astype(np.float64) <= bh_mass * (1.0 + 2.0**-24)
     ), "Quasar accretion should not exceed the black-hole mass"
 
 
