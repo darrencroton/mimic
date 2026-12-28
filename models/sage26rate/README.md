@@ -1,6 +1,6 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage four of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage six of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
 
 ## The Rate Phase
 
@@ -10,18 +10,22 @@ The run files put these modules in the rate phase `flows`, which runs first in e
 - [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
 - [`sage26rate_stripping`](modules/sage26rate_stripping/README.md): the excess diffuse gas of a Type 1 satellite to the central's
 - [`sage26rate_cooling`](modules/sage26rate_cooling/README.md): a galaxy's hot gas and CGM to its cold gas, and a little of the hot gas to its black hole, whose heat offsets part of the cooling
+- [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md): a galaxy's cold gas to stars, in feedback-free bursts too, and the gas their supernovae reheat and eject
+- [`sage26rate_metal_yield`](modules/sage26rate_metal_yield/README.md): the metals those stars make
 
 A central's diffuse gas is its CGM where its `Regime` is 0 and its hot gas otherwise. The README of each module gives its law and how it differs from `sage26`.
 
-The other modules of the substep are discrete and run after the rate phase, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`. The core stops a run in which a total changes undeclared. It judges a whole pass at once, all the galaxy-by-galaxy modules of a phase or one full-halo module with the consumers of its events, and lets the change through when any module of the pass declares the total, so it does not guard each module.
+Two small modules sample the star formation histories of the disc: [`sage26rate_note_segment_start`](modules/sage26rate_note_segment_start/README.md) directly before the rate phase and [`sage26rate_sample_disk_history`](modules/sage26rate_sample_disk_history/README.md) directly after it.
 
-After the last substep [`sage26rate_record_rates`](modules/sage26rate_record_rates/README.md) turns the masses the cooling law moved, and the gas the supernovae reheated, into the output rates.
+The other modules of the substep are discrete events and run after that, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`. The core stops a run in which a total changes undeclared. It judges a whole pass at once, all the galaxy-by-galaxy modules of a phase or one full-halo module with the consumers of its events, and lets the change through when any module of the pass declares the total, so it does not guard each module.
+
+After the last substep [`sage26rate_record_rates`](modules/sage26rate_record_rates/README.md) turns the masses the laws and the bursts moved into the output rates, and writes the mass loading, the phases of the cold gas and the state of the cooling at the end of the snapshot.
 
 ## Corrections to the Metals
 
 These keep the metals of a gas reservoir from exceeding its gas. `sage26` can leave metals in a CGM that holds no gas.
 
-- **New metals need a carrier.** The yield of disk star formation, of the feedback-free burst and of a starburst goes to the reservoirs `sage26` names only as far as their metal-free gas can carry it, then to the central's ejected gas under the same limit, and what finds no carrier is not made.
+- **New metals need a carrier.** The yield of the disk's star formation, a rate law, falls with the metal-free fraction of the gas that takes it. The yield of a starburst goes to the reservoirs `sage26` names only as far as their metal-free gas can carry it, then to the central's ejected gas under the same limit. What finds no carrier is not made.
 - **Gas that leaves entirely takes all of its metals.** Every discrete module that takes part of a reservoir's gas does so through one function, `mimic_remove_gas` in [`shared/metallicity.h`](shared/metallicity.h), which leaves no metals without gas and nothing below zero. In the rate phase the core moves the metals with the gas, at the same specific rate.
 
 The README of each module that a correction changes says what `sage26` does there.
@@ -40,8 +44,8 @@ It ships run files for mini-Millennium (vertical and horizontal) and Millennium 
 | `ConcentrationOn` | 3 | The halo concentration inverted from Vmax/Vvir |
 | `SFprescription` | 1 | Star formation from the Blitz & Rosolowsky (2006) molecular gas |
 | `H2RadialIntegrationOn` | 1 | That gas integrated over the disk's annuli |
-| `H2RadialNBins` | 25 | `MIMIC_SAGE_H2_RADIAL_NBINS` in `shared/sage_h2_physics.h` |
-| `H2RadialRMaxFactor` | 5.0 | `MIMIC_SAGE_H2_RADIAL_RMAX_FACTOR` in the same header |
+| `H2RadialNBins` | 25 | `MIMIC_SAGE_H2_ANNULI` in `shared/sage_h2_physics.h` |
+| `H2RadialRMaxFactor` | 5.0 | 25 annuli of `MIMIC_SAGE_H2_ANNULUS_WIDTH`, 0.2 scale radii, in the same header |
 | `StarburstColdGasOn` | 1 | Starbursts that consume the total cold gas |
 | `SupernovaRecipeOn` | 1 | Supernova feedback |
 | `FIREmodeOn` | 1 | The FIRE mass loading and energy-based ejection |

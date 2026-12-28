@@ -804,8 +804,8 @@ static int burst_event(struct ModuleContext *ctx, struct Halo *halos, int source
   emitted.count++;
   memcpy(emitted.disk, target->SFHMassDisk, sizeof(emitted.disk));
   memcpy(emitted.metals_disk, target->MHMetalsDisk, sizeof(emitted.metals_disk));
-  return mimic_sage_record_history_stars(target, MIMIC_SAGE_HISTORY_BULGE, BURST_COLUMN,
-                                         BURST_STARS, BURST_Z, BURST_RECYCLE);
+  mimic_sage_record_burst_history(target, BURST_COLUMN, BURST_STARS, BURST_Z, BURST_RECYCLE);
+  return 0;
 }
 
 /**

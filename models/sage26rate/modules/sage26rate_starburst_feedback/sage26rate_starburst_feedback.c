@@ -185,7 +185,7 @@ int sage26rate_starburst_feedback_init(void) {
       POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present;
 
   /* SAGE26's EnergySNcode and EtaSNcode, through the derivation and validator
-   * sage26rate_calculate_supernova_feedback and sage26rate_ffb_star_formation also use */
+   * sage26rate_star_formation also uses */
   if (mimic_sage_derive_sn_codes("sage26rate_starburst_feedback", ENERGY_SN_ERG, ETA_SN_PER_MSUN,
                                  MimicConfig.UnitEnergy_in_cgs, MimicConfig.UnitMass_in_g,
                                  MimicConfig.Hubble_h, &ENERGY_SN_CODE, &ETA_SN_CODE) != 0) {

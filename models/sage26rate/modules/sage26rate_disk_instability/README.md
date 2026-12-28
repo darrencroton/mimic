@@ -17,7 +17,7 @@ The arithmetic lives in `shared/sage_disk_instability_physics.h`, which the burs
 ## Processing Contract
 
 - Supported mode: `process_by_galaxy`
-- Expected phase: `galaxy_physics`, after the disk radii and `sage26rate_apply_star_formation_supernova`, and before `sage26rate_quasar_mode`, `sage26rate_starburst_feedback` and `sage26rate_apply_metal_enrichment`
+- Expected phase: `galaxy_physics`, after the disk radii and the rate phase, in which `sage26rate_star_formation` builds the disk, and before `sage26rate_quasar_mode` and `sage26rate_starburst_feedback`
 - Receives one galaxy at a time
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written; its `UnstableDiskGasFraction` keeps the per-snapshot reset value 0, so the quasar and burst entries do not act on it. The burst transaction's post-merger check has no FFB test and runs on any target
 - In the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing

@@ -46,6 +46,7 @@ MERGER_MODEL_PARAMS = {
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
     "SfrEfficiency": 0.05,
+    "EnhancedSFEfficiency": 0.2,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
@@ -76,12 +77,10 @@ FLOWS_PHASE = [
     ("sage26rate_reincorporation", "process_rates"),
     ("sage26rate_stripping", "process_rates"),
     ("sage26rate_cooling", "process_rates"),
+    ("sage26rate_star_formation", "process_rates"),
 ]
 
 GALAXY_PHYSICS_MODULES = [
-    ("sage26rate_calculate_star_formation", "process_by_galaxy"),
-    ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
-    ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
     ("sage26rate_disk_instability", "process_by_galaxy"),
     ("sage26rate_quasar_mode", "process_by_galaxy"),
     ("sage26rate_starburst_feedback", "process_by_galaxy"),
@@ -177,7 +176,7 @@ BOUND_PHASES = build_phase_config(
     starburst_consumer=False, galaxy_physics=BOUND_GALAXY_PHYSICS_MODULES
 )
 # Mimic refuses a parameter no configured module reads: the metal-yield keys belong to modules
-# the bound pipeline omits (the burst module, the metal enrichment)
+# this pipeline omits or never had (the burst module, the metal yield of the disk)
 BOUND_MODEL_PARAMS = {
     name: value
     for name, value in MERGER_MODEL_PARAMS.items()
@@ -251,10 +250,9 @@ def merger_bulge_bound_holds(stellar, bulge):
     Why it holds. In that pipeline a galaxy's StellarMass, BulgeMass and their metals
     start at 0 (creation) and change only through:
 
-    - disk star formation, StellarMass += (1 - RecycleFraction) * stars and its metals
-      += Z * (1 - RecycleFraction) * stars, with stars >= 0 and Z >= 0 (get_metallicity):
-      a non-negative addend, and rounding is monotone, so the double result is never below
-      the old value, and the bulge is untouched;
+    - star formation in the rate phase, which only moves gas and its metals into StellarMass and
+      MetalsStellarMass: non-negative addends, and rounding is monotone, so the double result is
+      never below the old value, and the bulge is untouched;
     - add_galaxies_together, StellarMass += p.StellarMass and BulgeMass += p.StellarMass,
       and the same for the metals: the same double addend on both sides, and double addition
       is monotone (x <= y implies fl(x + s) <= fl(y + s) for any s), so bulge <= stellar
@@ -295,11 +293,11 @@ def test_quasar_consumer_receives_merger_events():
     bh_delta = float(np.sum(base_bh - no_quasar_bh))
     accretion_delta = float(np.sum(base_accretion - no_quasar_accretion))
 
-    # About 0.39 (1e10 Msun/h) of total BH mass is added across merger remnants in the test snapshot
+    # About 0.31 (1e10 Msun/h) of total BH mass is added across merger remnants in the test snapshot
     assert (
         bh_delta > 0.05
     ), "satellite_mergers quasar consumer should increase remnant BH mass via merger events"
-    # About 0.0056 (1e10 Msun/h) of total accretion is recorded across merger remnants
+    # About 0.0069 (1e10 Msun/h) of total accretion is recorded across merger remnants
     assert (
         accretion_delta > 0.002
     ), "satellite_mergers quasar consumer should record merger-driven BH accretion"
@@ -343,16 +341,16 @@ def test_starburst_consumer_receives_merger_events():
     recent_cold_gas = float(np.sum(base_cold_gas[recent], dtype=np.float64))
     recent_cold_gas_unburnt = float(np.sum(no_starburst_cold_gas[recent], dtype=np.float64))
 
-    # About 17 (1e10 Msun/h) of total bulge mass is added across merger remnants
+    # About 30 (1e10 Msun/h) of total bulge mass is added across merger remnants
     assert (
         bulge_delta > 5.0
     ), "satellite_mergers starburst consumer should increase merger-remnant bulge mass"
-    # About 31 (1e10 Msun/h) of net stellar mass comes from burst star formation
+    # About 33 (1e10 Msun/h) of net stellar mass comes from burst star formation
     assert (
         stellar_delta > 5.0
     ), "satellite_mergers starburst consumer should form additional stars in merger remnants"
-    # The 42 recent remnants hold 10.8 (1e10 Msun/h) of cold gas with bursts and 13.1 without,
-    # 17% less
+    # The 42 recent remnants hold 11.4 (1e10 Msun/h) of cold gas with bursts and 14.5 without,
+    # 22% less
     assert np.count_nonzero(recent) >= 20, "Test dataset should produce recent mergers"
     assert recent_cold_gas < 0.9 * recent_cold_gas_unburnt, (
         "satellite_mergers starburst consumer should consume cold gas in recent merger remnants: "

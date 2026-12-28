@@ -378,8 +378,8 @@ static inline int mimic_apply_collisional_starburst(
 
   /* The bursting galaxy's bulge histories take the burst's stars after the commit, with the
    * pre-commit metallicity, in the bin of the snapshot being evolved to */
-  (void)mimic_sage_record_history_stars(gal, MIMIC_SAGE_HISTORY_BULGE, ctx->snapshot_number, stars,
-                                        metallicity_sf, p->recycle_fraction);
+  mimic_sage_record_burst_history(gal, ctx->snapshot_number, stars, metallicity_sf,
+                                  p->recycle_fraction);
 
   /* The locked stars go to the bulge and the selected channel; the instability channel's radius
    * follows at once, the merger channel writes no radius here. */
@@ -423,8 +423,8 @@ static inline int mimic_apply_collisional_starburst(
   hydrogen_refresh.f_ion = neutral.f_ion;
 
   /* The post-minor-merger instability check, inside the burst before its yield, has no FFBRegime
-   * test, so it runs on a feedback-free-burst target the disk path skips; SAGE26 documents this
-   * as intended */
+   * test, so it runs on a feedback-free-burst target, which the ordinary check skips; SAGE26
+   * documents this as intended */
   const int instability_recheck_ran =
       p->instability_recheck && mode == 0 && mass_ratio <= p->threshold_major_merger;
   /* The recheck growth's hydrogen-cap locals, for tests only (no effect on the state): the cap

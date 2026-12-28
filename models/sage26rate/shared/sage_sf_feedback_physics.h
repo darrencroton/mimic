@@ -1,14 +1,15 @@
 /**
  * @file sage_sf_feedback_physics.h
- * @brief SAGE26's star-formation and supernova-feedback commits, shared by disk SF and bursts
+ * @brief SAGE26's star-formation and supernova-feedback commits of a burst, and the checks of the
+ *        supernova parameters
  *
  * Implements SAGE26's update_from_star_formation and update_from_feedback, through which SAGE26
- * commits every star-formation and supernova-feedback event, plus the supernova code derivation
- * (EnergySNcode, EtaSNcode from the EnergySN and EtaSN parameters) and the FeedbackReheatingEpsilon
- * and FeedbackEjectionEfficiency validators. Callers: sage26rate_apply_star_formation_supernova
- * (disk star formation, starformation_and_feedback), sage26rate_ffb_star_formation
- * (starformation_ffb) and mimic_apply_collisional_starburst (shared/sage_starburst_physics.h,
- * collisional_starburst_recipe) for both burst channels.
+ * commits every star-formation and supernova-feedback event, for mimic_apply_collisional_starburst
+ * (shared/sage_starburst_physics.h, collisional_starburst_recipe) and both of its burst channels.
+ * Star formation in the disk is a rate law, sage26rate_star_formation, and does not use them. It
+ * does use the other part of this header: the supernova code derivation (EnergySNcode, EtaSNcode
+ * from the EnergySN and EtaSN parameters) and the FeedbackReheatingEpsilon and
+ * FeedbackEjectionEfficiency validators.
  *
  * update_from_feedback routes the reheated gas and the ejection through the FoF central's CGM pair
  * (CGMgas, MetalsCGMgas) when the central is in the CGM regime (Regime 0), and through its hot pair
@@ -71,9 +72,9 @@ static inline double mimic_sage_eta_sn_code(const double eta_sn, const double un
 /**
  * @brief Validate EnergySN and EtaSN and form EnergySNcode and EtaSNcode from them
  *
- * The one validator and one derivation of the three modules that compute the supernova codes
- * (sage26rate_calculate_supernova_feedback, sage26rate_ffb_star_formation,
- * sage26rate_starburst_feedback). Each parameter must be finite and positive; a value that is not
+ * The one validator and one derivation of the two modules that compute the supernova codes
+ * (sage26rate_star_formation, sage26rate_starburst_feedback). Each parameter must be finite and
+ * positive; a value that is not
  * is refused with one message, naming the parameter and the value, and nothing is written to the
  * outputs.
  *
@@ -110,7 +111,7 @@ static inline int mimic_sage_derive_sn_codes(const char *module_name, const doub
  *
  * FeedbackReheatingEpsilon is SAGE26's reheated mass per unit of stars formed, and the
  * coefficient of the FIRE loading. SAGE26 registers it with no range check. Every reader in the
- * package (the supernova, burst and feedback-free-burst modules) accepts the same range: any
+ * package (the star formation law and the starbursts) accepts the same range: any
  * finite value >= 0, so that no physically meaningful value SAGE26 runs with is refused; a
  * negative, NaN or infinite loading is refused, naming the parameter.
  *
@@ -137,7 +138,7 @@ static inline int mimic_sage_validate_feedback_reheating_epsilon(const char *mod
  *
  * FeedbackEjectionEfficiency is the fraction of the supernova energy available to eject gas
  * (before the FIRE scaling). SAGE26 registers it with no range check. Every reader in the package
- * (the supernova, burst and feedback-free-burst modules) accepts the same range, [0, 10]; a value
+ * (the star formation law and the starbursts) accepts the same range, [0, 10]; a value
  * outside it, or NaN, is refused, naming the parameter and the value.
  *
  * @param module_name  The calling module, for the error message

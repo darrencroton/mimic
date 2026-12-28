@@ -1,0 +1,24 @@
+module:
+  name: sage26rate_note_segment_start
+  description: >-
+    Notes the disc stars formed and the metals in stars directly before the rate phase, for
+    sage26rate_sample_disk_history to compare with directly after it
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - DiscStarsFormed
+      - MetalsStellarMass
+      - SegmentStartDiscStars             # written
+      - SegmentStartMetalsStellarMass     # written
+    parameters: []
+
+  tests:
+    # Tested with sage26rate_sample_disk_history, which reads its notes
+    unit: []
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

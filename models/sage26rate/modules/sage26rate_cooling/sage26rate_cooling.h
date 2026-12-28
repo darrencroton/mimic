@@ -47,10 +47,12 @@ double sage26rate_cooling_radius(const struct Halo *halo, double x,
  * @param redshift      Redshift of the snapshot
  * @param config        Run configuration
  * @param stream_share  Output: the part of c that is the cold streams', from 0 to 1 (may be NULL)
+ * @param inner_share   Output: the part of c from inside the cooling radius, likewise (may be NULL)
  * @return              c (1 / internal time)
  */
 double sage26rate_cooling_unheated_rate(const struct Halo *halo, double rcool, double redshift,
-                                        const struct MimicConfig *config, double *stream_share);
+                                        const struct MimicConfig *config, double *stream_share,
+                                        double *inner_share);
 
 /** @brief t_cool, the cooling time of the CGM (internal time); needs the CGM's law to run */
 double sage26rate_cooling_cgm_time(const struct Halo *halo, const struct MimicConfig *config);

@@ -1,0 +1,51 @@
+module:
+  name: sage26rate_metal_yield
+  description: >-
+    Rate laws that add the metals made by newly formed stars to the galaxy's cold gas and, riding on
+    the reheated gas, to the diffuse gas of the FoF central
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order; each is metals per unit of mass moved into stars.
+  # The central's diffuse gas is its CGM where its Regime is 0 and its hot gas otherwise.
+  rates:
+    # The label of the central, and its halo mass, which sets the share that leaves the disc
+    reads_central: true
+
+    transfers:
+      - name: to_cold_gas       # slaved source
+        from: external
+        to: MetalsColdGas
+        slaved_to: sage26rate_star_formation.stars
+      - name: to_central_hot    # slaved source, onto the central's record
+        from: external
+        to: MetalsHotGas
+        to_record: central
+        slaved_to: sage26rate_star_formation.stars
+      - name: to_central_cgm
+        from: external
+        to: MetalsCGMgas
+        to_record: central
+        slaved_to: sage26rate_star_formation.stars
+
+  dependencies:
+    properties:
+      - Mvir
+      - Vvir
+      - Regime            # read on the central: selects its diffuse gas
+      - ColdGas
+      - MetalsColdGas
+      - MetalsHotGas
+      - MetalsCGMgas
+    parameters:
+      - Yield
+      - FracZleaveDisk
+      - RecycleFraction
+
+  tests:
+    unit: _tests/test_unit_sage26rate_metal_yield.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

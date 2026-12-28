@@ -47,7 +47,7 @@
 #define MODULE_NAME "sage26rate_determine_ffb_regime"
 #define BUDGET_NAME "sage26rate_prepare_infall_budget"
 #define CGM_CLASSIFIER_NAME "sage26rate_determine_regime"
-#define TRANSACTION_NAME "sage26rate_ffb_star_formation"
+#define STAR_FORMATION_NAME "sage26rate_star_formation"
 
 /* The test seam (sage26rate_determine_ffb_regime.h); inactive in a run */
 static struct Sage26rateFfbSeam test_seam;
@@ -175,14 +175,12 @@ int sage26rate_determine_ffb_regime_init(void) {
   if (check_placement() != 0) {
     return -1;
   }
-  /* The classifier's FFBRegime 1 rows bypass the ordinary star-formation chain, so without the FFB
-   * transaction every FFB row would form no stars at all: refused, naming the missing module (the
-   * transaction checks its own placement) */
-  if (!module_in_substep_phase(TRANSACTION_NAME, PROCESSING_MODE_BY_GALAXY)) {
-    ERROR_LOG("%s requires %s in a substep phase (process_by_galaxy): an FFBRegime 1 row skips "
-              "the ordinary star-formation chain, so without the FFB transaction it would form no "
-              "stars",
-              MODULE_NAME, TRANSACTION_NAME);
+  /* The star formation law gives a row of FFBRegime 1 the efficiency of a feedback-free burst.
+   * Without it the label changes nothing but the disk instability, which such a row skips. */
+  if (!module_in_substep_phase(STAR_FORMATION_NAME, PROCESSING_MODE_RATES)) {
+    ERROR_LOG("%s requires %s in the rate phase (process_rates): it is the module that forms an "
+              "FFBRegime 1 galaxy's stars as a feedback-free burst",
+              MODULE_NAME, STAR_FORMATION_NAME);
     return -1;
   }
 

@@ -7,7 +7,7 @@ committed test trees, on a pipeline that supplies the gas the module acts on.
 
 A pipeline with the disk instability and the module alone gives an all-zero output (nothing creates
 gas or stars), where a finite or sign check cannot fail. Every run here therefore uses GAS_PHASES:
-the infall, cooling, star-formation and supernova chain builds the stellar disk and cold gas that
+the rate laws of infall, cooling and star formation build the stellar disk and cold gas that
 a disk instability needs, then sage26rate_disk_instability writes the trigger and
 sage26rate_quasar_mode grows the black hole from it. The merger channel (process_per_event) is
 exercised through the real merger producer in sage26rate_resolve_mergers_and_disruption/_tests/
@@ -54,8 +54,8 @@ from framework import (
 
 RUNS = SharedRuns()
 
-# The gas supply and star-formation chain that build the stellar disk and cold gas a disk
-# instability needs, then the instability and the module
+# The gas supply and star formation that build the stellar disk and cold gas a disk instability
+# needs, then the instability and the module
 GAS_PHASES = {
     "pre_timestep": [
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
@@ -63,11 +63,12 @@ GAS_PHASES = {
         ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
-    "flows": [("sage26rate_infall", "process_rates"), ("sage26rate_cooling", "process_rates")],
+    "flows": [
+        ("sage26rate_infall", "process_rates"),
+        ("sage26rate_cooling", "process_rates"),
+        ("sage26rate_star_formation", "process_rates"),
+    ],
     "galaxy_physics": [
-        ("sage26rate_calculate_star_formation", "process_by_galaxy"),
-        ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
-        ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
         ("sage26rate_disk_instability", "process_by_galaxy"),
         ("sage26rate_quasar_mode", "process_by_galaxy"),
     ],
@@ -88,6 +89,7 @@ def gas_params(black_hole_growth_rate, quasar_mode_efficiency):
         "MShockMsun": 6.0e11,
         "RadioModeEfficiency": 0.08,
         "SfrEfficiency": 0.02,
+        "EnhancedSFEfficiency": 0.2,
         "EnergySN": 1.0e51,
         "EtaSN": 5.0e-3,
         "FeedbackReheatingEpsilon": 3.0,
@@ -122,8 +124,8 @@ def test_quasar_physics_correctness():
     - Black holes in massive halos stay below 3e-4 of the larger of Mvir and infallMvir. The
       observed M_BH / M_halo relation is one of halos that have not been stripped: a satellite's
       halo loses mass after infall and its black hole does not, so the ratio to its present Mvir has
-      no bound. infallMvir is 0 for a central. The largest value here is about 6.2e-5, and
-      5.5e-4 with ten times the growth rate
+      no bound. infallMvir is 0 for a central. The largest value here is about 8.4e-5, and
+      3.3e-4 with ten times the growth rate
     - Quasar accretion never exceeds the black-hole mass it is part of
     - The run exits 0 and its own leak report is clean
     """

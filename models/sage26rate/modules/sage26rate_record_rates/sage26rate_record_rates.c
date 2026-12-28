@@ -4,25 +4,36 @@
  *
  * Runs once per galaxy, after the last substep.
  *
- * Means over the interval. The rate phase gathers in observers the mass the cooling law moves, and
- * the supernova modules and the starbursts add the mass they reheat to SupernovaOutflowRate. With
- * dT the galaxy's own interval:
+ * Means over the interval. The rate phase gathers in observers the mass its laws move. With dT the
+ * galaxy's own interval:
  *
+ *     StarFormationRate        = rate of the bursts + DiscStarsFormed / ((1 - R) * dT)
+ *     SupernovaOutflowRate     = (mass the bursts reheated + ReheatedGas) / dT
  *     Cooling                  = 0.5 * Vvir^2 * CooledGas / dT
  *     Heating                  = 0.5 * (1.34e5 km/s)^2 * RadioModeAccretedGas / dT
  *     RadioModeBHaccretionMass = RadioModeAccretedGas
- *     SupernovaOutflowRate     = reheated mass / dT
+ *
+ * A starburst adds the rate of its stars to StarFormationRate, and the mass it reheats, not yet a
+ * rate, to SupernovaOutflowRate. The mass that moved into stars is what is left after recycling, so
+ * the division by 1 - R gives the mass that formed.
+ *
+ * Values at the end of the interval, from the law of sage26rate_star_formation at that state. The
+ * galaxy need not form stars, and may be in a feedback-free burst:
+ *
+ *     MassLoading = eta
+ *     H2gas       = M_H2
+ *     H1gas       = max(0, 0.74 * Cold - M_H2) * (1 - f_ion)
  *
  * Values at the end of the interval, from the law of sage26rate_cooling at that state. k, c, a, b,
  * rcool, t_dyn, t_cool and t_ff are the symbols of that module's file comment:
  *
  *     CoolingRate = F + k * CGM                      with  F = (c - b * a) * Hot
  *     mdot_stream = F * s
- *     mdot_cool   = F * (1 - s)
+ *     mdot_cool   = F * i
  *
- * s is the share of the cold streams in c, the rate without heating, which the law's own function
- * gives with c. The next three describe one reservoir: the one the galaxy's Regime names if the law
- * runs there, otherwise the other.
+ * s and i are the shares in c, the rate without heating, of the cold streams and of the gas inside
+ * the cooling radius, which the law's own function gives with c. The next three describe one
+ * reservoir: the one the galaxy's Regime names if the law runs there, otherwise the other.
  *
  *                      hot gas        CGM      neither law runs
  *     tcool            t_dyn          t_cool   0
@@ -30,9 +41,21 @@
  *     RcoolToRvir      rcool / Rvir   -1       -1
  *
  * Symbols, in internal units:
+ *     DiscStarsFormed        mass that star formation in the disc added to the stars in the
+ *                            interval, after recycling [1e10 Msun/h]
+ *     R                      RecycleFraction, the fraction of the mass of stars formed that
+ *                            returns to the cold gas [dimensionless, below 1]
+ *     ReheatedGas            cold gas that the supernovae of those stars reheated in the interval
+ *                            [1e10 Msun/h]
  *     CooledGas              hot gas and CGM that cooled in the interval [1e10 Msun/h]
  *     RadioModeAccretedGas   hot gas the black hole accreted in the interval [1e10 Msun/h]
- *     Hot, CGM               HotGas and CGMgas at the end of the interval [1e10 Msun/h]
+ *     Hot, CGM, Cold         HotGas, CGMgas and ColdGas at the end of the interval [1e10 Msun/h]
+ *     eta                    gas reheated per unit of stars formed [dimensionless]
+ *     M_H2                   molecular part of the cold gas (shared/sage_h2_physics.h)
+ *                            [1e10 Msun/h]
+ *     0.74                   hydrogen fraction of the cold gas [dimensionless]
+ *     f_ion                  ionised fraction of the disc's atomic gas (shared/sage_hi_physics.h)
+ *                            [dimensionless]
  *     Vvir, Rvir             virial velocity [km/s] and radius [Mpc/h] of the galaxy's halo
  *     dT                     time between the galaxy's previous snapshot and this one
  *                            [(Mpc/h) / (km/s)]
@@ -40,7 +63,8 @@
  *                            releases
  *     F                      flux of the hot gas into the cold gas [1e10 Msun/h per time]
  *
- * CoolingRate is written in Msun/Gyr, mdot_cool and mdot_stream in Msun/yr, tcool and tff in Gyr/h.
+ * The two rates of the first group, mdot_cool and mdot_stream are written in Msun/yr, CoolingRate
+ * in Msun/Gyr, tcool and tff in Gyr/h.
  *
  * Reference: Croton et al. (2006, 2016)
  *
@@ -55,16 +79,37 @@
 #include "module_interface.h"
 #include "module_registry.h"
 #include "module_system/generated/rate_contracts.h"
+#include "module_system/parameter_helpers.h"
 #include "module_system/physical_constants.h"
 #include "modules/sage26rate_cooling/sage26rate_cooling.h"
+#include "modules/sage26rate_star_formation/sage26rate_star_formation.h"
+#include "shared/recycle_fraction.h"
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_constants.h"
+#include "shared/sage_h2_physics.h"
+#include "shared/sage_hi_physics.h"
 #include "types.h"
 
 /** Whether the run has the cooling law. Without it neither reservoir cools. */
 static int COOLING_CONFIGURED;
 
-/** Set the six values that describe the end of the interval; non-zero if the law fails */
+/** Whether the run has the star formation law. Without it no supernovae reheat gas. */
+static int STAR_FORMATION_CONFIGURED;
+
+static double RECYCLE_FRACTION;
+
+/** Set the mass loading and the two phases of the cold gas's hydrogen at the end of the interval */
+static void record_cold_gas_state(const struct ModuleContext *ctx, const struct Halo *halo) {
+  struct GalaxyData *galaxy = halo->galaxy;
+  const double hubble_h = ctx->params->Hubble_h;
+  galaxy->MassLoading = STAR_FORMATION_CONFIGURED
+                            ? (float)sage26rate_star_formation_mass_loading(halo, ctx->redshift)
+                            : 0.0f;
+  galaxy->H2gas = (float)mimic_sage_molecular_gas(galaxy, hubble_h);
+  mimic_sage_calculate_h1gas(galaxy, hubble_h);
+}
+
+/** Set the six cooling values at the end of the interval; non-zero if the law fails */
 static int record_cooling_state(const struct ModuleContext *ctx, const struct Halo *halo) {
   struct GalaxyData *galaxy = halo->galaxy;
   const struct MimicConfig *config = ctx->params;
@@ -86,11 +131,13 @@ static int record_cooling_state(const struct ModuleContext *ctx, const struct Ha
 
   double rcool_to_rvir = 0.0;
   double stream_share = 0.0;
+  double inner_share = 0.0;
   if (hot_runs) {
     const double x = sage26rate_cooling_x(galaxy->HotGas, galaxy->MetalsHotGas, halo->Vvir, config);
     const double rcool = sage26rate_cooling_radius(halo, x, config);
     rcool_to_rvir = rcool / halo->Rvir;
-    (void)sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, &stream_share);
+    (void)sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, &stream_share,
+                                           &inner_share);
   }
 
   /* From 1e10 Msun/h per internal time; h is in the mass and in the time, and cancels */
@@ -101,7 +148,7 @@ static int record_cooling_state(const struct ModuleContext *ctx, const struct Ha
 
   galaxy->CoolingRate = (float)((hot_flux + cgm_flux) * to_msun_per_gyr);
   galaxy->mdot_stream = (float)(hot_flux * stream_share * to_msun_per_yr);
-  galaxy->mdot_cool = (float)(hot_flux * (1.0 - stream_share) * to_msun_per_yr);
+  galaxy->mdot_cool = (float)(hot_flux * inner_share * to_msun_per_yr);
 
   const int names_cgm = galaxy->Regime == MIMIC_SAGE_REGIME_CGM;
   if (cgm_runs && (names_cgm || !hot_runs)) {
@@ -143,7 +190,13 @@ int sage26rate_record_rates_init(void) {
     return -1;
   }
 
+  LOAD_PARAM_DOUBLE("RecycleFraction", RECYCLE_FRACTION);
+  if (mimic_validate_recycle_fraction(name, RECYCLE_FRACTION) != 0) {
+    return -1;
+  }
   COOLING_CONFIGURED = module_in_substep_phase("sage26rate_cooling", PROCESSING_MODE_RATES);
+  STAR_FORMATION_CONFIGURED =
+      module_in_substep_phase("sage26rate_star_formation", PROCESSING_MODE_RATES);
 
   VERBOSE_LOG("SAGE26 rate recording module initialized");
   return 0;
@@ -163,19 +216,23 @@ int sage26rate_record_rates_process(struct ModuleContext *ctx, struct Halo *halo
   }
 
   if (dT > 0.0) {
+    const double disc_stars = galaxy->DiscStarsFormed / (1.0 - RECYCLE_FRACTION);
+    galaxy->StarFormationRate = (float)(galaxy->StarFormationRate + disc_stars / dT);
+    galaxy->SupernovaOutflowRate =
+        (float)((galaxy->SupernovaOutflowRate + galaxy->ReheatedGas) / dT);
     galaxy->Cooling = 0.5 * Vvir * Vvir * galaxy->CooledGas / dT;
     galaxy->Heating = 0.5 * SAGE_RADIO_MODE_VELOCITY * SAGE_RADIO_MODE_VELOCITY *
                       galaxy->RadioModeAccretedGas / dT;
     galaxy->RadioModeBHaccretionMass = (float)galaxy->RadioModeAccretedGas;
-    galaxy->SupernovaOutflowRate = (float)(galaxy->SupernovaOutflowRate / dT);
   } else {
     /* A galaxy at the first snapshot of the list has no interval behind it, so no rate over it. */
+    galaxy->SupernovaOutflowRate = 0.0f;
     galaxy->Cooling = 0.0;
     galaxy->Heating = 0.0;
     galaxy->RadioModeBHaccretionMass = 0.0f;
-    galaxy->SupernovaOutflowRate = 0.0f;
   }
 
+  record_cold_gas_state(ctx, halo);
   return record_cooling_state(ctx, halo);
 }
 

@@ -31,8 +31,7 @@
 #define SAGE_MERGTIME_CEILING 998.0
 #define SAGE_MERGTIME_IMMEDIATE -1.0
 
-/* The disk-SF yield and collisional_starburst_recipe both gate the retained metals on this
- * cold-gas floor */
+/* collisional_starburst_recipe retains metals in the disk only above this cold-gas floor */
 #define SAGE_COLD_GAS_YIELD_THRESHOLD 1.0e-8
 
 /* Krumholz & Dekel (2011) metal-ejection halo-mass scale, in 1e10 Msun/h:
@@ -41,8 +40,8 @@
 #define SAGE_METAL_EJECTION_MVIR_SCALE 30.0
 
 /* SAGE26's HYDROGEN_MASS_FRAC, the primordial hydrogen mass fraction, as the double 0.74.
- * Used by the H I diagnostic, the radial H2 annulus, sfr_br06's H2 cap and the star-formation
- * commits' hydrogen caps. */
+ * Used for the molecular and the atomic gas of the cold disk and the hydrogen caps of the
+ * events. */
 #define SAGE_HYDROGEN_MASS_FRAC 0.74
 
 /* Virial temperature coefficient: T_vir[K] = 35.9 * (Vvir[km/s])^2,

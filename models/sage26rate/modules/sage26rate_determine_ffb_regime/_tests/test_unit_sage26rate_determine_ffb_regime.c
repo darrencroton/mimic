@@ -12,16 +12,15 @@
  *
  * Software quality:
  * - test_module_lifecycle: registration, module_system_init with the module in pre_timestep and
- *   the star-formation chain its guard requires, cleanup, no leaks
+ *   the star formation law its guard requires, cleanup, no leaks
  * - test_placement_refused: a substep phase, post_timestep, twice in pre_timestep,
  *   process_by_galaxy, before sage26rate_prepare_infall_budget and before
- * sage26rate_determine_regime are each refused, naming the module or the predecessor; after both,
- * and alone, are accepted
- * - test_requires_transaction: init refuses, naming
- *   sage26rate_ffb_star_formation, a configuration without the transaction in a substep phase as
- *   process_by_galaxy (absent, or there as process_full_halo)
+ *   sage26rate_determine_regime are each refused, naming the module or the predecessor; after both,
+ *   and alone, are accepted
+ * - test_requires_star_formation: init refuses, naming sage26rate_star_formation, a configuration
+ *   without that law in the rate phase (absent, or there as process_by_galaxy)
  *
- * Every test that initialises the module configures sage26rate_ffb_star_formation by galaxy in a
+ * Every test that initialises the module configures sage26rate_star_formation as process_rates in a
  * substep phase, as the cross-module guard requires.
  *
  * Behaviour:
@@ -66,6 +65,7 @@
 #include <string.h>
 
 #include "modules/_tests/sage_test_fixtures.h"
+#include "modules/_tests/rate_group_fixture.h"
 #include "modules/sage26rate_determine_ffb_regime/sage26rate_determine_ffb_regime.h"
 #include "shared/sage_regime_draws.h"
 
@@ -92,10 +92,10 @@ extern int sage26rate_determine_ffb_regime_cleanup(void);
 static char module_name[] = "sage26rate_determine_ffb_regime";
 static char budget_name[] = "sage26rate_prepare_infall_budget";
 static char cgm_name[] = "sage26rate_determine_regime";
-static char phase_name[] = "galaxy_physics";
+static char phase_name[] = "flows";
 static struct PhaseModuleConfig pre_timestep_entries[3];
 static struct PhaseModuleConfig post_timestep_entries[1];
-static char transaction_name[] = "sage26rate_ffb_star_formation";
+static char star_formation_name[] = "sage26rate_star_formation";
 static struct PhaseModuleConfig substep_entries[1];
 static struct ModulePhaseConfig substep_phase;
 
@@ -127,9 +127,9 @@ static int init_captured(void (*arrange)(void), const char **log) {
   MimicConfig.Hubble_h = TEST_HUBBLE_H;
   char *alone[1] = {module_name};
   set_pre_timestep(alone, 1);
-  /* The FFB transaction by galaxy in a substep phase (the cross-module guard) */
-  substep_entries[0].module_name = transaction_name;
-  substep_entries[0].processing_mode = PROCESSING_MODE_BY_GALAXY;
+  /* The star formation law in the rate phase (the cross-module guard) */
+  substep_entries[0].module_name = star_formation_name;
+  substep_entries[0].processing_mode = PROCESSING_MODE_RATES;
   substep_entries[0].resolved = NULL;
   substep_phase.name = phase_name;
   substep_phase.modules = substep_entries;
@@ -276,18 +276,13 @@ static SAGE26RATE_FFB_TEST_NOINLINE float mvir_at_offset(const double z, const d
 /**
  * @test    test_module_lifecycle
  * @brief   The module registers, initialises through module_system_init in pre_timestep beside the
- *          star-formation chain its guard requires, cleans up, no leaks
+ *          star formation law its guard requires, cleans up, no leaks
  */
 int test_module_lifecycle(void) {
-  reset_config();
-  init_memory_system(0);
-  ensure_modules_registered();
+  rate_pipeline_reset();
   MimicConfig.Hubble_h = TEST_HUBBLE_H;
   test_pre_timestep_add("sage26rate_determine_ffb_regime", PROCESSING_MODE_FULL_HALO);
-  test_phase_add(phase_name, transaction_name, PROCESSING_MODE_BY_GALAXY);
-  test_phase_add(phase_name, "sage26rate_calculate_star_formation", PROCESSING_MODE_BY_GALAXY);
-  test_phase_add(phase_name, "sage26rate_apply_star_formation_supernova",
-                 PROCESSING_MODE_BY_GALAXY);
+  test_phase_add(phase_name, star_formation_name, PROCESSING_MODE_RATES);
   set_test_model_parameters();
   sage26rate_test_append_model_parameter("EnhancedSFEfficiency", "0.2");
 
@@ -378,34 +373,33 @@ int test_placement_refused(void) {
   return TEST_PASS;
 }
 
-static void arrange_no_transaction(void) { MimicConfig.num_substep_phases = 0; }
-static void arrange_transaction_full_halo(void) {
-  substep_entries[0].processing_mode = PROCESSING_MODE_FULL_HALO;
+static void arrange_no_star_formation(void) { MimicConfig.num_substep_phases = 0; }
+static void arrange_star_formation_by_galaxy(void) {
+  substep_entries[0].processing_mode = PROCESSING_MODE_BY_GALAXY;
 }
 
 /**
- * @test    test_requires_transaction
- * @brief   init refuses, naming sage26rate_ffb_star_formation, a
- *          configuration without the transaction by galaxy in a substep phase: an FFBRegime 1 row
- *          bypasses the ordinary star-formation chain and would form no stars
+ * @test    test_requires_star_formation
+ * @brief   init refuses, naming sage26rate_star_formation, a configuration without that law in the
+ *          rate phase: nothing would form an FFBRegime 1 row's stars as a feedback-free burst
  */
-int test_requires_transaction(void) {
+int test_requires_star_formation(void) {
   const struct {
     const char *label;
     void (*arrange)(void);
-  } refused[] = {{"no transaction", arrange_no_transaction},
-                 {"the transaction as process_full_halo", arrange_transaction_full_halo}};
+  } refused[] = {{"no star formation", arrange_no_star_formation},
+                 {"star formation as process_by_galaxy", arrange_star_formation_by_galaxy}};
   for (size_t k = 0; k < sizeof(refused) / sizeof(refused[0]); k++) {
     const char *log = "";
     const int status = init_captured(refused[k].arrange, &log);
     printf("\n  %s: init %d", refused[k].label, status);
-    TEST_ASSERT(status != 0, "init must refuse a configuration without the FFB transaction");
-    TEST_ASSERT(strstr(log, transaction_name) != NULL,
-                "the error must name sage26rate_ffb_star_formation");
+    TEST_ASSERT(status != 0, "init must refuse a configuration without the star formation law");
+    TEST_ASSERT(strstr(log, star_formation_name) != NULL,
+                "the error must name sage26rate_star_formation");
   }
   const char *log = "";
   TEST_ASSERT(init_captured(NULL, &log) == 0,
-              "init accepts the transaction by galaxy in a substep phase");
+              "init accepts the star formation law in the rate phase");
   return TEST_PASS;
 }
 
@@ -765,7 +759,7 @@ int main(void) {
   printf("\n%s--- Software Quality Tests ---%s\n", BLUE, NC);
   TEST_RUN(test_module_lifecycle);
   TEST_RUN(test_placement_refused);
-  TEST_RUN(test_requires_transaction);
+  TEST_RUN(test_requires_star_formation);
 
   printf("\n%s--- Classifier Tests ---%s\n", BLUE, NC);
   TEST_RUN(test_empty_input_ignored);

@@ -10,10 +10,8 @@
  *                                  SIGMA_HI_CRIT)
  *   H1gas   = (float)(atomicH * (1.0 - f_ion))
  *
- * SAGE26 writes H1gas with it in starformation_and_feedback (after the star-formation law) and in
- * the hydrogen refresh after a burst, and starformation_ffb writes the same expression inline
- * (after it zeroes H2gas). Used by sage26rate_calculate_star_formation,
- * sage26rate_ffb_star_formation and the burst transaction (shared/sage_starburst_physics.h).
+ * Used by sage26rate_record_rates, which writes H1gas once per snapshot from the galaxy's final
+ * state, and by the burst transaction's hydrogen refresh (shared/sage_starburst_physics.h).
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -112,11 +110,8 @@ mimic_sage_neutral_atomic_hydrogen(const struct GalaxyData *gal, const double hu
 }
 
 /**
- * @brief SAGE26's H I block: writes H1gas as starformation_and_feedback and starformation_ffb do
- *
- * H1gas is the neutral_atomic_hydrogen expression of the galaxy's ColdGas, H2gas and
- * DiskScaleRadius as they stand at the call: on the ordinary path after the star-formation law,
- * which writes H2gas, and on the FFB path after H2gas has been set to 0. Writes only H1gas.
+ * @brief Write H1gas, the neutral_atomic_hydrogen expression of the galaxy's ColdGas, H2gas and
+ *        DiskScaleRadius as they stand at the call, so H2gas is written first. Writes only H1gas.
  *
  * @param gal       Galaxy whose H1gas is written
  * @param hubble_h  The run's Hubble_h

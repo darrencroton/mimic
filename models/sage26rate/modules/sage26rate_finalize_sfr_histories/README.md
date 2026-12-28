@@ -29,7 +29,7 @@ None. The unit factors are the run's (`UnitMass_in_g`, `UnitTime_in_s`).
 
 ## Notes
 
-The histories are six package-private float arrays of ten bins: the disk and bulge star-formation rates (1e10 Msun/h per code time) and the cold gas and metals sampled with each. Substep `s` of `N` adds to bin `(s * 10) / N`, capped at 9, so with more than ten substeps a bin holds the sum of several samples; the disk is sampled by `sage26rate_apply_star_formation_supernova` and `sage26rate_ffb_star_formation`, the bulge by every burst in `sage26rate_starburst_feedback`. The bins and divisors follow the run's substep count, as the substep `dt` does.
+The histories are six package-private float arrays of ten bins: the disk and bulge star-formation rates (1e10 Msun/h per code time) and the cold gas and metals sampled with each. Substep `s` of `N` adds to bin `(s * 10) / N`, capped at 9, so with more than ten substeps a bin holds the sum of several samples; the disk is sampled by `sage26rate_sample_disk_history`, the bulge by every burst in `sage26rate_starburst_feedback`. The bins and divisors follow the run's substep count, as the substep `dt` does. `SfrDiskZ` and `SfrBulgeZ` depend on that count by definition: they are means over the moments at which the gas is sampled.
 
 The averaging is SAGE26's HDF5-writer arithmetic, `mimic_sage_average_sfr_histories` (`shared/sage_sfr_history.h`): each rate is the sum over the bins of the element converted to Msun/yr, divided by the substep count (10 if it is zero); each metallicity is the sum, over bins whose sampled gas is positive, of metals over gas, divided by the smaller of the substep count and 10. The results are written as they are, with no `output_convert`.
 

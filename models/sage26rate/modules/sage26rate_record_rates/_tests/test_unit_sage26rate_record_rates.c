@@ -1,10 +1,11 @@
 /**
  * @file    test_unit_sage26rate_record_rates.c
- * @brief   Unit tests for the output rates of cooling, radio-mode heating and supernova outflow
+ * @brief   Unit tests for the output rates of star formation, outflow, cooling and heating, and for
+ *          the values that describe the end of the interval
  *
  * Test cases:
- *   - test_formulas: Cooling, Heating, RadioModeBHaccretionMass and SupernovaOutflowRate take the
- *     values worked out by hand from given masses
+ *   - test_formulas: StarFormationRate, SupernovaOutflowRate, Cooling, Heating and
+ *     RadioModeBHaccretionMass take the values worked out by hand from given masses
  *   - test_rates_of_an_integrated_snapshot: through the pipeline, with several substeps and in two
  *     snapshots, the first three equal the formulas applied to the observers' amounts, once per
  *     snapshot, and the observers hold the mass that moved
@@ -13,9 +14,15 @@
  *   - test_state_at_full_suppression: where the radio mode stops the cooling of the hot gas, its
  *     rates are exactly 0, and a CGM beside it cools as if alone
  *   - test_state_without_the_cooling_law: without sage26rate_cooling, nothing cools
- *   - test_outflow_is_divided_once: SupernovaOutflowRate is the reheated mass over dT for the
- *     star formation of the disc, for bursts and for both
+ *   - test_cold_gas_state: MassLoading, H2gas and H1gas against values worked out by hand, in a
+ *     feedback-free burst and out of it, for galaxies that can form stars and that cannot, and in a
+ *     run with and without the star formation law
+ *   - test_star_formation_of_a_disc: through the pipeline, StarFormationRate and
+ *     SupernovaOutflowRate of a burst whose stars and reheated gas have a closed form
+ *   - test_rates_count_each_event_once: both rates for the star formation of the disc, for bursts
+ *     and for the two in one snapshot, against the mass the galaxy gained in stars and lost in gas
  *   - test_placement: start-up refuses every place but a single entry in post_timestep
+ *   - test_recycle_fraction: start-up refuses a RecycleFraction of 1
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -43,6 +50,7 @@ extern int sage26rate_record_rates_process(struct ModuleContext *ctx, struct Hal
 static void configure(void) {
   rate_pipeline_reset();
   set_test_units(0.73);
+  sage26rate_test_append_model_parameter("RecycleFraction", "0.43");
   test_post_timestep_add(RECORD_RATES, PROCESSING_MODE_BY_GALAXY);
 }
 
@@ -57,17 +65,20 @@ static void configure_with_cooling(void) {
 int test_formulas(void) {
   static const struct {
     const char *name;
-    double vvir, dt, cooled, accreted, reheated;
-    double cooling, heating, outflow;
+    double vvir, dt, cooled, accreted;
+    double disc_stars, burst_rate, disc_reheated, burst_reheated;
+    double cooling, heating, sfr, outflow;
   } rows[] = {
-      /* 0.5 * 200^2 * 3 / 0.5, 0.5 * 1.7956e10 * 2e-5 / 0.5 and 4 / 0.5 */
-      {"all", 200.0, 0.5, 3.0, 2.0e-5, 4.0, 120000.0, 359120.0, 8.0},
-      {"cooling alone", 100.0, 0.25, 1.0, 0.0, 0.0, 20000.0, 0.0, 0.0},
-      {"heating alone", 100.0, 0.25, 0.0, 1.0e-5, 0.0, 0.0, 359120.0, 0.0},
-      {"reheating alone", 200.0, 0.25, 0.0, 0.0, 4.0, 0.0, 0.0, 16.0},
-      {"nothing moved", 200.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
-      {"no interval", 200.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
-      {"an interval of length 0", 200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+      /* 0.5 * 200^2 * 3 / 0.5, 0.5 * 1.7956e10 * 2e-5 / 0.5, 6 + 1.14 / 0.57 / 0.5, (4 + 1) / 0.5
+       */
+      {"all", 200.0, 0.5, 3.0, 2.0e-5, 1.14, 6.0, 4.0, 1.0, 120000.0, 359120.0, 10.0, 10.0},
+      {"cooling alone", 100.0, 0.25, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20000.0, 0.0, 0.0, 0.0},
+      {"heating alone", 100.0, 0.25, 0.0, 1.0e-5, 0.0, 0.0, 0.0, 0.0, 0.0, 359120.0, 0.0, 0.0},
+      {"disc stars alone", 200.0, 0.25, 0.0, 0.0, 0.57, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0, 12.0},
+      {"a burst alone", 200.0, 0.25, 0.0, 0.0, 0.0, 7.0, 0.0, 4.0, 0.0, 0.0, 7.0, 16.0},
+      {"nothing moved", 200.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+      {"no interval", 200.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+      {"an interval of length 0", 200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
   };
   configure();
   TEST_ASSERT(sage26rate_record_rates_init() == 0, "init should succeed");
@@ -77,13 +88,19 @@ int test_formulas(void) {
     struct GalaxyData galaxy = {0};
     galaxy.CooledGas = rows[i].cooled;
     galaxy.RadioModeAccretedGas = rows[i].accreted;
-    galaxy.SupernovaOutflowRate = (float)rows[i].reheated;
+    galaxy.DiscStarsFormed = rows[i].disc_stars;
+    galaxy.ReheatedGas = rows[i].disc_reheated;
+    /* A burst leaves its rate of stars, and its reheated mass not yet over dT */
+    galaxy.StarFormationRate = (float)rows[i].burst_rate;
+    galaxy.SupernovaOutflowRate = (float)rows[i].burst_reheated;
     struct Halo halo = {.Vvir = rows[i].vvir, .dT = rows[i].dt, .galaxy = &galaxy};
     TEST_ASSERT(sage26rate_record_rates_process(&ctx, &halo, 1) == 0, "process should succeed");
     CASE_ASSERT(fabs(galaxy.Cooling - rows[i].cooling) <= 1e-9, rows[i].name, "Cooling");
     CASE_ASSERT(fabs(galaxy.Heating - rows[i].heating) <= 1e-9, rows[i].name, "Heating");
     CASE_ASSERT(galaxy.RadioModeBHaccretionMass == (float)rows[i].accreted, rows[i].name,
                 "RadioModeBHaccretionMass");
+    CASE_ASSERT(fabs(galaxy.StarFormationRate - rows[i].sfr) <= 1e-5, rows[i].name,
+                "StarFormationRate");
     CASE_ASSERT(fabs(galaxy.SupernovaOutflowRate - rows[i].outflow) <= 1e-5, rows[i].name,
                 "SupernovaOutflowRate");
   }
@@ -298,28 +315,125 @@ int test_state_without_the_cooling_law(void) {
   return TEST_PASS;
 }
 
+/** The star formation law in the rate phase, with the run files' parameters */
+static void configure_with_star_formation(void) {
+  configure();
+  sage26rate_test_load_run_file_parameters(NULL, 0);
+  test_phase_add("flows", "sage26rate_star_formation", PROCESSING_MODE_RATES);
+}
+
+/* The loading is min(2.9 * (1 + z)^1.25 * v, 2 * 251382.604 / Vvir^2), with v = (Vvir / 60)^-3.2
+ * below 60 km/s, 60 / Vvir above it, and the velocity not taken below 1 km/s in v. The hydrogen is
+ * that of h = 0.73: f_ion is 0.1218634713 for ColdGas 1 at 1/128 Mpc/h, and 1 below 0.5 Msun/pc^2
+ * at the centre. */
+int test_cold_gas_state(void) {
+  static const struct {
+    const char *name;
+    double vvir, redshift, cold, stars, r_d;
+    double loading, h2, h1;
+  } rows[] = {
+      {"above 60 km/s", 100.0, 0.0, 1.0, 2.0, 0.0078125, 1.74, 0.026273876491782, 0.62674898054779},
+      {"at redshift 2", 100.0, 2.0, 1.0, 2.0, 0.0078125, 6.8699063476120, 0.026273876491782,
+       0.62674898054779},
+      {"below 60 km/s", 40.0, 3.0, 0.25, 1.0, 0.00390625, 60.043363989730, 0.011016664934801,
+       0.15278112190770},
+      {"at the energy ceiling", 200.0, 9.0, 5.0, 0.0, 0.0009765625, 12.569130216189,
+       1.9067098737758, 1.7917581029326},
+      {"a disc wholly ionised", 100.0, 0.0, 0.001, 0.0, 0.0078125, 1.74, 4.9311840950614e-9, 0.0},
+      {"no cold gas, so no stars form", 100.0, 0.0, 0.0, 2.0, 0.0078125, 1.74, 0.0, 0.0},
+      /* Without a radius nothing is ionised either: 0.74 * 1 */
+      {"no disc radius, so no stars form", 100.0, 0.0, 1.0, 2.0, 0.0, 1.74, 0.0, 0.74},
+      {"no Vvir, so no stars form", 0.0, 0.0, 1.0, 2.0, 0.0078125, 0.0, 0.026273876491782,
+       0.62674898054779},
+  };
+  for (int with_law = 1; with_law >= 0; with_law--) {
+    if (with_law) {
+      configure_with_star_formation();
+    } else {
+      configure();
+    }
+    TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
+    for (size_t i = 0; i < 2 * sizeof(rows) / sizeof(rows[0]); i++) {
+      const size_t k = i / 2;
+      struct GalaxyData galaxy = {0};
+      galaxy.FFBRegime = (int)(i % 2);
+      galaxy.ColdGas = rows[k].cold;
+      galaxy.StellarMass = rows[k].stars;
+      galaxy.DiskScaleRadius = rows[k].r_d;
+      /* Values left by an earlier snapshot */
+      galaxy.MassLoading = galaxy.H2gas = galaxy.H1gas = 77.0f;
+      struct Halo halo = {.Vvir = rows[k].vvir, .Rvir = 0.1, .dT = 0.001, .galaxy = &galaxy};
+      struct ModuleContext ctx = {.redshift = rows[k].redshift, .params = &MimicConfig};
+      TEST_ASSERT(sage26rate_record_rates_process(&ctx, &halo, 1) == 0, "process should succeed");
+
+      char name[128];
+      snprintf(name, sizeof(name), "%s, FFBRegime %d%s", rows[k].name, galaxy.FFBRegime,
+               with_law ? "" : ", without the law");
+      const double loading = with_law ? rows[k].loading : 0.0;
+      /* The outputs are floats */
+      CASE_ASSERT(fabs(galaxy.MassLoading - loading) <= 1e-7 * loading, name, "MassLoading");
+      CASE_ASSERT(fabs(galaxy.H2gas - rows[k].h2) <= 1e-7 * rows[k].h2, name, "H2gas");
+      CASE_ASSERT(fabs(galaxy.H1gas - rows[k].h1) <= 1e-7 * rows[k].h1, name, "H1gas");
+      CASE_ASSERT(galaxy.ColdGas == rows[k].cold, name, "recording moves no gas");
+    }
+    module_system_cleanup();
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+/* A feedback-free burst is linear in the cold gas: in a galaxy of 100 km/s with a disc of 1/128
+ * Mpc/h stars form at 0.2 * 100 * 128 / 3 = 853.333 of it per unit time and k = (0.57 + 1.74) *
+ * 853.333 = 1971.2 drains it. Over dT = 0.0015, from 2 units of gas,
+ *
+ *     locked   = 0.57 * 853.333 * 2 * (1 - exp(-2.9568)) / 1971.2 = 0.4678515568111
+ *     formed   = locked / 0.57 = 0.8207922049318,   over dT: 547.1948032879
+ *     reheated = 1.74 * formed = 1.428178436581,    over dT: 952.1189577209 */
+int test_star_formation_of_a_disc(void) {
+  configure_with_star_formation();
+  TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
+  struct RateGroup group;
+  rate_group_create(&group, 1, 3);
+  struct Halo *halo = &group.ws.halos[0];
+  struct GalaxyData *g = halo->galaxy;
+  halo->dT = 0.0015;
+  halo->Vvir = 100.0;
+  halo->Rvir = 0.1;
+  g->Regime = 1;
+  g->FFBRegime = 1;
+  g->DiskScaleRadius = 0.0078125f;
+  g->ColdGas = 2.0;
+  rate_group_run_snapshot(&group);
+  printf("  StarFormationRate off by %.1e, SupernovaOutflowRate by %.1e, the locked mass by %.1e\n",
+         g->StarFormationRate / 547.1948032879 - 1.0,
+         g->SupernovaOutflowRate / 952.1189577209 - 1.0, g->StellarMass / 0.4678515568111 - 1.0);
+  /* Three segments, each within the integrator's tolerance */
+  const double tolerance = 3.0 * RATE_DEFAULT_RELATIVE_TOLERANCE;
+  TEST_ASSERT(fabs(g->StarFormationRate - 547.1948032879) <= tolerance * 547.1948032879,
+              "StarFormationRate is the locked mass over (1 - R) dT");
+  TEST_ASSERT(fabs(g->SupernovaOutflowRate - 952.1189577209) <= tolerance * 952.1189577209,
+              "SupernovaOutflowRate is the reheated mass over dT");
+  rate_group_destroy(&group);
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 /* A central and a satellite with intervals of their own. Their cold gas is lost only to the stars
  * and by reheating, so what the stars did not lock was reheated. */
-int test_outflow_is_divided_once(void) {
+int test_rates_count_each_event_once(void) {
   enum { ROWS = 2, SUBSTEPS = 3 };
   static const double intervals[ROWS] = {0.0004, 0.0006};
   static const struct {
     const char *name;
     int disc, burst;
   } cases[] = {{"star formation in the disc", 1, 0}, {"bursts", 0, 1}, {"both", 1, 1}};
-  double reheated_by[3][ROWS];
 
   for (int k = 0; k < 3; k++) {
     configure();
     sage26rate_test_load_run_file_parameters(NULL, 0);
     MimicConfig.Snaplistlen = 6; /* at redshift 0 throughout */
     if (cases[k].disc) {
-      test_phase_add("galaxy_physics", "sage26rate_calculate_star_formation",
-                     PROCESSING_MODE_BY_GALAXY);
-      test_phase_add("galaxy_physics", "sage26rate_calculate_supernova_feedback",
-                     PROCESSING_MODE_BY_GALAXY);
-      test_phase_add("galaxy_physics", "sage26rate_apply_star_formation_supernova",
-                     PROCESSING_MODE_BY_GALAXY);
+      test_phase_add("flows", "sage26rate_star_formation", PROCESSING_MODE_RATES);
     }
     if (cases[k].burst) {
       test_phase_add("galaxy_physics", "sage26rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
@@ -354,19 +468,21 @@ int test_outflow_is_divided_once(void) {
       const struct GalaxyData *g = group.ws.halos[i].galaxy;
       const double locked = g->StellarMass - stars[i];
       const double reheated = cold[i] - g->ColdGas - locked;
-      reheated_by[k][i] = reheated;
-      printf("  %s, row %d: %.6f into stars, %.6f reheated\n", cases[k].name, i, locked, reheated);
+      printf("  %s, row %d: %.6f into stars, %.6f of it in the disc; %.6f reheated, %.6f by it\n",
+             cases[k].name, i, locked, g->DiscStarsFormed, reheated, g->ReheatedGas);
       CASE_ASSERT(locked > 0.0 && reheated > 0.0, cases[k].name, "stars form and reheat gas");
-      const double outflow = reheated / intervals[i];
+      CASE_ASSERT((g->DiscStarsFormed > 0.0) == cases[k].disc &&
+                      (locked - g->DiscStarsFormed > 1e-3 * locked) == cases[k].burst &&
+                      (reheated - g->ReheatedGas > 1e-3 * reheated) == cases[k].burst,
+                  cases[k].name, "the disc and the burst both take part where they should");
+      const double sfr = locked / 0.57 / intervals[i], outflow = reheated / intervals[i];
+      CASE_ASSERT(fabs(g->StarFormationRate - sfr) <= 1e-6 * sfr, cases[k].name,
+                  "StarFormationRate is all the stars formed over dT");
       CASE_ASSERT(fabs(g->SupernovaOutflowRate - outflow) <= 1e-6 * outflow, cases[k].name,
-                  "SupernovaOutflowRate is the reheated mass over dT");
+                  "SupernovaOutflowRate is all the reheated mass over dT");
     }
     rate_group_destroy(&group);
     check_memory_leaks();
-  }
-  for (int i = 0; i < ROWS; i++) {
-    TEST_ASSERT(reheated_by[2][i] > reheated_by[1][i] && reheated_by[1][i] > 0.0,
-                "with both, the disc adds to what the bursts reheat");
   }
   return TEST_PASS;
 }
@@ -383,6 +499,7 @@ int test_placement(void) {
 
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     rate_pipeline_reset();
+    sage26rate_test_append_model_parameter("RecycleFraction", "0.43");
     for (int k = 0; k < rows[i].pre; k++) {
       test_pre_timestep_add(RECORD_RATES, PROCESSING_MODE_BY_GALAXY);
     }
@@ -411,10 +528,28 @@ int test_placement(void) {
   return TEST_PASS;
 }
 
+int test_recycle_fraction(void) {
+  rate_pipeline_reset();
+  sage26rate_test_append_model_parameter("RecycleFraction", "1");
+  test_post_timestep_add(RECORD_RATES, PROCESSING_MODE_BY_GALAXY);
+  FILE *capture = tmpfile();
+  TEST_ASSERT(capture != NULL, "a temporary file should open");
+  FILE *old_out = set_log_output(capture);
+  const int rc = sage26rate_record_rates_init();
+  set_log_output(old_out);
+  const char *log = read_captured_log(capture);
+  fclose(capture);
+  TEST_ASSERT(rc != 0 && strstr(log, "RecycleFraction") != NULL,
+              "start-up should refuse a RecycleFraction of 1 and name it");
+  test_free_post_timestep();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
   printf("============================================================\n");
-  printf("UNIT TEST: Output Rates of Cooling, Heating and Outflow\n");
+  printf("UNIT TEST: Output Rates and End-of-Interval Values\n");
   printf("============================================================\n");
 
   TEST_RUN(test_formulas);
@@ -422,8 +557,11 @@ int main(void) {
   TEST_RUN(test_state_at_the_end);
   TEST_RUN(test_state_at_full_suppression);
   TEST_RUN(test_state_without_the_cooling_law);
-  TEST_RUN(test_outflow_is_divided_once);
+  TEST_RUN(test_cold_gas_state);
+  TEST_RUN(test_star_formation_of_a_disc);
+  TEST_RUN(test_rates_count_each_event_once);
   TEST_RUN(test_placement);
+  TEST_RUN(test_recycle_fraction);
 
   TEST_SUMMARY();
 

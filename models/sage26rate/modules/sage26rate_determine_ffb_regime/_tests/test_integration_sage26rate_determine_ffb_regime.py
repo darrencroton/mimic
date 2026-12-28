@@ -3,26 +3,22 @@
 sage26rate_determine_ffb_regime - Integration Test
 
 Validates: SAGE26's feedback-free-burst classifier through real runs of mimic on the committed
-test trees: it writes only its domain. The placement and cross-module refusals are in the module's C tests.
+test trees: it writes only its domain. The placement and cross-module refusals are in the module's
+C tests.
 
 Every configuration sets every key its modules read, explicitly. The keys come from each configured
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
 the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml). No CGM
-classifier is configured, so every Regime is -1 and the star-formation modules route to the hot
-gas. The run uses 10 substeps per interval, the value of SubSteps in the vertical run file, and
-writes snapshots 63 and 16 (the FFB snapshot).
+classifier is configured, so every Regime is -1 and the star formation law routes to the hot gas.
+The run uses 10 substeps per interval, the value of SubSteps in the vertical run file, and writes
+snapshots 63 and 16 (the FFB snapshot).
 
 Minimal pipeline, in the run file's order:
   pre_timestep:   sage26rate_determine_ffb_regime
-  galaxy_physics: sage26rate_ffb_star_formation, sage26rate_calculate_star_formation,
-                  sage26rate_apply_star_formation_supernova
+  flows:          sage26rate_star_formation
   - sage26rate_determine_ffb_regime: the module under test. Its reads Type, Mvir and MostBoundID are
     core and simulation halo properties.
-  - sage26rate_ffb_star_formation: the module's guard requires it in a
-    substep phase, by galaxy.
-  - sage26rate_calculate_star_formation: the transaction's guard requires it immediately after.
-  - sage26rate_apply_star_formation_supernova: sage26rate_calculate_star_formation refuses to run
-    without it (sage26rate_calculate_star_formation.c, its init's dependency check).
+  - sage26rate_star_formation: the module's guard requires it in the rate phase.
 
 The module writes its domain (the observable list):
   - FFBRegime: in {0, 1} on every output row of both snapshots (range [0, 1], creation value 0;
@@ -57,9 +53,9 @@ from sage26rate_run_helpers import (  # noqa: E402
 )
 
 MODULE = "sage26rate_determine_ffb_regime"
-TRANSACTION = "sage26rate_ffb_star_formation"
+STAR_FORMATION = "sage26rate_star_formation"
 FH = "process_full_halo"
-BG = "process_by_galaxy"
+RATES = "process_rates"
 
 # The substeps per interval (the value of SubSteps in the vertical run file) and the snapshots
 # written, with their binary output files on mini-millennium's committed test trees (16 is the FFB
@@ -77,19 +73,12 @@ PARAMETER_VALUES = {
     "EtaSN": 5.0e-3,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
-    "Yield": 0.025,
-    "FracZleaveDisk": 0.0,
     "SfrEfficiency": 0.05,
 }
 
-STAR_FORMATION = [
-    (TRANSACTION, BG),
-    ("sage26rate_calculate_star_formation", BG),
-    ("sage26rate_apply_star_formation_supernova", BG),
-]
 MINIMAL = {
     "pre_timestep": [(MODULE, FH)],
-    "galaxy_physics": STAR_FORMATION,
+    "flows": [(STAR_FORMATION, RATES)],
 }
 
 # ============================================================================

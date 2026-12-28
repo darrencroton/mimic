@@ -39,6 +39,10 @@ modules:
   # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
   phases:
 
+    # Notes the values the sample after the rate phase compares with
+    segment_start:
+      - sage26rate_note_segment_start:      process_by_galaxy
+
     # The rate phase: these laws are integrated together, so their order here does not matter
     flows:
       - sage26rate_infall:                  process_rates
@@ -46,26 +50,26 @@ modules:
       - sage26rate_stripping:               process_rates
       # Hot gas (with its radio mode) and CGM, onto the cold gas
       - sage26rate_cooling:                 process_rates
+      # Stars from the cold gas, in feedback-free bursts too, and the gas their supernovae reheat
+      # and eject
+      - sage26rate_star_formation:          process_rates
+      # The metals those stars make
+      - sage26rate_metal_yield:             process_rates
+
+    # The star formation histories of the disk: what the rate phase added since the note, sampled
+    # before any event. Each of the two stands alone in its phase, directly beside the rate phase.
+    disk_history:
+      - sage26rate_sample_disk_history:     process_by_galaxy
 
     galaxy_physics:
       # Ram-pressure stripping of satellites' cold gas, the first event after the rate phase
       - sage26rate_ram_pressure_stripping:  process_by_galaxy
 
-      # Star formation and supernova feedback. The feedback-free burst runs first and must sit
-      # immediately before sage26rate_calculate_star_formation; a galaxy in the burst regime skips
-      # the ordinary chain, the disk instability and the metal enrichment below.
-      - sage26rate_ffb_star_formation:              process_by_galaxy
-      - sage26rate_calculate_star_formation:        process_by_galaxy
-      - sage26rate_calculate_supernova_feedback:    process_by_galaxy
-      - sage26rate_apply_star_formation_supernova:  process_by_galaxy
-
-      # Disk instability
+      # Disk instability, with its black-hole growth and its burst. A galaxy in the feedback-free
+      # burst regime skips it.
       - sage26rate_disk_instability:        process_by_galaxy
       - sage26rate_quasar_mode:             process_by_galaxy
       - sage26rate_starburst_feedback:      process_by_galaxy
-
-      # Disk-SF metal yield — must follow the disk-instability chain (SAGE ordering)
-      - sage26rate_apply_metal_enrichment:  process_by_galaxy
 
     satellite_mergers:
       # Mergers and disruption — runs after all galaxy physics for the current substep
@@ -75,11 +79,11 @@ modules:
       - sage26rate_starburst_feedback:      process_per_event   # merger event consumer
 
   post_timestep:
-    # Once per snapshot after the last substep: write each galaxy's output rates of cooling,
-    # radio-mode heating and supernova outflow, average the per-substep SFR histories into the
-    # written rates, and record each galaxy's final Type and infall values for the next snapshot
-    # (the recorder is listed last). The first shares nothing with the other two; being galaxy by
-    # galaxy, it runs after them.
+    # Once per snapshot after the last substep: write each galaxy's output rates of star formation,
+    # supernova outflow, cooling and radio-mode heating with its mass loading and the phases of its
+    # cold gas, average the per-substep SFR histories into the written rates, and record each
+    # galaxy's final Type and infall values for the next snapshot (the recorder is listed last). The
+    # first shares nothing with the other two; being galaxy by galaxy, it runs after them.
     - sage26rate_record_rates:             process_by_galaxy
     - sage26rate_finalize_sfr_histories:   process_full_halo
     - sage26rate_record_transition_state:  process_full_halo

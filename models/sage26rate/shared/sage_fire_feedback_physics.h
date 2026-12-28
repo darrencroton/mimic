@@ -4,8 +4,8 @@
  *        scaling, the capped reheating loading and the Hirschmann et al. (2016) energy-based
  *        ejection
  *
- * Implements the FIRE supernova feedback of SAGE26's starformation_and_feedback, starformation_ffb
- * and collisional_starburst_recipe, with its capped_eta_reheat and sn_energy_coupling:
+ * Implements the FIRE supernova feedback of SAGE26's collisional_starburst_recipe, with its
+ * capped_eta_reheat and sn_energy_coupling:
  *
  * - mimic_sage_fire_snapshot_redshift(): the redshift ZZ[snapshot] of the snapshot being evolved to
  *   (the module context's snapshot_number), never a galaxy's stored SnapNum, which names its
@@ -22,10 +22,9 @@
  * SAGE26 holds Vvir as a float, so the caller narrows Mimic's double halo Vvir to float once and
  * every FIRE local widens that float to double.
  *
- * @note Used by sage26rate_calculate_supernova_feedback (the disk path), by the feedback-free-burst
- *       budget (shared/sage_ffb_feedback_physics.h, MassLoading written only with a valid
- *       scaling) and by mimic_apply_collisional_starburst (shared/sage_starburst_physics.h, the
- *       burst host's own Vvir and the current snapshot's redshift, no MassLoading write).
+ * @note Used by mimic_apply_collisional_starburst (shared/sage_starburst_physics.h) with the burst
+ *       host's own Vvir and the current snapshot's redshift. The rate law sage26rate_star_formation
+ *       writes the same scaling out in its own file and takes only the constants from here.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -97,7 +96,7 @@ struct MimicSageFireLocals {
   int eta_cap_vvir_nonpositive; /**< vvir <= 0.0: eta_raw returned unchanged */
   double eta_max;               /**< 2.0 * EtaSNcode * EnergySNcode / (vvir * vvir) */
   int eta_cap_binds;            /**< eta_raw > eta_max */
-  double eta;                   /**< the capped loading, MassLoading's double */
+  double eta;                   /**< the capped loading */
   double eps_eff;               /**< FeedbackEjectionEfficiency * scaling */
   int coupling_capped;          /**< eps_eff > MAX_SN_ENERGY_COUPLING */
   double coupling;              /**< the capped coupling */
@@ -242,15 +241,13 @@ static inline double mimic_sage_sn_energy_coupling(const double fire_scaling,
  *        velocity
  *
  * E_FB = coupling * 0.5 * stars * (EtaSNcode * EnergySNcode) and E_lift = 0.5 * reheated * vc * vc,
- * from the caller's stars and reheated mass (on the disk path both renormalised against the cold
- * gas; on the feedback-free-burst path the stars capped at the cold gas and the reheated mass
- * unclamped); the ejected mass is
- * (E_FB - E_lift) / (0.5 * vc * vc) when E_FB > E_lift, else 0.0. The caller tests vc > 0.0
+ * from the caller's stars and reheated mass, both renormalised against the cold gas; the ejected
+ * mass is (E_FB - E_lift) / (0.5 * vc * vc) when E_FB > E_lift, else 0.0. The caller tests vc > 0.0
  * first and applies the negative-ejection floor after.
  *
  * @param coupling        mimic_sage_sn_energy_coupling() of the scaling
- * @param stars           The stars of the event (renormalised, or capped on the FFB path)
- * @param reheated_mass   The event's reheated mass (renormalised, or unclamped on the FFB path)
+ * @param stars           The stars of the event (renormalised)
+ * @param reheated_mass   The event's reheated mass (renormalised)
  * @param vc              The host's float Vvir widened to double (positive)
  * @param eta_sn_code     SAGE26's EtaSNcode
  * @param energy_sn_code  SAGE26's EnergySNcode

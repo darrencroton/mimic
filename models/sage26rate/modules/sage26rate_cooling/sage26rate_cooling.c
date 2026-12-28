@@ -71,7 +71,8 @@
  *     f_s             fraction of the hot gas in cold streams [dimensionless]
  *     q               ratio that sets f_s [dimensionless]
  *     M_star          clustering mass at the snapshot's redshift [1e10 Msun/h]
- *     M_shock         MShockMsun, the halo mass above which infalling gas is shocked, given in Msun
+ *     M_shock         MShockMsun * h / 1e10, the halo mass above which infalling gas is shocked,
+ *                     from the parameter in Msun [1e10 Msun/h]
  *     A               accretion rate of the black hole [1e10 Msun/h per time]
  *     b               mass kept from cooling per mass accreted [dimensionless]
  *     Bondi           Bondi rate, from gas that cools as fast as it falls in [1e10 Msun/h per time]
@@ -191,12 +192,17 @@ double sage26rate_cooling_radius(const struct Halo *halo, double x,
 }
 
 double sage26rate_cooling_unheated_rate(const struct Halo *halo, double rcool, double redshift,
-                                        const struct MimicConfig *config, double *stream_share) {
+                                        const struct MimicConfig *config, double *stream_share,
+                                        double *inner_share) {
   const double t_dyn = halo->Rvir / halo->Vvir;
   const double f_s = mimic_sage_cold_stream_fraction(halo->Mvir, redshift, MSHOCK_MSUN, config);
-  const double c_t_dyn = f_s + (1.0 - f_s) * fmin(1.0, rcool / (2.0 * halo->Rvir));
+  const double inner = (1.0 - f_s) * fmin(1.0, rcool / (2.0 * halo->Rvir));
+  const double c_t_dyn = f_s + inner;
   if (stream_share != NULL) {
     *stream_share = c_t_dyn > 0.0 ? f_s / c_t_dyn : 0.0;
+  }
+  if (inner_share != NULL) {
+    *inner_share = c_t_dyn > 0.0 ? inner / c_t_dyn : 0.0;
   }
   return c_t_dyn / t_dyn;
 }
@@ -234,7 +240,7 @@ int sage26rate_cooling_rates(const struct RateContext *ctx, const struct Halo *h
   /* Cooling without heating */
   const double x = sage26rate_cooling_x(hot, halo->galaxy->MetalsHotGas, Vvir, config);
   const double rcool = sage26rate_cooling_radius(halo, x, config);
-  const double c = sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, NULL);
+  const double c = sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, NULL, NULL);
 
   /* Accretion, and the cooling it offsets */
   const double b = (SAGE_RADIO_MODE_VELOCITY / Vvir) * (SAGE_RADIO_MODE_VELOCITY / Vvir);

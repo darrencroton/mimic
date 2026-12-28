@@ -1,6 +1,6 @@
 # `sage26rate_determine_ffb_regime`
 
-Classifies the FoF central (the `Type` 0 galaxy) of the FoF group, once per snapshot before the substeps, as a feedback-free-burst (FFB) galaxy (`FFBRegime` 1) or a normal one (`FFBRegime` 0), from the Li et al. (2024) FFB fraction and the galaxy's own deterministic draw, `FFBDraw`. An FFB galaxy then forms its stars through `sage26rate_ffb_star_formation` instead of the ordinary disk chain.
+Classifies the FoF central (the `Type` 0 galaxy) of the FoF group, once per snapshot before the substeps, as a feedback-free-burst (FFB) galaxy (`FFBRegime` 1) or a normal one (`FFBRegime` 0), from the Li et al. (2024) FFB fraction and the galaxy's own deterministic draw, `FFBDraw`. [`sage26rate_star_formation`](../sage26rate_star_formation/README.md) then forms the stars of an FFB galaxy from all of its cold gas, at the efficiency `EnhancedSFEfficiency`, and the galaxy skips the ordinary check of disk instability.
 
 ## Physics
 
@@ -22,7 +22,7 @@ Only centrals are classified, as for the CGM regime: a satellite's subhalo `Mvir
 
 1. Exactly one entry, in `pre_timestep`, as `process_full_halo`: an entry in a substep phase or `post_timestep`, a second entry or another mode is refused.
 2. Where `sage26rate_determine_regime` and `sage26rate_prepare_infall_budget` are configured in `pre_timestep`, this module must follow them.
-3. `sage26rate_ffb_star_formation` must be configured as `process_by_galaxy` in a substep phase — an FFB galaxy skips the ordinary star-formation chain, so without the FFB transaction it would form no stars.
+3. `sage26rate_star_formation` must be configured as `process_rates` in the rate phase: it is the module that forms an FFB galaxy's stars as a feedback-free burst.
 
 ## Properties
 
