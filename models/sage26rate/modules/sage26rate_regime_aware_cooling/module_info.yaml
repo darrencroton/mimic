@@ -7,6 +7,10 @@ module:
 
   supported_processing_modes: [process_by_galaxy]
 
+  # A black hole has no metal tracer: the metals of the hot gas that the radio mode feeds to it leave
+  # the total
+  changes_totals: [metals]
+
   additional_files:
     - cooling_tables.c
     - cooling_tables.h

@@ -10,6 +10,9 @@ module:
 
   supported_processing_modes: [process_by_galaxy]
 
+  # The yield of the stars formed is new metal
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - HaloNr          # read: error logs only

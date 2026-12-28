@@ -34,7 +34,7 @@ galaxy_properties:
     type: double
     units: 1e10 Msun/h
     description: Cosmological gas infalling onto galaxy this snapshot
-    notes: Transport scratch buffer written by sage26rate_prepare_infall_budget (pre_timestep); read by sage26rate_apply_infall (galaxy_physics)
+    notes: Transport scratch buffer written by sage26rate_prepare_infall_budget (pre_timestep); read by the rate law sage26rate_infall (flows)
     output: false
     init_source: default
     init_value: 0.0
@@ -569,7 +569,7 @@ galaxy_properties:
     reservoir: {kind: tracer, total: metals, parent: CGMgas}
     units: 1e10 Msun/h
     description: Metal mass in the circumgalactic medium (CGM) gas
-    notes: It moves with CGMgas in each transfer listed under CGMgas, and the escaping metals of the disk yield (sage26rate_apply_metal_enrichment and, on an FFBRegime 1 row, sage26rate_ffb_star_formation, both through shared/sage_metal_yield_physics.h) and of the burst yield reach it when the FoF central's Regime is 0
+    notes: It moves with CGMgas in each transfer listed under CGMgas, and the escaping metals of the disk yield (sage26rate_apply_metal_enrichment and, on an FFBRegime 1 row, sage26rate_ffb_star_formation, both through shared/sage_metal_yield_physics.h) and of the burst yield reach it when the FoF central's Regime is 0, as far as its metal-free gas can carry them; the rest goes to the central's MetalsEjectedGas under the same limit
     output: true
     init_source: default
     init_value: 0.0

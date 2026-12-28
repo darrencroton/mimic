@@ -60,7 +60,6 @@ PRE_TIMESTEP = [
 
 # Cooling feeds the cold disk; the SF chain samples the disk history. No burst module.
 GALAXY_PHYSICS = [
-    ("sage26rate_apply_infall", "process_full_halo"),
     ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
     ("sage26rate_calculate_star_formation", "process_by_galaxy"),
     ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
@@ -71,6 +70,7 @@ GALAXY_PHYSICS = [
 # The pipeline with the finaliser, and the same without it
 WITH_FINALISER = {
     "pre_timestep": PRE_TIMESTEP,
+    "flows": [("sage26rate_infall", "process_rates")],
     "galaxy_physics": GALAXY_PHYSICS,
     "satellite_mergers": [],
     "post_timestep": [("sage26rate_finalize_sfr_histories", "process_full_halo")],

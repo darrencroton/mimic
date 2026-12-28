@@ -7,6 +7,9 @@ module:
 
   supported_processing_modes: [process_by_galaxy, process_per_event]
 
+  # A black hole has no metal tracer: the metals that fall in with the gas leave the total
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - BlackHoleMass

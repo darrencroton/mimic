@@ -1,11 +1,19 @@
 /**
  * @file    test_unit_sage26rate_reincorporation.c
- * @brief   Unit test of the ejected gas a central takes back
+ * @brief   Unit tests for the reincorporation rate law
  *
- * test_part_and_all_of_the_ejected_gas: a central above the critical velocity takes back part of
- * its ejected gas in a short substep and all of it in a long one, into the reservoir its Regime
- * names. The metals follow the gas; all of them when it all leaves, though they are chosen so that
- * removing them at the ejected gas's metallicity rounds above zero.
+ * The law is called directly and both coefficients are compared with values worked out by hand
+ * from the law: (Vvir / Vcrit - 1) / (Rvir / Vvir) above Vcrit = 354.53 km/s *
+ * ReIncorporationFactor, into the reservoir the central's Regime names. The factor is 0.5
+ * throughout, so Vcrit is 177.265 km/s.
+ *
+ * Test cases:
+ *   - test_law_values: for each Regime, haloes above, at and below Vcrit, and the rows the law
+ *     leaves alone; the reservoir the Regime does not name gets exactly 0
+ *   - test_coefficients_are_finite: every kind of degenerate row gives finite coefficients of at
+ *     least 0
+ *   - test_startup_refuses_a_zero_factor: module_system_init() refuses a ReIncorporationFactor of
+ *     0, or outside (0, 10], and names it
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -13,6 +21,7 @@
 #include "core/module_registry.h"
 #include "include/globals.h"
 #include "include/types.h"
+#include "module_system/generated/rate_contracts.h"
 #include "util/error.h"
 #include "util/memory.h"
 
@@ -20,79 +29,143 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Shared sage26rate test fixtures (counters, config reset, module registration, integrator) */
 #include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
+#include "modules/_tests/rate_group_fixture.h"
 
 extern int sage26rate_reincorporation_init(void);
-extern int sage26rate_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos,
-                                              int ngal);
-extern int sage26rate_reincorporation_cleanup(void);
+extern int sage26rate_reincorporation_rates(const struct RateContext *ctx, const struct Halo *halo,
+                                            double *coefficients);
 
-/** @test With Vcrit 177.265 km/s and Vvir twice that, the rate is the ejected gas over Rvir / Vvir
- */
-static int test_part_and_all_of_the_ejected_gas(void) {
-  const double vvir = 354.53, rvir = 0.5;
-  const double fractions[] = {0.25, 1.0, 50.0}; /* of the ejected gas, before the cap */
-  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+#define TO_HOT SAGE26RATE_REINCORPORATION_TRANSFER_TO_HOT
+#define TO_CGM SAGE26RATE_REINCORPORATION_TRANSFER_TO_CGM
+
+int test_law_values(void) {
+  static const struct {
+    const char *name;
+    int type;
+    double vvir, rvir;
+    double expected;
+  } rows[] = {
+      /* t_dyn = 0.35453 / 354.53 = 0.001 */
+      {"twice Vcrit: (2 - 1) / 0.001", 0, 354.53, 0.35453, 1000.0},
+      /* t_dyn = 0.531795 / 265.8975 = 0.002 */
+      {"1.5 Vcrit: (1.5 - 1) / 0.002", 0, 265.8975, 0.531795, 250.0},
+      {"at Vcrit", 0, 177.265, 0.3, 0.0},
+      {"below Vcrit", 0, 150.0, 0.2, 0.0},
+      {"no radius", 0, 354.53, 0.0, 0.0},
+      {"a satellite above Vcrit", 1, 354.53, 0.35453, 0.0},
+      {"an orphan above Vcrit", 2, 354.53, 0.35453, 0.0},
+  };
+  /* -1 is the Regime of a galaxy no module has classified: its diffuse gas is the hot gas */
+  static const int regimes[] = {0, 1, -1};
+  const struct RateContext ctx = {0};
   reset_config();
   sage26rate_test_append_model_parameter("ReIncorporationFactor", "0.5");
-  TEST_ASSERT(sage26rate_reincorporation_init() == 0, "init succeeds");
+  TEST_ASSERT(sage26rate_reincorporation_init() == 0, "init should succeed");
 
-  for (int regime = 0; regime < 2; regime++) {
-    for (int k = 0; k < 3; k++) {
-      char name[96];
-      snprintf(name, sizeof(name), "%g of the ejected gas, Regime %d", fractions[k], regime);
-      struct GalaxyData gal;
-      memset(&gal, 0, sizeof(gal));
-      gal.Regime = regime;
-      gal.EjectedGas = RESIDUE_GAS;
-      gal.MetalsEjectedGas = RESIDUE_METALS;
-      struct Halo halo;
-      memset(&halo, 0, sizeof(halo));
-      halo.Vvir = vvir;
-      halo.Rvir = rvir;
-      halo.dT = fractions[k] * rvir / vvir;
-      halo.galaxy = &gal;
-      struct ModuleContext ctx;
-      memset(&ctx, 0, sizeof(ctx));
-      ctx.num_substeps = 1;
-      ctx.params = &MimicConfig;
-      ctx.central_galaxy = &halo;
-
-      CASE_ASSERT(sage26rate_reincorporation_process(&ctx, &halo, 1) == 0, name, "the module runs");
-      const double gas = regime == 0 ? gal.CGMgas : gal.HotGas;
-      const double metals = regime == 0 ? gal.MetalsCGMgas : gal.MetalsHotGas;
-      if (k == 2) {
-        CASE_ASSERT(gal.EjectedGas == 0.0 && gal.MetalsEjectedGas == 0.0, name,
-                    "the emptied reservoir holds no metals");
-        CASE_ASSERT(gas == RESIDUE_GAS && metals == RESIDUE_METALS, name,
-                    "all of its gas and metals arrive");
-      } else {
-        /* The float Vvir of the module moves the amount by up to 1e-7 of itself */
-        CASE_ASSERT(fabs(gas - fractions[k] * RESIDUE_GAS) <= 1e-6 * RESIDUE_GAS, name,
-                    "the amount follows the rate");
-        CASE_ASSERT(conserved(metals * RESIDUE_GAS, gas * RESIDUE_METALS), name,
-                    "the metals leave at the ejected gas's metallicity");
-      }
-      CASE_ASSERT(conserved(gas + gal.EjectedGas, RESIDUE_GAS) &&
-                      conserved(metals + gal.MetalsEjectedGas, RESIDUE_METALS),
-                  name, "nothing is lost");
-      CASE_ASSERT(tracers_within_parents(&gal), name, "no tracer is above its parent");
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    for (size_t r = 0; r < sizeof(regimes) / sizeof(regimes[0]); r++) {
+      struct GalaxyData galaxy = {0};
+      galaxy.Regime = regimes[r];
+      galaxy.EjectedGas = 2.0;
+      const struct Halo halo = {.Type = rows[i].type,
+                                .dT = 0.5,
+                                .Vvir = rows[i].vvir,
+                                .Rvir = rows[i].rvir,
+                                .galaxy = &galaxy};
+      double c[SAGE26RATE_REINCORPORATION_NUM_TRANSFERS] = {0.0};
+      TEST_ASSERT(sage26rate_reincorporation_rates(&ctx, &halo, c) == 0, "the law should succeed");
+      const int named = regimes[r] == 0 ? TO_CGM : TO_HOT;
+      const int other = regimes[r] == 0 ? TO_HOT : TO_CGM;
+      CASE_ASSERT(fabs(c[named] - rows[i].expected) <= 1e-12 * rows[i].expected, rows[i].name,
+                  "the rate");
+      CASE_ASSERT(c[other] == 0.0, rows[i].name, "nothing goes where the Regime does not point");
     }
   }
-  sage26rate_reincorporation_cleanup();
+  return TEST_PASS;
+}
+
+int test_coefficients_are_finite(void) {
+  const double velocities[] = {0.0, 100.0, 1000.0};
+  const double radii[] = {0.0, 0.3};
+  const double intervals[] = {0.5, 0.0, -1.0};
+  const double contents[] = {0.0, 2.0};
+  const struct RateContext ctx = {0};
+  reset_config();
+  sage26rate_test_append_model_parameter("ReIncorporationFactor", "0.5");
+  TEST_ASSERT(sage26rate_reincorporation_init() == 0, "init should succeed");
+
+  for (int n = 0; n < 3 * 3 * 2 * 3 * 2 * 2; n++) {
+    struct GalaxyData galaxy = {0};
+    galaxy.EjectedGas = contents[(n / 54) % 2];
+    galaxy.Regime = n / 108;
+    const double vvir = velocities[(n / 3) % 3];
+    const double rvir = radii[(n / 9) % 2];
+    /* Mvir is 0 on every row */
+    const struct Halo halo = {.Type = n % 3,
+                              .dT = intervals[(n / 18) % 3],
+                              .Vvir = vvir,
+                              .Rvir = rvir,
+                              .galaxy = &galaxy};
+    double c[SAGE26RATE_REINCORPORATION_NUM_TRANSFERS] = {0.0};
+    TEST_ASSERT(sage26rate_reincorporation_rates(&ctx, &halo, c) == 0, "the law should succeed");
+    for (int i = 0; i < SAGE26RATE_REINCORPORATION_NUM_TRANSFERS; i++) {
+      TEST_ASSERT(isfinite(c[i]) && c[i] >= 0.0, "coefficients must be finite and >= 0");
+      if (vvir <= 0.0 || rvir <= 0.0) {
+        TEST_ASSERT(c[i] == 0.0, "a halo without a velocity or radius returns nothing");
+      }
+    }
+  }
+  return TEST_PASS;
+}
+
+int test_startup_refuses_a_zero_factor(void) {
+  static const struct {
+    const char *value;
+    int accepted;
+  } rows[] = {{"0", 0}, {"-0.1", 0}, {"10.5", 0}, {"1e-3", 1}, {"0.19", 1}, {"10", 1}};
+
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    rate_pipeline_reset();
+    sage26rate_test_append_model_parameter("ReIncorporationFactor", rows[i].value);
+    test_phase_add("flows", "sage26rate_reincorporation", PROCESSING_MODE_RATES);
+
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "a temporary file should open");
+    FILE *old_out = set_log_output(capture);
+    const int rc = module_system_init();
+    set_log_output(old_out);
+    const char *log = read_captured_log(capture);
+    fclose(capture);
+
+    if (rows[i].accepted) {
+      TEST_ASSERT(rc == 0, "start-up should accept the factor");
+      module_system_cleanup();
+    } else {
+      TEST_ASSERT(rc != 0, "start-up should refuse the factor");
+      TEST_ASSERT(strstr(log, "ReIncorporationFactor") != NULL &&
+                      strstr(log, "out of valid range (0, 10]") != NULL,
+                  "the message should name the parameter and its range");
+      test_free_substep_phases();
+    }
+    check_memory_leaks();
+  }
   return TEST_PASS;
 }
 
 int main(void) {
-  printf("============================================================\n");
-  printf("UNIT TEST: sage26rate_reincorporation\n");
-  printf("============================================================\n");
-
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
+  printf("============================================================\n");
+  printf("UNIT TEST: Reincorporation Rate Law\n");
+  printf("============================================================\n");
 
-  TEST_RUN(test_part_and_all_of_the_ejected_gas);
+  TEST_RUN(test_law_values);
+  TEST_RUN(test_coefficients_are_finite);
+  TEST_RUN(test_startup_refuses_a_zero_factor);
 
   TEST_SUMMARY();
+
   return TEST_RESULT();
 }

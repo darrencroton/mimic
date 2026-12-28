@@ -62,9 +62,9 @@ static inline double mimic_get_metallicity(double gas, double metals) {
  * @return        Metal mass that left with the gas, for the caller to add where the gas goes
  */
 static inline double mimic_remove_gas(double *gas, double *metals, const double amount) {
-  const double metallicity = mimic_get_metallicity(*gas, *metals);
-  double removed_metals = metallicity * amount;
-  if (metallicity > 0.0 && (amount >= *gas || removed_metals > *metals)) {
+  double removed_metals = mimic_get_metallicity(*gas, *metals) * amount;
+  // Tested on the masses, not the metallicity, which can underflow to zero for few enough metals
+  if (*gas > 0.0 && *metals > 0.0 && (amount >= *gas || removed_metals > *metals)) {
     removed_metals = *metals;
   }
 

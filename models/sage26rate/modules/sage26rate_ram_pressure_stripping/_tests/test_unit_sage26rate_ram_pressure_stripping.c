@@ -67,10 +67,9 @@
  *     satellite is beyond Rvir and is not stripped
  *   - test_central_reset_and_orphan_untouched: a Type 0 row's RamPressureRadius is reset to -1; a
  *     Type 2 row with cold gas inside Rvir is left untouched
- *   - test_strip_reads_central_after_its_update: through the core's by-galaxy pass, an earlier
- *     satellite's sage26rate_satellite_stripping credits the central's hot gas (10 to 14) or its
- *     CGM (2 to 6) before the reference satellite's turn, and the satellite's strip follows the
- *     updated gas
+ *   - test_strip_reads_central_after_the_rate_phase: through the core's pipeline, the rate phase
+ *     credits the central's hot gas (10 to 14) or its CGM (2 to 6) with another satellite's excess,
+ *     and the reference satellite's strip, in the phase after it, follows the updated gas
  *   - test_central_rvir_narrowed_to_float: with the central's Rvir 0.1 in double (0.10000000149 as
  *     a float) and the satellite at r = 0.10000000125, between the two, the satellite is stripped,
  *     as SAGE26's comparison with its float Rvir gives
@@ -99,6 +98,7 @@
 /* Shared sage26rate test fixture boilerplate (counters, config reset, log capture) */
 #include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
+#include "modules/_tests/rate_group_fixture.h"
 
 extern int sage26rate_ram_pressure_stripping_init(void);
 extern int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct Halo *halos,
@@ -842,24 +842,24 @@ static int test_central_reset_and_orphan_untouched(void) {
 }
 
 /**
- * @test    test_strip_reads_central_after_its_update
- * @brief   In the core's by-galaxy pass the central is updated before a later satellite's turn,
- *          and that satellite's strip reads the updated hot and CGM gas
+ * @test    test_strip_reads_central_after_the_rate_phase
+ * @brief   The rate phase updates the central before the strip, which reads the updated hot and CGM
+ *          gas
  *
  * The workspace holds the central (row 0, RamPressureRadius 2.5), satellite A (row 1: Mvir 10,
  * HaloBaryonFraction 0.1, HotGas 5, no cold gas, dT 1, Rvir 2^-7, Vvir 1) and the reference
- * satellite B (row 2, Mvir 1000, so no baryon excess), and galaxy_physics runs
- * sage26rate_ram_pressure_stripping then sage26rate_satellite_stripping, by galaxy, for one
- * substep. At A's turn sage26rate_satellite_stripping gives the central A's whole excess, 5 - 0.1 *
- * 10 = 4 (1 - exp(-128) is 1): with the central's Regime 1 its hot gas goes from 10 to 14, with
- * its Regime 0 its CGM from 2 to 6. At B's turn the strip reads
+ * satellite B (row 2, Mvir 1000, so no baryon excess). For one substep the rate phase flows runs
+ * sage26rate_stripping, then galaxy_physics runs sage26rate_ram_pressure_stripping by galaxy. The
+ * rate phase gives the central A's whole excess, 5 - 0.1 * 10 = 4: the interval is 128 of A's
+ * dynamical times, and what is left of an excess falls on one. With the central's Regime 1 its hot
+ * gas goes from 10 to 14, with its Regime 0 its CGM from 2 to 6. The strip of B reads
  * those: with HotGas 14, rho_hot = 22.816453, P_ram = 2.6851479e7, x_s = 4.0010562 and 0.0915008
  * is stripped to B's hot gas; with CGMgas 6 (B in Regime 0), rho_cgm = 12.105080,
  * P_ram = 2.8402546e7, x_s = 3.9729773 and 0.0935781 is stripped to B's CGM. Against the central's
  * gas at the start of the substep B would lose the reference 0.0818364. The central's
  * RamPressureRadius is reset to -1 at its own turn.
  */
-static int test_strip_reads_central_after_its_update(void) {
+static int test_strip_reads_central_after_the_rate_phase(void) {
   static const struct {
     int central_regime;
     int satellite_regime;
@@ -889,9 +889,11 @@ static int test_strip_reads_central_after_its_update(void) {
     setup_config();
     sage26rate_test_append_model_parameter("GlobalBaryonFraction", "0.1");
     test_pre_timestep_add("sage26rate_set_disk_scale_radius", PROCESSING_MODE_FULL_HALO);
+    MimicConfig.SubSteps = 1;
+    MimicConfig.RateIntegration = default_rate_integration();
+    test_phase_add("flows", "sage26rate_stripping", PROCESSING_MODE_RATES);
     test_phase_add("galaxy_physics", "sage26rate_ram_pressure_stripping",
                    PROCESSING_MODE_BY_GALAXY);
-    test_phase_add("galaxy_physics", "sage26rate_satellite_stripping", PROCESSING_MODE_BY_GALAXY);
     if (module_system_init() != 0) {
       test_free_pre_timestep();
       test_free_substep_phases();
@@ -904,6 +906,7 @@ static int test_strip_reads_central_after_its_update(void) {
     galaxies[0].Regime = rows[k].central_regime;
     galaxies[0].RamPressureRadius = 2.5f;
     rows_ws[0] = central_halo(&galaxies[0]);
+    rows_ws[0].dT = 1.0;
 
     galaxies[1] = satellite_galaxy();
     galaxies[1].ColdGas = 0.0f;
@@ -949,8 +952,8 @@ static int test_strip_reads_central_after_its_update(void) {
 
     snprintf(message, sizeof(message), "%s: the central's hot gas is %.9g and CGM %.9g",
              rows[k].what, (double)galaxies[0].HotGas, (double)galaxies[0].CGMgas);
-    TEST_ASSERT(galaxies[0].HotGas == rows[k].central_hot &&
-                    galaxies[0].CGMgas == rows[k].central_cgm,
+    TEST_ASSERT(close_to(galaxies[0].HotGas, rows[k].central_hot) &&
+                    close_to(galaxies[0].CGMgas, rows[k].central_cgm),
                 message);
     snprintf(message, sizeof(message), "%s: the central's RamPressureRadius should be reset",
              rows[k].what);
@@ -1069,7 +1072,7 @@ int main(void) {
   TEST_RUN(test_null_and_ngal);
 
   /* Initialises the module system with its own pipeline, so it runs last */
-  TEST_RUN(test_strip_reads_central_after_its_update);
+  TEST_RUN(test_strip_reads_central_after_the_rate_phase);
 
   sage26rate_ram_pressure_stripping_cleanup();
   TEST_SUMMARY();

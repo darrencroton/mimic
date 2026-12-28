@@ -1,6 +1,6 @@
 # `sage26rate_ram_pressure_stripping`
 
-Strips cold gas from Type 1 satellites by the ram pressure of their FoF central's hot-phase gas, following SAGE26's `ram_pressure_strip_cold_gas` for its bulk disc (Gunn & Gott 1972). The stripped gas and its metals join the satellite's own CGM or hot gas, from which `sage26rate_satellite_stripping` passes the baryon excess to the central.
+Strips cold gas from Type 1 satellites by the ram pressure of their FoF central's hot-phase gas, following SAGE26's `ram_pressure_strip_cold_gas` for its bulk disc (Gunn & Gott 1972). The stripped gas and its metals join the satellite's own CGM or hot gas, from which the rate law `sage26rate_stripping` passes the baryon excess to the central.
 
 ## Physics
 
@@ -27,7 +27,7 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn: a central's d
 
 ## Processing Contract
 
-- Supported mode: `process_by_galaxy`, expected in `galaxy_physics` immediately before `sage26rate_satellite_stripping`, SAGE26's position in its galaxy loop.
+- Supported mode: `process_by_galaxy`, expected first in `galaxy_physics`, the phase after the rate phase `flows`. SAGE26 strips a satellite just before it passes the baryon excess on; here the excess has already been stripped for the substep.
 - Receives one galaxy at a time and reads the FoF central through `ctx->central_galaxy`. Only a live Type 1 row is stripped; a Type 2 (orphan) row is never stripped and a Type 0 row is only reset.
 - The routine takes no interval, so the module reads no `dT` and acts at the first snapshot as at any other (a first-snapshot group holds no Type 1).
 
@@ -35,8 +35,8 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn: a central's d
 
 `init()` refuses a pipeline without `sage26rate_set_disk_scale_radius` in `pre_timestep` as `process_full_halo`, since every `DiskScaleRadius` would be 0 and nothing stripped. Advisory:
 
-- In the by-galaxy pass the rows run in workspace order, SAGE26's order, which puts the central ahead of every Type 1 satellite, so the module reads the central's hot and CGM gas after the central's own update in the substep and after the credits of galaxies earlier in the order, as SAGE26 does. An orphan can come before its central: its feedback can then change the central's hot-phase or ejected gas after Mimic's infall and reincorporation and before SAGE26's, so the gas a later satellite reads can differ from SAGE26's. Such a group occurs in 18 of 20,960,121 FoF group builds on Millennium tree files 0 to 15 and in none on mini-Millennium, micro-Uchuu or mini-Uchuu tree files 0 to 3 (the counts are in the [`models/sage26/README.md`](../../../sage26/README.md)); the effect of that order on those groups is not measured. A full-halo placement is refused at start-up, since the module supports only `process_by_galaxy`. A by-galaxy placement in a phase before `galaxy_physics` would read the central before those updates.
-- Placed before `sage26rate_satellite_stripping`, the gas a satellite loses here joins its own hot gas or CGM, from which that module passes the baryon excess to the central in the same substep.
+- Placed first in the first phase after the rate phase, once per substep, as in the shipped run files. The gas a satellite loses here joins its own hot gas or CGM, from which the law of `sage26rate_stripping` passes the baryon excess to the central in the next substep, and from which the satellite cools in this one.
+- In the by-galaxy pass the rows run in workspace order, so a satellite's strip reads the central's hot and CGM gas after the rate phase and after the by-galaxy modules of every row ahead of it, normally the central's own among them. An orphan or a satellite ahead of it can have reheated gas into the central by then. A full-halo placement is refused at start-up, since the module supports only `process_by_galaxy`.
 - A run without `sage26rate_determine_regime` is not refused here (`sage26rate_regime_aware_cooling` refuses it): every `Regime` keeps its creation value -1, so the gas goes to the hot gas.
 
 ## Properties
@@ -68,8 +68,8 @@ None.
   - `test_central_reset_and_orphan_untouched`: the Type 0 reset and an untouched Type 2.
   - `test_central_rvir_narrowed_to_float`: a satellite at a distance between the central's double `Rvir` and its float `Rvir` is stripped, as SAGE26's comparison with the float gives.
   - `test_null_and_ngal`: `ngal` other than 1 is an error; a NULL galaxy is skipped; a missing context, central or central galaxy is an error and strips nothing.
-  - `test_strip_reads_central_after_its_update`: through the core's by-galaxy pass, with the central first, a later satellite's strip reads the central's hot gas or CGM after `sage26rate_satellite_stripping` has credited it with an earlier satellite's baryon excess in the same substep, and the central's `RamPressureRadius` is reset to -1 at its own turn.
-- `_tests/test_integration_sage26rate_ram_pressure_stripping.py`: a regime, infall, disc and cooling pipeline run without the module and with it on the trees of the simulation package the tier is built for (mini-Millennium has the bound).
+  - `test_strip_reads_central_after_the_rate_phase`: through the core's pipeline, a satellite's strip reads the central's hot gas or CGM after the rate phase has credited it with another satellite's baryon excess in the same substep, and the central's `RamPressureRadius` is reset to -1 at its own turn.
+- `_tests/test_integration_sage26rate_ram_pressure_stripping.py`: a regime, disc, infall and cooling pipeline run without the module and with it on the trees of the simulation package the tier is built for (mini-Millennium has the bound).
   - `test_stripping_moves_satellites_cold_gas_to_their_hot_gas`: the runs complete without a memory leak and with finite values, satellites lose cold gas to their hot and CGM gas, and the population's cold, hot and CGM gas stays within the bound a moved, not deleted, strip gives, one bound per simulation package (`GAS_TOLERANCES`).
 
 ## References

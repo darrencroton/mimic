@@ -8,8 +8,8 @@ mimic on the committed test trees: it writes only its domain.
 Every configuration sets every key its modules read, explicitly. The keys come from each configured
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
 the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml). The run uses
-Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run file,
-whose dynamic scheme it does not use, and writes snapshots 63 and 16.
+10 substeps per interval, the value of SubSteps in the vertical run file, and writes snapshots 63
+and 16.
 
 Minimal pipeline, in the run file's order:
   pre_timestep:  sage26rate_set_halo_concentration
@@ -57,9 +57,9 @@ MODULE = "sage26rate_set_halo_concentration"
 RECORDER = "sage26rate_record_transition_state"
 FH = "process_full_halo"
 
-# The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
-# file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
-# output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
+# The substeps per interval (the value of SubSteps in the vertical run file) and the snapshots
+# written, with their binary output files on mini-millennium's committed test trees (16 is the FFB
+# snapshot, z = 7.272)
 SUBSTEPS = 10
 OUTPUT_FILES = {63: "model_z0.000_0", 16: "model_z7.272_0"}
 # The lower bound of SAGE26's bisection bracket, NFW_C_MIN, where A c / mu(c) is smallest

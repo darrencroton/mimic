@@ -6,6 +6,9 @@ module:
 
   supported_processing_modes: [process_by_galaxy]
 
+  # The yield of the stars formed is new metal
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - FFBRegime       # read: 1 returns at once, writing nothing (SAGE26's FFB dispatch)

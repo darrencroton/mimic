@@ -9,9 +9,10 @@
  *
  * New metals are added only as far as the selected reservoir's metal-free gas can carry them, and
  * the rest is returned; gas is added whole, with the metals it brings. The caller chooses
- * which galaxy's regime routes the deposit (the FoF central for infall and reincorporation, the
- * passed recipient for disruption). A merger's addition routes the satellite's hot and CGM gas by
- * the target's regime through mimic_sage_cgm_reservoir_selected() (sage_merger_physics.h).
+ * which galaxy's regime routes the deposit (the satellite's own for ram-pressure stripping, the
+ * passed recipient for disruption). The rate laws compare the label with MIMIC_SAGE_REGIME_CGM. A
+ * merger's addition routes the satellite's hot and CGM gas by the target's regime through
+ * mimic_sage_cgm_reservoir_selected() (sage_merger_physics.h).
  *
  * @note This file is part of the model-local shared utilities system.
  *       Modules include it as #include "shared/sage_cgm_routing.h"

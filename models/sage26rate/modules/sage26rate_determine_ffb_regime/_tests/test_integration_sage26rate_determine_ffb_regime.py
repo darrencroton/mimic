@@ -9,9 +9,8 @@ Every configuration sets every key its modules read, explicitly. The keys come f
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
 the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml). No CGM
 classifier is configured, so every Regime is -1 and the star-formation modules route to the hot
-gas. The run uses Mimic's fixed scheme at 10 substeps per interval, the value of
-SubSteps in the vertical run file, whose dynamic scheme it does not use, and writes snapshots 63 and
-16 (the FFB snapshot).
+gas. The run uses 10 substeps per interval, the value of SubSteps in the vertical run file, and
+writes snapshots 63 and 16 (the FFB snapshot).
 
 Minimal pipeline, in the run file's order:
   pre_timestep:   sage26rate_determine_ffb_regime
@@ -62,9 +61,9 @@ TRANSACTION = "sage26rate_ffb_star_formation"
 FH = "process_full_halo"
 BG = "process_by_galaxy"
 
-# The substeps per interval of Mimic's fixed scheme (the value of SubSteps in the vertical run
-# file, whose dynamic scheme these runs do not use) and the snapshots written, with their binary
-# output files on mini-millennium's committed test trees (16 is the FFB snapshot, z = 7.272)
+# The substeps per interval (the value of SubSteps in the vertical run file) and the snapshots
+# written, with their binary output files on mini-millennium's committed test trees (16 is the FFB
+# snapshot, z = 7.272)
 SUBSTEPS = 10
 FFB_SNAPSHOT = 16
 OUTPUT_FILES = {63: "model_z0.000_0", FFB_SNAPSHOT: "model_z7.272_0"}

@@ -13,9 +13,7 @@ output:
   snapshot_list: [63, 37, 32, 27, 23, 20, 18, 16]   # Leave empty for all snapshots
 
 SubSteps: 10
-TimestepScheme: dynamic  # SAGE26 v1.1.2's adaptive substep rule as Mimic's dynamic scheme: each
-MinDynamicSubsteps: 10   # FoF group runs N = min(Max, max(Min, ceil(SubSteps dT / t_dyn))), so
-MaxDynamicSubsteps: 30   # the package runs SAGE26's rule rather than a fixed SubSteps per interval
+TimestepScheme: fixed    # The rate phase chooses its own steps within each substep
 
 modules:
 
@@ -36,14 +34,15 @@ modules:
   # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
   phases:
 
-    galaxy_physics:
-      # Baryon supply (central-only, full-halo)
-      - sage26rate_apply_infall:            process_full_halo
-      - sage26rate_reincorporation:         process_full_halo
+    # The rate phase: these laws are integrated together, so their order here does not matter
+    flows:
+      - sage26rate_infall:                  process_rates
+      - sage26rate_reincorporation:         process_rates
+      - sage26rate_stripping:               process_rates
 
-      # Satellite stripping
+    galaxy_physics:
+      # Ram-pressure stripping of satellites' cold gas, the first event after the rate phase
       - sage26rate_ram_pressure_stripping:  process_by_galaxy
-      - sage26rate_satellite_stripping:     process_by_galaxy
 
       # Cooling from the hot gas and the CGM, with the hot regime's radio-mode AGN heating
       - sage26rate_regime_aware_cooling:    process_by_galaxy

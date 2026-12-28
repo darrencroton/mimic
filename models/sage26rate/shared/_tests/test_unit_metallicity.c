@@ -100,6 +100,8 @@ int test_remove_gas(void) {
       {"metal-free gas takes no metals", 4.0, 0.0, 4.0, 0.0, 0.0, 0.0},
       {"part of the gas takes no more metals than gas", 2.0, 3.0, 1.0, 1.0, 2.0, 1.0},
       {"all the gas takes the metals beyond it too", 1.0, 3.0, 1.0, 0.0, 0.0, 3.0},
+      {"all the gas takes metals whose metallicity underflows", 1.0e10, 1.0e-320, 1.0e10, 0.0, 0.0,
+       1.0e-320},
       {"negative metals do not leave, and are set to zero", 4.0, -1.0, 2.0, 2.0, 0.0, 0.0},
       {"an empty reservoir gives nothing", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
   };
@@ -110,6 +112,7 @@ int test_remove_gas(void) {
               "a plain subtraction must round below zero, fused or not");
   TEST_ASSERT(residue_rounds_above_zero(),
               "a plain subtraction must round above zero, fused or not");
+  TEST_ASSERT(mimic_get_metallicity(1.0e10, 1.0e-320) == 0.0, "the metallicity must underflow");
 
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     double gas = rows[i].gas;

@@ -6,7 +6,7 @@
  * Implements SAGE26's infall_recipe: sums every galaxy's baryons in the FoF group (CGM included),
  * surrenders the satellites' ejected gas and ICS (with its assembly history) to the central,
  * computes the infall budget HaloBaryonFraction * Mvir minus those baryons, and applies SAGE26's
- * consolidation clamps in its order. Stores the budget in InfallingGas for sage26rate_apply_infall.
+ * consolidation clamps in its order. Stores the budget in InfallingGas for sage26rate_infall.
  * The satellites keep their CGM, which is never added to the central; the central migrates only its
  * own gas by its Regime, set this snapshot by sage26rate_determine_regime: Regime 0 folds its hot
  * pair into its CGM pair, any other its CGM pair into its hot pair, after the budget. The central's

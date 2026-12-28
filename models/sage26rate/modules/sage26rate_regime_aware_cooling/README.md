@@ -19,7 +19,7 @@ The cooling functions are the Sutherland & Dopita (1993) collisional-ionisation-
 
 ## Processing Contract
 
-- Supported mode: `process_by_galaxy`. Exactly once, in a substep phase (`galaxy_physics` in the shipped run files, after the stripping and before star formation); `init()` refuses an entry in `pre_timestep` or `post_timestep`, a second entry and any other mode.
+- Supported mode: `process_by_galaxy`. Exactly once, in a substep phase (`galaxy_physics` in the shipped run files, after the ram-pressure stripping and before star formation); `init()` refuses an entry in `pre_timestep` or `post_timestep`, a second entry and any other mode.
 - Every non-merged galaxy cools, Type 2 orphans included.
 - Without a positive interval (the core's snapshot-zero birth) the module writes nothing. A snapshot outside the redshift table is refused with an error naming it, and `process()` returns -1.
 

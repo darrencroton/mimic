@@ -10,6 +10,10 @@ module:
 
   supported_processing_modes: [process_by_galaxy, process_per_event]
 
+  # The burst's yield is new metal, and the instability recheck after a minor merger feeds cold gas
+  # to the black hole, which has no metal tracer
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - Type

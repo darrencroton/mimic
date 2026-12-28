@@ -1,6 +1,18 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage it is a stepped copy of that package, with its modules renamed to `sage26rate_*`: the physics of `sage26`'s shipped run files, with their timestep scheme and parameter values. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities, so its galaxies differ from `sage26`'s. Two corrections of its metal bookkeeping, below, change them too. These differences propagate through the recipes, so an individual galaxy can differ by much more than rounding. On mini-Millennium at z = 0 the two packages give the same galaxies, types and regimes. The summed gas, stellar, bulge, black-hole and ICS masses agree within 0.06% and the summed metals of each reservoir within 0.6%; of the galaxies that hold any of a given mass, at least 98% agree within 1% in it, and at least 93% in each metal mass. These figures are for that run only.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage three of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
+
+## The Rate Phase
+
+The run files put these modules in the rate phase `flows`, which runs first in each of ten substeps of fixed length. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used.
+
+- [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas
+- [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
+- [`sage26rate_stripping`](modules/sage26rate_stripping/README.md): the excess diffuse gas of a Type 1 satellite to the central's
+
+A central's diffuse gas is its CGM where its `Regime` is 0 and its hot gas otherwise. The README of each module gives its law and how it differs from `sage26`.
+
+The other modules of the substep are discrete and run after the rate phase, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`, and the core stops a run in which any other module changes that sum.
 
 ## Corrections to the Metals
 

@@ -8,7 +8,7 @@
  * RESIDUE_GAS and RESIDUE_METALS are a reservoir whose metals M a removal of all its gas G at the
  * metallicity M / G does not empty: M - (M / G) * G rounds above zero, fused or not.
  *
- * Include after include/types.h.
+ * Include after tests/framework/test_framework.h, whose TEST_ASSERT CASE_ASSERT uses.
  */
 
 #ifndef SAGE26RATE_CONSERVATION_FIXTURE_H

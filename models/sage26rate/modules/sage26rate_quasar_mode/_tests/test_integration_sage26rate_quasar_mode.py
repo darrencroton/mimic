@@ -21,8 +21,8 @@ The test cases share three runs of GAS_PHASES, which differ in one parameter eac
 Test cases:
   - test_quasar_physics_correctness: on gas_mid, the fields are finite, non-negative and
     non-trivial; the disk instability drives quasar accretion; black holes stay far below the halo
-    mass and quasar accretion never exceeds the black-hole mass; the run exits 0 and its own leak
-    report is clean
+    mass, a satellite's taken at infall where that is larger, and quasar accretion never exceeds
+    the black-hole mass; the run exits 0 and its own leak report is clean
   - test_parameter_sensitivity: a higher BlackHoleGrowthRate grows more black-hole mass and a
     higher QuasarModeEfficiency ejects more gas and leaves less black-hole mass, each against
     gas_mid
@@ -63,8 +63,8 @@ GAS_PHASES = {
         ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "flows": [("sage26rate_infall", "process_rates")],
     "galaxy_physics": [
-        ("sage26rate_apply_infall", "process_full_halo"),
         ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         ("sage26rate_calculate_star_formation", "process_by_galaxy"),
         ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
@@ -120,9 +120,11 @@ def test_quasar_physics_correctness():
       non-negative, and each is non-zero somewhere, so the checks run on real values
     - Some rows accrete in quasar mode (the instability's trigger reached the module), and every
       accreting row holds a black hole
-    - Black holes in massive halos stay below 1e-3 of the halo mass, the upper end of the
-      observed M_BH / M_halo relation; a growth rate or Vvir suppression that is off by orders of
-      magnitude exceeds it (the largest value here is about 3.3e-4)
+    - Black holes in massive halos stay below 3e-4 of the larger of Mvir and infallMvir. The
+      observed M_BH / M_halo relation is one of halos that have not been stripped: a satellite's
+      halo loses mass after infall and its black hole does not, so the ratio to its present Mvir has
+      no bound. infallMvir is 0 for a central. The largest value here is about 7.9e-5, and
+      4.3e-4 with ten times the growth rate
     - Quasar accretion never exceeds the black-hole mass it is part of
     - The run exits 0 and its own leak report is clean
     """
@@ -144,8 +146,9 @@ def test_quasar_physics_correctness():
 
     massive = halos["Mvir"] > 10.0
     assert np.any(bh_mass[massive] > 0.0), "massive halos should host black holes"
-    max_fraction = np.max(bh_mass[massive] / halos["Mvir"][massive])
-    assert max_fraction < 1e-3, f"M_BH / M_halo should stay below 1e-3 (largest {max_fraction:.2e})"
+    halo_mass = np.maximum(halos["Mvir"], halos["infallMvir"])
+    max_fraction = np.max(bh_mass[massive] / halo_mass[massive])
+    assert max_fraction < 3e-4, f"M_BH / M_halo should stay below 3e-4 (largest {max_fraction:.2e})"
 
     # The accretion is added to the black hole, so it cannot exceed the mass; the accretion is a
     # float store (6e-8 relative), so a relative 1e-6 bound absorbs its rounding at any mass scale

@@ -35,6 +35,8 @@ module:
     unit:
       # The five events, each through its modules in run-file order, on one hand-built group
       - test_unit_sage26rate_event_conservation.c
+      # The rate laws integrated together by the core, on one hand-built group
+      - test_unit_sage26rate_rate_phase.c
 
     integration:
       - test_integration_processing_mode_contracts.py

@@ -241,8 +241,8 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *                              its Vmax the recheck
  * @param central_halo          Halo of the FoF central (SAGE26's centralgal), which receives the
  *                              reheated and ejected gas and the escaping or uncarried metals; its
- *                              float Mvir
- *                              sets the fraction of metals leaving the disk; may be host_halo
+ *                              float Mvir sets the fraction of metals leaving the disk; may be
+ *                              host_halo
  * @param mode                  1 = disk instability, 0 = merger
  * @param burst_to_merger_bulge 1 credits the locked stars to MergerBulgeMass, 0 to
  *                              InstabilityBulgeMass
@@ -269,7 +269,6 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *         burst writes nothing) or a burst (this one or the recheck's) refuses the
  *         current snapshot; this burst then writes nothing (the recheck's refusal comes after this
  *         burst's commits)
- *
  */
 static inline int mimic_apply_collisional_starburst(
     const double mass_ratio, struct Halo *host_halo, struct Halo *central_halo, const int mode,

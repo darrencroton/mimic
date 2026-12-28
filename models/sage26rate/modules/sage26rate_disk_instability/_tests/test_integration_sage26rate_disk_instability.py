@@ -50,8 +50,8 @@ SUPPLY_PHASES = {
         ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "flows": [("sage26rate_infall", "process_rates")],
     "galaxy_physics": [
-        ("sage26rate_apply_infall", "process_full_halo"),
         ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         ("sage26rate_calculate_star_formation", "process_by_galaxy"),
         ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
