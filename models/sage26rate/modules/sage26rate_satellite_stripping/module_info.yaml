@@ -1,0 +1,42 @@
+module:
+  name: sage26rate_satellite_stripping
+  description: >-
+    Strips gas from Type 1 satellites when baryon content exceeds HaloBaryonFraction × Mvir,
+    each substep excess × (1 - exp(-dt / t_strip)) with dt the satellite's dT over the substep
+    count and t_strip its Rvir / Vvir; transfers the gas and the metals debited to the central.
+    With CGMrecipeOn 1 the satellite's Regime selects the source (CGM or hot) and the central's
+    Regime the destination; with CGMrecipeOn 0 both are hot gas
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - HaloNr          # read: named in the invalid-interval error
+      - SnapNum         # read: the first-snapshot sentinel and the invalid-interval error
+      - Type
+      - Mvir
+      - Rvir            # read: t_strip = Rvir / Vvir
+      - Vvir
+      - dT              # read: the satellite's own interval
+      - HaloBaryonFraction
+      - HotGas
+      - MetalsHotGas
+      - StellarMass
+      - ColdGas
+      - EjectedGas
+      - BlackHoleMass
+      - ICS
+      - CGMgas
+      - MetalsCGMgas
+      - Regime          # read (CGMrecipeOn 1): the satellite's selects the source, the central's the destination
+    parameters:
+      - GlobalBaryonFraction
+      - CGMrecipeOn     # required: 0 or 1
+
+  tests:
+    unit: null
+    integration: null
+    scientific: []
+
+  docs:
+    physics: README.md

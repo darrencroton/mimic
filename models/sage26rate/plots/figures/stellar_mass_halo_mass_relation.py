@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+
+"""
+SAGE26 Stellar Mass - Halo Mass Relation Evolution Plot
+
+The log10 of the mean stellar mass of galaxies in bins of the mass of their halo, in the fifteen
+redshift bins of ``Z_BINS``, with the standard error of the mean over the snapshots of a bin as a
+shaded band.
+
+Requires: StellarMass, Mvir
+
+Fields read (units): StellarMass and Mvir (1e10 Msun/h each, converted to Msun: x 1e10 /
+hubble_h). Every galaxy row is read, with no Type cut.
+
+Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
+snapshot 63 (z = 0) falls in none. A bin with no written snapshot draws nothing, and a bin of a
+single snapshot has a standard error of zero.
+"""
+
+import matplotlib.pyplot as plt
+import numpy as np
+from figures import AXIS_LABEL_SIZE
+from figures._binning import mean_and_error
+from figures._snapshot_selection import Z_BINS, snapshots_in_z_range
+from matplotlib.ticker import MultipleLocator
+from output_utils import (
+    check_required_fields,
+    get_profile_axes,
+    save_and_close_figure,
+    setup_figure,
+)
+
+# Halo-mass bins, in log10(Mvir / Msun)
+HALO_MASS_BINS = np.arange(10.0, 15.0, 0.1)
+
+# Line styles, cycled over the redshift bins
+LINE_STYLES = ["-", ":", "--", "-."] * 4
+
+
+def select_with_halo(stellar_mass, halo_mass):
+    """
+    Return the indices of galaxies with positive stellar mass and positive halo mass.
+
+    The selection is `np.where((stellar_mass > 0.0) & (halo_mass > 0.0))[0]`.
+    """
+    return np.where((stellar_mass > 0.0) & (halo_mass > 0.0))[0]
+
+
+def mean_stellar_mass_in_halo_bins(stellar_masses, halo_masses, halo_mass_bins):
+    """
+    Return the mean stellar mass (linear) in each halo-mass bin; NaN for an empty bin.
+
+    A galaxy is in bin j when `halo_masses >= halo_mass_bins[j]` and `halo_masses <
+    halo_mass_bins[j+1]`, with halo_masses in log10.
+    """
+    means = np.full(len(halo_mass_bins) - 1, np.nan)
+    for j in range(len(means)):
+        bin_mask = (halo_masses >= halo_mass_bins[j]) & (halo_masses < halo_mass_bins[j + 1])
+        if np.sum(bin_mask) > 0:
+            means[j] = np.mean(stellar_masses[bin_mask])
+    return means
+
+
+def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
+    """
+    Create the stellar mass - halo mass relation evolution plot.
+
+    Args:
+        snapshots: Dictionary mapping snapshot numbers to tuples of (galaxies, volume, metadata)
+        params: Dictionary with Mimic parameters
+        output_dir: Output directory for the plot
+        output_format: File format for the output
+        verbose: Whether to print verbose output
+
+    Returns:
+        Tuple of (plot_path, skip_message):
+            - plot_path (str or None): Path to saved plot file if successful
+            - skip_message (str or None): Reason for skipping if a field is missing
+    """
+    if len(snapshots) == 0:
+        return None, "No snapshot data available for the stellar mass-halo mass plot"
+    first_snap = next(iter(snapshots.values()))
+
+    success, _, msg = check_required_fields(
+        first_snap[0],
+        required_fields=["StellarMass", "Mvir"],
+        plot_name="Stellar Mass Halo Mass Relation",
+    )
+    if not success:
+        return None, f"Required fields missing: {msg}"
+
+    x_min, x_max, y_min, y_max = get_profile_axes(
+        params, "stellar_mass_halo_mass_relation", (10.0, 15.0), (7.0, 12.0)
+    )
+
+    # Plasma, dark to light
+    colors = plt.cm.plasma(np.linspace(0.1, 0.9, len(Z_BINS)))
+    halo_mass_centers = HALO_MASS_BINS[:-1] + 0.05
+
+    fig, ax = setup_figure()
+
+    for i, (z_min, z_max) in enumerate(Z_BINS):
+        snap_indices = snapshots_in_z_range(snapshots, z_min, z_max)
+        if len(snap_indices) == 0:
+            continue
+
+        stellar_mass_binned = []
+        for snap in snap_indices:
+            galaxies, _volume, metadata = snapshots[snap]
+            hubble_h = metadata["hubble_h"]
+            stellar_mass_all = galaxies.StellarMass * 1.0e10 / hubble_h
+            halo_mass_all = galaxies.Mvir * 1.0e10 / hubble_h
+            w = select_with_halo(stellar_mass_all, halo_mass_all)
+            if len(w) > 0:
+                stellar_masses = stellar_mass_all[w]
+                halo_masses = np.log10(halo_mass_all[w])
+                stellar_mass_binned.append(
+                    mean_stellar_mass_in_halo_bins(stellar_masses, halo_masses, HALO_MASS_BINS)
+                )
+        if len(stellar_mass_binned) == 0:
+            continue
+
+        stellar_mass_mean, stellar_mass_err, valid = mean_and_error(np.array(stellar_mass_binned))
+        if not np.any(valid):
+            continue
+
+        label = f"{z_min:.1f} < z < {z_max:.1f}"
+        # A mean below its error has a non-positive lower edge; its logarithm is NaN
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ax.plot(
+                halo_mass_centers[valid],
+                np.log10(stellar_mass_mean[valid]),
+                color=colors[i],
+                linewidth=2,
+                linestyle=LINE_STYLES[i],
+                label=label,
+                gid="model",
+            )
+            ax.fill_between(
+                halo_mass_centers[valid],
+                np.log10(stellar_mass_mean[valid] - stellar_mass_err[valid]),
+                np.log10(stellar_mass_mean[valid] + stellar_mass_err[valid]),
+                color=colors[i],
+                alpha=0.3,
+                gid="model",
+            )
+
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(y_min, y_max)
+    ax.set_xlabel(r"$\log_{10} M_{\rm vir}$ [$M_\odot$]", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel(r"$\log_{10} \langle M_* \rangle$ [$M_\odot$]", fontsize=AXIS_LABEL_SIZE)
+    ax.xaxis.set_minor_locator(MultipleLocator(0.1))
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(loc="lower right", frameon=False, ncol=2)
+
+    fig.tight_layout()
+    plot_path = save_and_close_figure(
+        fig, output_dir, "StellarMassHaloMassRelation", output_format, verbose
+    )
+    return plot_path, None

@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+
+"""
+SAGE26 Star Formation Rate Evolution Plot
+
+The mean of log10 of the star formation rate of galaxies with a positive rate, against stellar
+mass, in the fifteen redshift bins of ``Z_BINS``, with the standard error of the mean over the
+snapshots of a bin as a shaded band.
+
+Requires: StellarMass, SfrDisk, SfrBulge
+
+Fields read (units): StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and SfrDisk
+and SfrBulge (Msun/yr; the rate is their sum).
+
+Snapshots: those with a redshift in each bin of ``Z_BINS``, chosen through ``snapshots_in_z_range``;
+snapshot 63 (z = 0) falls in none. A bin with no written snapshot draws nothing, and a bin of a
+single snapshot has a standard error of zero.
+"""
+
+import matplotlib.pyplot as plt
+import numpy as np
+from figures import AXIS_LABEL_SIZE
+from figures._binning import binned_mean_and_std, mean_and_error
+from figures._snapshot_selection import Z_BINS, snapshots_in_z_range
+from matplotlib.ticker import MultipleLocator
+from output_utils import (
+    check_required_fields,
+    get_profile_axes,
+    save_and_close_figure,
+    setup_figure,
+)
+
+# Number of the last redshift bins that start their mass bins at 8.0
+N_HIGH_Z_BINS = 4
+
+
+def mass_bins_for(index):
+    """
+    Return the stellar-mass bin edges of redshift bin ``index``.
+
+    The edges are `np.arange(8.0, 12.5, 0.1)` for the last four z bins (`i >= len(Z_BINS) - 4`),
+    else `np.arange(7.2, 12.5, 0.1)`.
+    """
+    if index >= len(Z_BINS) - N_HIGH_Z_BINS:
+        return np.arange(8.0, 12.5, 0.1)
+    return np.arange(7.2, 12.5, 0.1)
+
+
+def select_star_forming(stellar_mass, sfr_total):
+    """
+    Return the indices of galaxies with positive stellar mass and positive star formation rate.
+
+    The selection is `np.where((stellar_mass > 0.0) & (sfr_total > 0.0))[0]`.
+    """
+    return np.where((stellar_mass > 0.0) & (sfr_total > 0.0))[0]
+
+
+def plot(snapshots, params, output_dir="plots", output_format=".png", verbose=False):
+    """
+    Create the star formation rate evolution plot.
+
+    Args:
+        snapshots: Dictionary mapping snapshot numbers to tuples of (galaxies, volume, metadata)
+        params: Dictionary with Mimic parameters
+        output_dir: Output directory for the plot
+        output_format: File format for the output
+        verbose: Whether to print verbose output
+
+    Returns:
+        Tuple of (plot_path, skip_message):
+            - plot_path (str or None): Path to saved plot file if successful
+            - skip_message (str or None): Reason for skipping if a field is missing
+    """
+    if len(snapshots) == 0:
+        return None, "No snapshot data available for the SFR evolution plot"
+    first_snap = next(iter(snapshots.values()))
+
+    success, _, msg = check_required_fields(
+        first_snap[0],
+        required_fields=["StellarMass", "SfrDisk", "SfrBulge"],
+        plot_name="SFR Evolution",
+    )
+    if not success:
+        return None, f"Required fields missing: {msg}"
+
+    x_min, x_max, y_min, y_max = get_profile_axes(params, "sfr_evolution", (8.0, 12.2), (-4.0, 3.0))
+
+    # Plasma, dark to light
+    colors = plt.cm.plasma(np.linspace(0.1, 0.9, len(Z_BINS)))
+
+    fig, ax = setup_figure(figsize=(10, 8))
+
+    for i, (z_min, z_max) in enumerate(Z_BINS):
+        snap_indices = snapshots_in_z_range(snapshots, z_min, z_max)
+        if len(snap_indices) == 0:
+            continue
+
+        mass_bins = mass_bins_for(i)
+        mass_centers = mass_bins[:-1] + 0.05
+
+        sfr_snapshots = []
+        for snap in snap_indices:
+            galaxies, _volume, metadata = snapshots[snap]
+            hubble_h = metadata["hubble_h"]
+            stellar_mass = galaxies.StellarMass * 1.0e10 / hubble_h
+            sfr_total = galaxies.SfrDisk + galaxies.SfrBulge
+            w = select_star_forming(stellar_mass, sfr_total)
+            if len(w) > 0:
+                masses = np.log10(stellar_mass[w])
+                sfrs = np.log10(sfr_total[w])
+                sfr_snapshots.append(binned_mean_and_std(masses, sfrs, mass_bins))
+        if len(sfr_snapshots) == 0:
+            continue
+
+        sfr_mean, sfr_err, valid = mean_and_error(np.array([x[0] for x in sfr_snapshots]))
+        if not np.any(valid):
+            continue
+
+        label = f"{z_min:.1f} < z < {z_max:.1f}"
+        ax.plot(
+            mass_centers[valid],
+            sfr_mean[valid],
+            color=colors[i],
+            linewidth=2,
+            label=label,
+            gid="model",
+        )
+        ax.fill_between(
+            mass_centers[valid],
+            sfr_mean[valid] - sfr_err[valid],
+            sfr_mean[valid] + sfr_err[valid],
+            color=colors[i],
+            alpha=0.3,
+            gid="model",
+        )
+
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(y_min, y_max)
+    ax.set_xlabel(r"$\log_{10} M_* [M_\odot]$", fontsize=AXIS_LABEL_SIZE)
+    ax.set_ylabel(r"$\log_{{10}}\mathrm{{SFR}}\ [M_\odot/yr]$", fontsize=AXIS_LABEL_SIZE)
+    ax.xaxis.set_minor_locator(MultipleLocator(0.1))
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(loc="lower right", frameon=False, ncol=3)
+
+    fig.tight_layout()
+    plot_path = save_and_close_figure(fig, output_dir, "SFR_evolution", output_format, verbose)
+    return plot_path, None

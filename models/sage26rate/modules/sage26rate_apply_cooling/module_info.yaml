@@ -1,0 +1,31 @@
+module:
+  name: sage26rate_apply_cooling
+  description: >-
+    Runs the tail of SAGE26's hot cooling (Cooling energy and CoolingRate), then transfers the
+    AGN-suppressed CoolingGas from the hot halo to the cold reservoir
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - HaloNr
+      - SnapNum
+      - dT
+      - Vvir
+      - HotGas
+      - MetalsHotGas
+      - ColdGas
+      - MetalsColdGas
+      - CoolingGas
+      - CoolingReturnPath
+      - Cooling
+      - CoolingRate
+    parameters: []
+
+  tests:
+    unit: null
+    integration: null
+    scientific: []
+
+  docs:
+    physics: README.md
