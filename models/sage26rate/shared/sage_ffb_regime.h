@@ -1,8 +1,7 @@
 /**
  * @file    sage_ffb_regime.h
- * @brief   SAGE26's feedback-free-burst (FFB) classification arithmetic for
- *          EnhancedStarFormationOn 1: the Li et al. (2024) threshold mass and FFB fraction, and
- *          the EnhancedStarFormationOn validator
+ * @brief   SAGE26's feedback-free-burst (FFB) classification arithmetic: the Li et al. (2024)
+ *          threshold mass and FFB fraction
  *
  * Implements the following routines of SAGE26's model_regimes.c:
  *
@@ -14,20 +13,12 @@
  *     return pow(10.0, log_Mvir_ffb_code)
  *
  *   with FFB_THRESHOLD_SLOPE the double -6.2.
- * - mimic_sage_ffb_fraction(): calculate_ffb_fraction at EnhancedStarFormationOn 1, Li et al.
- *   (2024) eq. 3:
+ * - mimic_sage_ffb_fraction(): calculate_ffb_fraction, Li et al. (2024) eq. 3:
  *
  *     Mvir_ffb = the threshold at z
  *     Mvir <= 0.0 || Mvir_ffb <= 0.0      -> 0
  *     x        = log10(Mvir / Mvir_ffb) / 0.15
  *     return 1.0 / (1.0 + exp(-x))
- *
- *   Its EnhancedStarFormationOn == 0 return is not implemented: in the package that setting is
- *   the caller's gate (sage26rate_determine_ffb_regime writes nothing), as SAGE26 never calls the
- *   classifier then.
- * - mimic_sage_validate_enhanced_star_formation_on(): the required EnhancedStarFormationOn, 0
- *   (off) or 1 (the Li et al. 2024 classifier, SAGE26's default). Mode 2, the Boylan-Kolchin
- *   (2025) acceleration criterion, is not supported and is refused with every other value.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller passes the
  * row's core Mvir narrowed to the float SAGE26 holds and widened, the current redshift (SAGE26's
@@ -53,15 +44,8 @@
 
 #include <math.h>
 #include <stddef.h>
-#include <stdint.h>
 
-#include "error.h"
 #include "shared/sage_exp10.h"
-
-/** EnhancedStarFormationOn 0: no FFB classification or FFB star formation */
-#define MIMIC_SAGE_FFB_OFF 0
-/** EnhancedStarFormationOn 1: the Li et al. (2024) classifier (SAGE26's default) */
-#define MIMIC_SAGE_FFB_LI24 1
 
 /* SAGE26's FFB_THRESHOLD_SLOPE, the double -6.2 */
 #define MIMIC_SAGE_FFB_THRESHOLD_SLOPE (-6.2)
@@ -109,8 +93,7 @@ static inline double mimic_sage_ffb_threshold_mass(const double z, const double 
 }
 
 /**
- * @brief SAGE26's calculate_ffb_fraction at EnhancedStarFormationOn 1 (without its
- *        EnhancedStarFormationOn 0 return, the caller's gate)
+ * @brief SAGE26's calculate_ffb_fraction
  *
  * @param Mvir      The row's Mvir in 1e10 Msun/h: the float SAGE26 holds, widened
  * @param z         The current redshift
@@ -148,25 +131,6 @@ static inline double mimic_sage_ffb_fraction(const double Mvir, const double z,
    * computes it; this keeps SAGE26's NaN sign for a NaN Mvir or threshold */
   const double f_ffb = 1.0 / (1.0 + exp(log_ratio / -delta_log_M));
   return f_ffb;
-}
-
-/**
- * @brief Refuse an EnhancedStarFormationOn other than 0 or 1, naming the parameter
- *
- * @param module_name  The calling module, for the message
- * @param value        The run's EnhancedStarFormationOn
- * @return 0 when supported; -1 otherwise
- */
-static inline int mimic_sage_validate_enhanced_star_formation_on(const char *module_name,
-                                                                 const int value) {
-  if (value != MIMIC_SAGE_FFB_OFF && value != MIMIC_SAGE_FFB_LI24) {
-    ERROR_LOG("%s: EnhancedStarFormationOn = %d is not supported: the package supports only 0 "
-              "(no feedback-free bursts) and 1 (SAGE26's Li et al. 2024 classifier); 2 (the "
-              "Boylan-Kolchin 2025 acceleration criterion) is not supported",
-              module_name, value);
-    return -1;
-  }
-  return 0;
 }
 
 #endif /* MIMIC_SHARED_SAGE_FFB_REGIME_H */

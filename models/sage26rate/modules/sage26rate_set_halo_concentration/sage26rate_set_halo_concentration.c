@@ -1,23 +1,22 @@
 /**
  * @file    sage26rate_set_halo_concentration.c
- * @brief   SAGE26's halo-concentration assignment of progenitor joining (ConcentrationOn 0 or 3)
+ * @brief   SAGE26's halo-concentration assignment of progenitor joining
  *
  * Implements SAGE26's get_halo_concentration call at progenitor joining. SAGE26 assigns a
  * galaxy's NFW concentration inside the FoF-central branch of joining, after it sets Type = 0:
  *
  *   Type = 0;
- *   if (ConcentrationOn > 0)
- *     Concentration = (float)get_halo_concentration(ngal, ZZ[SnapNum], galaxies, run_params);
+ *   Concentration = (float)get_halo_concentration(ngal, ZZ[SnapNum], galaxies, run_params);
  *
  * The branch is reached only by a galaxy that was a Type 0 or 1 before joining, whose progenitor
- * is the first-occupied one and whose halo is its FoF's first; its Type at the call is 0, so the
- * mode-3 dispatch takes its current Vmax and Vvir, a former satellite's included. Mimic's core
+ * is the first-occupied one and whose halo is its FoF's first; its Type at the call is 0, so it
+ * takes its current Vmax and Vvir, a former satellite's included. Mimic's core
  * performs the joining and gives that galaxy Type 0; this module makes SAGE26's concentration
  * write once per FoF group in pre_timestep, immediately after sage26rate_initialise_merger_clock
  * (SAGE26's order: the clock, the concentration, then the disk and bulge radii). The Type before
  * joining, which tells which new Type 0 rows the branch reaches, is the package property
  * PreviousType, which sage26rate_record_transition_state wrote at the end of the previous snapshot.
- * With ConcentrationOn 3, for each row whose new Type is 0:
+ * For each row whose new Type is 0:
  *
  *   PreviousType 0 or 1   Concentration = (float) the inversion of the current float Vmax and
  *                         Vvir (shared/sage_halo_concentration.h)
@@ -27,14 +26,12 @@
  *
  * and every row whose new Type is not 0 keeps its value: a satellite or orphan carries its last
  * central value (Concentration is inherited, with no init_repeat). The core's double Vmax and Vvir
- * are each narrowed to SAGE26's float and widened on their own. Mode 3 does not read the redshift
- * SAGE26 passes. With ConcentrationOn 0 the module writes nothing, as SAGE26 makes no call, and
- * every row keeps its creation value 0.
+ * are each narrowed to SAGE26's float and widened on their own. The redshift SAGE26 passes is not
+ * read.
  *
- * init() refuses: a missing ConcentrationOn (required, no default), a value other than 0 or 3, any
- * placement but exactly one pre_timestep entry as process_full_halo with no other entry, and, with
- * ConcentrationOn 3, a run without sage26rate_record_transition_state in post_timestep, which
- * writes PreviousType (without it every central would silently keep 0).
+ * init() refuses any placement but exactly one pre_timestep entry as process_full_halo with no
+ * other entry, and a run without sage26rate_record_transition_state in post_timestep, which writes
+ * PreviousType (without it every central would silently keep 0).
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -48,19 +45,15 @@
 #include "globals.h"
 #include "module_interface.h"
 #include "module_registry.h"
-#include "module_system/parameter_helpers.h"
 #include "shared/sage_halo_concentration.h"
 #include "types.h"
 
 // ============================================================================
-// MODULE PARAMETERS
+// MODULE NAMES
 // ============================================================================
 
 static const char *MODULE_NAME = "sage26rate_set_halo_concentration";
 static const char *RECORDER_NAME = "sage26rate_record_transition_state";
-
-/* SAGE26's ConcentrationOn (0 off, 3 the Vmax/Vvir inversion), required and checked at init */
-static int CONCENTRATION_ON = MIMIC_SAGE_CONCENTRATION_OFF;
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -108,22 +101,18 @@ static int check_placement(void) {
 }
 
 /**
- * @brief Refuse ConcentrationOn 3 without the recorder of PreviousType
+ * @brief Refuse a run without the recorder of PreviousType
  *
- * The mode-3 assignment reaches only the new FoF centrals that were a Type 0 or 1 before
- * joining, a Type only sage26rate_record_transition_state records (in post_timestep). Without it
- * every galaxy holds PreviousType -1 and no central would ever be assigned. With ConcentrationOn 0
- * nothing is read, so the check does not apply.
+ * The assignment reaches only the new FoF centrals that were a Type 0 or 1 before joining, a Type
+ * only sage26rate_record_transition_state records (in post_timestep). Without it every galaxy holds
+ * PreviousType -1 and no central would ever be assigned.
  *
  * @return 0 when satisfied; -1 otherwise
  */
 static int check_recorder(void) {
-  if (CONCENTRATION_ON != MIMIC_SAGE_CONCENTRATION_VMAX_VVIR) {
-    return 0;
-  }
   if (!module_configured_in_phase(RECORDER_NAME, MimicConfig.post_timestep,
                                   MimicConfig.num_post_timestep, PROCESSING_MODE_FULL_HALO)) {
-    ERROR_LOG("%s: ConcentrationOn = 3 requires %s in modules.post_timestep as "
+    ERROR_LOG("%s requires %s in modules.post_timestep as "
               "process_full_halo: it records each galaxy's Type for the next snapshot "
               "(PreviousType), which tells the assignment which centrals to reach; without it no "
               "central would be assigned a concentration",
@@ -138,11 +127,6 @@ static int check_recorder(void) {
 // ============================================================================
 
 int sage26rate_set_halo_concentration_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("ConcentrationOn", CONCENTRATION_ON);
-  if (mimic_sage_validate_concentration_on(MODULE_NAME, CONCENTRATION_ON) != 0) {
-    return -1;
-  }
   if (check_placement() != 0) {
     return -1;
   }
@@ -151,10 +135,6 @@ int sage26rate_set_halo_concentration_init(void) {
   }
 
   VERBOSE_LOG("SAGE set halo concentration module initialized");
-  VERBOSE_LOG("  ConcentrationOn = %d%s", CONCENTRATION_ON,
-              CONCENTRATION_ON == MIMIC_SAGE_CONCENTRATION_OFF
-                  ? " (no concentration: Concentration keeps its creation value 0)"
-                  : " (the Vmax/Vvir inversion)");
   return 0;
 }
 
@@ -162,10 +142,6 @@ int sage26rate_set_halo_concentration_process(struct ModuleContext *ctx, struct 
                                               int ngal) {
   (void)ctx;
 
-  // SAGE26 makes no call with ConcentrationOn 0
-  if (CONCENTRATION_ON == MIMIC_SAGE_CONCENTRATION_OFF) {
-    return 0;
-  }
   if (halos == NULL || ngal <= 0) {
     return 0;
   }
@@ -183,8 +159,8 @@ int sage26rate_set_halo_concentration_process(struct ModuleContext *ctx, struct 
       continue;
     }
     // The current pair, a former satellite's included; each core double is SAGE26's float
-    const double concentration = mimic_sage_get_halo_concentration(
-        CONCENTRATION_ON, (float)halos[i].Vmax, (float)halos[i].Vvir, NULL);
+    const double concentration =
+        mimic_sage_get_halo_concentration((float)halos[i].Vmax, (float)halos[i].Vvir, NULL);
     gal->Concentration = (float)concentration;
   }
 

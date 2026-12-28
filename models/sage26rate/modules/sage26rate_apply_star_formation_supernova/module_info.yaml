@@ -24,7 +24,7 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the FoF central's Regime selects the feedback pair
+      - Regime          # read: the FoF central's Regime selects the feedback pair
       - EjectedGas
       - MetalsEjectedGas
       - H1gas
@@ -68,7 +68,6 @@ module:
       - MHMetalsDisk    # written: their locked metals, beside SFHMassDisk
     parameters:
       - RecycleFraction
-      - CGMrecipeOn     # required: 0 or 1
 
   tests:
     unit: null

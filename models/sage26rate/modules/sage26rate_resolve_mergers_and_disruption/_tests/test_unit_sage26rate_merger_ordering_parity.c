@@ -11,11 +11,11 @@
  *     in row order, with the merger's major/minor label
  *   - test_removed_host_orphan_to_fof_central: an orphan whose Type 1 host merged, or was
  *     disrupted, earlier in the substep merges into the FoF central, not into the removed host
- *   - test_mode3_merge_refuses_missing_core_parameters: with BulgeSizeOn 3 the merger
- *     transaction refuses a context without the core parameters before changing anything
+ *   - test_merge_refuses_missing_core_parameters: the merger transaction
+ *     refuses a context without the core parameters before changing anything
  *   - test_cgm_disruption_to_passed_recipient: a disruption deposits the satellite's gas in the
- *     PASSED recipient's selected pair, chosen by that recipient's Regime with CGMrecipeOn 1 and
- *     its hot pair otherwise, for an orphan whose recipient is not the FoF central
+ *     PASSED recipient's selected pair, chosen by that recipient's Regime, for an orphan whose
+ * recipient is not the FoF central
  */
 
 /* The merger tests configure units and cosmology in their own reset_config() */
@@ -69,30 +69,15 @@ static void reset_config(void) {
   MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
 }
 
-static void setup_model_parameters_with_sizes(double threshold_sat_disruption,
-                                              double threshold_major_merger, int bulge_size_on) {
+static void setup_model_parameters(double threshold_sat_disruption, double threshold_major_merger) {
   int idx = 0;
 
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "ThresholdSatDisruption");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", threshold_sat_disruption);
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "ThresholdMajorMerger");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", threshold_major_merger);
-  /* The required bulge-size mode */
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "BulgeSizeOn");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", bulge_size_on);
-  /* The required CGMrecipeOn, set to 0 */
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "CGMrecipeOn");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
-  /* The required SFprescription, set to 0 (no hydrogen clamp in the merger's addition) */
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "SFprescription");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
 
   MimicConfig.NumModelParams = idx;
-}
-
-/** @brief The ordering fixtures' parameters, with bulge-size mode 0 (no sizes) */
-static void setup_model_parameters(double threshold_sat_disruption, double threshold_major_merger) {
-  setup_model_parameters_with_sizes(threshold_sat_disruption, threshold_major_merger, 0);
 }
 
 static void setup_context(struct ModuleContext *ctx) {
@@ -126,6 +111,7 @@ static void setup_test_halo(struct Halo *halo, struct GalaxyData *galaxy, long l
   halo->dT = 0.1;
   halo->galaxy = galaxy;
 
+  galaxy->Regime = 1; /* a disrupted or merged satellite's hot and CGM gas join the hot gas */
   galaxy->MergTime = merg_time;
   galaxy->StellarMass = stellar_mass;
   galaxy->MetalsStellarMass = stellar_mass * TEST_METALLICITY;
@@ -368,20 +354,19 @@ int test_removed_host_orphan_to_fof_central(void) {
 }
 
 /**
- * @test    test_mode3_merge_refuses_missing_core_parameters
- * @brief   With BulgeSizeOn 3 the merger transaction needs the core's Hubble_h: a context
- *          without parameters is refused with -1 before any galaxy or halo changes and before
- *          the merger event is emitted. The same call with the parameters runs, so the refusal
- *          is the mode-3 guard's.
+ * @test    test_merge_refuses_missing_core_parameters
+ * @brief   The merger transaction needs the core's Hubble_h: a context without parameters is
+ *          refused with -1 before any galaxy or halo changes and before the merger event is
+ *          emitted. The same call with the parameters runs, so the refusal is the guard's.
  */
-int test_mode3_merge_refuses_missing_core_parameters(void) {
+int test_merge_refuses_missing_core_parameters(void) {
   struct ModuleContext ctx;
   struct Halo halos[3], halos_before[3];
   struct GalaxyData galaxies[3], galaxies_before[3];
 
   reset_config();
-  setup_model_parameters_with_sizes(TEST_THRESHOLD_DISRUPTION, TEST_THRESHOLD_MAJOR, 3);
-  TEST_ASSERT(init_parity_modules() == 0, "the resolver must initialise with BulgeSizeOn 3");
+  setup_model_parameters(TEST_THRESHOLD_DISRUPTION, TEST_THRESHOLD_MAJOR);
+  TEST_ASSERT(init_parity_modules() == 0, "the resolver must initialise");
 
   setup_shared_target_fixture(&ctx, halos, galaxies);
   memcpy(halos_before, halos, sizeof(halos));
@@ -403,7 +388,7 @@ int test_mode3_merge_refuses_missing_core_parameters(void) {
   cleanup_parity_modules();
   check_memory_leaks();
 
-  TEST_ASSERT(status == -1, "BulgeSizeOn 3 without ctx->params must be refused with -1");
+  TEST_ASSERT(status == -1, "a merger without ctx->params must be refused with -1");
   TEST_ASSERT(galaxies_unchanged, "the refused merger must leave the target and satellite as "
                                   "they were");
   TEST_ASSERT(halos_unchanged, "the refused merger must leave every halo as it was");
@@ -413,24 +398,23 @@ int test_mode3_merge_refuses_missing_core_parameters(void) {
 }
 
 // ============================================================================
-// CGM ROUTING TESTS (CGMrecipeOn)
+// CGM ROUTING TESTS
 // ============================================================================
 //
 // SAGE26's disrupt_satellite_to_ICS sums the satellite's ColdGas + HotGas + CGMgas, and their
 // metals (the module sums them in double), and deposits each through add_gas_to_hot_reservoir on
-// the PASSED recipient: its CGM pair with CGMrecipeOn 1 and the recipient's Regime 0, its hot pair
-// otherwise. The pass passes merger_centralgal, which for a Type 2 orphan is its subhalo's
+// the PASSED recipient: its CGM pair with the recipient's Regime 0, its hot pair otherwise.
+// The pass passes merger_centralgal, which for a Type 2 orphan is its subhalo's
 // central, here a Type 1 that is not the FoF central; the FoF central holds the other Regime.
 // The orphan (Mvir 0, so the gate passes, with a clock of 5 that stays positive after the 0.1
 // decrement) holds cold 0.5 / 0.0625, hot 0.25 / 0.03125 and CGM 0.125 / 0.015625, summing
 // exactly to 0.875 / 0.109375; both of the recipient's pairs start at 1 / 0.125, so its selected
 // pair ends at 1.875 / 0.234375.
 
-/** @brief Initialise the resolver (clock in pre_timestep) with CGMrecipeOn `cgm` */
-static int cgm_init(const char *cgm) {
+/** @brief Initialise the resolver (clock in pre_timestep) */
+static int cgm_init(void) {
   reset_config();
   setup_model_parameters(TEST_THRESHOLD_DISRUPTION, TEST_THRESHOLD_MAJOR);
-  set_test_cgm_recipe_on(cgm);
   return init_parity_modules();
 }
 
@@ -441,14 +425,13 @@ static int cgm_init(const char *cgm) {
  */
 int test_cgm_disruption_to_passed_recipient(void) {
   const struct {
-    const char *cgm;
     int recipient_regime;
     int to_cgm;
-  } runs[] = {{"1", 0, 1}, {"1", 1, 0}, {"0", 0, 0}, {"0", 1, 0}};
+  } runs[] = {{0, 1}, {1, 0}};
   int ok = 1;
   init_memory_system(0);
   for (size_t r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
-    TEST_ASSERT(cgm_init(runs[r].cgm) == 0, "init must accept CGMrecipeOn 0 and 1");
+    TEST_ASSERT(cgm_init() == 0, "init must succeed");
     struct ModuleContext ctx;
     struct Halo halos[3];
     struct GalaxyData galaxies[3];
@@ -490,11 +473,11 @@ int test_cgm_disruption_to_passed_recipient(void) {
     const int orphan_ok = halos[2].Type == 3 && halos[1].Type == 1 && galaxies[2].ColdGas == 0.0f &&
                           galaxies[2].HotGas == 0.0f && galaxies[2].CGMgas == 0.0f;
     if (status != 0 || !recipient_ok || !fof_ok || !orphan_ok) {
-      printf("\n  CGMrecipeOn %s, recipient Regime %d: status %d, recipient hot %.9g/%.9g, CGM "
+      printf("\n  recipient Regime %d: status %d, recipient hot %.9g/%.9g, CGM "
              "%.9g/%.9g, FoF central hot %.9g CGM %.9g, orphan Type %d",
-             runs[r].cgm, runs[r].recipient_regime, status, (double)rec->HotGas,
-             (double)rec->MetalsHotGas, (double)rec->CGMgas, (double)rec->MetalsCGMgas,
-             (double)galaxies[0].HotGas, (double)galaxies[0].CGMgas, halos[2].Type);
+             runs[r].recipient_regime, status, (double)rec->HotGas, (double)rec->MetalsHotGas,
+             (double)rec->CGMgas, (double)rec->MetalsCGMgas, (double)galaxies[0].HotGas,
+             (double)galaxies[0].CGMgas, halos[2].Type);
       ok = 0;
     }
     cleanup_parity_modules();
@@ -515,7 +498,7 @@ int main(void) {
 
   TEST_RUN(test_shared_target_immediate_trace);
   TEST_RUN(test_removed_host_orphan_to_fof_central);
-  TEST_RUN(test_mode3_merge_refuses_missing_core_parameters);
+  TEST_RUN(test_merge_refuses_missing_core_parameters);
   TEST_RUN(test_cgm_disruption_to_passed_recipient);
 
   TEST_SUMMARY();

@@ -1,12 +1,11 @@
 /**
  * @file sage_ffb_feedback_physics.h
- * @brief SAGE26's feedback-free-burst supernova budget, compute_sn_feedback_ffb (FIREmodeOn 1)
+ * @brief SAGE26's feedback-free-burst supernova budget, compute_sn_feedback_ffb
  *
  * Implements SAGE26's static compute_sn_feedback_ffb, which starformation_ffb calls before it
  * commits the star formation, so that the stars it commits, the supernova masses and the metal
  * yield all refer to the same burst; used by sage26rate_ffb_star_formation. The sibling of
- * shared/sage_ffb_regime.h (the classifier's arithmetic). With SupernovaRecipeOn 1 (the package's
- * only supernova recipe) and FIREmodeOn 1 (which the FFB transaction requires), in SAGE26's order:
+ * shared/sage_ffb_regime.h (the classifier's arithmetic). In SAGE26's order:
  *
  * - reheated and ejected mass 0, the scaling 0 and its validity 0;
  * - the redshift of the snapshot being evolved to (which the caller looks up through
@@ -24,10 +23,8 @@
  *   separately rounded E_FB and E_lift;
  * - the floor of the ejected mass at 0.
  *
- * There is no Karpov branch, and the fixed-epsilon branch (FIREmodeOn 0) is not supported:
- * sage26rate_ffb_star_formation refuses FIREmodeOn 0 at EnhancedStarFormationOn 1. SAGE26's
- * assertion that the reheated mass is not negative guards a state it does not produce and is not
- * mirrored.
+ * SAGE26's assertion that the reheated mass is not negative guards a state it does not produce and
+ * is not mirrored.
  *
  * Every local is a double; Vvir is SAGE26's float, widened at each read; only MassLoading is a
  * float store, made on every call.
@@ -64,7 +61,7 @@ struct MimicSageFfbFeedbackLocals {
 };
 
 /**
- * @brief SAGE26's compute_sn_feedback_ffb with SupernovaRecipeOn 1 and FIREmodeOn 1
+ * @brief SAGE26's compute_sn_feedback_ffb
  *
  * @param vvir                          The forming galaxy's own Vvir, as SAGE26's float
  * @param redshift                      ZZ of the snapshot being evolved to, from

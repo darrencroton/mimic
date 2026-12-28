@@ -48,20 +48,20 @@ SFR_OUTPUTS = ("SfrDisk", "SfrBulge", "SfrDiskZ", "SfrBulgeZ")
 
 # The merger clock zeroes the histories of every carried row at joining: the histories are
 # inherited, so without it they would accumulate over the snapshots. The disk scale radius sets
-# the star-forming disk (reff = 3 r_s): without it no stars form
+# the star-forming disk (reff = 3 r_s): without it no stars form. The cooling requires the regime
+# classifier
 PRE_TIMESTEP = [
     ("sage26rate_initialise_merger_clock", "process_full_halo"),
     ("sage26rate_set_disk_scale_radius", "process_full_halo"),
     ("sage26rate_reionization", "process_full_halo"),
+    ("sage26rate_determine_regime", "process_full_halo"),
     ("sage26rate_prepare_infall_budget", "process_full_halo"),
 ]
 
 # Cooling feeds the cold disk; the SF chain samples the disk history. No burst module.
 GALAXY_PHYSICS = [
     ("sage26rate_apply_infall", "process_full_halo"),
-    ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-    ("sage26rate_radio_mode_heating", "process_by_galaxy"),
-    ("sage26rate_apply_cooling", "process_by_galaxy"),
+    ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
     ("sage26rate_calculate_star_formation", "process_by_galaxy"),
     ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
     ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -81,29 +81,17 @@ MODEL_PARAMS = {
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
-    "AGNrecipe": 2,
+    "MShockMsun": 6.0e11,
     "RadioModeEfficiency": 0.0584,
     "SfrEfficiency": 0.05,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "SupernovaRecipeOn": 1,
-    "DarkSAGEMode": 0,
-    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
-    "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback
     "RecycleFraction": 0.43,
     "Yield": 0.025,
     "FracZleaveDisk": 0.0,
-    "BulgeSizeOn": 0,
-    # Required by the SF module
-    "SFprescription": 0,
-    "H2RadialIntegrationOn": 1,
-    "H2RadialNBins": 25,
-    "H2RadialRMaxFactor": 5.0,
-    "CGMrecipeOn": 0,  # required by the infall modules (the CGM recipe off)
 }
 
 

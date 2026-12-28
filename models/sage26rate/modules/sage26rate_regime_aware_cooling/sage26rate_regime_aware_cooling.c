@@ -2,11 +2,8 @@
  * @file    sage26rate_regime_aware_cooling.c
  * @brief   SAGE26 regime-aware cooling: cooling_recipe_regime_aware as one by-galaxy transaction
  *
- * Implements SAGE26's cooling_recipe_regime_aware whole, which SAGE26 calls instead of
- * cooling_recipe_hot when CGMrecipeOn is 1. The module runs by galaxy in galaxy_physics
- * immediately after sage26rate_apply_cooling. With CGMrecipeOn 0 it writes nothing; with
- * CGMrecipeOn 1 sage26rate_calculate_cooling_budget writes only its no-cooling transport, so the
- * radio and apply modules write nothing, and this module owns every galaxy's cooling:
+ * Implements SAGE26's cooling_recipe_regime_aware whole. The module runs by galaxy in a substep
+ * phase and owns every galaxy's cooling:
  *
  *   mdot_cool = mdot_stream = 0, RcoolToRvir = -1
  *   Regime 0:    CGMgas > 0 ? cooling_recipe_cgm : reset_cgm_diagnostics
@@ -35,7 +32,6 @@
  */
 
 #include <math.h>
-#include <stddef.h>
 #include <string.h>
 
 #include "constants.h"
@@ -45,13 +41,13 @@
 #include "module_registry.h"
 #include "module_system/parameter_helpers.h"
 #include "shared/metallicity.h"
-#include "shared/sage_agn_recipe.h"
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_constants.h"
 #include "shared/sage_cooling_physics.h"
 #include "shared/time_parity.h"
 #include "types.h"
 
+#include "cooling_tables.h"
 #include "sage26rate_regime_aware_cooling.h"
 
 // ============================================================================
@@ -59,17 +55,13 @@
 // ============================================================================
 
 #define MODULE_NAME "sage26rate_regime_aware_cooling"
-
-/* SAGE26's CGMrecipeOn (0 off, 1 on), required and checked at init */
-static int CGM_RECIPE_ON;
+#define CLASSIFIER_NAME "sage26rate_determine_regime"
 
 /* SAGE26's MShockMsun, the streams' shock mass in physical Msun (no h), required, positive and
  * finite; SAGE26's default is 6.0e11 */
 static double MSHOCK_MSUN;
 
-/* SAGE26's AGNrecipeOn (the package's AGNrecipe, 0 or 2, refused otherwise) and
- * RadioModeEfficiency, as sage26rate_radio_mode_heating reads them */
-static int AGN_RECIPE_ON;
+/* SAGE26's RadioModeEfficiency, the efficiency of the hot recipe's radio-mode accretion */
 static double RADIO_MODE_EFFICIENCY;
 
 // ============================================================================
@@ -77,18 +69,16 @@ static double RADIO_MODE_EFFICIENCY;
 // ============================================================================
 
 /**
- * @brief With CGMrecipeOn 1, require exactly one entry, immediately after sage26rate_apply_cooling
+ * @brief Require exactly one entry, by galaxy, in a substep phase, and the regime classifier
  *
- * SAGE26 cools each galaxy once per substep, in cooling_recipe_regime_aware, at the point of the
- * substep where the classic trio runs: the module must have exactly one entry, in a substep phase
- * (galaxy_physics in the run files), as process_by_galaxy, directly after
- * sage26rate_apply_cooling's by-galaxy entry, and none in pre_timestep or post_timestep. The
- * entries are counted with the registry's phase queries; the adjacency is read from the phase's
- * entry list.
+ * SAGE26 cools each galaxy once per substep, in cooling_recipe_regime_aware: the module must have
+ * exactly one entry, in a substep phase (galaxy_physics in the run files), as process_by_galaxy,
+ * and none in pre_timestep or post_timestep. Without sage26rate_determine_regime in pre_timestep
+ * every Regime would stay -1 and route every galaxy through the hot branch.
  *
- * @return 0 when placed correctly; -1 otherwise
+ * @return 0 when the configuration is complete; -1 otherwise
  */
-static int validate_placement(void) {
+static int validate_configuration(void) {
   const int pre_entries =
       module_count_phase_entries(MODULE_NAME, MimicConfig.pre_timestep,
                                  MimicConfig.num_pre_timestep, PROCESSING_MODE_BY_GALAXY, NULL);
@@ -97,42 +87,50 @@ static int validate_placement(void) {
                                  MimicConfig.num_post_timestep, PROCESSING_MODE_BY_GALAXY, NULL);
   int substep_entries = 0;
   int by_galaxy_entries = 0;
-  int after_apply = 0;
   for (int p = 0; p < MimicConfig.num_substep_phases; p++) {
     const struct ModulePhaseConfig *phase = &MimicConfig.substep_phases[p];
     int matching = 0;
     substep_entries += module_count_phase_entries(MODULE_NAME, phase->modules, phase->num_modules,
                                                   PROCESSING_MODE_BY_GALAXY, &matching);
     by_galaxy_entries += matching;
-    for (int i = 1; i < phase->num_modules; i++) {
-      const struct PhaseModuleConfig *entry = &phase->modules[i];
-      const struct PhaseModuleConfig *previous = &phase->modules[i - 1];
-      if (entry->module_name != NULL && previous->module_name != NULL &&
-          strcmp(entry->module_name, MODULE_NAME) == 0 &&
-          entry->processing_mode == PROCESSING_MODE_BY_GALAXY &&
-          strcmp(previous->module_name, "sage26rate_apply_cooling") == 0 &&
-          previous->processing_mode == PROCESSING_MODE_BY_GALAXY) {
-        after_apply = 1;
-      }
-    }
   }
   if (pre_entries != 0 || post_entries != 0 || substep_entries != 1 || by_galaxy_entries != 1) {
     ERROR_LOG("%s must be configured exactly once, as process_by_galaxy in a substep phase "
-              "(galaxy_physics in the run files), with CGMrecipeOn 1 (found %d substep-phase "
-              "entries, %d as process_by_galaxy, %d in pre_timestep, %d in post_timestep): SAGE26 "
-              "cools each galaxy once per substep",
+              "(galaxy_physics in the run files) (found %d substep-phase entries, %d as "
+              "process_by_galaxy, %d in pre_timestep, %d in post_timestep): SAGE26 cools each "
+              "galaxy once per substep",
               MODULE_NAME, substep_entries, by_galaxy_entries, pre_entries, post_entries);
     return -1;
   }
-  if (!after_apply) {
-    ERROR_LOG(
-        "%s must run immediately after sage26rate_apply_cooling (process_by_galaxy) in the same "
-        "substep phase, with CGMrecipeOn 1: it takes the classic cooling trio's "
-        "place",
-        MODULE_NAME);
+  if (!module_configured_in_phase(CLASSIFIER_NAME, MimicConfig.pre_timestep,
+                                  MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO)) {
+    ERROR_LOG("%s requires %s (process_full_halo) in pre_timestep: without the classifier every "
+              "Regime stays -1 and the cooling routes every galaxy through the hot branch",
+              MODULE_NAME, CLASSIFIER_NAME);
     return -1;
   }
   return 0;
+}
+
+/**
+ * @brief Warn when the run's Omega belongs to neither tabulated cosmology
+ *
+ * The clustering-mass table of the cold streams is selected by Omega
+ * (mimic_sage_interpolate_clustering_mass): Uchuu (Planck15) within 0.01 of 0.3089, Millennium
+ * (WMAP1) otherwise. When Omega is within 0.01 of neither 0.3089 nor 0.25, the Millennium table
+ * selected belongs to a different cosmology from the run's, and one warning says so. Called from
+ * init(), so it warns once per run.
+ *
+ * @param omega  The run's Omega
+ */
+static void warn_untabulated_omega(const double omega) {
+  if (mimic_sage_clustering_omega_tabulated(omega)) {
+    return;
+  }
+  WARNING_LOG("%s: Omega = %g matches neither tabulated cosmology (Millennium, WMAP1, Omega = %g; "
+              "Uchuu, Planck15, Omega = %g); the Millennium (WMAP1) clustering-mass table is "
+              "selected for the cold streams",
+              MODULE_NAME, omega, MIMIC_SAGE_TABLE_OMEGA_WMAP1, MIMIC_SAGE_TABLE_OMEGA_PLANCK15);
 }
 
 /**
@@ -198,13 +196,13 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
   } else {
     /* The hot recipe and its AGN, then the hot diagnostics it left */
     if (galaxy->HotGas > 0.0) {
-      if (mimic_sage_cooling_recipe_hot(halo, params, snapshot, &cfg->agn, cfg->cgm_recipe_on,
+      if (mimic_sage_cooling_recipe_hot(halo, params, snapshot, cfg->radio_mode_efficiency,
                                         cfg->mshock_msun, dt, &t->hot, &t->hot_agn,
                                         &hot_cooling) != 0) {
         return -1; /* the snapshot has no redshift */
       }
       t->hot_called = 1;
-      if (t->hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS) {
+      if (t->hot.path == SAGE_COOLING_PATH_TAIL) {
         /* The streams' rates, scaled to the applied rate after the cap and the AGN */
         galaxy->mdot_cool_raw = t->hot.stream.mdot_cool;
         galaxy->mdot_stream_raw = t->hot.stream.mdot_stream;
@@ -240,8 +238,8 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // A transfer that empties its reservoir moves all of the reservoir's metals, as
-  // cool_gas_onto_galaxy does, leaving no rounding residue; otherwise metallicity * mass moves
+  // A transfer that empties its reservoir moves all of the reservoir's metals, leaving no rounding
+  // residue; otherwise metallicity * mass moves
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26RATE_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;
@@ -296,29 +294,26 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
 
 int sage26rate_regime_aware_cooling_init(void) {
   /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
   LOAD_PARAM_DOUBLE("MShockMsun", MSHOCK_MSUN);
   if (mimic_sage_validate_mshock_msun(MODULE_NAME, MSHOCK_MSUN) != 0) {
     return -1;
   }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0, 1.0,
                                     "AGN radio mode heating efficiency");
-  LOAD_PARAM_INT("AGNrecipe", AGN_RECIPE_ON);
-  if (mimic_sage_validate_agn_recipe(MODULE_NAME, AGN_RECIPE_ON) != 0) {
+  if (validate_configuration() != 0) {
     return -1;
   }
-  if (CGM_RECIPE_ON == 1 && validate_placement() != 0) {
+  warn_untabulated_omega(MimicConfig.Omega);
+
+  if (cooling_tables_init(MIMIC_COMPILED_MODEL_PATH
+                          "/modules/sage26rate_regime_aware_cooling/CoolFunctions") != 0) {
+    ERROR_LOG("Failed to initialize cooling function tables");
     return -1;
   }
 
   VERBOSE_LOG("SAGE regime-aware cooling module initialized");
-  VERBOSE_LOG("  CGMrecipeOn = %d%s", CGM_RECIPE_ON,
-              CGM_RECIPE_ON == 0 ? " (writes nothing: the classic cooling modules cool)" : "");
   VERBOSE_LOG("  MShockMsun = %.6e Msun", MSHOCK_MSUN);
-  VERBOSE_LOG("  AGNrecipe = %d, RadioModeEfficiency = %.4f", AGN_RECIPE_ON, RADIO_MODE_EFFICIENCY);
+  VERBOSE_LOG("  RadioModeEfficiency = %.4f", RADIO_MODE_EFFICIENCY);
   return 0;
 }
 
@@ -327,12 +322,6 @@ int sage26rate_regime_aware_cooling_process(struct ModuleContext *ctx, struct Ha
   if (ngal != 1) {
     ERROR_LOG("process_by_galaxy expects ngal=1, got %d", ngal);
     return -1;
-  }
-
-  // With CGMrecipeOn 0 SAGE26 calls cooling_recipe_hot, which the classic modules run; this module
-  // writes nothing
-  if (CGM_RECIPE_ON == 0) {
-    return 0;
   }
 
   struct Halo *halo = &halos[0];
@@ -347,8 +336,7 @@ int sage26rate_regime_aware_cooling_process(struct ModuleContext *ctx, struct Ha
   const enum MimicObjectTimeStatus dt_status = mimic_object_substep_dt(halo, ctx, &dt_obj);
   if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
     // No positive interval (the core's snapshot-zero birth, which SAGE26 evolves from z = 1000):
-    // as the classic trio with CGMrecipeOn 0, which writes only its transport there, the
-    // transaction reads no table and writes nothing
+    // the transaction reads no table and writes nothing
     return 0;
   }
   if (dt_status != MIMIC_OBJECT_TIME_OK) {
@@ -360,10 +348,8 @@ int sage26rate_regime_aware_cooling_process(struct ModuleContext *ctx, struct Ha
   }
 
   struct Sage26rateRegimeAwareCoolingConfig cfg;
-  cfg.cgm_recipe_on = CGM_RECIPE_ON;
   cfg.mshock_msun = MSHOCK_MSUN;
-  cfg.agn.recipe = AGN_RECIPE_ON;
-  cfg.agn.efficiency = RADIO_MODE_EFFICIENCY;
+  cfg.radio_mode_efficiency = RADIO_MODE_EFFICIENCY;
   if (sage26rate_regime_aware_cooling_run(halo, ctx->params, ctx->snapshot_number, &cfg, dt_obj,
                                           NULL) != 0) {
     ERROR_LOG("%s: halo %lld refused by the hot regime's cold streams: snapshot %d is "
@@ -375,6 +361,7 @@ int sage26rate_regime_aware_cooling_process(struct ModuleContext *ctx, struct Ha
 }
 
 int sage26rate_regime_aware_cooling_cleanup(void) {
+  cooling_tables_cleanup();
   VERBOSE_LOG("SAGE regime-aware cooling module cleaned up");
   return 0;
 }

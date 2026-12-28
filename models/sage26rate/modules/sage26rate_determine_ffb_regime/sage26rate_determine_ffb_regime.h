@@ -3,9 +3,8 @@
  * @brief   The FFB classifier's first-sighting and classification steps, per-row record and test
  *          seam
  *
- * sage26rate_determine_ffb_regime implements SAGE26's determine_and_store_ffb_regime at
- * EnhancedStarFormationOn 1. This header declares what its tests need beyond the module's
- * lifecycle entries:
+ * sage26rate_determine_ffb_regime implements SAGE26's determine_and_store_ffb_regime. This header
+ * declares what its tests need beyond the module's lifecycle entries:
  *
  * - sage26rate_determine_ffb_regime_first_sighting(), which sets a row's FFBDraw the first time the
  *   module sees it;
@@ -71,7 +70,7 @@ typedef void (*Sage26rateFfbObserveFn)(void *user, const struct Sage26rateFfbRow
 int sage26rate_determine_ffb_regime_first_sighting(struct Halo *row, int snapshot);
 
 /**
- * @brief Classify one row against its stored draw at EnhancedStarFormationOn 1
+ * @brief Classify one row against its stored draw
  *
  * Refuses a row whose stored draw is unset, with an ERROR_LOG naming the row, and writes
  * nothing. Otherwise sets the trace's values and ffb_regime. The caller sets t->row,

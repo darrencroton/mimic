@@ -1,12 +1,15 @@
 module:
   name: sage26rate_regime_aware_cooling
   description: >-
-    SAGE26's regime-aware cooling transaction (CGMrecipeOn 1): the hot recipe with its cold streams
+    SAGE26's regime-aware cooling transaction: the hot recipe with its cold streams
     and radio-mode AGN, the CGM recipe (no AGN), the diagnostic reset and restoration, the CGM then
-    hot application and the final CoolingRate, with the raw mdot rates stored for the finalizer;
-    writes nothing with CGMrecipeOn 0
+    hot application and the final CoolingRate, with the raw mdot rates stored for the finalizer
 
   supported_processing_modes: [process_by_galaxy]
+
+  additional_files:
+    - cooling_tables.c
+    - cooling_tables.h
 
   dependencies:
     properties:
@@ -36,10 +39,8 @@ module:
       - mdot_cool_raw     # written: SAGE26's raw float mdot_cool
       - mdot_stream_raw   # written: SAGE26's raw float mdot_stream
     parameters:
-      - CGMrecipeOn         # required: 0 (writes nothing) or 1 (the transaction)
       - MShockMsun          # required: the streams' shock mass in physical Msun, positive and finite
-      - AGNrecipe           # required: 0 or 2 (as sage26rate_radio_mode_heating)
-      - RadioModeEfficiency # the radio-mode efficiency (as sage26rate_radio_mode_heating)
+      - RadioModeEfficiency # the radio-mode efficiency of the hot recipe
 
   tests:
     unit: null

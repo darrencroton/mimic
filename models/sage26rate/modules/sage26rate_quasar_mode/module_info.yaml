@@ -19,7 +19,7 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the wind host's selects the wind's second pair
+      - Regime          # read: the wind host's selects the wind's second pair
       - EjectedGas
       - MetalsEjectedGas
       - UnstableDiskGasFraction
@@ -32,9 +32,6 @@ module:
     parameters:
       - BlackHoleGrowthRate
       - QuasarModeEfficiency
-      - SFprescription  # required: 0 or 1
-      - CGMrecipeOn     # required: 0 or 1
-      - AGNrecipe       # required: 0 (no black-hole growth) or 2
 
   events:
     consumes:

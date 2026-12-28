@@ -11,22 +11,20 @@
  * helpers.
  *
  * Software quality:
- * - test_module_lifecycle: registration, module_system_init with the module in pre_timestep,
- *   cleanup, no leaks
+ * - test_module_lifecycle: registration, module_system_init with the module in pre_timestep and
+ *   the star-formation chain its guard requires, cleanup, no leaks
  * - test_placement_refused: a substep phase, post_timestep, twice in pre_timestep,
  *   process_by_galaxy, before sage26rate_prepare_infall_budget and before
  * sage26rate_determine_regime are each refused, naming the module or the predecessor; after both,
  * and alone, are accepted
- * - test_requires_transaction: at EnhancedStarFormationOn 1 init refuses, naming
+ * - test_requires_transaction: init refuses, naming
  *   sage26rate_ffb_star_formation, a configuration without the transaction in a substep phase as
- *   process_by_galaxy (absent, or there as process_full_halo); at 0 it accepts both
+ *   process_by_galaxy (absent, or there as process_full_halo)
  *
  * Every test that initialises the module configures sage26rate_ffb_star_formation by galaxy in a
- * substep phase, as the cross-module guard requires at EnhancedStarFormationOn 1.
+ * substep phase, as the cross-module guard requires.
  *
  * Behaviour:
- * - test_off_writes_nothing: EnhancedStarFormationOn 0 writes nothing, sets no draw and
- *   classifies no row
  * - test_empty_input_ignored: a NULL row array, no rows and a negative row count return 0 and
  *   write nothing
  * - test_centrals_classified_others_kept: only Type 0 rows are classified, with the same fraction
@@ -120,16 +118,16 @@ static void set_pre_timestep(char *const *names, const int count) {
 }
 
 /**
- * @brief Configure the module alone in pre_timestep with an EnhancedStarFormationOn text (NULL:
- *        missing), then let `arrange` change the placement, and initialise, capturing the log
+ * @brief Configure the module alone in pre_timestep, then let `arrange` change the placement, and
+ *        initialise, capturing the log
  * @return The init status
  */
-static int init_captured(const char *value, void (*arrange)(void), const char **log) {
+static int init_captured(void (*arrange)(void), const char **log) {
   reset_config();
   MimicConfig.Hubble_h = TEST_HUBBLE_H;
   char *alone[1] = {module_name};
   set_pre_timestep(alone, 1);
-  /* The FFB transaction by galaxy in a substep phase (the guard of EnhancedStarFormationOn 1) */
+  /* The FFB transaction by galaxy in a substep phase (the cross-module guard) */
   substep_entries[0].module_name = transaction_name;
   substep_entries[0].processing_mode = PROCESSING_MODE_BY_GALAXY;
   substep_entries[0].resolved = NULL;
@@ -138,9 +136,6 @@ static int init_captured(const char *value, void (*arrange)(void), const char **
   substep_phase.num_modules = 1;
   MimicConfig.substep_phases = &substep_phase;
   MimicConfig.num_substep_phases = 1;
-  if (value != NULL) {
-    sage26rate_test_append_model_parameter("EnhancedStarFormationOn", value);
-  }
   if (arrange != NULL) {
     arrange();
   }
@@ -157,10 +152,10 @@ static int init_captured(const char *value, void (*arrange)(void), const char **
   return status;
 }
 
-/** @brief Initialise with EnhancedStarFormationOn `value`, the module alone in pre_timestep */
-static int init_ok(const char *value) {
+/** @brief Initialise with the module alone in pre_timestep */
+static int init_ok(void) {
   const char *log = "";
-  return init_captured(value, NULL, &log);
+  return init_captured(NULL, &log);
 }
 
 /** What the seam saw, and the deviates it hands out per row (NAN: keep the stored draw) */
@@ -280,8 +275,8 @@ static SAGE26RATE_FFB_TEST_NOINLINE float mvir_at_offset(const double z, const d
 
 /**
  * @test    test_module_lifecycle
- * @brief   The module registers, initialises through module_system_init in pre_timestep with
- *          EnhancedStarFormationOn 0 (SAGE26's default), cleans up, no leaks
+ * @brief   The module registers, initialises through module_system_init in pre_timestep beside the
+ *          star-formation chain its guard requires, cleans up, no leaks
  */
 int test_module_lifecycle(void) {
   reset_config();
@@ -289,8 +284,12 @@ int test_module_lifecycle(void) {
   ensure_modules_registered();
   MimicConfig.Hubble_h = TEST_HUBBLE_H;
   test_pre_timestep_add("sage26rate_determine_ffb_regime", PROCESSING_MODE_FULL_HALO);
+  test_phase_add(phase_name, transaction_name, PROCESSING_MODE_BY_GALAXY);
+  test_phase_add(phase_name, "sage26rate_calculate_star_formation", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add(phase_name, "sage26rate_apply_star_formation_supernova",
+                 PROCESSING_MODE_BY_GALAXY);
   set_test_model_parameters();
-  sage26rate_test_append_model_parameter("EnhancedStarFormationOn", "0");
+  sage26rate_test_append_model_parameter("EnhancedSFEfficiency", "0.2");
 
   const int result = module_system_init();
   TEST_ASSERT(result == 0, "module system initialisation must succeed");
@@ -362,22 +361,20 @@ int test_placement_refused(void) {
       {"before sage26rate_determine_regime", arrange_before_cgm_classifier, cgm_name},
   };
   for (size_t k = 0; k < sizeof(refused) / sizeof(refused[0]); k++) {
-    for (int on = 0; on <= 1; on++) {
-      const char *log = "";
-      const int status = init_captured(on ? "1" : "0", refused[k].arrange, &log);
-      printf("\n  %s (EnhancedStarFormationOn %d): init %d", refused[k].label, on, status);
-      TEST_ASSERT(status != 0, "init must refuse the misplacement");
-      TEST_ASSERT(strstr(log, module_name) != NULL, "the error must name the module");
-      TEST_ASSERT(strstr(log, refused[k].named) != NULL,
-                  "the error must name what it refuses (the phase, count, mode or predecessor)");
-    }
+    const char *log = "";
+    const int status = init_captured(refused[k].arrange, &log);
+    printf("\n  %s: init %d", refused[k].label, status);
+    TEST_ASSERT(status != 0, "init must refuse the misplacement");
+    TEST_ASSERT(strstr(log, module_name) != NULL, "the error must name the module");
+    TEST_ASSERT(strstr(log, refused[k].named) != NULL,
+                "the error must name what it refuses (the phase, count, mode or predecessor)");
   }
   const char *log = "";
-  TEST_ASSERT(init_captured("1", arrange_after_both, &log) == 0,
+  TEST_ASSERT(init_captured(arrange_after_both, &log) == 0,
               "init must accept the module after sage26rate_determine_regime and the budget");
-  TEST_ASSERT(init_captured("1", arrange_after_budget, &log) == 0,
+  TEST_ASSERT(init_captured(arrange_after_budget, &log) == 0,
               "init must accept the module after the budget");
-  TEST_ASSERT(init_captured("1", NULL, &log) == 0, "init must accept the module alone");
+  TEST_ASSERT(init_captured(NULL, &log) == 0, "init must accept the module alone");
   return TEST_PASS;
 }
 
@@ -388,10 +385,9 @@ static void arrange_transaction_full_halo(void) {
 
 /**
  * @test    test_requires_transaction
- * @brief   At EnhancedStarFormationOn 1 init refuses, naming sage26rate_ffb_star_formation, a
+ * @brief   init refuses, naming sage26rate_ffb_star_formation, a
  *          configuration without the transaction by galaxy in a substep phase: an FFBRegime 1 row
- *          bypasses the ordinary star-formation chain and would form no stars; at 0 nothing is
- *          classified and both are accepted
+ *          bypasses the ordinary star-formation chain and would form no stars
  */
 int test_requires_transaction(void) {
   const struct {
@@ -401,17 +397,14 @@ int test_requires_transaction(void) {
                  {"the transaction as process_full_halo", arrange_transaction_full_halo}};
   for (size_t k = 0; k < sizeof(refused) / sizeof(refused[0]); k++) {
     const char *log = "";
-    int status = init_captured("1", refused[k].arrange, &log);
-    printf("\n  %s (EnhancedStarFormationOn 1): init %d", refused[k].label, status);
+    const int status = init_captured(refused[k].arrange, &log);
+    printf("\n  %s: init %d", refused[k].label, status);
     TEST_ASSERT(status != 0, "init must refuse a configuration without the FFB transaction");
     TEST_ASSERT(strstr(log, transaction_name) != NULL,
                 "the error must name sage26rate_ffb_star_formation");
-    status = init_captured("0", refused[k].arrange, &log);
-    printf("; at 0: init %d", status);
-    TEST_ASSERT(status == 0, "at EnhancedStarFormationOn 0 the guard does not apply");
   }
   const char *log = "";
-  TEST_ASSERT(init_captured("1", NULL, &log) == 0,
+  TEST_ASSERT(init_captured(NULL, &log) == 0,
               "init accepts the transaction by galaxy in a substep phase");
   return TEST_PASS;
 }
@@ -421,45 +414,12 @@ int test_requires_transaction(void) {
 // ============================================================================
 
 /**
- * @test    test_off_writes_nothing
- * @brief   EnhancedStarFormationOn 0 writes nothing and classifies no row: SAGE26 skips the
- *          classification
- */
-int test_off_writes_nothing(void) {
-  TEST_ASSERT(init_ok("0") == 0, "init must succeed");
-  const double z = 7.0;
-  struct Halo halos[4];
-  struct GalaxyData gals[4];
-  make_row(&halos[0], &gals[0], 0, (double)mvir_at_offset(z, 1.0), 0, 0);
-  make_row(&halos[1], &gals[1], 1, (double)mvir_at_offset(z, 1.0), 1, 1);
-  make_row(&halos[2], &gals[2], 2, 0.0, 2, 1);
-  make_row(&halos[3], &gals[3], 0, INFINITY, 3, 0);
-  gals[0].FFBDraw = MIMIC_SAGE_DRAW_UNSET; /* an unset draw stays unset */
-  struct Halo halos_before[4];
-  struct GalaxyData gals_before[4];
-  memcpy(halos_before, halos, sizeof(halos));
-  memcpy(gals_before, gals, sizeof(gals));
-
-  struct recording_seam s;
-  observe_only(&s);
-  const int status = run_process(halos, 4, &s, 12, z);
-  printf("\n  EnhancedStarFormationOn 0: status %d, rows classified %d", status, s.observed);
-  TEST_ASSERT(status == 0, "process must succeed");
-  TEST_ASSERT(s.observed == 0, "EnhancedStarFormationOn 0 must classify no row");
-  TEST_ASSERT(memcmp(gals, gals_before, sizeof(gals)) == 0,
-              "EnhancedStarFormationOn 0 must write nothing");
-  TEST_ASSERT(memcmp(halos, halos_before, sizeof(halos)) == 0,
-              "EnhancedStarFormationOn 0 must leave the rows unchanged");
-  return TEST_PASS;
-}
-
-/**
  * @test    test_empty_input_ignored
  * @brief   A NULL row array, no rows and a negative row count return 0 and classify and write
- *          nothing, even at EnhancedStarFormationOn 1 (the early return before any row is read)
+ *          nothing (the early return before any row is read)
  */
 int test_empty_input_ignored(void) {
-  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   struct Halo halo;
   struct GalaxyData gal;
   make_row(&halo, &gal, 0, (double)mvir_at_offset(7.0, 1.0), 61, 0);
@@ -498,7 +458,7 @@ int test_empty_input_ignored(void) {
  *          draw is still set at its first sighting
  */
 int test_centrals_classified_others_kept(void) {
-  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   const double z = 7.0;
   const float m = mvir_at_offset(z, 0.0);
   const double f = sage26_ffb_fraction(m, z, TEST_HUBBLE_H);
@@ -561,7 +521,7 @@ int test_centrals_classified_others_kept(void) {
  *          fraction would give 1
  */
 int test_reads_narrowed_mvir(void) {
-  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   const double z = 7.0;
   const float m = mvir_at_offset(z, 0.0);
   /* A double a third of a float step above the float: it narrows back to m */
@@ -595,7 +555,7 @@ int test_reads_narrowed_mvir(void) {
  *          would give 1
  */
 int test_reads_current_redshift(void) {
-  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   const double z_current = 7.0;
   const double z_stored = 8.0;
   MimicConfig.ZZ[11] = z_stored;
@@ -629,7 +589,7 @@ int test_reads_current_redshift(void) {
  *          is the deviate compared, shown with the fraction placed between two reference draws
  */
 int test_first_sighting_keys(void) {
-  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   const struct {
     long long most_bound_id;
     int snapshot;
@@ -673,7 +633,7 @@ int test_first_sighting_keys(void) {
  *          where a hash of the current host would give FFB
  */
 int test_threshold_stays_across_snapshots(void) {
-  TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   const double z = 7.0;
   const float m = mvir_at_offset(z, 0.0);
   const double f = sage26_ffb_fraction(m, z, TEST_HUBBLE_H);
@@ -772,7 +732,7 @@ int test_seam_tie(void) {
   const double deviates[3] = {nextafter(f, 0.0), f, nextafter(f, 1.0)};
   const int expected[3] = {1, 0, 0};
   for (int d = 0; d < 3; d++) {
-    TEST_ASSERT(init_ok("1") == 0, "init must succeed");
+    TEST_ASSERT(init_ok() == 0, "init must succeed");
     struct Halo halos[1];
     struct GalaxyData gals[1];
     make_row(&halos[0], &gals[0], 0, (double)m, 41, 1 - expected[d]);
@@ -808,7 +768,6 @@ int main(void) {
   TEST_RUN(test_requires_transaction);
 
   printf("\n%s--- Classifier Tests ---%s\n", BLUE, NC);
-  TEST_RUN(test_off_writes_nothing);
   TEST_RUN(test_empty_input_ignored);
   TEST_RUN(test_centrals_classified_others_kept);
   TEST_RUN(test_reads_narrowed_mvir);

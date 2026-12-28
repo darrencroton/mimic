@@ -1,24 +1,18 @@
 /**
  * @file    sage26rate_calculate_supernova_feedback.c
- * @brief   SAGE26 supernova feedback budgets (compute_sn_feedback, non-Karpov, FIREmodeOn 0 or 1)
+ * @brief   SAGE26 supernova feedback budgets (compute_sn_feedback)
  *
  * Computes the supernova reheated and ejected masses from the stars formed this substep,
  * renormalising stars and reheated mass together when they exceed the cold gas, and stores them
  * in NewStellarMass, SupernovaReheatedMass and SupernovaEjectedMass for
- * sage26rate_apply_star_formation_supernova. Implements SAGE26's compute_sn_feedback with
- * SupernovaRecipeOn 1 and KarpovModeOn 0, for the required parameter FIREmodeOn:
+ * sage26rate_apply_star_formation_supernova. Implements SAGE26's compute_sn_feedback with the FIRE
+ * budgets (shared/sage_fire_feedback_physics.h): the Muratov et al. (2015) scaling from the
+ * galaxy's own Vvir and the redshift of the snapshot being evolved to; the reheating loading,
+ * capped at 2 * EtaSNcode * EnergySNcode / Vvir^2 and recorded in MassLoading; the Hirschmann et
+ * al. (2016) energy-based ejection.
  *
- * - FIREmodeOn 0, the fixed-epsilon Croton et al. (2016) budgets: reheated mass =
- *   FeedbackReheatingEpsilon * stars; ejected mass = (FeedbackEjectionEfficiency *
- *   (EtaSNcode * EnergySNcode) / Vvir^2 - FeedbackReheatingEpsilon) * stars. MassLoading is not
- *   written.
- * - FIREmodeOn 1, the FIRE budgets (shared/sage_fire_feedback_physics.h): the Muratov et al.
- *   (2015) scaling from the galaxy's own Vvir and the redshift of the snapshot being evolved
- *   to; the reheating loading, capped at 2 * EtaSNcode * EnergySNcode / Vvir^2 and recorded
- *   in MassLoading; the Hirschmann et al. (2016) energy-based ejection.
- *
- * Both use the forming galaxy's own Vvir; a non-positive Vvir ejects nothing, and the ejection
- * is floored at zero. A row whose FFBRegime is 1 is left to sage26rate_ffb_star_formation.
+ * A non-positive Vvir ejects nothing, and the ejection is floored at zero. A row whose FFBRegime is
+ * 1 is left to sage26rate_ffb_star_formation.
  *
  * Reference: Croton et al. (2006, 2016); Muratov et al. (2015); Hirschmann et al. (2016)
  *
@@ -35,7 +29,6 @@
 #include "module_system/parameter_helpers.h"
 #include "module_system/physical_constants.h"
 #include "shared/sage_fire_feedback_physics.h"
-#include "shared/sage_physics_switches.h"
 #include "shared/sage_sf_feedback_physics.h"
 #include "shared/time_parity.h"
 
@@ -45,10 +38,6 @@
 
 static double FEEDBACK_REHEATING_EPSILON;
 static double FEEDBACK_EJECTION_EFFICIENCY;
-
-/* SAGE26's FIREmodeOn (0 fixed-epsilon, 1 FIRE), required and checked at init
- * (shared/sage_fire_feedback_physics.h) */
-static int FIRE_MODE_ON;
 
 // ============================================================================
 // MODULE-LOCAL STATE (the EnergySN and EtaSN parameters and their code values)
@@ -64,29 +53,6 @@ static double eta_sn_code;
 // ============================================================================
 
 int sage26rate_calculate_supernova_feedback_init(void) {
-  /* Required, no default: a missing key fails here */
-  int supernova_recipe_on;
-  LOAD_PARAM_INT("SupernovaRecipeOn", supernova_recipe_on);
-  /* Removing this module removes only the disk path's feedback: the bursts of
-   * sage26rate_starburst_feedback and sage26rate_ffb_star_formation keep theirs */
-  if (mimic_sage_validate_always_on(
-          "sage26rate_calculate_supernova_feedback", "SupernovaRecipeOn", supernova_recipe_on,
-          "supernova feedback",
-          "removing sage26rate_calculate_supernova_feedback removes only the disk-path feedback; "
-          "the "
-          "starburst and feedback-free-burst feedback of sage26rate_starburst_feedback and "
-          "sage26rate_ffb_star_formation stays on") != 0) {
-    return -1;
-  }
-  /* Optional: absent means SAGE26's default 0, the only supported value */
-  int karpov_mode_on = 0;
-  if (model_has_param("KarpovModeOn")) {
-    LOAD_PARAM_INT("KarpovModeOn", karpov_mode_on);
-  }
-  if (mimic_sage_validate_switch_off("sage26rate_calculate_supernova_feedback", "KarpovModeOn",
-                                     karpov_mode_on, "the Karpov et al. feedback model") != 0) {
-    return -1;
-  }
   LOAD_PARAM_DOUBLE("FeedbackReheatingEpsilon", FEEDBACK_REHEATING_EPSILON);
   if (mimic_sage_validate_feedback_reheating_epsilon("sage26rate_calculate_supernova_feedback",
                                                      FEEDBACK_REHEATING_EPSILON) != 0) {
@@ -99,11 +65,6 @@ int sage26rate_calculate_supernova_feedback_init(void) {
   }
   LOAD_PARAM_DOUBLE("EnergySN", ENERGY_SN_ERG);
   LOAD_PARAM_DOUBLE("EtaSN", ETA_SN_PER_MSUN);
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("FIREmodeOn", FIRE_MODE_ON);
-  if (mimic_sage_validate_fire_mode("sage26rate_calculate_supernova_feedback", FIRE_MODE_ON) != 0) {
-    return -1;
-  }
 
   /* Dependency checks */
 
@@ -140,7 +101,6 @@ int sage26rate_calculate_supernova_feedback_init(void) {
   VERBOSE_LOG("SAGE supernova feedback module initialized");
   VERBOSE_LOG("  FeedbackReheatingEpsilon = %.3f", FEEDBACK_REHEATING_EPSILON);
   VERBOSE_LOG("  FeedbackEjectionEfficiency = %.3f", FEEDBACK_EJECTION_EFFICIENCY);
-  VERBOSE_LOG("  FIREmodeOn = %d", FIRE_MODE_ON);
   VERBOSE_LOG("  EnergySN = %.6e, energy_sn_code = %.6e", ENERGY_SN_ERG, energy_sn_code);
   VERBOSE_LOG("  EtaSN = %.6e, eta_sn_code = %.6e", ETA_SN_PER_MSUN, eta_sn_code);
 
@@ -180,30 +140,22 @@ int sage26rate_calculate_supernova_feedback_process(struct ModuleContext *ctx, s
   double stars = gal->NewStellarMass;
 
   /* The FIRE scaling from the redshift of the snapshot being evolved to, read before the
-   * velocity test as SAGE26 orders it; FIREmodeOn 0 leaves it 0 and unused */
-  double fire_scaling = 0.0;
-  if (FIRE_MODE_ON == MIMIC_SAGE_FIRE_MODE_ON) {
-    double z_fire = 0.0;
-    if (ctx == NULL ||
-        mimic_sage_fire_snapshot_redshift(ctx->params, ctx->snapshot_number, &z_fire) != 0) {
-      ERROR_LOG("sage26rate_calculate_supernova_feedback: no FIRE scaling for galaxy HaloNr %lld",
-                halo->HaloNr);
-      return -1;
-    }
-    fire_scaling = mimic_sage_fire_scaling(vvir, z_fire, NULL);
+   * velocity test as SAGE26 orders it */
+  double z_fire = 0.0;
+  if (ctx == NULL ||
+      mimic_sage_fire_snapshot_redshift(ctx->params, ctx->snapshot_number, &z_fire) != 0) {
+    ERROR_LOG("sage26rate_calculate_supernova_feedback: no FIRE scaling for galaxy HaloNr %lld",
+              halo->HaloNr);
+    return -1;
   }
+  const double fire_scaling = mimic_sage_fire_scaling(vvir, z_fire, NULL);
 
-  double reheated_mass;
-  if (FIRE_MODE_ON == MIMIC_SAGE_FIRE_MODE_ON) {
-    /* The capped loading is recorded as the float MassLoading before the renormalisation below,
-     * also when no stars form */
-    const double eta_reheat = mimic_sage_capped_eta_reheat(
-        FEEDBACK_REHEATING_EPSILON * fire_scaling, vvir, eta_sn_code, energy_sn_code, NULL);
-    gal->MassLoading = (float)eta_reheat;
-    reheated_mass = eta_reheat * stars;
-  } else {
-    reheated_mass = FEEDBACK_REHEATING_EPSILON * stars;
-  }
+  /* The capped loading is recorded as the float MassLoading before the renormalisation below,
+   * also when no stars form */
+  const double eta_reheat = mimic_sage_capped_eta_reheat(FEEDBACK_REHEATING_EPSILON * fire_scaling,
+                                                         vvir, eta_sn_code, energy_sn_code, NULL);
+  gal->MassLoading = (float)eta_reheat;
+  double reheated_mass = eta_reheat * stars;
 
   // Can't use more cold gas than is available, so balance SF and feedback
   if ((stars + reheated_mass) > gal->ColdGas && (stars + reheated_mass) > 0.0) {
@@ -215,20 +167,11 @@ int sage26rate_calculate_supernova_feedback_process(struct ModuleContext *ctx, s
   /* A non-positive own Vvir ejects nothing */
   double ejected_mass = 0.0;
   if (vvir > 0.0) {
-    if (FIRE_MODE_ON == MIMIC_SAGE_FIRE_MODE_ON) {
-      /* FIRE: the velocity is the float Vvir widened to double, squared in double */
-      const double coupling =
-          mimic_sage_sn_energy_coupling(fire_scaling, FEEDBACK_EJECTION_EFFICIENCY, NULL);
-      ejected_mass = mimic_sage_fire_energy_ejection(coupling, stars, reheated_mass, vvir,
-                                                     eta_sn_code, energy_sn_code, NULL);
-    } else {
-      /* SAGE parity: FIREmodeOn 0 squares the float Vvir in float, where the FIRE branch squares
-       * it in double */
-      const float vvir_sq = vvir * vvir;
-      ejected_mass = (FEEDBACK_EJECTION_EFFICIENCY * (eta_sn_code * energy_sn_code) / vvir_sq -
-                      FEEDBACK_REHEATING_EPSILON) *
-                     stars;
-    }
+    /* The velocity is the float Vvir widened to double, squared in double */
+    const double coupling =
+        mimic_sage_sn_energy_coupling(fire_scaling, FEEDBACK_EJECTION_EFFICIENCY, NULL);
+    ejected_mass = mimic_sage_fire_energy_ejection(coupling, stars, reheated_mass, vvir,
+                                                   eta_sn_code, energy_sn_code, NULL);
   }
 
   if (ejected_mass < 0.0) {

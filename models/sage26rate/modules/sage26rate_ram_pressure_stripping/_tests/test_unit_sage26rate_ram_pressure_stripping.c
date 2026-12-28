@@ -53,8 +53,8 @@
  *     (inherit_descendant_halos) joins a satellite stripped at the earlier snapshot into its
  *     descendant with RamPressureRadius bit for bit, and at the descendant's snapshot a pressure
  *     whose stripping radius lies beyond the kept radius strips nothing
- *   - test_destination: the stripped gas and metals join the CGM with CGMrecipeOn 1 and the
- *     satellite's Regime 0, and the hot gas in the three other combinations
+ *   - test_destination: the stripped gas and metals join the CGM with the satellite's
+ *     Regime 0 and the hot gas with its Regime 1
  *   - test_hydrogen_clamp: H2gas capped at the hydrogen of the cold gas left (H1gas to 0), H1gas
  *     capped at what H2gas leaves, and both kept when they fit
  *   - test_periodic_distance: a satellite across the box edge, on either side, is stripped as at
@@ -62,10 +62,8 @@
  *   - test_scale_factor_of_the_snapshot_evolved_to: the reference strip uses 0.5, the scale factor
  *     of ctx->snapshot_number, not 1.0, that of the satellite's SnapNum; with 1.0 at both the
  *     satellite is beyond Rvir and is not stripped
- *   - test_switch_off_strips_nothing: RamPressureStrippingOn 0 leaves the reference satellite
- *     unchanged
- *   - test_central_reset_and_orphan_untouched: a Type 0 row's RamPressureRadius is reset to -1 (at
- *     either switch value); a Type 2 row with cold gas inside Rvir is left untouched
+ *   - test_central_reset_and_orphan_untouched: a Type 0 row's RamPressureRadius is reset to -1; a
+ *     Type 2 row with cold gas inside Rvir is left untouched
  *   - test_strip_reads_central_after_its_update: through the core's by-galaxy pass, an earlier
  *     satellite's sage26rate_satellite_stripping credits the central's hot gas (10 to 14) or its
  * CGM (2 to 6) before the reference satellite's turn, and the satellite's strip follows the updated
@@ -129,17 +127,6 @@ static const struct expected REFERENCE = {
     0.918163537979126,    0.01836327090859413, 0.581836462020874,  0.011636728420853615, 0.25,
     0.004999999888241291, 0.30000001192092896, 0.3794410228729248, 4.140106678009033};
 
-/* The reference satellite's fields before any call */
-static const struct expected UNSTRIPPED = {1.0,
-                                           0.019999999552965164,
-                                           0.5,
-                                           0.009999999776482582,
-                                           0.25,
-                                           0.004999999888241291,
-                                           0.30000001192092896,
-                                           0.4000000059604645,
-                                           -1.0};
-
 static void setup_config(void) {
   reset_config();
   MimicConfig.G = 43.0071;
@@ -148,16 +135,14 @@ static void setup_config(void) {
   MimicConfig.AA[TEST_PROGENITOR_SNAPSHOT] = 1.0;
 }
 
-/** @brief Initialise the module with its two parameters, beside its disk-radius producer */
-static int init_module(const char *ram_pressure_stripping_on, const char *cgm_recipe_on) {
+/** @brief Initialise the module beside its disk-radius producer */
+static int init_module(void) {
   static char producer_name[] = "sage26rate_set_disk_scale_radius";
   static struct PhaseModuleConfig producer = {.module_name = producer_name,
                                               .processing_mode = PROCESSING_MODE_FULL_HALO};
   MimicConfig.pre_timestep = &producer;
   MimicConfig.num_pre_timestep = 1;
   MimicConfig.NumModelParams = 0;
-  sage26rate_test_append_model_parameter("RamPressureStrippingOn", ram_pressure_stripping_on);
-  sage26rate_test_append_model_parameter("CGMrecipeOn", cgm_recipe_on);
   return sage26rate_ram_pressure_stripping_init();
 }
 
@@ -268,7 +253,7 @@ static int check_fields(const struct GalaxyData *gal, const struct expected *e, 
  * @brief   The reference strip, worked in the file header, and the central left as it was
  */
 static int test_reference_strip(void) {
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   struct GalaxyData sat_gal = satellite_galaxy();
@@ -315,7 +300,7 @@ static int test_strip_against_cgm_or_hot_gas_alone(void) {
         0.004999999888241291, 0.30000001192092896, 0.38461536169052124, 4.250711917877197},
        "the central's hot gas alone"},
   };
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   for (size_t k = 0; k < COUNT(rows); k++) {
     struct GalaxyData cen_gal = central_galaxy();
     cen_gal.HotGas = rows[k].cen_hot;
@@ -376,7 +361,7 @@ static int test_early_returns(void) {
       {STRIPPING_RADIUS_BEYOND_TRUNCATION, "x_s beyond the truncation (the ratchet)"},
       {NOTHING_TO_STRIP, "a strip that removes nothing"},
   };
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   for (size_t k = 0; k < COUNT(rows); k++) {
     struct GalaxyData cen_gal = central_galaxy();
     struct Halo central = central_halo(&cen_gal);
@@ -456,7 +441,7 @@ static int test_ratchet(void) {
   static const struct expected TWICE = {
       0.8583984971046448,   0.017167970538139343, 0.6416015028953552,  0.012832028791308403, 0.25,
       0.004999999888241291, 0.30000001192092896,  0.33521485328674316, 3.4469592571258545};
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   struct GalaxyData sat_gal = satellite_galaxy();
@@ -494,7 +479,7 @@ static int test_ratchet(void) {
  * the call return before anything changes.
  */
 static int test_fully_stripped_satellite_is_never_stripped_again(void) {
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   struct GalaxyData sat_gal = satellite_galaxy();
@@ -552,7 +537,7 @@ static int test_fully_stripped_satellite_is_never_stripped_again(void) {
  * RamPressureRadius 4.7767348.
  */
 static int test_radius_kept_from_one_snapshot_to_the_next(void) {
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   struct GalaxyData prog_gal = satellite_galaxy();
@@ -622,12 +607,11 @@ static int test_radius_kept_from_one_snapshot_to_the_next(void) {
 
 /**
  * @test    test_destination
- * @brief   The CGM receives the strip with CGMrecipeOn 1 and the satellite's Regime 0; the hot
- *          gas does otherwise
+ * @brief   The CGM receives the strip with the satellite's Regime 0, the hot gas with its Regime 1
  *
  * Each row strips the reference 0.0818364 of gas and 0.00163673 of metals; the CGM pair becomes
  * 0.25 + 0.0818364 and 0.005 + 0.00163673 in the CGM row, the hot pair 0.5 + 0.0818364 and
- * 0.01 + 0.00163673 in the three others; the other pair is unchanged.
+ * 0.01 + 0.00163673 in the other; the other pair is unchanged.
  */
 static int test_destination(void) {
   static const struct expected TO_CGM = {
@@ -635,18 +619,15 @@ static int test_destination(void) {
       0.009999999776482582, 0.33183643221855164, 0.006636728532612324,
       0.30000001192092896,  0.3794410228729248,  4.140106678009033};
   static const struct {
-    const char *cgm_recipe_on;
     int regime;
     const struct expected *e;
     const char *what;
   } rows[] = {
-      {"1", 0, &TO_CGM, "CGMrecipeOn 1, Regime 0: the CGM"},
-      {"1", 1, &REFERENCE, "CGMrecipeOn 1, Regime 1: the hot gas"},
-      {"0", 0, &REFERENCE, "CGMrecipeOn 0, Regime 0: the hot gas"},
-      {"0", 1, &REFERENCE, "CGMrecipeOn 0, Regime 1: the hot gas"},
+      {0, &TO_CGM, "Regime 0: the CGM"},
+      {1, &REFERENCE, "Regime 1: the hot gas"},
   };
   for (size_t k = 0; k < COUNT(rows); k++) {
-    TEST_ASSERT(init_module("1", rows[k].cgm_recipe_on) == 0, "init should succeed");
+    TEST_ASSERT(init_module() == 0, "init should succeed");
     struct GalaxyData cen_gal = central_galaxy();
     struct Halo central = central_halo(&cen_gal);
     struct GalaxyData sat_gal = satellite_galaxy();
@@ -683,7 +664,7 @@ static int test_hydrogen_clamp(void) {
       {0.3f, 0.4f, 0.30000001192092896, 0.3794410228729248, "H1gas capped at the remainder"},
       {0.1f, 0.1f, 0.10000000149011612, 0.10000000149011612, "both fit"},
   };
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   for (size_t k = 0; k < COUNT(rows); k++) {
     struct GalaxyData cen_gal = central_galaxy();
     struct Halo central = central_halo(&cen_gal);
@@ -733,7 +714,7 @@ static int test_periodic_distance(void) {
       {62.25f, 20.0f, 0.125f, 20.5f, "the satellite across the upper edge"},
       {0.125f, 21.0f, 62.25f, 20.5f, "the satellite across the lower edge"},
   };
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   for (size_t k = 0; k < COUNT(rows); k++) {
     struct GalaxyData cen_gal = central_galaxy();
     struct Halo central = central_halo(&cen_gal);
@@ -763,7 +744,7 @@ static int test_periodic_distance(void) {
  * distance strips nothing.
  */
 static int test_scale_factor_of_the_snapshot_evolved_to(void) {
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   struct GalaxyData sat_gal = satellite_galaxy();
@@ -791,67 +772,35 @@ static int test_scale_factor_of_the_snapshot_evolved_to(void) {
 }
 
 /**
- * @test    test_switch_off_strips_nothing
- * @brief   RamPressureStrippingOn 0 leaves the reference satellite and the central unchanged
- */
-static int test_switch_off_strips_nothing(void) {
-  TEST_ASSERT(init_module("0", "1") == 0, "init should succeed");
-  struct GalaxyData cen_gal = central_galaxy();
-  struct Halo central = central_halo(&cen_gal);
-  struct GalaxyData sat_gal = satellite_galaxy();
-  sat_gal.Regime = 0;
-  struct Halo satellite = satellite_halo(&sat_gal);
-  struct ModuleContext ctx = context_for(&central);
-  const struct GalaxyData sat_before = sat_gal;
-  const struct GalaxyData cen_before = cen_gal;
-
-  TEST_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &satellite, 1) == 0,
-              "process should succeed");
-  TEST_ASSERT(memcmp(&sat_gal, &sat_before, sizeof(sat_before)) == 0,
-              "the switch at 0 should strip nothing");
-  TEST_ASSERT(memcmp(&cen_gal, &cen_before, sizeof(cen_before)) == 0,
-              "the switch at 0 should leave the central unchanged");
-  return check_fields(&sat_gal, &UNSTRIPPED, "the switch at 0");
-}
-
-/**
  * @test    test_central_reset_and_orphan_untouched
  * @brief   A Type 0 row's RamPressureRadius becomes -1 and nothing else changes; a Type 2 row
  *          with cold gas inside Rvir is not stripped
  */
 static int test_central_reset_and_orphan_untouched(void) {
-  static const char *const SWITCH_VALUES[] = {"1", "0"};
-  for (size_t k = 0; k < COUNT(SWITCH_VALUES); k++) {
-    char message[160];
-    TEST_ASSERT(init_module(SWITCH_VALUES[k], "0") == 0, "init should succeed");
-    struct GalaxyData cen_gal = central_galaxy();
-    struct Halo central = central_halo(&cen_gal);
-    struct ModuleContext ctx = context_for(&central);
+  TEST_ASSERT(init_module() == 0, "init should succeed");
+  struct GalaxyData cen_gal = central_galaxy();
+  struct Halo central = central_halo(&cen_gal);
+  struct ModuleContext ctx = context_for(&central);
 
-    struct GalaxyData former = satellite_galaxy();
-    former.RamPressureRadius = 2.5f;
-    struct Halo former_row = satellite_halo(&former);
-    former_row.Type = 0;
-    struct GalaxyData expected_former = former;
-    expected_former.RamPressureRadius = -1.0f;
-    TEST_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &former_row, 1) == 0,
-                "process should succeed");
-    snprintf(message, sizeof(message),
-             "RamPressureStrippingOn %s: a Type 0 row should only have RamPressureRadius reset "
-             "to -1",
-             SWITCH_VALUES[k]);
-    TEST_ASSERT(memcmp(&former, &expected_former, sizeof(former)) == 0, message);
+  struct GalaxyData former = satellite_galaxy();
+  former.RamPressureRadius = 2.5f;
+  struct Halo former_row = satellite_halo(&former);
+  former_row.Type = 0;
+  struct GalaxyData expected_former = former;
+  expected_former.RamPressureRadius = -1.0f;
+  TEST_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &former_row, 1) == 0,
+              "process should succeed");
+  TEST_ASSERT(memcmp(&former, &expected_former, sizeof(former)) == 0,
+              "a Type 0 row should only have RamPressureRadius reset to -1");
 
-    struct GalaxyData orphan = satellite_galaxy();
-    struct Halo orphan_row = satellite_halo(&orphan);
-    orphan_row.Type = 2;
-    const struct GalaxyData orphan_before = orphan;
-    TEST_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &orphan_row, 1) == 0,
-                "process should succeed");
-    snprintf(message, sizeof(message),
-             "RamPressureStrippingOn %s: a Type 2 row should be left untouched", SWITCH_VALUES[k]);
-    TEST_ASSERT(memcmp(&orphan, &orphan_before, sizeof(orphan)) == 0, message);
-  }
+  struct GalaxyData orphan = satellite_galaxy();
+  struct Halo orphan_row = satellite_halo(&orphan);
+  orphan_row.Type = 2;
+  const struct GalaxyData orphan_before = orphan;
+  TEST_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &orphan_row, 1) == 0,
+              "process should succeed");
+  TEST_ASSERT(memcmp(&orphan, &orphan_before, sizeof(orphan)) == 0,
+              "a Type 2 row should be left untouched");
   return TEST_PASS;
 }
 
@@ -865,8 +814,8 @@ static int test_central_reset_and_orphan_untouched(void) {
  * satellite B (row 2, Mvir 1000, so no baryon excess), and galaxy_physics runs
  * sage26rate_ram_pressure_stripping then sage26rate_satellite_stripping, by galaxy, for one
  * substep. At A's turn sage26rate_satellite_stripping gives the central A's whole excess, 5 - 0.1 *
- * 10 = 4 (1 - exp(-128) is 1): with CGMrecipeOn 0 the central's hot gas goes from 10 to 14, with
- * CGMrecipeOn 1 and the central's Regime 0 its CGM from 2 to 6. At B's turn the strip reads
+ * 10 = 4 (1 - exp(-128) is 1): with the central's Regime 1 its hot gas goes from 10 to 14, with
+ * its Regime 0 its CGM from 2 to 6. At B's turn the strip reads
  * those: with HotGas 14, rho_hot = 22.816453, P_ram = 2.6851479e7, x_s = 4.0010562 and 0.0915008
  * is stripped to B's hot gas; with CGMgas 6 (B in Regime 0), rho_cgm = 12.105080,
  * P_ram = 2.8402546e7, x_s = 3.9729773 and 0.0935781 is stripped to B's CGM. Against the central's
@@ -875,7 +824,6 @@ static int test_central_reset_and_orphan_untouched(void) {
  */
 static int test_strip_reads_central_after_its_update(void) {
   static const struct {
-    const char *cgm_recipe_on;
     int central_regime;
     int satellite_regime;
     double central_hot;
@@ -883,32 +831,26 @@ static int test_strip_reads_central_after_its_update(void) {
     struct expected e;
     const char *what;
   } rows[] = {
-      {"0",
-       1,
+      {1,
        1,
        14.0,
        2.0,
        {0.9084991812705994, 0.018169982358813286, 0.5915008187294006, 0.01183001697063446, 0.25,
         0.004999999888241291, 0.30000001192092896, 0.37228935956954956, 4.00105619430542},
-       "CGMrecipeOn 0: the central's hot gas 14"},
-      {"1",
-       0,
+       "Regime 1: the central's hot gas 14"},
+      {0,
        0,
        10.0,
        6.0,
        {0.9064218401908875, 0.01812843605875969, 0.5, 0.009999999776482582, 0.34357813000679016,
         0.006871562451124191, 0.30000001192092896, 0.37075215578079224, 3.97297739982605},
-       "CGMrecipeOn 1: the central's CGM 6"},
+       "Regime 0: the central's CGM 6"},
   };
 
   for (size_t k = 0; k < COUNT(rows); k++) {
     char message[200];
     setup_config();
-    sage26rate_test_append_model_parameter("RamPressureStrippingOn", "1");
-    sage26rate_test_append_model_parameter("CGMrecipeOn", rows[k].cgm_recipe_on);
     sage26rate_test_append_model_parameter("GlobalBaryonFraction", "0.1");
-    sage26rate_test_append_model_parameter("DarkSAGEMode", "0");
-    sage26rate_test_append_model_parameter("BulgeSizeOn", "0");
     test_pre_timestep_add("sage26rate_set_disk_scale_radius", PROCESSING_MODE_FULL_HALO);
     test_phase_add("galaxy_physics", "sage26rate_ram_pressure_stripping",
                    PROCESSING_MODE_BY_GALAXY);
@@ -1006,7 +948,7 @@ static int test_central_rvir_narrowed_to_float(void) {
   static const struct expected NARROWED = {
       0.6367243528366089,   0.012734486721456051, 0.8632756471633911, 0.01726551167666912, 0.25,
       0.004999999888241291, 0.30000001192092896,  0.171176016330719,  2.1646292209625244};
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   central.Rvir = 0.1;
@@ -1033,7 +975,7 @@ static int test_central_rvir_narrowed_to_float(void) {
  *          or central galaxy is an error, and the satellite is unchanged
  */
 static int test_null_and_ngal(void) {
-  TEST_ASSERT(init_module("1", "0") == 0, "init should succeed");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
   struct GalaxyData cen_gal = central_galaxy();
   struct Halo central = central_halo(&cen_gal);
   struct GalaxyData sat_gal = satellite_galaxy();
@@ -1084,7 +1026,6 @@ int main(void) {
   TEST_RUN(test_hydrogen_clamp);
   TEST_RUN(test_periodic_distance);
   TEST_RUN(test_scale_factor_of_the_snapshot_evolved_to);
-  TEST_RUN(test_switch_off_strips_nothing);
   TEST_RUN(test_central_reset_and_orphan_untouched);
   TEST_RUN(test_central_rvir_narrowed_to_float);
   TEST_RUN(test_null_and_ngal);

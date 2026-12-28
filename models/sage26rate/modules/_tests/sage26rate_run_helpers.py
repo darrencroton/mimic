@@ -39,9 +39,6 @@ from framework import (
 )
 
 MODULES_DIR = Path(__file__).resolve().parents[1]
-# Parameters a module reads only when the run file carries them (absent means SAGE26's default 0);
-# no test pipeline writes them
-OPTIONAL_PARAMETERS = frozenset({"KarpovModeOn", "H2DepletionMode"})
 # The run-file keys that set the substep count, which a run of the package's pipeline takes from
 # the package's run file
 TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
@@ -121,12 +118,7 @@ class PackageRuns:
     def parameters_for(self, phases, overrides=None, omit=()):
         """Every key the configured modules read, with the run file's values."""
         keys = sorted(
-            {
-                key
-                for name in configured_modules(phases)
-                for key in module_parameters(name)
-                if key not in OPTIONAL_PARAMETERS
-            }
+            {key for name in configured_modules(phases) for key in module_parameters(name)}
         )
         missing = [key for key in keys if key not in self.parameter_values]
         assert not missing, f"no value for keys the configured modules read: {missing}"

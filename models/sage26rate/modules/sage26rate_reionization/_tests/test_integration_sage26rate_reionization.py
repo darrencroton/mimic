@@ -49,7 +49,6 @@ PIPELINE = {
     "post_timestep": [],
 }
 BASELINE_PARAMS = {
-    "ReionizationOn": 1,
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,

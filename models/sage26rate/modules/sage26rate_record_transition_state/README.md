@@ -10,7 +10,7 @@ infallStellarMass = Type != 0 ? infallStellarMassState : 0
 TimeOfInfall      = Type != 0 ? TimeOfInfallState      : 0
 ```
 
-`PreviousType` is inherited, so the galaxy carries it into the next snapshot, where `sage26rate_initialise_merger_clock` reads it in `pre_timestep` (as does `sage26rate_set_halo_concentration` with `ConcentrationOn 3`); a galaxy the core creates has `PreviousType` -1. `infallStellarMassState` and `TimeOfInfallState` keep their values for a central (a central that later becomes a satellite or an orphan records new ones then, in `sage26rate_initialise_merger_clock`); only the written outputs are 0 for a Type 0 row. The core writes `infallMvir`, `infallVvir` and `infallVmax` by the same rule.
+`PreviousType` is inherited, so the galaxy carries it into the next snapshot, where `sage26rate_initialise_merger_clock` reads it in `pre_timestep` (as does `sage26rate_set_halo_concentration`); a galaxy the core creates has `PreviousType` -1. `infallStellarMassState` and `TimeOfInfallState` keep their values for a central (a central that later becomes a satellite or an orphan records new ones then, in `sage26rate_initialise_merger_clock`); only the written outputs are 0 for a Type 0 row. The core writes `infallMvir`, `infallVvir` and `infallVmax` by the same rule.
 
 ## Processing Contract
 
@@ -20,7 +20,7 @@ TimeOfInfall      = Type != 0 ? TimeOfInfallState      : 0
 ## Ordering
 
 - This module's `init()` does not require `sage26rate_initialise_merger_clock`, the only writer of `infallStellarMassState` and `TimeOfInfallState`; without it, a row that is not a Type 0 is written with their creation value -1.
-- In the other direction, `sage26rate_initialise_merger_clock`'s `init()` warns (and the run continues) when this module is absent from `post_timestep`, and `sage26rate_set_halo_concentration`'s `init()` refuses its absence with `ConcentrationOn 3`.
+- In the other direction, `sage26rate_initialise_merger_clock`'s `init()` warns (and the run continues) when this module is absent from `post_timestep`, and `sage26rate_set_halo_concentration`'s `init()` refuses its absence.
 
 ## Properties
 

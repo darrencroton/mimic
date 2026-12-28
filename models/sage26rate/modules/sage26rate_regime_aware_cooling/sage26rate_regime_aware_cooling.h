@@ -7,11 +7,11 @@
  * entries:
  *
  * - struct Sage26rateRegimeAwareCoolingConfig, the run quantities the transaction reads
- *   (CGMrecipeOn, MShockMsun and the hot recipe's AGN configuration);
+ *   (MShockMsun and RadioModeEfficiency);
  * - struct Sage26rateRegimeAwareCoolingTrace, SAGE26's wrapper locals and the locals of each nested
  *   call;
  * - sage26rate_regime_aware_cooling_run(), the transaction on one galaxy with an explicit dt, which
- *   process() calls once per galaxy with CGMrecipeOn 1.
+ *   process() calls once per galaxy.
  *
  * The module's process() is the only production caller.
  */
@@ -24,9 +24,8 @@
 
 /** @brief The run quantities the transaction reads */
 struct Sage26rateRegimeAwareCoolingConfig {
-  int cgm_recipe_on;             /**< CGMrecipeOn; the transaction runs only with 1 */
-  double mshock_msun;            /**< MShockMsun, the streams' shock mass in physical Msun */
-  struct MimicSageAgnConfig agn; /**< AGNrecipe and RadioModeEfficiency of the hot recipe's AGN */
+  double mshock_msun;           /**< MShockMsun, the streams' shock mass in physical Msun */
+  double radio_mode_efficiency; /**< RadioModeEfficiency of the hot recipe's AGN */
 };
 
 /** @brief How the CGM or hot application cap ended */
@@ -63,14 +62,14 @@ struct Sage26rateRegimeAwareCoolingTrace {
 /**
  * @brief SAGE26's cooling_recipe_regime_aware on one galaxy
  *
- * The whole transaction with CGMrecipeOn 1, through the shared helpers
+ * The whole transaction, through the shared helpers
  * (shared/sage_cooling_physics.h): the mdot and RcoolToRvir reset, the regime branch with the hot
  * recipe and its AGN, the saved hot diagnostics, the CGM recipe (no AGN: it leaves the black hole,
  * Heating and Rheat), the diagnostic reset or restoration, the CGM application capped to CGMgas
  * then the hot application capped to the HotGas the hot AGN left, each with its own metallicity
  * (all of the reservoir's metals when the transfer empties it), and the final CoolingRate. The raw
  * mdot rates, scaled to the applied rate, go to mdot_cool_raw and mdot_stream_raw. The
- * cooling tables must be loaded (sage26rate_calculate_cooling_budget_init).
+ * cooling tables must be loaded (sage26rate_regime_aware_cooling_init).
  *
  * @param halo      Halo whose galaxy cools (galaxy not NULL)
  * @param params    Run configuration (units, Hubble_h, G, Omega, ZZ, Snaplistlen)

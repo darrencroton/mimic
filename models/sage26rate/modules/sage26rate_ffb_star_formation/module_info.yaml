@@ -7,7 +7,7 @@ module:
     budget against the cold gas before the commit, the star-formation commit, then the feedback's
     commit to the FoF central's pair with the reheated mass clamped to the gas left and the
     metallicity after the commit, and the yield from the stars committed, with no disk instability;
-    writes nothing with EnhancedStarFormationOn 0 or on any other row
+    writes nothing on any other row
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -29,7 +29,7 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the FoF central's selects the feedback's and yield's pair
+      - Regime          # read: the FoF central's selects the feedback's and yield's pair
       - EjectedGas
       - MetalsEjectedGas
       - H1gas
@@ -70,12 +70,9 @@ module:
       - SFHMassDisk     # written: the stars committed, at the snapshot being evolved to
       - MHMetalsDisk    # written: their locked metals, beside SFHMassDisk
     parameters:
-      - EnhancedStarFormationOn    # required: 0 (nothing written) or 1 (FFB star formation)
       - EnhancedSFEfficiency       # required: finite, within [0, 1]
       - StarFormingDiskFactor
       - RecycleFraction
-      - CGMrecipeOn                # required: 0 or 1
-      - FIREmodeOn                 # required: 1 at EnhancedStarFormationOn 1
       - EnergySN                   # required: finite, > 0
       - EtaSN                      # required: finite, > 0
       - FeedbackReheatingEpsilon

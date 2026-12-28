@@ -60,12 +60,6 @@ static void setup_test_parameters(double disk_factor) {
   int idx = 0;
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "StarFormingDiskFactor");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", disk_factor);
-  /* The required bulge-size mode: BulgeSizeOn 0 (no sizes) */
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "BulgeSizeOn");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
-  /* The required disk-instability switch: DiskInstabilityOn 1 */
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "DiskInstabilityOn");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 1);
   MimicConfig.NumModelParams = idx;
 }
 
@@ -416,9 +410,15 @@ static int run_full_transfer_case(const struct full_transfer_case *c) {
   ROW_ASSERT(gal->InstabilityBulgeMass == (float)c->unstable_stars, c,
              "InstabilityBulgeMass must receive unstable_stars, narrowed by its float store");
   ROW_ASSERT(gal->UnstableDiskGasFraction == 0.0, c, "No cold gas: no unstable gas is handed on");
-  ROW_ASSERT(gal->BulgeRadius == 0.25f && gal->MergerBulgeRadius == 0.125f &&
-                 gal->InstabilityBulgeRadius == 0.0625f,
-             c, "BulgeSizeOn 0: the bulge radii keep their values");
+  /* The first transfer sets the instability radius to 0.2 times the disk radius (Tonini et al.
+   * 2016); the float store of the channel mass leaves a rounding of it as old mass, which weighs
+   * the stale radius in at about 1e-6. Without a merger bulge the bulge radius is the same. */
+  const double expected_radius = 0.2 * (double)0.01f;
+  ROW_ASSERT(gal->MergerBulgeRadius == 0.0f, c, "No merger bulge: its stale radius is zeroed");
+  ROW_ASSERT(fabs(gal->InstabilityBulgeRadius - expected_radius) <= 1e-5 * expected_radius, c,
+             "The instability-bulge radius follows the disk radius");
+  ROW_ASSERT(gal->BulgeRadius == gal->InstabilityBulgeRadius, c,
+             "The bulge radius is that of its one channel");
 
   free_test_halo(&test_halo);
   module_system_cleanup();

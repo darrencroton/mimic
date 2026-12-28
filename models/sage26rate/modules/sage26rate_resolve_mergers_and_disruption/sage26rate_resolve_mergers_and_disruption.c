@@ -21,34 +21,31 @@
  * early orphan purge and no forced clock, so an orphan's removal is the pass's outcome
  * (an orphan's interpolated Mvir reaches 0 at the last substep).
  *
- * The merger transaction follows SAGE26's deal_with_galaxy_merger with BulgeSizeOn 0 or 3, in its
- * statement order:
+ * The merger transaction follows SAGE26's deal_with_galaxy_merger, in its statement order:
  *
  *   1. the mass ratio from the StellarMass + ColdGas sums;
  *   2. the target's pre-transfer morphology flag, carried with the event;
- *   3. with BulgeSizeOn 3, the remnant radius by energy conservation from the two progenitors
- *      as the merger finds them: the target's stored BulgeRadius and DiskScaleRadius, before
+ *   3. the remnant radius by energy conservation from the two progenitors as the merger finds
+ *      them: the target's stored BulgeRadius and DiskScaleRadius, before
  *      any addition (shared/sage_merger_physics.h);
  *   4. add_galaxies_together: the satellite's H2gas and H1gas fitted with the target's into the
- *      merged hydrogen (SFprescription 1), its hot and CGM gas into the reservoir of the target's
- *      regime (CGMrecipeOn 1), and its disk stars credited to the instability channel (updating
- *      the target's instability-bulge radius with BulgeSizeOn 3) onto a target that was
+ *      merged hydrogen, its hot and CGM gas into the reservoir of the target's regime, and its
+ *      disk stars credited to the instability channel (updating the target's instability-bulge
+ *      radius) onto a target that was
  *      disk-dominated before the merger, else to the merger channel;
  *   5. the merger event, whose consumers run immediately in the phase's YAML order:
  *      sage26rate_quasar_mode's grow_black_hole, then sage26rate_starburst_feedback's burst into
  * the channel the carried flag selects, with the satellite's substep dt in the event for the
  *      burst's history bin and the event time carried on the target (MergerEventTime) for the
  *      black-hole growth's TimeOfLastQuasarBurst;
- *   6. with BulgeSizeOn 3, get_bulge_radius on the target; then for a ratio strictly above
+ *   6. get_bulge_radius on the target; then for a ratio strictly above
  *      ThresholdMajorMerger, the move of every per-snapshot disk history bin into the bulge bins
- *      (move_disk_sfh_to_bulge with fraction 1, in both BulgeSizeOn modes), make_bulge_from_burst,
+ *      (move_disk_sfh_to_bulge with fraction 1), make_bulge_from_burst,
  *      the remnant radius into MergerBulgeRadius, get_bulge_radius and TimeOfLastMajorMerger;
  *      otherwise (a minor merger, which moves no disk history) TimeOfLastMinorMerger and, onto a
  *      target that was disk-dominated before the addition, get_bulge_radius alone (the remnant
  *      radius is discarded), onto a spheroid-dominated one the remnant radius into
- *      MergerBulgeRadius and get_bulge_radius. DiskScaleRadius is never zeroed. With
- *      BulgeSizeOn 0 every get_bulge_radius of this step zeroes the three radii, so the remnant
- *      radius never reaches the state and is not formed;
+ *      MergerBulgeRadius and get_bulge_radius. DiskScaleRadius is never zeroed;
  *   7. the satellite leaves the pass as Type 3 (SAGE26's mergeType 1 or 2).
  *
  * A ratio of 0 (both baryon sums zero) is not suppressed: the transaction, the event and
@@ -56,10 +53,9 @@
  *
  * The disruption follows SAGE26's disrupt_satellite_to_ICS through shared/sage_merger_physics.h;
  * the satellite leaves as Type 3 (SAGE26's mergeType 4). Its gas goes to the PASSED target's
- * selected pair: its CGM pair with the required CGMrecipeOn 1 and the target's own Regime 0, its
- * hot pair otherwise. For an orphan the target is its subhalo's central (step 4), which need not
- * be the FoF central. The merger's addition routes the satellite's hot and CGM gas by the TARGET's
- * regime the same way with CGMrecipeOn 1, and moves hot to hot and CGM to CGM with CGMrecipeOn 0.
+ * selected pair: its CGM pair with the target's own Regime 0, its hot pair otherwise. For an orphan
+ * the target is its subhalo's central (step 4), which need not be the FoF central. The merger's
+ * addition routes the satellite's hot and CGM gas by the TARGET's regime the same way.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -70,7 +66,6 @@
 #include "shared/central_link.h"
 #include "shared/sage_agn_physics.h"
 #include "shared/sage_bulge_size_physics.h"
-#include "shared/sage_cgm_routing.h"
 #include "shared/sage_constants.h"
 #include "module_system/generated/event_contracts.h"
 #include "sage_merger_ops.h"
@@ -88,18 +83,6 @@
 
 static double THRESHOLD_MAJOR_MERGER;
 static double THRESHOLD_SAT_DISRUPTION;
-
-/* SAGE26's BulgeSizeOn: 0 (off) or 3 (Tonini sizes), the mode of add_galaxies_together's
- * satellite disk-star radius update and of the transaction's bulge radii after the burst */
-static int BULGE_SIZE_ON;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and checked at
- * init, which with the disruption or merger target's Regime selects its pair */
-static int CGM_RECIPE_ON;
-
-/* SAGE26's SFprescription: 0 or 1, which selects the hydrogen clamp of the merger's addition; a
- * required parameter with no default */
-static int SF_PRESCRIPTION;
 
 // ============================================================================
 // TEST HOOKS
@@ -183,7 +166,7 @@ int sage26rate_resolve_mergers_and_disruption_disrupt(struct Halo *halos, int ng
 
   /* The passed target's own Regime routes the gas, the FoF central's only when it is the target */
   mimic_sage_disrupt_satellite_to_ics(halos[target_idx].galaxy, halos[satellite_idx].galaxy,
-                                      event_time, CGM_RECIPE_ON, locals);
+                                      event_time, locals);
 
   // SAGE26's mergeType 4 (disrupted) is the package's Type 3
   halos[satellite_idx].Type = 3;
@@ -206,15 +189,13 @@ int sage26rate_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, s
               target_idx, ngal);
     return -1;
   }
-  /* SAGE26's run_params->BulgeSizeOn and Hubble_h; mode 3 reads Hubble_h, so it refuses a
-   * context without the core's parameters, as sage26rate_set_disk_scale_radius does */
-  if (BULGE_SIZE_ON == MIMIC_SAGE_BULGE_SIZE_TONINI && ctx->params == NULL) {
-    ERROR_LOG("sage26rate_resolve_mergers_and_disruption: BulgeSizeOn 3 needs the core parameters "
-              "(Hubble_h)");
+  /* SAGE26's run_params->Hubble_h, which the bulge radii read */
+  if (ctx->params == NULL) {
+    ERROR_LOG("sage26rate_resolve_mergers_and_disruption: the core parameters (Hubble_h) are "
+              "missing");
     return -1;
   }
-  const double hubble_h = ctx->params != NULL ? ctx->params->Hubble_h : 0.0;
-  const struct MimicSageBulgeSize sizes = {BULGE_SIZE_ON, hubble_h};
+  const double hubble_h = ctx->params->Hubble_h;
 
   struct GalaxyData *satellite = halos[satellite_idx].galaxy;
   struct GalaxyData *target = halos[target_idx].galaxy;
@@ -231,17 +212,12 @@ int sage26rate_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, s
   }
 
   /* The remnant radius from the two progenitors before the addition, while each galaxy holds only
-   * its own mass, from the target's stored radii; with BulgeSizeOn 0 every later get_bulge_radius
-   * zeroes the radii, so it is not formed */
-  double new_merger_radius = 0.0;
-  if (BULGE_SIZE_ON == MIMIC_SAGE_BULGE_SIZE_TONINI) {
-    new_merger_radius = mimic_sage_merger_remnant_radius(
-        target, satellite, merger_locals != NULL ? &merger_locals->remnant : NULL);
-  }
+   * its own mass, from the target's stored radii */
+  const double new_merger_radius = mimic_sage_merger_remnant_radius(
+      target, satellite, merger_locals != NULL ? &merger_locals->remnant : NULL);
 
   // add_galaxies_together before the black hole and the burst
-  mimic_sage_add_galaxies_together(target, satellite, &sizes, SF_PRESCRIPTION, CGM_RECIPE_ON,
-                                   add_locals);
+  mimic_sage_add_galaxies_together(target, satellite, hubble_h, add_locals);
 
   /* The flag and the event time travel with the event on the target, the halo its consumers
    * receive: the burst selects its channel from the flag, never from a re-read after the
@@ -256,46 +232,27 @@ int sage26rate_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, s
   }
 
   /* Major is strictly above ThresholdMajorMerger; the burst's minor tests are its complement, so
-   * a ratio equal to it is minor: rechecked when sage26rate_disk_instability is configured
-   * (SAGE26's DiskInstabilityOn), and keeping its yield share when more than 1e-8 of cold gas is
+   * a ratio equal to it is minor: rechecked when sage26rate_disk_instability is configured,
+   * and keeping its yield share when more than 1e-8 of cold gas is
    * left */
   const int major_merger = mass_ratio > THRESHOLD_MAJOR_MERGER;
-  if (BULGE_SIZE_ON == MIMIC_SAGE_BULGE_SIZE_TONINI) {
-    // The target's bulge radius is synchronised after the addition and the burst
-    (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
-    if (major_merger) {
-      // The whole disk history moves to the bulge after the event's burst; DiskScaleRadius is kept
-      mimic_sage_move_disk_histories_to_bulge(target, 1.0);
-      mimic_sage_make_bulge_from_burst(target);
-      target->MergerBulgeRadius = (float)new_merger_radius;
-      (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
-      target->TimeOfLastMajorMerger = event_time;
-    } else {
-      target->TimeOfLastMinorMerger = event_time;
-      if (is_disk_dominated) {
-        /* A minor merger onto a target that was disk-dominated before the addition discards the
-         * remnant radius and only synchronises */
-        (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
-      } else {
-        // Onto a spheroid-dominated target the remnant radius is kept
-        target->MergerBulgeRadius = (float)new_merger_radius;
-        (void)mimic_sage_get_bulge_radius(target, &sizes, NULL);
-      }
-    }
+  // The target's bulge radius is synchronised after the addition and the burst
+  (void)mimic_sage_get_bulge_radius(target, hubble_h, NULL);
+  if (major_merger) {
+    // The whole disk history moves to the bulge after the event's burst; DiskScaleRadius is kept
+    mimic_sage_move_disk_histories_to_bulge(target, 1.0);
+    mimic_sage_make_bulge_from_burst(target);
+    target->MergerBulgeRadius = (float)new_merger_radius;
+    (void)mimic_sage_get_bulge_radius(target, hubble_h, NULL);
+    target->TimeOfLastMajorMerger = event_time;
   } else {
-    /* With BulgeSizeOn 0 the remnant radius SAGE26 forms never reaches the state, so it is not
-     * formed here */
-    mimic_sage_reset_bulge_radii(target);
-    if (major_merger) {
-      // The whole disk history moves to the bulge just before the merger bulge
-      mimic_sage_move_disk_histories_to_bulge(target, 1.0);
-      mimic_sage_make_bulge_from_burst(target);
-      mimic_sage_reset_bulge_radii(target);
-      target->TimeOfLastMajorMerger = event_time;
-    } else {
-      target->TimeOfLastMinorMerger = event_time;
-      mimic_sage_reset_bulge_radii(target);
+    target->TimeOfLastMinorMerger = event_time;
+    /* Onto a spheroid-dominated target the remnant radius is kept; a minor merger onto a target
+     * that was disk-dominated before the addition discards it and only synchronises */
+    if (!is_disk_dominated) {
+      target->MergerBulgeRadius = (float)new_merger_radius;
     }
+    (void)mimic_sage_get_bulge_radius(target, hubble_h, NULL);
   }
   if (merger_locals != NULL) {
     merger_locals->major_merger = major_merger;
@@ -475,23 +432,6 @@ int sage26rate_resolve_mergers_and_disruption_init(void) {
                                     "major merger mass ratio threshold");
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("ThresholdSatDisruption", THRESHOLD_SAT_DISRUPTION, 0.0, 1000.0,
                                     "halo-to-baryonic mass ratio threshold");
-  LOAD_PARAM_INT("BulgeSizeOn", BULGE_SIZE_ON);
-  if (mimic_sage_validate_bulge_size_on("sage26rate_resolve_mergers_and_disruption",
-                                        BULGE_SIZE_ON) != 0) {
-    return -1;
-  }
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on("sage26rate_resolve_mergers_and_disruption",
-                                        CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("SFprescription", SF_PRESCRIPTION);
-  if (mimic_sage_validate_sf_prescription("sage26rate_resolve_mergers_and_disruption",
-                                          SF_PRESCRIPTION) != 0) {
-    return -1;
-  }
 
   /* sage26rate_initialise_merger_clock must be in pre_timestep so all satellites have a valid
    * MergTime before any substep runs. When both modules are in pre_timestep together,
@@ -535,9 +475,6 @@ int sage26rate_resolve_mergers_and_disruption_init(void) {
   VERBOSE_LOG("SAGE merger/disruption resolver initialized");
   VERBOSE_LOG("  ThresholdMajorMerger = %.3f", THRESHOLD_MAJOR_MERGER);
   VERBOSE_LOG("  ThresholdSatDisruption = %.3f", THRESHOLD_SAT_DISRUPTION);
-  VERBOSE_LOG("  BulgeSizeOn = %d", BULGE_SIZE_ON);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
-  VERBOSE_LOG("  SFprescription = %d", SF_PRESCRIPTION);
   return 0;
 }
 
@@ -548,9 +485,6 @@ int sage26rate_resolve_mergers_and_disruption_process(struct ModuleContext *ctx,
 
 int sage26rate_resolve_mergers_and_disruption_cleanup(void) {
   action_hook = NULL;
-  BULGE_SIZE_ON = MIMIC_SAGE_BULGE_SIZE_OFF;
-  CGM_RECIPE_ON = MIMIC_SAGE_CGM_RECIPE_OFF;
-  SF_PRESCRIPTION = 0;
   VERBOSE_LOG("SAGE merger/disruption resolver cleaned up");
   return 0;
 }

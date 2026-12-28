@@ -14,7 +14,7 @@
  *     selected metals (central) += Yield * stars
  *
  * The arithmetic is shared/sage_metal_yield_physics.h. The escaping metals go to the FoF
- * central's MetalsCGMgas with CGMrecipeOn 1 and the central's Regime 0, MetalsHotGas otherwise.
+ * central's MetalsCGMgas with the central's Regime 0, its MetalsHotGas otherwise.
  *
  * SAGE parity: the yield follows the disk-instability chain, so the instability burst sees the
  * metallicity before this substep's disk-SF yield
@@ -33,10 +33,7 @@
 #include "module_interface.h"
 #include "module_registry.h"
 #include "types.h"
-#include "shared/sage_cgm_routing.h"
-#include "shared/sage_constants.h"
 #include "shared/sage_metal_yield_physics.h"
-#include "shared/sage_physics_switches.h"
 #include "shared/time_parity.h"
 #include "module_system/parameter_helpers.h"
 
@@ -47,30 +44,14 @@
 static double YIELD;
 static double FRAC_Z_LEAVE_DISK;
 
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and checked at
- * init, which with the FoF central's Regime selects where the escaping metals go */
-static int CGM_RECIPE_ON;
-
 // ============================================================================
 // MODULE LIFECYCLE FUNCTIONS
 // ============================================================================
 
 int sage26rate_apply_metal_enrichment_init(void) {
-  /* Required, no default: a missing key fails here */
-  int dusty_sage_mode;
-  LOAD_PARAM_INT("DustySAGEMode", dusty_sage_mode);
-  if (mimic_sage_validate_switch_off("sage26rate_apply_metal_enrichment", "DustySAGEMode",
-                                     dusty_sage_mode, "dust") != 0) {
-    return -1;
-  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("Yield", YIELD, 0.0, 1.0, "metal yield");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("FracZleaveDisk", FRAC_Z_LEAVE_DISK, 0.0, 1.0,
                                     "metal outflow fraction");
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on("sage26rate_apply_metal_enrichment", CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
 
   /* ERROR: the SF/SN apply step must precede this module in the same phase —
    * the yield is keyed to the renormalised NewStellarMass it commits. */
@@ -101,7 +82,6 @@ int sage26rate_apply_metal_enrichment_init(void) {
   VERBOSE_LOG("SAGE metal enrichment module initialized");
   VERBOSE_LOG("  Yield = %.4f", YIELD);
   VERBOSE_LOG("  FracZleaveDisk = %.3f", FRAC_Z_LEAVE_DISK);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
 
   return 0;
 }
@@ -152,7 +132,7 @@ int sage26rate_apply_metal_enrichment_process(struct ModuleContext *ctx, struct 
   // selected metals by its Regime. The Krumholz & Dekel (2011) scale reads the FoF central's float
   // Mvir.
   mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, stars, YIELD,
-                              FRAC_Z_LEAVE_DISK, CGM_RECIPE_ON, NULL);
+                              FRAC_Z_LEAVE_DISK, NULL);
 
   DEBUG_LOG("Type=%d: Applied metal yield for stars=%.3e (ColdGas=%.3e)", halo->Type, stars,
             gal->ColdGas);

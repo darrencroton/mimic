@@ -30,15 +30,12 @@ typedef int (*MimicSageMergerEmitFn)(struct ModuleContext *ctx, struct Halo *hal
                                      int target_idx, double mass_ratio, double source_dt);
 
 /**
- * @brief SAGE26's deal_with_galaxy_merger with BulgeSizeOn 0 or 3
+ * @brief SAGE26's deal_with_galaxy_merger
  *
- * With the module's BulgeSizeOn 3 the transaction forms the remnant radius from the two
- * progenitors before add_galaxies_together and ends with SAGE26's bulge-radius synchronisation
- * and major/minor assignment; with 0 it zeroes the three bulge radii instead, as
- * get_bulge_radius does there. The addition uses the module's SFprescription and CGMrecipeOn.
- * Immediately before the emission the target carries MergerDiskDominated and MergerEventTime
- * (event_time). Defined in
- * sage26rate_resolve_mergers_and_disruption.c, where the pass calls it for each merging
+ * The transaction forms the remnant radius from the two progenitors before add_galaxies_together
+ * and ends with SAGE26's bulge-radius synchronisation and major/minor assignment. Immediately
+ * before the emission the target carries MergerDiskDominated and MergerEventTime (event_time).
+ * Defined in sage26rate_resolve_mergers_and_disruption.c, where the pass calls it for each merging
  * satellite; exported so a unit test can run one transaction directly.
  *
  * @param ctx            Module context of the substep
@@ -51,12 +48,11 @@ typedef int (*MimicSageMergerEmitFn)(struct ModuleContext *ctx, struct Halo *hal
  * @param source_dt      The satellite's substep interval (SAGE26's dt), carried in the event
  * @param emit           The event sink (the module's own in production)
  * @param merger_locals  Optional: the ratio, morphology and split values, the target's
- *                       DiskScaleRadius before the addition (old_disk_radius) and, with
- *                       BulgeSizeOn 3, the remnant radius's locals (remnant; all absent with
- *                       BulgeSizeOn 0)
+ *                       DiskScaleRadius before the addition (old_disk_radius) and the remnant
+ *                       radius's locals (remnant)
  * @param add_locals     Optional: add_galaxies_together's values
- * @return 0 on success; -1 on an invalid call, on BulgeSizeOn 3 without the core parameters
- *         (ctx->params NULL, so no Hubble_h), or on a failed emission. The two refusals come
+ * @return 0 on success; -1 on an invalid call, without the core parameters (ctx->params NULL, so
+ *         no Hubble_h), or on a failed emission. The two refusals come
  *         before any galaxy is changed
  */
 int sage26rate_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, struct Halo *halos,
@@ -69,9 +65,8 @@ int sage26rate_resolve_mergers_and_disruption_merge(struct ModuleContext *ctx, s
 /**
  * @brief SAGE26's disrupt_satellite_to_ICS and the satellite's removal
  *
- * Runs mimic_sage_disrupt_satellite_to_ics() with the module's CGMrecipeOn (loaded by init()), so
- * the satellite's gas goes to the target's selected pair by the target's own Regime, and marks
- * the satellite's row Type 3, the
+ * Runs mimic_sage_disrupt_satellite_to_ics(), so the satellite's gas goes to the target's selected
+ * pair by the target's own Regime, and marks the satellite's row Type 3, the
  * package's merged row, standing for SAGE26's mergeType 4; the action hook reports it as
  * "disrupt", the package's disruption marker.
  *

@@ -2,25 +2,22 @@
  * @file    sage26rate_ram_pressure_stripping.c
  * @brief   SAGE26 ram-pressure stripping module - cold gas stripped from satellites' discs
  *
- * Implements SAGE26's ram_pressure_strip_cold_gas for its bulk disc (DarkSAGEMode 0, the only
- * mode the package accepts). A live Type 1 satellite inside its FoF central's Rvir feels the ram
- * pressure P_ram = rho v^2 of the central's hot-phase gas, where v is its velocity relative to the
- * central and rho the central's HotGas as the singular isothermal sphere HotGas / (4 pi Rvir r^2)
- * plus its CGMgas in the CGM recipe's profile (mimic_sage_cgm_gas_density), both at the
- * satellite's physical distance r from the central (periodic comoving separation times the scale
- * factor of the snapshot being evolved to). The satellite's cold gas and disc stars are
- * exponential discs of scale radius DiskScaleRadius, with central restoring pressure
- * P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0); the gas beyond x_s = 0.5 ln(P0 / P_ram)
- * scale radii (all of it if P_ram >= P0) is stripped. RamPressureRadius holds the truncation x_t
- * as a ratchet: the gas left fills the truncated disc, and only the gas between x_s and x_t,
- * ColdGas (1 - m(x_s) / m(x_t)) with m(x) the disc mass fraction inside x, is removed, when
- * x_s < x_t. The stripped gas and its metals join the satellite's own CGM (CGMrecipeOn 1 and the
- * satellite's Regime 0) or hot gas, and H2gas and H1gas are fitted into the hydrogen of the cold
- * gas left. Every Type 0 row's RamPressureRadius is reset to -1 (untruncated) at its turn.
+ * Implements SAGE26's ram_pressure_strip_cold_gas for its bulk disc. A live Type 1 satellite inside
+ * its FoF central's Rvir feels the ram pressure P_ram = rho v^2 of the central's hot-phase gas,
+ * where v is its velocity relative to the central and rho the central's HotGas as the singular
+ * isothermal sphere HotGas / (4 pi Rvir r^2) plus its CGMgas in the CGM recipe's profile
+ * (mimic_sage_cgm_gas_density), both at the satellite's physical distance r from the central
+ * (periodic comoving separation times the scale factor of the snapshot being evolved to). The
+ * satellite's cold gas and disc stars are exponential discs of scale radius DiskScaleRadius, with
+ * central restoring pressure P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0); the gas beyond x_s
+ * = 0.5 ln(P0 / P_ram) scale radii (all of it if P_ram >= P0) is stripped. RamPressureRadius holds
+ * the truncation x_t as a ratchet: the gas left fills the truncated disc, and only the gas between
+ * x_s and x_t, ColdGas (1 - m(x_s) / m(x_t)) with m(x) the disc mass fraction inside x, is removed,
+ * when x_s < x_t. The stripped gas and its metals join the satellite's own CGM (the satellite's
+ * Regime 0) or hot gas, and H2gas and H1gas are fitted into the hydrogen of the cold gas left.
+ * Every Type 0 row's RamPressureRadius is reset to -1 (untruncated) at its turn.
  *
- * The required parameter RamPressureStrippingOn (0 or 1) switches the stripping; at 0 the module
- * strips nothing, and at 1 init refuses a pipeline without sage26rate_set_disk_scale_radius in
- * pre_timestep. CGMrecipeOn (0 or 1) selects the destination.
+ * init() refuses a pipeline without sage26rate_set_disk_scale_radius in pre_timestep.
  *
  * Reference: Gunn & Gott (1972); Stevens et al. (2016)
  *
@@ -32,7 +29,6 @@
 
 #include "error.h"
 #include "globals.h"
-#include "module_system/parameter_helpers.h"
 #include "shared/metallicity.h"
 #include "shared/sage_cgm_routing.h"
 #include "shared/sage_cooling_physics.h"
@@ -42,20 +38,13 @@
 #include "types.h"
 
 // ============================================================================
-// MODULE PARAMETERS
+// CONSTANTS
 // ============================================================================
 
 #define MODULE_NAME "sage26rate_ram_pressure_stripping"
 
 /* RamPressureRadius of a disc no ram pressure has truncated */
 #define RAM_PRESSURE_RADIUS_UNTRUNCATED -1.0f
-
-/* SAGE26's RamPressureStrippingOn (0 off, 1 on), required and checked at init */
-static int RAM_PRESSURE_STRIPPING_ON;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas destination, 1 regime-aware CGM destination), required and
- * checked at init */
-static int CGM_RECIPE_ON;
 
 // ============================================================================
 // PHYSICS HELPERS
@@ -88,35 +77,16 @@ static double satellite_radius(const struct Halo *central, const struct Halo *sa
 // ============================================================================
 
 int sage26rate_ram_pressure_stripping_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("RamPressureStrippingOn", RAM_PRESSURE_STRIPPING_ON);
-  if (RAM_PRESSURE_STRIPPING_ON != 0 && RAM_PRESSURE_STRIPPING_ON != 1) {
-    ERROR_LOG("%s: RamPressureStrippingOn = %d is not supported: the package accepts only 0 (no "
-              "ram-pressure stripping) and 1 (ram-pressure stripping of satellites' cold gas)",
-              MODULE_NAME, RAM_PRESSURE_STRIPPING_ON);
-    return -1;
-  }
-
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-
   // Every DiskScaleRadius is 0 without its producer, and then nothing is stripped
-  if (RAM_PRESSURE_STRIPPING_ON == 1 &&
-      !module_configured_in_phase("sage26rate_set_disk_scale_radius", MimicConfig.pre_timestep,
+  if (!module_configured_in_phase("sage26rate_set_disk_scale_radius", MimicConfig.pre_timestep,
                                   MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO)) {
-    ERROR_LOG(
-        "%s: RamPressureStrippingOn 1 requires sage26rate_set_disk_scale_radius in pre_timestep "
-        "as process_full_halo: every DiskScaleRadius would be 0 and nothing stripped",
-        MODULE_NAME);
+    ERROR_LOG("%s requires sage26rate_set_disk_scale_radius in pre_timestep "
+              "as process_full_halo: every DiskScaleRadius would be 0 and nothing stripped",
+              MODULE_NAME);
     return -1;
   }
 
   VERBOSE_LOG("SAGE ram-pressure stripping module initialized");
-  VERBOSE_LOG("  RamPressureStrippingOn = %d", RAM_PRESSURE_STRIPPING_ON);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
-
   return 0;
 }
 
@@ -146,7 +116,7 @@ int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct 
   }
 
   // Only a live Type 1 satellite is stripped; orphans keep their cold gas
-  if (RAM_PRESSURE_STRIPPING_ON == 0 || halo->Type != 1) {
+  if (halo->Type != 1) {
     return 0;
   }
 
@@ -223,7 +193,7 @@ int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct 
     metals = sat->MetalsColdGas;
 
   // The gas and its metals join the satellite's own hot-phase reservoir
-  const int to_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, sat->Regime);
+  const int to_cgm = mimic_sage_cgm_reservoir_selected(sat->Regime);
   double *const hot_gas = to_cgm ? &sat->CGMgas : &sat->HotGas;
   double *const hot_metals = to_cgm ? &sat->MetalsCGMgas : &sat->MetalsHotGas;
   if (stripped >= sat->ColdGas) {
@@ -237,7 +207,7 @@ int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct 
   *hot_gas += stripped;
   *hot_metals += metals;
 
-  // H2gas and H1gas fitted into the hydrogen of the cold gas left, under every prescription
+  // H2gas and H1gas fitted into the hydrogen of the cold gas left
   mimic_sage_clamp_phases_to_hydrogen(sat, NULL);
 
   return 0;

@@ -5,11 +5,11 @@
  *
  * Samples the disk star-formation history, then commits the substep's disk star formation
  * (NewStellarMass, with recycling) and supernova feedback (reheated and ejected mass, to the FoF
- * central's CGM pair with CGMrecipeOn 1 and the central's Regime 0, its hot pair otherwise).
+ * central's CGM pair with the central's Regime 0, its hot pair otherwise).
  * Implements the commit stage of SAGE26's starformation_and_feedback, through the shared
  * update_from_star_formation and update_from_feedback (shared/sage_sf_feedback_physics.h).
  *
- * Under every SFprescription each commit fits H2gas and H1gas into the hydrogen of the remaining
+ * Each commit fits H2gas and H1gas into the hydrogen of the remaining
  * cold gas: H2gas capped at it, H1gas at what is left of it. NewStellarMass is left for
  * sage26rate_apply_metal_enrichment, which applies the disk yield after the disk-instability chain.
  * A row whose FFBRegime is 1 is left to sage26rate_ffb_star_formation: this step writes nothing on
@@ -33,8 +33,6 @@
 #include "module_registry.h"
 #include "types.h"
 #include "shared/metallicity.h"
-#include "shared/sage_cgm_routing.h"
-#include "shared/sage_h2_physics.h"
 #include "shared/sage_sf_feedback_physics.h"
 #include "shared/sage_sfr_history.h"
 #include "shared/time_parity.h"
@@ -46,10 +44,6 @@
 // ============================================================================
 
 static double RECYCLE_FRACTION;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and checked at
- * init, which with the FoF central's Regime selects the feedback's pair */
-static int CGM_RECIPE_ON;
 
 /* True when sage26rate_calculate_supernova_feedback is configured; it then owns the cold-gas cap */
 static bool SUPERNOVA_CALCULATOR_PRESENT;
@@ -85,12 +79,6 @@ static int sample_disk_history(const struct ModuleContext *ctx, const struct Hal
 int sage26rate_apply_star_formation_supernova_init(void) {
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RecycleFraction", RECYCLE_FRACTION, 0.0, 1.0,
                                     "recycle fraction");
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on("sage26rate_apply_star_formation_supernova",
-                                        CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
 
   /* Dependency checks: this is an infrastructure apply step that must follow
    * its SF/SN prescription modules. */
@@ -139,7 +127,6 @@ int sage26rate_apply_star_formation_supernova_init(void) {
 
   VERBOSE_LOG("SAGE SF/SN apply step module initialized");
   VERBOSE_LOG("  RecycleFraction = %.3f", RECYCLE_FRACTION);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
 
   return 0;
 }
@@ -241,10 +228,8 @@ int sage26rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
     reheated_mass = gal->ColdGas;
   }
 
-  /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair
-   * with CGMrecipeOn 1 */
-  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity,
-                                  CGM_RECIPE_ON, NULL);
+  /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair */
+  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity, NULL);
 
   // ========================================================================
   // CLEANUP: Zero out consumed SN transport properties

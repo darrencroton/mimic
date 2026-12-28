@@ -2,11 +2,10 @@
  * @file sage_agn_physics.h
  * @brief SAGE26's black-hole growth and quasar-mode wind (grow_black_hole, quasar_mode_wind)
  *
- * Implements SAGE26's grow_black_hole and quasar_mode_wind for CGMrecipeOn 0 or 1 and
- * SFprescription 0 or 1. Three package callers use them, as SAGE26 calls grow_black_hole from
- * three places: sage26rate_quasar_mode for a merger and for a disk instability (through the
- * UnstableDiskGasFraction hand-off), and the collisional burst's post-minor-merger instability
- * recheck in shared/sage_starburst_physics.h.
+ * Implements SAGE26's grow_black_hole and quasar_mode_wind. Three package callers use them, as
+ * SAGE26 calls grow_black_hole from three places: sage26rate_quasar_mode for a merger and for a
+ * disk instability (through the UnstableDiskGasFraction hand-off), and the collisional burst's
+ * post-minor-merger instability recheck in shared/sage_starburst_physics.h.
  *
  * grow_black_hole, for a galaxy with positive ColdGas:
  *
@@ -14,8 +13,8 @@
  *     BHaccrete = min(BHaccrete, ColdGas)
  *     BlackHoleMass += BHaccrete; ColdGas -= BHaccrete;
  *     MetalsColdGas -= Z_cold * BHaccrete, floored at 0
- *     if SFprescription != 0 && != 2: H2gas, then H1gas, fitted into the hydrogen of the
- *         remaining cold gas (mimic_sage_clamp_phases_to_hydrogen)
+ *     H2gas, then H1gas, fitted into the hydrogen of the remaining cold gas
+ *         (mimic_sage_clamp_phases_to_hydrogen)
  *     quasar_mode_wind(BHaccrete)
  *     QuasarModeBHaccretionMass += BHaccrete
  *     if BHaccrete > 0: TimeOfLastQuasarBurst = time
@@ -86,7 +85,7 @@ struct MimicSageQuasarWindLocals {
   double cold_gas_energy; /**< 0.5 * ColdGas * Vvir * Vvir before the cold ejection */
   double cgm_gas_energy;  /**< 0.5 * CGMgas * Vvir * Vvir, CGM pair selected */
   double hot_gas_energy;  /**< 0.5 * HotGas * Vvir * Vvir, hot pair selected */
-  int reservoir_cgm;      /**< 1 if the host's CGM pair was selected (CGMrecipeOn 1, Regime 0) */
+  int reservoir_cgm;      /**< 1 if the host's CGM pair was selected (Regime 0) */
   int ejects_cold;        /**< 1 if quasar_energy > cold_gas_energy */
   int ejects_selected;    /**< 1 if quasar_energy > cold_gas_energy + the selected pair's
                                energy */
@@ -104,8 +103,7 @@ struct MimicSageBlackHoleLocals {
   int coldgas_positive;      /**< 1 if ColdGas > 0.0 */
   int accretion_cap_binds;   /**< 1 if BHaccrete > ColdGas */
   int metals_floor_binds;    /**< 1 if MetalsColdGas < 0.0 after the debit */
-  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen clamp; clamp_ran
-                                                        is its guard, SFprescription != 0 && != 2 */
+  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen clamp */
   struct MimicSageQuasarWindLocals wind;           /**< the wind the growth calls */
 };
 
@@ -126,25 +124,21 @@ static inline void mimic_sage_quasar_wind_locals_reset(struct MimicSageQuasarWin
  * @brief SAGE26's quasar_mode_wind
  *
  * Ejects the host's whole cold gas when the wind energy exceeds its cold binding energy, zeroing
- * its H2gas and H1gas under every prescription, and then its whole selected pair (the CGM pair
- * with CGMrecipeOn 1 and the HOST's own Regime 0, the hot pair otherwise) when the wind energy
- * exceeds the ORIGINAL cold binding energy plus that pair's binding energy, both into the host's
- * own EjectedGas, with their metals. No guard on the accreted mass, the efficiency or Vvir:
- * SAGE26 has none.
+ * its H2gas and H1gas, and then its whole selected pair (the CGM pair with the HOST's own Regime
+ * 0, the hot pair otherwise) when the wind energy exceeds the ORIGINAL cold binding energy plus
+ * that pair's binding energy, both into the host's own EjectedGas, with their metals. No guard on
+ * the accreted mass, the efficiency or Vvir: SAGE26 has none.
  *
  * @param halo                    Halo holding the wind host (SAGE26's gal); its float Vvir and its
  *                                galaxy's Regime are read
  * @param bh_accrete              The accreted mass (SAGE26's BHaccrete), 1e10 Msun/h
  * @param quasar_mode_efficiency  QuasarModeEfficiency
  * @param ctx                     Module context with UnitVelocity_in_cm_per_s
- * @param cgm_recipe_on           CGMrecipeOn (0 or 1), which with the host's Regime selects the
- *                                pair of the second test
  * @param locals                  Optional (NULL in production): receives the call's locals
  */
 static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double bh_accrete,
                                                 const double quasar_mode_efficiency,
                                                 const struct ModuleContext *ctx,
-                                                const int cgm_recipe_on,
                                                 struct MimicSageQuasarWindLocals *locals) {
   mimic_sage_quasar_wind_locals_reset(locals);
   /* Calling-contract guards only: SAGE26 is always called with a galaxy and its run
@@ -171,13 +165,13 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
 
     gal->ColdGas = 0.0;
     gal->MetalsColdGas = 0.0;
-    // The cold gas is gone, so its hydrogen phases go with it, under every prescription
+    // The cold gas is gone, so its hydrogen phases go with it
     gal->H2gas = gal->H1gas = 0.0f;
   }
 
   /* The WIND HOST's own Regime selects the pair; the test adds the ORIGINAL cold binding energy
    * and compares the unreduced wind energy */
-  const int reservoir_cgm = mimic_sage_cgm_reservoir_selected(cgm_recipe_on, gal->Regime);
+  const int reservoir_cgm = mimic_sage_cgm_reservoir_selected(gal->Regime);
   double cgm_gas_energy = NAN;
   double hot_gas_energy = NAN;
   int ejects_selected;
@@ -218,7 +212,7 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
  * @brief SAGE26's grow_black_hole
  *
  * Accretes cold gas onto the black hole, fits H2gas and H1gas into the hydrogen of the remaining
- * cold gas for SFprescription 1, runs the quasar wind with the accreted mass, adds it to
+ * cold gas, runs the quasar wind with the accreted mass, adds it to
  * QuasarModeBHaccretionMass and, when it is positive, records `time` as the galaxy's
  * TimeOfLastQuasarBurst (a float store). A galaxy with no positive ColdGas is left untouched. No
  * guard on the trigger, the growth rate or Vvir: SAGE26 has none, so a zero ratio accretes zero,
@@ -232,18 +226,15 @@ static inline void mimic_apply_quasar_mode_wind(struct Halo *halo, const double 
  * @param black_hole_growth_rate  BlackHoleGrowthRate
  * @param quasar_mode_efficiency  QuasarModeEfficiency, for the wind
  * @param ctx                     Module context with UnitVelocity_in_cm_per_s, for the wind
- * @param sf_prescription         SFprescription (0 or 1), which selects the hydrogen cap
- * @param cgm_recipe_on           CGMrecipeOn (0 or 1), passed to the wind, whose second test
- *                                selects the host's CGM or hot pair by it and the host's Regime
  * @param locals                  Optional (NULL in production): receives the call's locals
  * @return The accreted mass, 0.0 where ColdGas is not positive
  */
-static inline double
-mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const double time,
-                              const double black_hole_growth_rate,
-                              const double quasar_mode_efficiency, const struct ModuleContext *ctx,
-                              const int sf_prescription, const int cgm_recipe_on,
-                              struct MimicSageBlackHoleLocals *locals) {
+static inline double mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio,
+                                                   const double time,
+                                                   const double black_hole_growth_rate,
+                                                   const double quasar_mode_efficiency,
+                                                   const struct ModuleContext *ctx,
+                                                   struct MimicSageBlackHoleLocals *locals) {
   if (locals != NULL) {
     locals->bh_accrete_pre_cap = NAN;
     locals->bh_accrete = NAN;
@@ -251,7 +242,6 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
     locals->coldgas_positive = -1;
     locals->accretion_cap_binds = -1;
     locals->metals_floor_binds = -1;
-    locals->hydrogen_caps.clamp_ran = -1;
     locals->hydrogen_caps.max_h = NAN;
     locals->hydrogen_caps.h2_cap_binds = -1;
     locals->hydrogen_caps.h1_cap_binds = -1;
@@ -294,15 +284,11 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
   if (metals_floor_binds) {
     gal->MetalsColdGas = 0.0;
   }
-  /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas;
-   * SAGE26 writes the guard inline as SFprescription != 0 && != 2 */
-  struct MimicSageHydrogenCapLocals hydrogen_caps = {0, NAN, -1, -1};
-  hydrogen_caps.clamp_ran = sf_prescription != 0 && sf_prescription != 2;
-  if (hydrogen_caps.clamp_ran) {
-    mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
-  }
+  /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas */
+  struct MimicSageHydrogenCapLocals hydrogen_caps;
+  mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
 
-  mimic_apply_quasar_mode_wind(halo, bh_accrete, quasar_mode_efficiency, ctx, cgm_recipe_on,
+  mimic_apply_quasar_mode_wind(halo, bh_accrete, quasar_mode_efficiency, ctx,
                                locals != NULL ? &locals->wind : NULL);
 
   gal->QuasarModeBHaccretionMass += bh_accrete;

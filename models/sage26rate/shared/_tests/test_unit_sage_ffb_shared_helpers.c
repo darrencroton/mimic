@@ -34,7 +34,7 @@
  *   block is the plain multiply ColdGas * 0.74
  * Disk yield:
  * - test_yield_above_floor_routing: the retained metals to the cold gas, the escaping metals to the
- *   central's selected metals by CGMrecipeOn and the CENTRAL's Regime, with retained and escaping
+ *   central's selected metals by the CENTRAL's Regime, with retained and escaping
  *   amounts that differ (FracZleaveDisk 0.25), the central's float Mvir in the scale, the stars the
  *   argument (NewStellarMass not read or written)
  * - test_yield_below_floor: ColdGas at or below 1e-8: all of Yield * stars to the central's
@@ -75,7 +75,7 @@ static int same_f32(const float a, const float b) { return memcmp(&a, &b, sizeof
 // FFB FEEDBACK BUDGET
 // ============================================================================
 
-/** SAGE26's compute_sn_feedback_ffb with FIREmodeOn 1, written out; `balance` instead scales
+/** SAGE26's compute_sn_feedback_ffb, written out; `balance` instead scales
  *  stars and reheated mass together when their sum exceeds the cold gas (the main path's
  *  balance), to show that an input discriminates */
 struct ffb_expected {
@@ -388,47 +388,44 @@ static int test_yield_above_floor_routing(void) {
   /* Yield 0.25, FracZleaveDisk 0.25, central Mvir 0 (exp(-0) = 1): FracZleaveDiskVal 0.25,
    * retained 0.25 * 0.75 * 1 = 0.1875, escaping 0.25 * 0.25 * 1 = 0.0625 */
   static const struct {
-    int cgm_recipe_on, regime, to_cgm;
-  } runs[3] = {{1, 0, 1}, {1, 1, 0}, {0, 0, 0}};
-  for (int k = 0; k < 3; k++) {
+    int regime, to_cgm;
+  } runs[2] = {{0, 1}, {1, 0}};
+  for (int k = 0; k < 2; k++) {
     char msg[160];
     struct GalaxyData gal = yield_galaxy(1.0f, 1 - runs[k].regime);
     struct GalaxyData central = yield_galaxy(1.0f, runs[k].regime);
     struct MimicSageDiskYieldLocals l;
-    mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 1.0, 0.25, 0.25, runs[k].cgm_recipe_on, &l);
-    snprintf(msg, sizeof(msg), "CGMrecipeOn %d, central Regime %d: retained metals to the cold gas",
-             runs[k].cgm_recipe_on, runs[k].regime);
+    mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 1.0, 0.25, 0.25, &l);
+    snprintf(msg, sizeof(msg), "central Regime %d: retained metals to the cold gas",
+             runs[k].regime);
     TEST_ASSERT(gal.MetalsColdGas == 0.5f + 0.1875f, msg);
     snprintf(msg, sizeof(msg),
-             "CGMrecipeOn %d, central Regime %d: the forming galaxy's own hot and CGM metals "
+             "central Regime %d: the forming galaxy's own hot and CGM metals "
              "untouched",
-             runs[k].cgm_recipe_on, runs[k].regime);
+             runs[k].regime);
     TEST_ASSERT(gal.MetalsHotGas == 0.25f && gal.MetalsCGMgas == 0.125f, msg);
-    snprintf(msg, sizeof(msg),
-             "CGMrecipeOn %d, central Regime %d: NewStellarMass neither read nor written",
-             runs[k].cgm_recipe_on, runs[k].regime);
+    snprintf(msg, sizeof(msg), "central Regime %d: NewStellarMass neither read nor written",
+             runs[k].regime);
     TEST_ASSERT(gal.NewStellarMass == 99.0f, msg);
     if (runs[k].to_cgm) {
       snprintf(msg, sizeof(msg),
-               "CGMrecipeOn %d, central Regime %d: CGMrecipeOn 1, central Regime 0: escaping "
+               "central Regime %d: escaping "
                "metals to the central's CGM metals",
-               runs[k].cgm_recipe_on, runs[k].regime);
+               runs[k].regime);
       TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.0625f && central.MetalsHotGas == 0.25f, msg);
     } else {
-      snprintf(msg, sizeof(msg),
-               "CGMrecipeOn %d, central Regime %d: escaping metals to the central's hot metals",
-               runs[k].cgm_recipe_on, runs[k].regime);
+      snprintf(msg, sizeof(msg), "central Regime %d: escaping metals to the central's hot metals",
+               runs[k].regime);
       TEST_ASSERT(central.MetalsHotGas == 0.25f + 0.0625f && central.MetalsCGMgas == 0.125f, msg);
     }
-    snprintf(msg, sizeof(msg),
-             "CGMrecipeOn %d, central Regime %d: the central's other fields untouched",
-             runs[k].cgm_recipe_on, runs[k].regime);
+    snprintf(msg, sizeof(msg), "central Regime %d: the central's other fields untouched",
+             runs[k].regime);
     TEST_ASSERT(central.MetalsColdGas == 0.5f && central.HotGas == 4.0f && central.CGMgas == 2.0f,
                 msg);
     snprintf(msg, sizeof(msg),
-             "CGMrecipeOn %d, central Regime %d: locals: above the floor, FracZleaveDiskVal 0.25, "
+             "central Regime %d: locals: above the floor, FracZleaveDiskVal 0.25, "
              "the selection",
-             runs[k].cgm_recipe_on, runs[k].regime);
+             runs[k].regime);
     TEST_ASSERT(l.coldgas_above_threshold == 1 && same_f64(l.frac_z_leave_disk_val, 0.25) &&
                     l.reservoir_cgm == runs[k].to_cgm,
                 msg);
@@ -439,7 +436,7 @@ static int test_yield_above_floor_routing(void) {
   struct GalaxyData central = yield_galaxy(1.0f, 1);
   struct MimicSageDiskYieldLocals l;
   const float mvir = 12.3f;
-  mimic_sage_apply_disk_yield(&gal, &central, mvir, 1.0, 0.25, 0.25, 1, &l);
+  mimic_sage_apply_disk_yield(&gal, &central, mvir, 1.0, 0.25, 0.25, &l);
   const double frac = 0.25 * exp(-1.0 * mvir / 30.0);
   const double escaping = 0.25 * frac * 1.0;
   TEST_ASSERT(same_f64(l.frac_z_leave_disk_val, frac), "the central's float Mvir in the scale");
@@ -455,7 +452,7 @@ static int test_yield_below_floor(void) {
     struct GalaxyData gal = yield_galaxy(colds[k], 0);
     struct GalaxyData central = yield_galaxy(1.0f, 0);
     struct MimicSageDiskYieldLocals l;
-    mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 2.0, 0.25, 0.25, 1, &l);
+    mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 2.0, 0.25, 0.25, &l);
     snprintf(msg, sizeof(msg), "ColdGas = %g: ColdGas <= 1e-8: the cold metals untouched",
              colds[k]);
     TEST_ASSERT(gal.MetalsColdGas == 0.5f, msg);
@@ -485,7 +482,7 @@ static int test_yield_fused_retained(void) {
   struct GalaxyData gal = yield_galaxy(1.0f, 0);
   gal.MetalsColdGas = metals;
   struct GalaxyData central = yield_galaxy(1.0f, 0);
-  mimic_sage_apply_disk_yield(&gal, &central, 0.0f, stars, yield, 0.0, 1, NULL);
+  mimic_sage_apply_disk_yield(&gal, &central, 0.0f, stars, yield, 0.0, NULL);
   TEST_ASSERT(same_f64(gal.MetalsColdGas, fused),
               "SAGE parity: the retained metals are one fused multiply-add");
   return TEST_PASS;

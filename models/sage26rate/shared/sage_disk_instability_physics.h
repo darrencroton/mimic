@@ -58,20 +58,20 @@ struct MimicSageInstabilityLocals {
  * BulgeMass, MetalsBulgeMass and InstabilityBulgeMass exactly as SAGE26 does, with no cap on the
  * transferred mass, BulgeMass clamped to StellarMass after its addition and MetalsBulgeMass not
  * clamped, then updates the instability-bulge radius from the disk radius saved before the
- * transfer (a no-op in BulgeSizeOn 0), and returns the unstable cold-gas fraction where SAGE26's
+ * transfer, and returns the unstable cold-gas fraction where SAGE26's
  * gas branch is taken.
  *
  * @param halo                     Halo holding the galaxy (its own Vmax is read)
- * @param ctx                      Module context with the gravitational constant G
+ * @param ctx                      Module context with the gravitational constant G and Hubble_h
  * @param star_forming_disk_factor SAGE26's TOOMRE_DISK_FACTOR, 3.0; the run files'
  *                                 StarFormingDiskFactor
- * @param sizes                    The bulge-size configuration (BulgeSizeOn, Hubble_h)
  * @param locals                   Optional (NULL allowed): receives SAGE26's locals
  * @return unstable_gas / ColdGas where unstable_gas > 0 and ColdGas > 0, else 0.0
  */
-static inline double mimic_sage_check_disk_instability_with_sizes(
-    struct Halo *halo, const struct ModuleContext *ctx, const double star_forming_disk_factor,
-    const struct MimicSageBulgeSize *sizes, struct MimicSageInstabilityLocals *locals) {
+static inline double mimic_sage_check_disk_instability(struct Halo *halo,
+                                                       const struct ModuleContext *ctx,
+                                                       const double star_forming_disk_factor,
+                                                       struct MimicSageInstabilityLocals *locals) {
   if (locals != NULL) {
     locals->diskmass = NAN;
     locals->mcrit = NAN;
@@ -82,7 +82,7 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
   }
   /* Calling-contract guards: SAGE26 is always called with a galaxy and a positive G */
   if (halo == NULL || halo->galaxy == NULL || ctx == NULL || ctx->params == NULL ||
-      ctx->params->G <= 0.0 || sizes == NULL) {
+      ctx->params->G <= 0.0) {
     return 0.0;
   }
 
@@ -140,9 +140,9 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
       }
       gal->MetalsBulgeMass = fma(metallicity, unstable_stars, gal->MetalsBulgeMass);
 
-      /* The instability-bulge radius follows the three stores; with BulgeSizeOn 0 it
-       * returns at once and every bulge radius keeps its value */
-      mimic_sage_update_instability_bulge_radius(gal, unstable_stars, old_disk_radius, sizes, NULL);
+      // The instability-bulge radius follows the three stores
+      mimic_sage_update_instability_bulge_radius(gal, unstable_stars, old_disk_radius,
+                                                 ctx->params->Hubble_h, NULL);
 
       DEBUG_LOG("Halo %lld: Disk unstable - transferred %.3e to bulge", halo->HaloNr,
                 unstable_stars);
@@ -165,23 +165,20 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
 /**
  * @brief Apply SAGE26's disk-instability stellar transfer and return the unstable gas fraction
  *
- * mimic_sage_check_disk_instability_with_sizes() without its locals; the entry point
+ * mimic_sage_check_disk_instability() without its locals; the entry point
  * sage26rate_disk_instability uses. The burst transaction's post-minor-merger recheck
- * (sage_starburst_physics.h) calls mimic_sage_check_disk_instability_with_sizes() directly,
+ * (sage_starburst_physics.h) calls mimic_sage_check_disk_instability() directly,
  * for its locals' record of whether SAGE26's gas branch is taken.
  *
  * @param halo                     Halo holding the galaxy
- * @param ctx                      Module context with the gravitational constant G
+ * @param ctx                      Module context with the gravitational constant G and Hubble_h
  * @param star_forming_disk_factor SAGE26's TOOMRE_DISK_FACTOR, 3.0
- * @param sizes                    The bulge-size configuration (BulgeSizeOn, Hubble_h)
  * @return The unstable cold-gas fraction where SAGE26's gas branch is taken, else 0.0
  */
 static inline double mimic_sage_apply_disk_instability(struct Halo *halo,
                                                        const struct ModuleContext *ctx,
-                                                       const double star_forming_disk_factor,
-                                                       const struct MimicSageBulgeSize *sizes) {
-  return mimic_sage_check_disk_instability_with_sizes(halo, ctx, star_forming_disk_factor, sizes,
-                                                      NULL);
+                                                       const double star_forming_disk_factor) {
+  return mimic_sage_check_disk_instability(halo, ctx, star_forming_disk_factor, NULL);
 }
 
 #endif /* MIMIC_SHARED_SAGE_DISK_INSTABILITY_PHYSICS_H */

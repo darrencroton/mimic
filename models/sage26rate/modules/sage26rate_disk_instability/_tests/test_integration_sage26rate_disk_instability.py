@@ -5,8 +5,8 @@ sage26rate_disk_instability - Integration Test
 Validates the disk instability module through one real Mimic run on the committed test trees, in a
 pipeline that supplies the disks an instability needs.
 
-The supply pipeline (CGMrecipeOn 0, SFprescription 0): infall supplies the hot gas, cooling the
-cold gas, and the star-formation chain the stellar disk; sage26rate_disk_instability then moves the
+The supply pipeline: infall supplies the gas to each central's hot or CGM reservoir by its regime,
+the regime-aware cooling the cold gas, and the star-formation chain the stellar disk; sage26rate_disk_instability then moves the
 stars of unstable disks to the bulge. Disk instability alone would act on empty galaxies and write
 zeros, so no case runs it that way. The run is configured once and shared by the cases.
 
@@ -47,12 +47,12 @@ SUPPLY_PHASES = {
     "pre_timestep": [
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
         ("sage26rate_reionization", "process_full_halo"),
+        ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
     "galaxy_physics": [
         ("sage26rate_apply_infall", "process_full_halo"),
-        ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage26rate_apply_cooling", "process_by_galaxy"),
+        ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         ("sage26rate_calculate_star_formation", "process_by_galaxy"),
         ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
         ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -63,27 +63,17 @@ SUPPLY_PHASES = {
     "post_timestep": [],
 }
 SUPPLY_PARAMS = {
-    "BulgeSizeOn": 0,
     "StarFormingDiskFactor": 3.0,
-    "SFprescription": 0,
-    "CGMrecipeOn": 0,
+    "MShockMsun": 6.0e11,
+    "RadioModeEfficiency": 0.0584,
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
-    "H2RadialIntegrationOn": 1,
-    "H2RadialNBins": 25,
-    "H2RadialRMaxFactor": 5.0,
     "SfrEfficiency": 0.02,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "SupernovaRecipeOn": 1,
-    "DiskInstabilityOn": 1,
-    "DarkSAGEMode": 0,
-    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
-    "FIREmodeOn": 0,
     "RecycleFraction": 0.43,
     "Yield": 0.025,
     "FracZleaveDisk": 0.0,

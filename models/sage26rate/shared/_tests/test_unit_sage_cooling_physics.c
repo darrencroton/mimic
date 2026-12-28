@@ -21,10 +21,10 @@
  * - test_streams_refuse_snapshot_outside_table: a snapshot outside the redshift table is refused,
  *   by the helper and through the streams
  * - test_streams_none_without_halo_mass: a hot-regime galaxy with Mvir <= 0 gets no cold stream
- * - test_hot_budget_times_in_gyr_per_h: the hot budget stores tcool and tff in Gyr/h, both paths
+ * - test_hot_budget_times_in_gyr_per_h: the hot budget stores tcool and tff in Gyr/h
  * - test_hot_budget_rcool_ratio_reset_on_early_returns: RcoolToRvir is -1 after the outer guard
  *   and the lambda <= 0 early return, and rcool / Rvir on the tail
- * - test_hot_budget_density_carries_one_h: rho_rcool carries 1/h; rcool, static cooling follow
+ * - test_hot_budget_density_carries_one_h: rho_rcool carries 1/h; rcool, hot-halo cooling follow
  * - test_cgm_cooling_profile_and_times: the bulk CGM profile chain, diagnostics and uncapped mass
  * - test_cgm_cooling_time_carries_one_h: the CGM tcool carries 1/h, tff does not; the mass follows
  * - test_cgm_cooling_guard_cap_and_floor: the lambda > 0 guard, the CGMgas cap and the zero floor
@@ -38,7 +38,7 @@
  * - test_hot_agn_rheat_ratchets_past_rvir: with rcool > Rvir the ratchet raises Rheat above Rvir
  * - test_hot_agn_radio_accretion_outputs: the accretion after and before the heating cap
  * - test_hot_recipe_stream_rates_applied: capped, AGN-suppressed cold streams return the applied
- *   mdot rates, and the CGMrecipeOn 0 rapid branch leaves them 0
+ *   mdot rates
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -69,7 +69,7 @@ static int failed = 0;
 static int load_cooling_tables(void) {
   memset(&MimicConfig, 0, sizeof(MimicConfig));
   return cooling_tables_init(MIMIC_COMPILED_MODEL_PATH
-                             "/modules/sage26rate_calculate_cooling_budget/CoolFunctions");
+                             "/modules/sage26rate_regime_aware_cooling/CoolFunctions");
 }
 
 /* SAGE26's literal clustering tables, copied independently of the package */
@@ -257,10 +257,10 @@ int test_streams_sigmoid_from_current_snapshot(void) {
   const double dt = 1.0e-4;
   struct MimicSageHotCoolingLocals l;
   double cooling = -1.0;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            6.0e11, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 6.0e11,
+                                            &l, &cooling) == 0,
               "the streams accept a snapshot inside the table");
-  TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS, "CGMrecipeOn 1 takes the streams");
+  TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, "the tail, with the streams");
 
   /* SAGE26's stream chain, inline */
   const float rvir = 0.1f, vvir = 200.0f, mvir = 100.0f;
@@ -337,8 +337,8 @@ int test_streams_cutoff_equality(void) {
 
   struct MimicSageHotCoolingLocals l;
   double cooling;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            mshock, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, mshock,
+                                            &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.fMstar == fMstar && l.stream.M_shock == fMstar,
               "the equality is reached: fMstar and M_shock both equal the inline fMstar");
@@ -351,8 +351,8 @@ int test_streams_cutoff_equality(void) {
     above = nextafter(above, INFINITY);
   }
   setup_stream_galaxy(&halo, &gal, 1.0);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            above, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, above,
+                                            &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.M_shock == above * 0.73 / 1.0e10 && above * 0.73 / 1.0e10 > fMstar &&
                   l.stream.cutoff == 0 && l.stream.f_stream > 0.0,
@@ -367,7 +367,7 @@ int test_streams_cutoff_equality(void) {
     unit = nextafter(unit, INFINITY);
   }
   setup_stream_galaxy(&halo, &gal, 0.5);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1, unit,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, unit,
                                             &l, &cooling) == 0,
               "call succeeds");
   const double fMstar_half = 3.0 * (test_exp10(TEST_MSTAR_MILL[1]) * 0.73 / 1.0e10); /* z = 0.5 */
@@ -398,8 +398,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
   TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
 
   setup_stream_galaxy(&halo, &gal, 0.5);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            1.0e-25, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1.0e-25,
+                                            &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.exponent_capped_high == 1 && l.stream.exponent == 300.0,
               "the exponent is clamped to 300");
@@ -408,8 +408,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
 
   setup_stream_galaxy(&halo, &gal, 0.0);
   halo.Mvir = 1.0e-30;
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            1.37e50, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1.37e50,
+                                            &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.ratio > 0.0 && l.stream.exponent_capped_low == 1 &&
                   l.stream.exponent == -300.0,
@@ -417,8 +417,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
   TEST_ASSERT(l.stream.cutoff == 0 && l.stream.f_stream == 1.0, "f_stream is 1");
 
   setup_stream_galaxy(&halo, &gal, 1.0);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            1.0e300, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1.0e300,
+                                            &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.ratio == 0.0 && l.stream.ratio_nonpositive == 1, "ratio underflows to 0");
   TEST_ASSERT(l.stream.f_stream == 1.0 && l.stream.mdot_cool == 0.0f,
@@ -436,9 +436,8 @@ int test_streams_exponent_clamps_and_nonpositive_ratio(void) {
  *
  * Expected: the redshift helper returns -1 and leaves its output untouched for snapshot 64
  * (Snaplistlen 64), -1, and a NULL configuration, and the table's first and last entries for 0 and
- * 63; with a positive dt and the current snapshot 64 or -1 the CGMrecipeOn 1 budget returns -1
- * although the galaxy's stored SnapNum 40 is inside the table; CGMrecipeOn 0 does not read the
- * table and accepts the same snapshot.
+ * 63; with a positive dt and the current snapshot 64 or -1 the budget returns -1 although
+ * the galaxy's stored SnapNum 40 is inside the table.
  */
 int test_streams_refuse_snapshot_outside_table(void) {
   struct Halo halo;
@@ -469,7 +468,7 @@ int test_streams_refuse_snapshot_outside_table(void) {
   /* Through the streams: the stored SnapNum 40 is inside the table, the current snapshot is not */
   halo.dT = 0.01;
   TEST_ASSERT(
-      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 64, 1.0e-4, 1, 6.0e11, &l, &cooling) == -1,
+      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 64, 1.0e-4, 6.0e11, &l, &cooling) == -1,
       "snapshot 64 is outside ZZ: refused");
   /* The refusal state: the path is not evaluated and no stream local was formed */
   struct MimicSageColdStreamLocals no_stream;
@@ -479,21 +478,16 @@ int test_streams_refuse_snapshot_outside_table(void) {
   /* The composed recipe returns 0 on the refusal */
   setup_stream_galaxy(&halo, &gal, 1.0);
   halo.dT = 0.01;
-  const struct MimicSageAgnConfig agn_off = {0, 0.08};
   cooling = -5.0;
-  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, 64, &agn_off, 1, 6.0e11, 1.0e-4,
-                                            &l, NULL, &cooling) == -1 &&
+  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, 64, 0.08, 6.0e11, 1.0e-4, &l, NULL,
+                                            &cooling) == -1 &&
                   cooling == 0.0,
               "the composed recipe refuses with a zero mass");
   setup_stream_galaxy(&halo, &gal, 1.0);
   halo.dT = 0.01;
   TEST_ASSERT(
-      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, -1, 1.0e-4, 1, 6.0e11, &l, &cooling) == -1,
+      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, -1, 1.0e-4, 6.0e11, &l, &cooling) == -1,
       "snapshot -1 is outside ZZ: refused");
-  setup_stream_galaxy(&halo, &gal, 1.0);
-  TEST_ASSERT(
-      mimic_sage_hot_cooling_budget(&halo, &MimicConfig, 64, 1.0e-4, 0, 6.0e11, &l, &cooling) == 0,
-      "CGMrecipeOn 0 reads no redshift");
   cooling_tables_cleanup();
   return TEST_PASS;
 }
@@ -516,8 +510,8 @@ int test_streams_none_without_halo_mass(void) {
   TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
 
   setup_stream_galaxy(&halo, &gal, 3.0);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
-                                            6.0e11, &l, &cooling) == 0,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 6.0e11,
+                                            &l, &cooling) == 0,
               "call succeeds");
   TEST_ASSERT(l.stream.no_halo == 0 && l.stream.f_stream > 0.0,
               "precondition: Mvir 100 at z = 3 has a positive stream fraction");
@@ -538,10 +532,10 @@ int test_streams_none_without_halo_mass(void) {
     setup_stream_galaxy(&halo, &gal, 3.0);
     halo.Mvir = mvirs[k];
     cooling = -1.0;
-    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 1,
+    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt,
                                               6.0e11, &l, &cooling) == 0,
                 "call succeeds");
-    TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS, "the streams branch");
+    TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, "the tail, with the streams");
     TEST_ASSERT(l.stream.f_stream == 0.0 && l.stream.cold_stream_cooling == 0.0 &&
                     l.stream.mdot_stream == 0.0,
                 "no cold stream");
@@ -556,7 +550,7 @@ int test_streams_none_without_halo_mass(void) {
 
 /**
  * @test    test_hot_budget_times_in_gyr_per_h
- * @brief   The hot budget stores tcool and tff in Gyr/h, on both CGMrecipeOn paths
+ * @brief   The hot budget stores tcool and tff in Gyr/h
  *
  * Expected: tcool = float(float(Rvir) / float(Vvir) * UnitTime_in_s / 3.155e16) and
  * tff = float(sqrt(2) * that time * UnitTime_in_s / 3.155e16), the Gyr/h conversion written inline
@@ -577,15 +571,13 @@ int test_hot_budget_times_in_gyr_per_h(void) {
   const float tcool_mass_rate = (float)(code_tcool * 1.0e10 * 3.155e16 / 3.08568e19);
   TEST_ASSERT(tcool_gyr_h != tcool_mass_rate, "precondition: the two conversions differ");
 
-  for (int cgm_recipe_on = 0; cgm_recipe_on <= 1; cgm_recipe_on++) {
-    setup_stream_galaxy(&halo, &gal, 3.0);
-    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                              cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-                "call succeeds");
-    TEST_ASSERT(gal.tcool == tcool_gyr_h, "tcool is Rvir / Vvir in Gyr/h");
-    TEST_ASSERT(gal.tff == tff_gyr_h, "tff is sqrt(2) Rvir / Vvir in Gyr/h");
-    TEST_ASSERT(l.tcool == code_tcool, "the physics keeps the code-unit tcool");
-  }
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                            6.0e11, &l, &cooling) == 0,
+              "call succeeds");
+  TEST_ASSERT(gal.tcool == tcool_gyr_h, "tcool is Rvir / Vvir in Gyr/h");
+  TEST_ASSERT(gal.tff == tff_gyr_h, "tff is sqrt(2) Rvir / Vvir in Gyr/h");
+  TEST_ASSERT(l.tcool == code_tcool, "the physics keeps the code-unit tcool");
 
   cooling_tables_cleanup();
   return TEST_PASS;
@@ -595,7 +587,7 @@ int test_hot_budget_times_in_gyr_per_h(void) {
  * @test    test_hot_budget_rcool_ratio_reset_on_early_returns
  * @brief   The hot budget sets RcoolToRvir to -1 at entry, as SAGE26's cooling_recipe_hot does
  *
- * Expected, on both CGMrecipeOn paths, from a stale RcoolToRvir of -33: HotGas 0 takes the outer
+ * Expected, from a stale RcoolToRvir of -33: HotGas 0 takes the outer
  * guard and leaves -1 (tff untouched); unloaded cooling tables give lambda 0, the lambda <= 0 early
  * return, and leave -1; the loaded tables reach the tail and write float(rcool / float(Rvir)).
  */
@@ -605,48 +597,46 @@ int test_hot_budget_rcool_ratio_reset_on_early_returns(void) {
   struct MimicSageHotCoolingLocals l;
   double cooling;
 
-  for (int cgm_recipe_on = 0; cgm_recipe_on <= 1; cgm_recipe_on++) {
-    const char *row = cgm_recipe_on ? "CGMrecipeOn 1" : "CGMrecipeOn 0";
-    setup_stream_galaxy(&halo, &gal, 3.0);
-    gal.HotGas = 0.0f;
-    ROW_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                             cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-               row, "the outer guard returns 0");
-    ROW_ASSERT(l.path == SAGE_COOLING_PATH_OUTER_GUARD, row, "precondition: the outer guard");
-    ROW_ASSERT(gal.RcoolToRvir == -1.0f && gal.tff == -22.0f, row,
-               "the outer guard leaves RcoolToRvir -1 and tff as it was");
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  gal.HotGas = 0.0f;
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                            6.0e11, &l, &cooling) == 0,
+              "the outer guard returns 0");
+  TEST_ASSERT(l.path == SAGE_COOLING_PATH_OUTER_GUARD, "precondition: the outer guard");
+  TEST_ASSERT(gal.RcoolToRvir == -1.0f && gal.tff == -22.0f,
+              "the outer guard leaves RcoolToRvir -1 and tff as it was");
 
-    cooling_tables_cleanup(); /* unloaded tables return lambda 0 */
-    setup_stream_galaxy(&halo, &gal, 3.0);
-    ROW_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                             cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-               row, "the lambda return returns 0");
-    ROW_ASSERT(l.path == SAGE_COOLING_PATH_LAMBDA && cooling == 0.0, row,
-               "precondition: the lambda <= 0 early return");
-    ROW_ASSERT(gal.RcoolToRvir == -1.0f, row, "the lambda <= 0 early return leaves RcoolToRvir -1");
+  cooling_tables_cleanup(); /* unloaded tables return lambda 0 */
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                            6.0e11, &l, &cooling) == 0,
+              "the lambda return returns 0");
+  TEST_ASSERT(l.path == SAGE_COOLING_PATH_LAMBDA && cooling == 0.0,
+              "precondition: the lambda <= 0 early return");
+  TEST_ASSERT(gal.RcoolToRvir == -1.0f, "the lambda <= 0 early return leaves RcoolToRvir -1");
 
-    ROW_ASSERT(load_cooling_tables() == 0, row, "the cooling tables must load");
-    setup_stream_galaxy(&halo, &gal, 3.0);
-    ROW_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
-                                             cgm_recipe_on, 6.0e11, &l, &cooling) == 0,
-               row, "the tail returns 0");
-    ROW_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, row, "precondition: the tail");
-    ROW_ASSERT(gal.RcoolToRvir == (float)(l.rcool / 0.1f) && gal.RcoolToRvir > 0.0f, row,
-               "the tail writes rcool over the float Rvir");
-    cooling_tables_cleanup();
-  }
+  TEST_ASSERT(load_cooling_tables() == 0, "the cooling tables must load");
+  setup_stream_galaxy(&halo, &gal, 3.0);
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
+                                            6.0e11, &l, &cooling) == 0,
+              "the tail returns 0");
+  TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL, "precondition: the tail");
+  TEST_ASSERT(gal.RcoolToRvir == (float)(l.rcool / 0.1f) && gal.RcoolToRvir > 0.0f,
+              "the tail writes rcool over the float Rvir");
+  cooling_tables_cleanup();
   return TEST_PASS;
 }
 
 /**
  * @test    test_hot_budget_density_carries_one_h
- * @brief   rho_rcool carries SAGE26's factor 1/h, and the cooling radius and static cooling follow
+ * @brief   rho_rcool carries SAGE26's factor 1/h, and the cooling radius and hot-halo cooling
+ * follow
  *
- * Expected, at Hubble_h 0.73 and 0.6774 with CGMrecipeOn 0: rho_rcool = x / tcool * (1.5 * 0.59) /
+ * Expected, at Hubble_h 0.73 and 0.6774: rho_rcool = x / tcool * (1.5 * 0.59) /
  * Hubble_h, rcool = sqrt((HotGas / (4 pi Rvir)) / rho_rcool), RcoolToRvir = float(rcool / Rvir)
- * and, with HotGas 0.01 putting rcool inside Rvir, the static branch's
- * (HotGas / Rvir) * (rcool / (2 tcool)) * dt, each written inline; rcool is sqrt(Hubble_h) times
- * the radius the density without the factor gives, which differs from it.
+ * and, with HotGas 0.01 putting rcool inside Rvir, the hot-halo component's
+ * (1 - f_stream) * (HotGas / Rvir) * (rcool / (2 tcool)) * dt, each written inline; rcool is
+ * sqrt(Hubble_h) times the radius the density without the factor gives, which differs from it.
  */
 int test_hot_budget_density_carries_one_h(void) {
   struct Halo halo;
@@ -662,7 +652,7 @@ int test_hot_budget_density_carries_one_h(void) {
     MimicConfig.Hubble_h = hubble[k];
     gal.HotGas = 0.01f;
     gal.MetalsHotGas = 0.0001f;
-    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt, 0,
+    TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, dt,
                                               6.0e11, &l, &cooling) == 0,
                 "call succeeds");
 
@@ -685,11 +675,12 @@ int test_hot_budget_density_carries_one_h(void) {
     TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL && l.x == x, "the tail, with x");
     TEST_ASSERT(l.rcool == rcool, "rcool from rho_rcool with the factor 1/h");
     TEST_ASSERT(gal.RcoolToRvir == (float)(rcool / rvir), "RcoolToRvir is rcool over float Rvir");
-    TEST_ASSERT(rcool < rvir && l.branch == MIMIC_SAGE_HOT_BRANCH_STATIC,
-                "precondition: rcool inside Rvir takes the static branch");
-    TEST_ASSERT(cooling == (hot / rvir) * (rcool / (2.0 * tcool)) * dt &&
-                    l.cap == MIMIC_SAGE_CAP_NONE,
-                "the static cooling mass from that rcool");
+    TEST_ASSERT(rcool < rvir, "precondition: rcool inside Rvir");
+    const double hot_halo = (1.0 - l.stream.f_stream) * (hot / rvir) * (rcool / (2.0 * tcool)) * dt;
+    TEST_ASSERT(l.stream.hot_halo_cooling == hot_halo && hot_halo > 0.0,
+                "the hot-halo cooling mass from that rcool");
+    TEST_ASSERT(cooling == l.stream.cold_stream_cooling + hot_halo && l.cap == MIMIC_SAGE_CAP_NONE,
+                "the uncapped total");
   }
 
   cooling_tables_cleanup();
@@ -1105,8 +1096,8 @@ static double expected_uncapped_accretion(const double bh, const double x, const
  *
  * A black hole of 1 with x 1 accretes enough that its heating, (1.34e5 / 200)^2 times the
  * accretion, exceeds the cooling mass m 0.5, so the heating cap sets the heating to m and the
- * ratchet sets Rheat = (m / m) * rcool = rcool = 0.5, five times Rvir 0.1, with CGMrecipeOn 1
- * and 0. A galaxy without hot gas and Rheat 0.3 above Rvir keeps 0.3.
+ * ratchet sets Rheat = (m / m) * rcool = rcool = 0.5, five times Rvir 0.1. A galaxy without hot gas
+ * and Rheat 0.3 above Rvir keeps 0.3.
  *
  * Expected: Rheat 0.5 (float) and ratchet_raised; 0.3 kept without hot gas.
  */
@@ -1119,20 +1110,18 @@ int test_hot_agn_rheat_ratchets_past_rvir(void) {
   TEST_ASSERT(coeff * expected_uncapped_accretion(1.0, 1.0, dt, 10.0) > m,
               "precondition: the heating cap binds");
 
-  for (int cgm_recipe_on = 0; cgm_recipe_on <= 1; cgm_recipe_on++) {
-    setup_agn_galaxy(&halo, &gal);
-    const double ret = mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, cgm_recipe_on,
-                                                     dt, m, 1.0, rcool, &al);
-    TEST_ASSERT(ret == m && al.heating == m, "unsuppressed, and the heating capped to the mass");
-    TEST_ASSERT(al.ratchet_raised == 1 && gal.Rheat == (float)rcool,
-                "the ratchet raises Rheat to rcool");
-    TEST_ASSERT(gal.Rheat > (float)halo.Rvir, "Rheat exceeds Rvir");
-  }
+  setup_agn_galaxy(&halo, &gal);
+  const double ret =
+      mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 0.08, dt, m, 1.0, rcool, &al);
+  TEST_ASSERT(ret == m && al.heating == m, "unsuppressed, and the heating capped to the mass");
+  TEST_ASSERT(al.ratchet_raised == 1 && gal.Rheat == (float)rcool,
+              "the ratchet raises Rheat to rcool");
+  TEST_ASSERT(gal.Rheat > (float)halo.Rvir, "Rheat exceeds Rvir");
 
   setup_agn_galaxy(&halo, &gal);
   gal.HotGas = 0.0f;
   gal.Rheat = 0.3f;
-  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 1, dt, m, 1.0, rcool, &al);
+  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 0.08, dt, m, 1.0, rcool, &al);
   TEST_ASSERT(al.reservoir_positive == 0 && gal.Rheat == 0.3f,
               "without hot gas Rheat above Rvir is kept");
   return TEST_PASS;
@@ -1161,7 +1150,7 @@ int test_hot_agn_radio_accretion_outputs(void) {
   setup_agn_galaxy(&halo, &gal);
   gal.RadioModeBHaccretionMass = 1.0e-3f;
   gal.RadioModeBHaccretionMassUncapped = 2.0e-3f;
-  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 1, dt, m, 1.0, rcool, &al);
+  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 0.08, dt, m, 1.0, rcool, &al);
   const double uncapped = expected_uncapped_accretion(1.0, 1.0, dt, 10.0);
   const double capped = m / coeff;
   TEST_ASSERT(capped < uncapped, "precondition: the heating cap lowers the accretion");
@@ -1181,7 +1170,7 @@ int test_hot_agn_radio_accretion_outputs(void) {
 
   setup_agn_galaxy(&halo, &gal);
   gal.BlackHoleMass = 1.0e-6f;
-  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 1, dt, m, 1.0, rcool, &al);
+  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 0.08, dt, m, 1.0, rcool, &al);
   const double small = expected_uncapped_accretion((double)1.0e-6f, 1.0, dt, 10.0);
   TEST_ASSERT(coeff * small < m, "precondition: no heating cap");
   TEST_ASSERT(gal.RadioModeBHaccretionMass == (float)small &&
@@ -1190,7 +1179,7 @@ int test_hot_agn_radio_accretion_outputs(void) {
 
   setup_agn_galaxy(&halo, &gal);
   gal.HotGas = 0.0f;
-  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 2, 0.08, 1, dt, m, 1.0, rcool, &al);
+  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 0.08, dt, m, 1.0, rcool, &al);
   TEST_ASSERT(gal.RadioModeBHaccretionMass == 0.0f && gal.RadioModeBHaccretionMassUncapped == 0.0f,
               "no hot gas, no accretion booked");
   return TEST_PASS;
@@ -1206,8 +1195,7 @@ int test_hot_agn_radio_accretion_outputs(void) {
  *
  * Expected: the returned mass (1 - Rheat / rcool) * HotGas; mdot_cool = (hot_halo / dt) * applied
  * and mdot_stream = (cold / dt) * applied, with applied = that mass / (cold + hot_halo), below
- * their pre-cap values. With CGMrecipeOn 0 and dense
- * hot gas (rcool > Rvir, the rapid branch) both rates stay 0.
+ * their pre-cap values.
  */
 int test_hot_recipe_stream_rates_applied(void) {
   struct Halo halo;
@@ -1219,7 +1207,7 @@ int test_hot_recipe_stream_rates_applied(void) {
 
   /* The budget alone gives the stream components and rcool for a 1e-4 substep */
   setup_stream_galaxy(&halo, &gal, 3.0);
-  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4, 1,
+  TEST_ASSERT(mimic_sage_hot_cooling_budget(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 1.0e-4,
                                             6.0e11, &l, &cooling) == 0,
               "the budget succeeds");
   const double dt = 1.0e-4 * 2.0 * 10.0 / cooling; /* twice the substep that would empty HotGas */
@@ -1230,11 +1218,10 @@ int test_hot_recipe_stream_rates_applied(void) {
   MimicConfig.UnitEnergy_in_cgs = 1.989e53;
   gal.BlackHoleMass = 1.0e-6f;
   gal.Rheat = rheat;
-  const struct MimicSageAgnConfig agn = {2, 0.08};
-  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, &agn, 1,
+  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, 0.08,
                                             6.0e11, dt, &l, &al, &cooling) == 0,
               "the recipe succeeds");
-  TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS && l.cap == MIMIC_SAGE_CAP_RESERVOIR &&
+  TEST_ASSERT(l.path == SAGE_COOLING_PATH_TAIL && l.cap == MIMIC_SAGE_CAP_RESERVOIR &&
                   al.suppressed == 1,
               "precondition: the streams, the reservoir cap and the AGN suppression");
   const double cold = l.stream.cold_stream_cooling, hot_halo = l.stream.hot_halo_cooling;
@@ -1248,18 +1235,6 @@ int test_hot_recipe_stream_rates_applied(void) {
               "the mdot rates are SAGE26's applied rates");
   TEST_ASSERT(l.stream.mdot_cool < precap_cool && l.stream.mdot_stream < precap_stream,
               "the applied rates are below the pre-cap rates");
-
-  setup_stream_galaxy(&halo, &gal, 3.0);
-  gal.HotGas = 1.0e4f;
-  gal.MetalsHotGas = 1.0e2f;
-  const struct MimicSageAgnConfig no_agn = {0, 0.0};
-  TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, &no_agn, 0,
-                                            0.0, 1.0e-4, &l, &al, &cooling) == 0,
-              "the CGMrecipeOn 0 recipe succeeds");
-  TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_RAPID && cooling > 0.0,
-              "precondition: the rapid branch cools");
-  TEST_ASSERT(l.stream.mdot_cool == 0.0 && l.stream.mdot_stream == 0.0,
-              "the rapid branch leaves both rates 0");
 
   cooling_tables_cleanup();
   return TEST_PASS;

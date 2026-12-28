@@ -19,8 +19,7 @@
  *     mixed array only the Type 0 halo is processed
  *   - test_disk_radius_null_galaxy: a halo without a galaxy is skipped without ending the loop
  *   - test_central_bulge_radius_sync: after the disk radius is set the central's bulge radii are
- *     synchronised (BulgeSizeOn 0 zeroes them; BulgeSizeOn 3 recombines them reading the new
- *     disk radius)
+ *     synchronised, reading the new disk radius
  *   - test_module_initialization: module_system_init() accepts the module in pre_timestep
  *
  * @author  Mimic Development Team
@@ -42,22 +41,11 @@
 #include <string.h>
 #include <math.h>
 
-/* Shared sage26rate test fixture boilerplate (counters, module registration); this file keeps its
- * own reset_config(), which adds the module's required BulgeSizeOn and DarkSAGEMode at 0 */
-#define SAGE_TEST_LOCAL_RESET_CONFIG
+/* Shared sage26rate test fixture boilerplate (counters, config reset, module registration) */
 #include "modules/_tests/sage_test_fixtures.h"
 
 /** @brief Relative tolerance on DiskScaleRadius: the float store is good to 6e-8 */
 #define RADIUS_RTOL 1e-6
-
-static void reset_config(void) {
-  memset(&MimicConfig, 0, sizeof(MimicConfig));
-  snprintf(MimicConfig.ModelParams[0].param_name, MAX_STRING_LEN, "BulgeSizeOn");
-  snprintf(MimicConfig.ModelParams[0].value, MAX_STRING_LEN, "%d", 0);
-  snprintf(MimicConfig.ModelParams[1].param_name, MAX_STRING_LEN, "DarkSAGEMode");
-  snprintf(MimicConfig.ModelParams[1].value, MAX_STRING_LEN, "%d", 0);
-  MimicConfig.NumModelParams = 2;
-}
 
 /* Module functions (extern declarations for direct testing) */
 extern int sage26rate_set_disk_scale_radius_init(void);
@@ -197,7 +185,7 @@ int test_disk_radius_type_filter(void) {
     int type;
     const char *label;
   } rows[] = {{1, "Type 1 satellite"}, {2, "Type 2 orphan"}, {3, "Type 3"}};
-  const float stale_bulge_radius = 0.5f; /* BulgeSizeOn 0 would zero it on a central */
+  const float stale_bulge_radius = 0.5f; /* a central without a bulge has it zeroed */
 
   /* ===== SETUP ===== */
   init_memory_system(0);
@@ -290,69 +278,50 @@ int test_disk_radius_null_galaxy(void) {
  * @test    test_central_bulge_radius_sync
  * @brief   The central's bulge radii are synchronised right after its disk radius is set
  *
- * Expected: BulgeSizeOn 0 zeroes BulgeRadius, MergerBulgeRadius and InstabilityBulgeRadius.
- *           BulgeSizeOn 3 with no merger bulge and a positive instability bulge mass but no
+ * Expected: a central with no merger bulge and a positive instability bulge mass but no
  *           instability radius takes the instability radius 0.2 * DiskScaleRadius, which must be
  *           the NEW disk radius (0.2 * 0.673348952275), zeroes the merger radius (its mass is
  *           exactly zero), and sets BulgeRadius to the mass-weighted average, here the
  *           instability radius alone.
- * Validates: The synchronisation order (disk radius first) and both BulgeSizeOn modes
+ * Validates: The synchronisation order (disk radius first)
  */
 int test_central_bulge_radius_sync(void) {
-  static const struct {
-    int bulge_size_on;
-    float initial_instability_radius;
-    double expected_instability_radius; /* BulgeRadius is the same: one channel has mass */
-  } rows[] = {
-      {0, 0.3f, 0.0}, {3, 0.0f, 0.134669790455}, /* 0.2 * 0.673348952275 */
-  };
+  const double expected_radius = 0.134669790455; /* 0.2 * 0.673348952275 */
 
-  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-    /* ===== SETUP ===== */
-    init_memory_system(0);
-    reset_config();
-    snprintf(MimicConfig.ModelParams[0].value, MAX_STRING_LEN, "%d", rows[i].bulge_size_on);
-    MimicConfig.Hubble_h = 0.73;
-    TEST_ASSERT(sage26rate_set_disk_scale_radius_init() == 0, "Module init should succeed");
+  /* ===== SETUP ===== */
+  init_memory_system(0);
+  reset_config();
+  MimicConfig.Hubble_h = 0.73;
+  TEST_ASSERT(sage26rate_set_disk_scale_radius_init() == 0, "Module init should succeed");
 
-    struct Halo halo;
-    struct GalaxyData gal;
-    setup_test_galaxy(&halo, &gal, 100.0f, 150.0f, 200.0f, 200.0f, 0.2f, 0);
-    gal.MergerBulgeMass = 0.0f;
-    gal.InstabilityBulgeMass = 0.5f; /* 1e10 Msun/h */
-    gal.BulgeRadius = 0.5f;
-    gal.MergerBulgeRadius = 0.7f;
-    gal.InstabilityBulgeRadius = rows[i].initial_instability_radius;
-    struct ModuleContext ctx;
-    setup_test_context(&ctx, 0.01);
+  struct Halo halo;
+  struct GalaxyData gal;
+  setup_test_galaxy(&halo, &gal, 100.0f, 150.0f, 200.0f, 200.0f, 0.2f, 0);
+  gal.MergerBulgeMass = 0.0f;
+  gal.InstabilityBulgeMass = 0.5f; /* 1e10 Msun/h */
+  gal.BulgeRadius = 0.5f;
+  gal.MergerBulgeRadius = 0.7f;
+  gal.InstabilityBulgeRadius = 0.0f;
+  struct ModuleContext ctx;
+  setup_test_context(&ctx, 0.01);
 
-    /* ===== EXECUTE ===== */
-    int result = sage26rate_set_disk_scale_radius_process(&ctx, &halo, 1);
+  /* ===== EXECUTE ===== */
+  int result = sage26rate_set_disk_scale_radius_process(&ctx, &halo, 1);
 
-    /* ===== VALIDATE ===== */
-    char message[256];
-    snprintf(message, sizeof(message), "Process should succeed (BulgeSizeOn %d)",
-             rows[i].bulge_size_on);
-    TEST_ASSERT(result == 0, message);
-    TEST_ASSERT_DOUBLE_EQUAL((double)gal.DiskScaleRadius, 0.673348952275,
-                             RADIUS_RTOL * 0.673348952275, "The disk radius should be set");
-    snprintf(message, sizeof(message), "MergerBulgeRadius must be zero (BulgeSizeOn %d)",
-             rows[i].bulge_size_on);
-    TEST_ASSERT(gal.MergerBulgeRadius == 0.0f, message);
-    snprintf(message, sizeof(message), "InstabilityBulgeRadius must match (BulgeSizeOn %d)",
-             rows[i].bulge_size_on);
-    TEST_ASSERT_DOUBLE_EQUAL((double)gal.InstabilityBulgeRadius,
-                             rows[i].expected_instability_radius,
-                             RADIUS_RTOL * rows[i].expected_instability_radius, message);
-    snprintf(message, sizeof(message), "BulgeRadius must match (BulgeSizeOn %d)",
-             rows[i].bulge_size_on);
-    TEST_ASSERT_DOUBLE_EQUAL((double)gal.BulgeRadius, rows[i].expected_instability_radius,
-                             RADIUS_RTOL * rows[i].expected_instability_radius, message);
+  /* ===== VALIDATE ===== */
+  TEST_ASSERT(result == 0, "Process should succeed");
+  TEST_ASSERT_DOUBLE_EQUAL((double)gal.DiskScaleRadius, 0.673348952275,
+                           RADIUS_RTOL * 0.673348952275, "The disk radius should be set");
+  TEST_ASSERT(gal.MergerBulgeRadius == 0.0f, "MergerBulgeRadius must be zero");
+  TEST_ASSERT_DOUBLE_EQUAL((double)gal.InstabilityBulgeRadius, expected_radius,
+                           RADIUS_RTOL * expected_radius, "InstabilityBulgeRadius must match");
+  /* BulgeRadius is the same: one channel has mass */
+  TEST_ASSERT_DOUBLE_EQUAL((double)gal.BulgeRadius, expected_radius, RADIUS_RTOL * expected_radius,
+                           "BulgeRadius must match");
 
-    /* ===== CLEANUP ===== */
-    sage26rate_set_disk_scale_radius_cleanup();
-    check_memory_leaks();
-  }
+  /* ===== CLEANUP ===== */
+  sage26rate_set_disk_scale_radius_cleanup();
+  check_memory_leaks();
 
   return TEST_PASS;
 }
@@ -383,8 +352,6 @@ int test_module_initialization(void) {
   MimicConfig.pre_timestep[0].processing_mode = PROCESSING_MODE_FULL_HALO;
   MimicConfig.num_pre_timestep = 1;
   MimicConfig.SubSteps = 1;
-
-  /* The module's parameters, BulgeSizeOn and DarkSAGEMode, are set by reset_config() (0) */
 
   /* ===== EXECUTE ===== */
   int result = module_system_init();

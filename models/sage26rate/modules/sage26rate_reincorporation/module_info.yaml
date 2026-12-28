@@ -1,8 +1,7 @@
 module:
   name: sage26rate_reincorporation
   description: >-
-    Returns ejected gas to the hot halo, or with CGMrecipeOn 1 and the central's Regime 0 to its
-    CGM, in massive systems (Vvir > Vcrit); acts on FoF central only
+    Returns ejected gas to the hot halo, or with the central's Regime 0 to its CGM, in massive systems (Vvir > Vcrit); acts on FoF central only
 
   supported_processing_modes: [process_full_halo]
 
@@ -20,10 +19,9 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): selects the destination
+      - Regime          # read: selects the destination
     parameters:
       - ReIncorporationFactor
-      - CGMrecipeOn     # required: 0 or 1
 
   tests:
     unit: null

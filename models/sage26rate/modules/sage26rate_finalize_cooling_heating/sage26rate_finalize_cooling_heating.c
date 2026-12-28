@@ -15,7 +15,7 @@
  * A galaxy that merged or was disrupted this snapshot (Type 3) is not normalised, and a galaxy
  * with no positive interval gets 0 for the three sums. init() requires
  * exactly one post_timestep entry as process_full_halo and no other entry: in a substep phase it
- * would multiply by 1/dT every substep. With CGMrecipeOn 0 the raw rates and outputs stay 0.
+ * would multiply by 1/dT every substep.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.

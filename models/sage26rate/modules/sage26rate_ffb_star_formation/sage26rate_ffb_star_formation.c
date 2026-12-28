@@ -22,10 +22,9 @@
  *   update_from_feedback(reheated, ejected, that metallicity)
  *   the yield from the stars committed
  *
- * With EnhancedStarFormationOn 1, init() requires this module immediately before
- * sage26rate_calculate_star_formation (by galaxy, same substep phase) and
- * sage26rate_determine_ffb_regime in pre_timestep; with 0 it writes nothing. No transport property
- * is written. SAGE26's SaveFullSFH and SaveFullMH block is always run: after the commit, the stars
+ * init() requires this module immediately before sage26rate_calculate_star_formation (by galaxy,
+ * same substep phase) and sage26rate_determine_ffb_regime in pre_timestep. No transport property is
+ * written. SAGE26's SaveFullSFH and SaveFullMH block is always run: after the commit, the stars
  * and their locked metals go into the disk bins of the per-snapshot histories (SFHMassDisk,
  * MHMetalsDisk) at the snapshot being evolved to.
  *
@@ -48,11 +47,8 @@
 #include "module_system/parameter_helpers.h"
 #include "module_system/physical_constants.h"
 #include "shared/metallicity.h"
-#include "shared/sage_cgm_routing.h"
 #include "shared/sage_ffb_feedback_physics.h"
-#include "shared/sage_ffb_regime.h"
 #include "shared/sage_fire_feedback_physics.h"
-#include "shared/sage_h2_physics.h"
 #include "shared/sage_hi_physics.h"
 #include "shared/sage_metal_yield_physics.h"
 #include "shared/sage_sf_feedback_physics.h"
@@ -69,18 +65,12 @@
 #define ORDINARY_SF_NAME "sage26rate_calculate_star_formation"
 #define CLASSIFIER_NAME "sage26rate_determine_ffb_regime"
 
-/* SAGE26's EnhancedStarFormationOn (0 off, 1 FFB star formation for FFBRegime 1 rows), required and
- * checked at init */
-static int ENHANCED_STAR_FORMATION_ON = MIMIC_SAGE_FFB_OFF;
-
 /* SAGE26's EnhancedSFEfficiency, epsilon_FFB, required, finite and within [0, 1] */
 static double ENHANCED_SF_EFFICIENCY;
 
 /* The existing keys the transaction reads, each with its existing validation */
 static double STAR_FORMING_DISK_FACTOR;
 static double RECYCLE_FRACTION;
-static int CGM_RECIPE_ON;
-static int FIRE_MODE_ON;
 static double FEEDBACK_REHEATING_EPSILON;
 static double FEEDBACK_EJECTION_EFFICIENCY;
 static double YIELD;
@@ -153,7 +143,7 @@ static int check_placement(void) {
 }
 
 /**
- * @brief At EnhancedStarFormationOn 1, refuse a configuration in which the FFB dispatch cannot
+ * @brief Refuse a configuration in which the FFB dispatch cannot
  *        take SAGE26's place: the transaction not immediately before
  *        sage26rate_calculate_star_formation (process_by_galaxy, same substep phase), or no
  *        sage26rate_determine_ffb_regime in pre_timestep
@@ -183,8 +173,8 @@ static int check_dispatch(void) {
     }
   }
   if (!adjacent) {
-    ERROR_LOG("%s must run immediately before %s (process_by_galaxy, in the same substep phase) "
-              "with EnhancedStarFormationOn 1: SAGE26 hands an FFB row to starformation_ffb at "
+    ERROR_LOG("%s must run immediately before %s (process_by_galaxy, in the same substep "
+              "phase): SAGE26 hands an FFB row to starformation_ffb at "
               "the start of starformation_and_feedback, "
               "before its ordinary chain",
               MODULE_NAME, ORDINARY_SF_NAME);
@@ -192,8 +182,8 @@ static int check_dispatch(void) {
   }
   if (!module_configured_in_phase(CLASSIFIER_NAME, MimicConfig.pre_timestep,
                                   MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO)) {
-    ERROR_LOG("%s requires %s in modules.pre_timestep (process_full_halo) with "
-              "EnhancedStarFormationOn 1: without the classifier no row is ever FFBRegime 1 and "
+    ERROR_LOG("%s requires %s in modules.pre_timestep (process_full_halo): "
+              "without the classifier no row is ever FFBRegime 1 and "
               "the FFB star formation never runs",
               MODULE_NAME, CLASSIFIER_NAME);
     return -1;
@@ -275,7 +265,7 @@ static void trace_init(struct Sage26rateFfbStarFormationTrace *t) {
   t->stars_rejected = -1;
   t->stars_formed = NAN;
   t->metallicity = NAN;
-  t->sf_caps = (struct MimicSageHydrogenCapLocals){-1, NAN, -1, -1};
+  t->sf_caps = (struct MimicSageHydrogenCapLocals){NAN, -1, -1};
 
   t->feedback_metallicity = NAN;
 
@@ -309,7 +299,7 @@ static void trace_init(struct Sage26rateFfbStarFormationTrace *t) {
   t->commit.reheat_empties = -1;
   t->commit.ejected_cap_binds = -1;
   t->commit.metals_cap_binds = -1;
-  t->commit.hydrogen_caps = (struct MimicSageHydrogenCapLocals){-1, NAN, -1, -1};
+  t->commit.hydrogen_caps = (struct MimicSageHydrogenCapLocals){NAN, -1, -1};
 
   t->yield = (struct MimicSageDiskYieldLocals){-1, NAN, NAN, -1};
 }
@@ -326,19 +316,13 @@ static void observe(const struct Sage26rateFfbStarFormationTrace *t) {
 
 int sage26rate_ffb_star_formation_init(void) {
   /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("EnhancedStarFormationOn", ENHANCED_STAR_FORMATION_ON);
-  if (mimic_sage_validate_enhanced_star_formation_on(MODULE_NAME, ENHANCED_STAR_FORMATION_ON) !=
-      0) {
-    return -1;
-  }
   LOAD_PARAM_DOUBLE("EnhancedSFEfficiency", ENHANCED_SF_EFFICIENCY);
   /* Finite and within [0, 1] (1.0 is the theoretical maximum); a NaN, which the range
    * comparisons alone would let through, is refused too */
   if (!isfinite(ENHANCED_SF_EFFICIENCY) || ENHANCED_SF_EFFICIENCY < 0.0 ||
       ENHANCED_SF_EFFICIENCY > 1.0) {
     ERROR_LOG("%s: EnhancedSFEfficiency = %g is not supported: it must be finite and within "
-              "[0, 1] (the FFB star-formation efficiency, read "
-              "with EnhancedStarFormationOn 1)",
+              "[0, 1] (the FFB star-formation efficiency)",
               MODULE_NAME, ENHANCED_SF_EFFICIENCY);
     return -1;
   }
@@ -346,22 +330,6 @@ int sage26rate_ffb_star_formation_init(void) {
                                     "star forming disk factor");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RecycleFraction", RECYCLE_FRACTION, 0.0, 1.0,
                                     "recycle fraction");
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-  LOAD_PARAM_INT("FIREmodeOn", FIRE_MODE_ON);
-  if (mimic_sage_validate_fire_mode(MODULE_NAME, FIRE_MODE_ON) != 0) {
-    return -1;
-  }
-  /* FFB's fixed-epsilon branch (FIREmodeOn 0) is not supported; refused here */
-  if (ENHANCED_STAR_FORMATION_ON != MIMIC_SAGE_FFB_OFF && FIRE_MODE_ON != MIMIC_SAGE_FIRE_MODE_ON) {
-    ERROR_LOG("%s: FIREmodeOn = %d is not supported with EnhancedStarFormationOn = %d: the FFB "
-              "feedback supports only FIREmodeOn 1; "
-              "its fixed-epsilon branch is not supported",
-              MODULE_NAME, FIRE_MODE_ON, ENHANCED_STAR_FORMATION_ON);
-    return -1;
-  }
   LOAD_PARAM_DOUBLE("EnergySN", ENERGY_SN_ERG);
   LOAD_PARAM_DOUBLE("EtaSN", ETA_SN_PER_MSUN);
   LOAD_PARAM_DOUBLE("FeedbackReheatingEpsilon", FEEDBACK_REHEATING_EPSILON);
@@ -380,8 +348,7 @@ int sage26rate_ffb_star_formation_init(void) {
   if (check_placement() != 0) {
     return -1;
   }
-  /* The cross-module guards apply only when the module acts; at 0 it writes nothing */
-  if (ENHANCED_STAR_FORMATION_ON != MIMIC_SAGE_FFB_OFF && check_dispatch() != 0) {
+  if (check_dispatch() != 0) {
     return -1;
   }
 
@@ -393,10 +360,6 @@ int sage26rate_ffb_star_formation_init(void) {
   }
 
   VERBOSE_LOG("SAGE FFB star formation module initialized");
-  VERBOSE_LOG("  EnhancedStarFormationOn = %d%s", ENHANCED_STAR_FORMATION_ON,
-              ENHANCED_STAR_FORMATION_ON == MIMIC_SAGE_FFB_OFF
-                  ? " (no FFB star formation: nothing is written)"
-                  : " (FFB star formation for FFBRegime 1 rows)");
   VERBOSE_LOG("  EnhancedSFEfficiency = %.4f", ENHANCED_SF_EFFICIENCY);
   return 0;
 }
@@ -412,11 +375,7 @@ int sage26rate_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo
     return 0;
   }
 
-  /* SAGE26 dispatches to starformation_ffb only with EnhancedStarFormationOn >= 1 and FFBRegime 1;
-   * on any other row this module writes nothing */
-  if (ENHANCED_STAR_FORMATION_ON == MIMIC_SAGE_FFB_OFF) {
-    return 0;
-  }
+  // SAGE26 dispatches to starformation_ffb only for FFBRegime 1; any other row is left alone
   struct GalaxyData *gal = halo->galaxy;
   if (gal->FFBRegime != 1) {
     return 0;
@@ -567,10 +526,9 @@ int sage26rate_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo
   // 10. The feedback commit to the FoF central's pair
   // ========================================================================
 
-  /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair
-   * with CGMrecipeOn 1 */
+  /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair */
   mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass,
-                                  feedback_metallicity, CGM_RECIPE_ON, &t.commit);
+                                  feedback_metallicity, &t.commit);
 
   // ========================================================================
   // 11. The yield from the stars committed
@@ -578,7 +536,7 @@ int sage26rate_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo
 
   // The Krumholz & Dekel (2011) scale reads the FoF central's float Mvir
   mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, stars, YIELD,
-                              FRAC_Z_LEAVE_DISK, CGM_RECIPE_ON, &t.yield);
+                              FRAC_Z_LEAVE_DISK, &t.yield);
 
   // ========================================================================
   // 12. No disk instability and no transport field

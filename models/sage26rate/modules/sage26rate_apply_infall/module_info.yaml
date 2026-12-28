@@ -1,8 +1,8 @@
 module:
   name: sage26rate_apply_infall
   description: >-
-    Distributes infalling gas to the central's hot reservoir, or with CGMrecipeOn 1 and the
-    central's Regime 0 its CGM reservoir, with metallicity tracking: one share per substep over
+    Distributes infalling gas to the central's hot reservoir, or with the central's
+    Regime 0 its CGM reservoir, with metallicity tracking: one share per substep over
     the central's positive interval, the whole budget once on the first substep at the
     first-snapshot boundary state; acts on FoF central only
 
@@ -22,9 +22,8 @@ module:
       - MetalsEjectedGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): selects the CGM or the hot pair
-    parameters:
-      - CGMrecipeOn     # required: 0 or 1
+      - Regime          # read: selects the CGM or the hot pair
+    parameters: []
 
   tests:
     unit: null

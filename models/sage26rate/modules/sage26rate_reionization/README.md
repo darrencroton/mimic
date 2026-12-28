@@ -14,7 +14,7 @@ The Gnedin (2000) filtering-mass model with the Kravtsov et al. (2004) Appendix 
 ## Ordering
 
 - With `sage26rate_prepare_infall_budget` in `pre_timestep` as `process_full_halo`, `init()` refuses a run unless this module precedes it in `pre_timestep`, with an error naming both; `sage26rate_prepare_infall_budget`'s `init()` refuses the same misorder. Substep-phase consumers such as `sage26rate_satellite_stripping` always run after `pre_timestep`.
-- Without this module, `HaloBaryonFraction` keeps its creation value -1, and `sage26rate_prepare_infall_budget` and `sage26rate_satellite_stripping` use `GlobalBaryonFraction` in its place, which is SAGE26's `ReionizationOn 0`.
+- Without this module, `HaloBaryonFraction` keeps its creation value -1, and `sage26rate_prepare_infall_budget` and `sage26rate_satellite_stripping` use `GlobalBaryonFraction` in its place, so nothing suppresses the infall. To switch reionization off, leave this module out of the run file together with `Reionization_z0` and `Reionization_zr`.
 
 ## Properties
 
@@ -23,7 +23,6 @@ The Gnedin (2000) filtering-mass model with the Kravtsov et al. (2004) Appendix 
 
 ## Parameters
 
-- `ReionizationOn` (required, 1): SAGE26's switch. The package switches reionization off by leaving this module out of the run file together with `ReionizationOn`, `Reionization_z0` and `Reionization_zr`, so a 0 is refused, naming the parameter and the value and saying so; any other value is refused too.
 - `GlobalBaryonFraction` (required, in (0, 1]): the cosmic baryon fraction. The shipped run files use 0.17.
 - `Reionization_z0` (required, 8.0 in the run files) and `Reionization_zr` (required, 7.0): the redshifts at which reionization begins and completes, as above.
 

@@ -17,13 +17,11 @@ module:
       - MetalsColdGas
       - MetalsHotGas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the FoF central's selects the escaping metals' pair
+      - Regime          # read: the FoF central's selects the escaping metals' pair
       - NewStellarMass
     parameters:
-      - DustySAGEMode   # required: 0, the only supported value
       - Yield
       - FracZleaveDisk
-      - CGMrecipeOn     # required: 0 or 1
 
   tests:
     unit: null

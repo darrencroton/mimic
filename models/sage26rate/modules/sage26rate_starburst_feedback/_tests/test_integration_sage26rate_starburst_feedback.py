@@ -55,6 +55,7 @@ FLOAT_TINY = np.finfo(np.float32).tiny
 FULL_PIPELINE_PHASES = {
     "pre_timestep": [
         ("sage26rate_reionization", "process_full_halo"),
+        ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
     ],
@@ -62,9 +63,8 @@ FULL_PIPELINE_PHASES = {
         # Gas accretion chain
         ("sage26rate_apply_infall", "process_full_halo"),
         ("sage26rate_reincorporation", "process_full_halo"),
-        # Cooling chain
-        ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage26rate_apply_cooling", "process_by_galaxy"),
+        # Cooling
+        ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         # Disk instability sets UnstableDiskGasFraction; the burst consumes it
         ("sage26rate_disk_instability", "process_by_galaxy"),
         ("sage26rate_starburst_feedback", "process_by_galaxy"),
@@ -74,20 +74,13 @@ FULL_PIPELINE_PHASES = {
 }
 
 FULL_PIPELINE_PARAMS = {
-    # Required by the burst module: SFprescription 0, cold-gas bursts, fixed-epsilon feedback,
-    # no CGM routing, no bulge sizes
-    "SFprescription": 0,
-    "StarburstColdGasOn": 1,
-    "FIREmodeOn": 0,
-    "CGMrecipeOn": 0,
-    "BulgeSizeOn": 0,
     # Infall and reionization
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
-    # No AGNrecipe: no module here reads it (no radio mode, quasar mode or regime-aware cooling,
-    # and the burst module reads it only for a process_per_event quasar mode), and Mimic refuses
-    # a key that no configured module reads
+    # Regime and cooling
+    "MShockMsun": 6.0e11,
+    "RadioModeEfficiency": 0.0584,
     # Reincorporation
     "ReIncorporationFactor": 0.15,
     # Disk instability
@@ -95,9 +88,6 @@ FULL_PIPELINE_PARAMS = {
     # The burst
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "DiskInstabilityOn": 1,
-    "DarkSAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.5,
     "RecycleFraction": 0.43,

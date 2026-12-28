@@ -8,8 +8,7 @@
  * fraction of its float Mvir at the current redshift, else 0; satellites and orphans keep the
  * FFBRegime they had, the value of their last snapshot as a central. Implements SAGE26's
  * determine_and_store_ffb_regime; runs once per FoF in pre_timestep, after
- * sage26rate_determine_regime and sage26rate_prepare_infall_budget, and only with
- * EnhancedStarFormationOn 1 (with 0, FFBRegime keeps its creation value 0).
+ * sage26rate_determine_regime and sage26rate_prepare_infall_budget.
  *
  * FFBDraw is halo_uniform (shared/sage_regime_draws.h) of the row's MostBoundID, the snapshot
  * being evolved to and stream 3, set the first time the module sees the row and never written
@@ -35,7 +34,6 @@
 #include "globals.h"
 #include "module_interface.h"
 #include "module_registry.h"
-#include "module_system/parameter_helpers.h"
 #include "shared/sage_ffb_regime.h"
 #include "shared/sage_regime_draws.h"
 #include "types.h"
@@ -43,17 +41,13 @@
 #include "sage26rate_determine_ffb_regime.h"
 
 // ============================================================================
-// MODULE PARAMETERS
+// MODULE NAMES AND STATE
 // ============================================================================
 
 #define MODULE_NAME "sage26rate_determine_ffb_regime"
 #define BUDGET_NAME "sage26rate_prepare_infall_budget"
 #define CGM_CLASSIFIER_NAME "sage26rate_determine_regime"
 #define TRANSACTION_NAME "sage26rate_ffb_star_formation"
-
-/* SAGE26's EnhancedStarFormationOn (0 off, 1 the Li et al. 2024 classifier), required and checked
- * at init: a missing key fails there */
-static int ENHANCED_STAR_FORMATION_ON = MIMIC_SAGE_FFB_OFF;
 
 /* The test seam (sage26rate_determine_ffb_regime.h); inactive in a run */
 static struct Sage26rateFfbSeam test_seam;
@@ -178,43 +172,26 @@ int sage26rate_determine_ffb_regime_classify(const double mvir, const double hub
 // ============================================================================
 
 int sage26rate_determine_ffb_regime_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("EnhancedStarFormationOn", ENHANCED_STAR_FORMATION_ON);
-  if (mimic_sage_validate_enhanced_star_formation_on(MODULE_NAME, ENHANCED_STAR_FORMATION_ON) !=
-      0) {
-    return -1;
-  }
   if (check_placement() != 0) {
     return -1;
   }
-  /* At EnhancedStarFormationOn 1 the classifier's FFBRegime 1 rows bypass the ordinary
-   * star-formation chain, so without the FFB transaction every FFB row would form no stars at
-   * all: refused, naming the missing module (the transaction checks its own placement). At 0
-   * nothing is classified and no check applies. */
-  if (ENHANCED_STAR_FORMATION_ON != MIMIC_SAGE_FFB_OFF &&
-      !module_in_substep_phase(TRANSACTION_NAME, PROCESSING_MODE_BY_GALAXY)) {
-    ERROR_LOG("%s requires %s in a substep phase (process_by_galaxy) with "
-              "EnhancedStarFormationOn 1: an FFBRegime 1 row skips the ordinary star-formation "
-              "chain, so without the FFB transaction "
-              "it would form no stars",
+  /* The classifier's FFBRegime 1 rows bypass the ordinary star-formation chain, so without the FFB
+   * transaction every FFB row would form no stars at all: refused, naming the missing module (the
+   * transaction checks its own placement) */
+  if (!module_in_substep_phase(TRANSACTION_NAME, PROCESSING_MODE_BY_GALAXY)) {
+    ERROR_LOG("%s requires %s in a substep phase (process_by_galaxy): an FFBRegime 1 row skips "
+              "the ordinary star-formation chain, so without the FFB transaction it would form no "
+              "stars",
               MODULE_NAME, TRANSACTION_NAME);
     return -1;
   }
 
   VERBOSE_LOG("SAGE determine FFB regime module initialized");
-  VERBOSE_LOG("  EnhancedStarFormationOn = %d%s", ENHANCED_STAR_FORMATION_ON,
-              ENHANCED_STAR_FORMATION_ON == MIMIC_SAGE_FFB_OFF
-                  ? " (no classification: FFBRegime keeps its creation value 0)"
-                  : " (the Li et al. 2024 classifier)");
   return 0;
 }
 
 int sage26rate_determine_ffb_regime_process(struct ModuleContext *ctx, struct Halo *halos,
                                             int ngal) {
-  // The classifier runs only with EnhancedStarFormationOn 1; at 0 nothing is written
-  if (ENHANCED_STAR_FORMATION_ON == MIMIC_SAGE_FFB_OFF) {
-    return 0;
-  }
   if (halos == NULL || ngal <= 0) {
     return 0;
   }

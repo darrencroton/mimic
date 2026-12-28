@@ -57,8 +57,8 @@ struct Sage26rateFfbStarFormationTrace {
   struct MimicSageDiskYieldLocals yield; /**< the yield's locals */
 };
 
-/** @brief Called once per call that reaches the transaction (never at EnhancedStarFormationOn 0
- *         or on a row whose FFBRegime is not 1) */
+/** @brief Called once per call that reaches the transaction (never on a row whose FFBRegime is not
+ *         1) */
 typedef void (*Sage26rateFfbObserver)(void *user,
                                       const struct Sage26rateFfbStarFormationTrace *trace);
 

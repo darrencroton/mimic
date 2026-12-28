@@ -1,6 +1,6 @@
 # `sage26rate_apply_infall`
 
-Adds the snapshot's infall budget, prepared by `sage26rate_prepare_infall_budget`, to the FoF central in equal shares over the substeps, or at the simulation's first snapshot all at once. The share goes to the central's hot reservoir, or with `CGMrecipeOn 1` and a central in the CGM regime (`Regime` 0) to its CGM reservoir; a negative share (net mass loss) is taken from the ejected reservoir first.
+Adds the snapshot's infall budget, prepared by `sage26rate_prepare_infall_budget`, to the FoF central in equal shares over the substeps, or at the simulation's first snapshot all at once. The share goes to the central's hot reservoir, or with a central in the CGM regime (`Regime` 0) to its CGM reservoir; a negative share (net mass loss) is taken from the ejected reservoir first.
 
 ## Physics
 
@@ -22,16 +22,16 @@ A negative share is taken first from `EjectedGas`, with metals at the ejected ga
 
 1. `sage26rate_prepare_infall_budget` must be in `pre_timestep` as `process_full_halo` — without it `InfallingGas` keeps its per-snapshot reset value 0 and no gas is added.
 
-**Not refused:** this module's own position or a second entry (only the budget's placement is checked); `CGMrecipeOn 1` without `sage26rate_determine_regime`, in which case the central's `Regime` keeps its creation value -1 and every share goes to the hot reservoir.
+**Not refused:** this module's own position or a second entry (only the budget's placement is checked); a run without `sage26rate_determine_regime`, in which the central's `Regime` keeps its creation value -1 and every share goes to the hot reservoir (`sage26rate_regime_aware_cooling` refuses such a run).
 
 ## Properties
 
-- Reads: `HaloNr`, `SnapNum`, `Type`, `dT` (the FoF central's), `InfallingGas`, `HotGas`, `MetalsHotGas`, `EjectedGas`, `MetalsEjectedGas`, `CGMgas`, `MetalsCGMgas`, `Regime` (`CGMrecipeOn 1`); `Mvir` in log messages only
-- Writes: `HotGas` and `MetalsHotGas`, or (`CGMrecipeOn 1`, `Regime` 0) `CGMgas` and `MetalsCGMgas`; `EjectedGas`, `MetalsEjectedGas`
+- Reads: `HaloNr`, `SnapNum`, `Type`, `dT` (the FoF central's), `InfallingGas`, `HotGas`, `MetalsHotGas`, `EjectedGas`, `MetalsEjectedGas`, `CGMgas`, `MetalsCGMgas`, `Regime`; `Mvir` in log messages only
+- Writes: `HotGas` and `MetalsHotGas`, or (`Regime` 0) `CGMgas` and `MetalsCGMgas`; `EjectedGas`, `MetalsEjectedGas`
 
 ## Parameters
 
-- `CGMrecipeOn`: required, 0 or 1; 1 (the run files' value) routes the share by the central's `Regime`, 0 always to the hot reservoir. Any other value, or a missing key, fails initialisation naming the parameter.
+None.
 
 ## Notes
 

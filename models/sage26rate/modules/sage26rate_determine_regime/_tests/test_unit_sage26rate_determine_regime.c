@@ -13,8 +13,6 @@
  * - test_module_lifecycle: module_system_init accepts the module in pre_timestep, cleanup, no leaks
  *
  * Behaviour:
- * - test_cgm_recipe_off_writes_nothing: CGMrecipeOn 0 writes nothing, sets no draw and requests no
- *   deviate
  * - test_mvir_zero_and_negative_no_deviate: Mvir +0, -0 and negative give Regime 0, no deviate
  * - test_mvir_nan_requests_deviate: a NaN Mvir requests a deviate and gives Regime 0
  * - test_ratio_above_at_below: mass ratios 2, ~1 and 1/2, the exact ratio 1 (Hubble_h 0.5: the
@@ -76,13 +74,12 @@ static char regime_name[] = "sage26rate_determine_regime";
 static struct PhaseModuleConfig pre_timestep_entries[1];
 
 /**
- * @brief Configure the module's run: pre_timestep entry and the two required parameters, MShockMsun
- *        at the run files' 6.0e11
+ * @brief Configure the module's run: pre_timestep entry and its parameter, MShockMsun at
+ *        the run files' 6.0e11
  *
- * @param cgm       CGMrecipeOn's run-file text
  * @param hubble_h  The run's Hubble_h
  */
-static void configure(const char *cgm, const double hubble_h) {
+static void configure(const double hubble_h) {
   reset_config();
   MimicConfig.Hubble_h = hubble_h;
   pre_timestep_entries[0].module_name = regime_name;
@@ -90,13 +87,12 @@ static void configure(const char *cgm, const double hubble_h) {
   pre_timestep_entries[0].resolved = NULL;
   MimicConfig.pre_timestep = pre_timestep_entries;
   MimicConfig.num_pre_timestep = 1;
-  sage26rate_test_append_model_parameter("CGMrecipeOn", cgm);
   sage26rate_test_append_model_parameter("MShockMsun", "6.0e11");
 }
 
-/** @brief Configure the run for the given CGMrecipeOn and initialise the module */
-static int init_ok(const char *cgm, const double hubble_h) {
-  configure(cgm, hubble_h);
+/** @brief Configure the run and initialise the module */
+static int init_ok(const double hubble_h) {
+  configure(hubble_h);
   return sage26rate_determine_regime_init();
 }
 
@@ -202,8 +198,8 @@ static SAGE26RATE_REGIME_TEST_NOINLINE double sage26_hot_fraction(const float mv
 
 /**
  * @test    test_module_lifecycle
- * @brief   module_system_init accepts the module in pre_timestep with CGMrecipeOn 0 (SAGE26's
- *          default) and MShockMsun 6.0e11; cleanup leaves no leaks
+ * @brief   module_system_init accepts the module in pre_timestep with MShockMsun 6.0e11;
+ *          cleanup leaves no leaks
  */
 int test_module_lifecycle(void) {
   reset_config();
@@ -212,7 +208,6 @@ int test_module_lifecycle(void) {
   MimicConfig.Hubble_h = TEST_HUBBLE_H;
   test_pre_timestep_add("sage26rate_determine_regime", PROCESSING_MODE_FULL_HALO);
   set_test_model_parameters();
-  sage26rate_test_append_model_parameter("CGMrecipeOn", "0");
   sage26rate_test_append_model_parameter("MShockMsun", "6.0e11");
 
   const int result = module_system_init();
@@ -228,44 +223,11 @@ int test_module_lifecycle(void) {
 // ============================================================================
 
 /**
- * @test    test_cgm_recipe_off_writes_nothing
- * @brief   With CGMrecipeOn 0 the module writes nothing and requests no deviate: SAGE26 skips the
- *          classification
- */
-int test_cgm_recipe_off_writes_nothing(void) {
-  TEST_ASSERT(init_ok("0", TEST_HUBBLE_H) == 0, "init must succeed");
-  struct Halo halos[4];
-  struct GalaxyData gals[4];
-  make_row(&halos[0], &gals[0], 0, 100.0, 11, -1);
-  make_row(&halos[1], &gals[1], 1, 10.0, 12, 0);
-  make_row(&halos[2], &gals[2], 2, 0.0, 13, 1);
-  make_row(&halos[3], &gals[3], 0, NAN, 14, -1);
-  gals[0].RegimeDraw = MIMIC_SAGE_DRAW_UNSET; /* an unset draw stays unset */
-  struct Halo halos_before[4];
-  struct GalaxyData gals_before[4];
-  memcpy(halos_before, halos, sizeof(halos));
-  memcpy(gals_before, gals, sizeof(gals));
-
-  struct recording_seam s;
-  memset(&s, 0, sizeof(s));
-  const int status = run_with_seam(halos, 4, &s, 63);
-  printf("\n  CGMrecipeOn 0: status %d, deviates requested %d, rows reported %d", status,
-         s.requests, s.observed);
-  TEST_ASSERT(status == 0, "process must succeed");
-  TEST_ASSERT(s.requests == 0, "CGMrecipeOn 0 must request no deviate");
-  TEST_ASSERT(s.observed == 0, "CGMrecipeOn 0 must classify no row");
-  TEST_ASSERT(memcmp(gals, gals_before, sizeof(gals)) == 0, "CGMrecipeOn 0 must write nothing");
-  TEST_ASSERT(memcmp(halos, halos_before, sizeof(halos)) == 0,
-              "CGMrecipeOn 0 must leave the rows unchanged");
-  return TEST_PASS;
-}
-
-/**
  * @test    test_mvir_zero_and_negative_no_deviate
  * @brief   Mvir +0, -0 and negative give mass_ratio <= 0.0: Regime 0 and no deviate requested
  */
 int test_mvir_zero_and_negative_no_deviate(void) {
-  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  TEST_ASSERT(init_ok(TEST_HUBBLE_H) == 0, "init must succeed");
   struct Halo halos[3];
   struct GalaxyData gals[3];
   make_row(&halos[0], &gals[0], 0, 0.0, 21, 1);
@@ -295,7 +257,7 @@ int test_mvir_zero_and_negative_no_deviate(void) {
  *          ordered comparison with the NaN hot_fraction is false, so Regime is 0
  */
 int test_mvir_nan_requests_deviate(void) {
-  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  TEST_ASSERT(init_ok(TEST_HUBBLE_H) == 0, "init must succeed");
   struct Halo halos[1];
   struct GalaxyData gals[1];
   make_row(&halos[0], &gals[0], 0, NAN, 31, 1);
@@ -347,7 +309,7 @@ int test_ratio_above_at_below(void) {
         sage26_hot_fraction(rows[r].mvir, TEST_MSHOCK_MSUN, rows[r].hubble_h, &expected_mshock);
     for (int d = 0; d < 3; d++) {
       char msg[160];
-      TEST_ASSERT(init_ok("1", rows[r].hubble_h) == 0, "init must succeed");
+      TEST_ASSERT(init_ok(rows[r].hubble_h) == 0, "init must succeed");
       struct Halo halos[1];
       struct GalaxyData gals[1];
       make_row(&halos[0], &gals[0], 0, (double)rows[r].mvir, 41, -1);
@@ -391,7 +353,7 @@ int test_ratio_above_at_below(void) {
  *          are skipped and keep their Regime; the input Regime of a central is overwritten
  */
 int test_only_centrals_classified(void) {
-  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  TEST_ASSERT(init_ok(TEST_HUBBLE_H) == 0, "init must succeed");
   struct Halo halos[6];
   struct GalaxyData gals[6];
   make_row(&halos[0], &gals[0], 0, 87.6, 71, 0); /* central: deviate below -> 1 */
@@ -436,7 +398,7 @@ int test_only_centrals_classified(void) {
  */
 int test_satellite_and_orphan_keep_regime(void) {
   const int snapshots[2] = {63, 64};
-  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  TEST_ASSERT(init_ok(TEST_HUBBLE_H) == 0, "init must succeed");
   struct Halo halos[3];
   struct GalaxyData gals[3];
   make_row(&halos[0], &gals[0], 1, 4380.0, 81, 0); /* satellite, ratio 100 */
@@ -476,7 +438,7 @@ int test_stored_draw_decides(void) {
   const double draws[2] = {0.1, 0.3};
   const int expected[2] = {1, 0};
   for (int k = 0; k < 2; k++) {
-    TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+    TEST_ASSERT(init_ok(TEST_HUBBLE_H) == 0, "init must succeed");
     struct Halo halos[1];
     struct GalaxyData gals[1];
     make_row(&halos[0], &gals[0], 0, (double)mvir, 91, -1);
@@ -533,7 +495,7 @@ int test_first_sighting_sets_once(void) {
  *          of no other Type; a second call at another snapshot leaves the draw unchanged
  */
 int test_process_sets_draw_of_centrals_only(void) {
-  TEST_ASSERT(init_ok("1", TEST_HUBBLE_H) == 0, "init must succeed");
+  TEST_ASSERT(init_ok(TEST_HUBBLE_H) == 0, "init must succeed");
   struct Halo halos[2];
   struct GalaxyData gals[2];
   make_row(&halos[0], &gals[0], 0, 4380.0, 111, -1); /* central, ratio 100: hot for any draw < 1 */
@@ -616,7 +578,6 @@ int main(void) {
   TEST_RUN(test_module_lifecycle);
 
   printf("\n%s--- Classifier Tests ---%s\n", BLUE, NC);
-  TEST_RUN(test_cgm_recipe_off_writes_nothing);
   TEST_RUN(test_mvir_zero_and_negative_no_deviate);
   TEST_RUN(test_mvir_nan_requests_deviate);
   TEST_RUN(test_ratio_above_at_below);

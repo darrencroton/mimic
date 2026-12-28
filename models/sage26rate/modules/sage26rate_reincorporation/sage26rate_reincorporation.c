@@ -4,10 +4,9 @@
  *
  * Implements SAGE26's reincorporate_gas: a central whose Vvir exceeds
  * Vcrit = 354.53 * ReIncorporationFactor recaptures previously ejected gas at the rate
- * (Vvir/Vcrit - 1) * EjectedGas / (Rvir/Vvir), with the ejected metallicity. The required parameter
- * CGMrecipeOn selects only the destination, through SAGE26's regime-aware add_gas_to_hot_reservoir
- * (shared/sage_cgm_routing.h): the central's CGM pair with CGMrecipeOn 1 and Regime 0, its hot
- * pair otherwise. The amount, guards, cap, metallicity and ejected debits are the same either way.
+ * (Vvir/Vcrit - 1) * EjectedGas / (Rvir/Vvir), with the ejected metallicity. The gas goes to the
+ * central's CGM pair for its Regime 0, its hot pair otherwise, through SAGE26's regime-aware
+ * add_gas_to_hot_reservoir (shared/sage_cgm_routing.h).
  *
  * Reference: Croton et al. (2006, 2016)
  *
@@ -29,13 +28,7 @@
 // MODULE PARAMETERS AND CONSTANTS
 // ============================================================================
 
-#define MODULE_NAME "sage26rate_reincorporation"
-
 static double REINCORPORATION_FACTOR;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and
- * checked at init */
-static int CGM_RECIPE_ON;
 
 /* SN ejecta leave the disk at V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s (eta_SN = 5e-3 per Msun,
  * E_SN = 1e51 erg); a halo retains them when its escape velocity sqrt(2) * Vvir exceeds V_SN,
@@ -48,19 +41,12 @@ static const double REINC_VCRIT_KMS = 354.53;
 // ============================================================================
 
 int sage26rate_reincorporation_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("ReIncorporationFactor", REINCORPORATION_FACTOR, 0.0, 10.0,
                                     "reincorporation efficiency factor");
 
   VERBOSE_LOG("SAGE reincorporation module initialized");
   VERBOSE_LOG("  ReIncorporationFactor = %.3f", REINCORPORATION_FACTOR);
   VERBOSE_LOG("  Critical velocity = %.2f km/s", REINC_VCRIT_KMS * REINCORPORATION_FACTOR);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
 
   return 0;
 }
@@ -152,8 +138,7 @@ int sage26rate_reincorporation_process(struct ModuleContext *ctx, struct Halo *h
   gal->MetalsEjectedGas -= metallicity * reincorporated;
 
   /* Add to the central's regime-selected reservoir (SAGE26's add_gas_to_hot_reservoir) */
-  mimic_sage_add_gas_to_hot_reservoir(gal, CGM_RECIPE_ON, reincorporated,
-                                      metallicity * reincorporated);
+  mimic_sage_add_gas_to_hot_reservoir(gal, reincorporated, metallicity * reincorporated);
 
   return 0;
 }

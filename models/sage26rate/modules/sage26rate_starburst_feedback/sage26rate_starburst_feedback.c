@@ -5,11 +5,11 @@
  * Implements SAGE26's collisional_starburst_recipe through the shared transaction
  * mimic_apply_collisional_starburst (shared/sage_starburst_physics.h), which owns SAGE26's whole
  * sequence: the bursting fraction, the burst gas, the reheating and the ejection from the burst
- * host's own Vvir (fixed-epsilon with FIREmodeOn 0; with FIREmodeOn 1 the FIRE scaling from the
- * host's float Vvir and the redshift of the snapshot being evolved to, the capped loading without a
- * MassLoading write and the energy-based ejection), the bulge history sampling, the
+ * host's own Vvir (the FIRE scaling from the host's float Vvir and the redshift of the snapshot
+ * being evolved to, the capped loading without a MassLoading write and the energy-based ejection),
+ * the bulge history sampling, the
  * star-formation commit, the locked stars into the bulge and the selected channel (the
- * instability channel followed by its incremental bulge radius, BulgeSizeOn 3), the feedback
+ * instability channel followed by its incremental bulge radius), the feedback
  * commit to the FoF central, the post-minor-merger instability recheck, and only then the
  * burst's metal yield.
  *
@@ -24,22 +24,16 @@
  *     black-hole growth, on an FFB target as on any other, its post-merger recheck included
  *     (SAGE26's merger routines do not read FFBRegime).
  *
- * FIREmodeOn is a required parameter, 0 or 1, refused otherwise. This module builds the burst
- * parameter bundle, so it passes FIREmodeOn and the run's redshift table to every burst it runs:
- * the instability's, the merger's and the recheck's. A FIREmodeOn 1 burst whose current
- * snapshot lies outside the redshift table is refused and process() returns -1.
- *
- * CGMrecipeOn is a required parameter too, 0 or 1, refused otherwise; the bundle carries it to
- * every burst's feedback commit and yield, which route to the FoF central's CGM pair with
- * CGMrecipeOn 1 and the CENTRAL's Regime 0 and to its hot pair otherwise, and to the recheck's
- * black-hole growth, whose wind selects the burst HOST's pair by the host's own Regime.
+ * A burst whose current snapshot lies outside the redshift table is refused and process() returns
+ * -1. Every burst's feedback commit and yield route to the FoF central's CGM pair with the
+ * CENTRAL's Regime 0 and to its hot pair otherwise; the wind of the recheck's black-hole growth
+ * selects the burst HOST's pair by the host's own Regime.
  *
  * The post-minor-merger recheck runs inside the shared transaction when sage26rate_disk_instability
- * is configured (SAGE26's DiskInstabilityOn); its gas branch grows the black hole when the quasar
- * event consumer is configured and AGNrecipe is positive (SAGE26's AGNrecipeOn > 0), with that
- * module's BlackHoleGrowthRate and QuasarModeEfficiency, at the merger's event time, which the
- * resolver carries on the target in MergerEventTime. A merger event whose target holds a negative
- * or non-finite MergerEventTime is refused, as one without a positive source dt is.
+ * is configured; its gas branch grows the black hole when the quasar event consumer is configured
+ * too, with that module's BlackHoleGrowthRate and QuasarModeEfficiency, at the merger's event time,
+ * which the resolver carries on the target in MergerEventTime. A merger event whose target holds a
+ * negative or non-finite MergerEventTime is refused, as one without a positive source dt is.
  *
  * Every burst samples the bursting galaxy's bulge star-formation history. Each call passes the
  * substep's history bin and SAGE26's dt, the substep interval: the bursting galaxy's own
@@ -73,15 +67,8 @@
 #include "module_interface.h"
 #include "module_registry.h"
 #include "types.h"
-#include "shared/sage_agn_physics.h"
-#include "shared/sage_agn_recipe.h"
-#include "shared/sage_bulge_size_physics.h"
-#include "shared/sage_cgm_routing.h"
-#include "shared/sage_fire_feedback_physics.h"
-#include "shared/sage_h2_physics.h"
 #include "shared/sage_sf_feedback_physics.h"
 #include "shared/sage_starburst_physics.h"
-#include "shared/sage_disk_instability_physics.h"
 #include "shared/sage_sfr_history.h"
 #include "shared/sage_merger_physics.h"
 #include "module_system/generated/event_contracts.h"
@@ -103,33 +90,8 @@ static double POST_MERGER_STAR_FORMING_DISK_FACTOR;
 static double POST_MERGER_BLACK_HOLE_GROWTH_RATE;
 static double POST_MERGER_QUASAR_MODE_EFFICIENCY;
 
-/* SAGE26's BulgeSizeOn: 0 (off) or 3 (Tonini sizes), the mode of the instability channel's
- * radius update and of the recheck's */
-static int BULGE_SIZE_ON;
-
-/* SAGE26's SFprescription: 0 or 1 (BR06), which the burst tests for its hydrogen refresh and the
- * recheck's black-hole growth for its accretion cap; the burst's star-formation and feedback
- * commits clamp the hydrogen under both */
-static int SF_PRESCRIPTION;
-
-/* SAGE26's StarburstColdGasOn: 1, every burst uses the cold gas; 0, the H2 burst fuel, is not
- * supported */
-static int STARBURST_COLD_GAS_ON;
-
-/* SAGE26's FIREmodeOn: 0 (fixed-epsilon) or 1 (the FIRE budget of every burst), required and
- * checked at init (shared/sage_fire_feedback_physics.h) */
-static int FIRE_MODE_ON;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and checked at
- * init; the bundle carries it to every burst (shared/sage_starburst_physics.h) */
-static int CGM_RECIPE_ON;
-
-/* SAGE26's AGNrecipeOn (the package's AGNrecipe, 0 or 2), loaded only when the recheck can grow
- * the black hole (sage26rate_disk_instability and the quasar event consumer both configured) */
-static int AGN_RECIPE_ON;
-
 // ============================================================================
-// MODULE-LOCAL STATE (the EnergySN and EtaSN parameters, their code values, the recheck switches)
+// MODULE-LOCAL STATE (the EnergySN and EtaSN parameters, their code values, what the recheck runs)
 // ============================================================================
 
 static double ENERGY_SN_ERG;
@@ -161,31 +123,8 @@ int sage26rate_starburst_feedback_init(void) {
                                     "frac Z leave disk");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("ThresholdMajorMerger", THRESHOLD_MAJOR_MERGER, 0.0, 1.0,
                                     "major merger threshold");
-  LOAD_PARAM_INT("BulgeSizeOn", BULGE_SIZE_ON);
-  if (mimic_sage_validate_bulge_size_on("sage26rate_starburst_feedback", BULGE_SIZE_ON) != 0) {
-    return -1;
-  }
-  LOAD_PARAM_INT("SFprescription", SF_PRESCRIPTION);
-  if (mimic_sage_validate_sf_prescription("sage26rate_starburst_feedback", SF_PRESCRIPTION) != 0) {
-    return -1;
-  }
-  LOAD_PARAM_INT("StarburstColdGasOn", STARBURST_COLD_GAS_ON);
-  if (mimic_sage_validate_starburst_cold_gas_on("sage26rate_starburst_feedback",
-                                                STARBURST_COLD_GAS_ON) != 0) {
-    return -1;
-  }
   LOAD_PARAM_DOUBLE("EnergySN", ENERGY_SN_ERG);
   LOAD_PARAM_DOUBLE("EtaSN", ETA_SN_PER_MSUN);
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("FIREmodeOn", FIRE_MODE_ON);
-  if (mimic_sage_validate_fire_mode("sage26rate_starburst_feedback", FIRE_MODE_ON) != 0) {
-    return -1;
-  }
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on("sage26rate_starburst_feedback", CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
 
   /* Dependency checks */
 
@@ -232,25 +171,18 @@ int sage26rate_starburst_feedback_init(void) {
                 " not present as process_by_galaxy)");
   }
 
-  AGN_RECIPE_ON = MIMIC_SAGE_AGN_RECIPE_OFF;
   if (POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present) {
     LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("BlackHoleGrowthRate", POST_MERGER_BLACK_HOLE_GROWTH_RATE,
                                       0.0, 1.0, "BH growth rate");
     LOAD_AND_VALIDATE_RANGE_INCLUSIVE("QuasarModeEfficiency", POST_MERGER_QUASAR_MODE_EFFICIENCY,
                                       0.0, 1.0, "quasar mode efficiency");
-    /* The validator sage26rate_quasar_mode and the radio-mode readers use: one run-file key */
-    LOAD_PARAM_INT("AGNrecipe", AGN_RECIPE_ON);
-    if (mimic_sage_validate_agn_recipe("sage26rate_starburst_feedback", AGN_RECIPE_ON) != 0) {
-      return -1;
-    }
   } else if (POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED) {
-    VERBOSE_LOG("  (BlackHoleGrowthRate, QuasarModeEfficiency, AGNrecipe not loaded:"
+    VERBOSE_LOG("  (BlackHoleGrowthRate and QuasarModeEfficiency not loaded:"
                 " sage26rate_quasar_mode not present as process_per_event)");
   }
 
-  // SAGE26's AGNrecipeOn 0 skips grow_black_hole in the post-minor-merger recheck
   POST_MERGER_QUASAR_FOLLOWUP_ENABLED =
-      POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present && AGN_RECIPE_ON > 0;
+      POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present;
 
   /* SAGE26's EnergySNcode and EtaSNcode, through the derivation and validator
    * sage26rate_calculate_supernova_feedback and sage26rate_ffb_star_formation also use */
@@ -265,11 +197,6 @@ int sage26rate_starburst_feedback_init(void) {
   VERBOSE_LOG("  FeedbackEjectionEfficiency = %.3f", FEEDBACK_EJECTION_EFFICIENCY);
   VERBOSE_LOG("  RecycleFraction = %.3f", RECYCLE_FRACTION);
   VERBOSE_LOG("  Yield = %.4f", YIELD);
-  VERBOSE_LOG("  BulgeSizeOn = %d", BULGE_SIZE_ON);
-  VERBOSE_LOG("  SFprescription = %d", SF_PRESCRIPTION);
-  VERBOSE_LOG("  StarburstColdGasOn = %d", STARBURST_COLD_GAS_ON);
-  VERBOSE_LOG("  FIREmodeOn = %d", FIRE_MODE_ON);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
   VERBOSE_LOG("  EnergySN = %.6e, ENERGY_SN_CODE = %.6e", ENERGY_SN_ERG, ENERGY_SN_CODE);
   VERBOSE_LOG("  EtaSN = %.6e, ETA_SN_CODE = %.6e", ETA_SN_PER_MSUN, ETA_SN_CODE);
   VERBOSE_LOG("  post-minor-merger disk instability follow-up = %s",
@@ -294,25 +221,13 @@ int sage26rate_starburst_feedback_process(struct ModuleContext *ctx, struct Halo
       .threshold_major_merger = THRESHOLD_MAJOR_MERGER,
       .energy_sn_code = ENERGY_SN_CODE,
       .eta_sn_code = ETA_SN_CODE,
-      /* The post-minor-merger recheck: SAGE26's DiskInstabilityOn is this run's configuration
-       * of sage26rate_disk_instability, and its AGNrecipeOn > 0 that of the quasar event consumer
-       * with a positive AGNrecipe */
-      .disk_instability_on = POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED,
+      /* The post-minor-merger recheck runs with sage26rate_disk_instability configured, and grows
+       * the black hole with the quasar event consumer configured too */
+      .instability_recheck = POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED,
       .star_forming_disk_factor = POST_MERGER_STAR_FORMING_DISK_FACTOR,
-      .agn_recipe_on = POST_MERGER_QUASAR_FOLLOWUP_ENABLED,
+      .recheck_grows_black_hole = POST_MERGER_QUASAR_FOLLOWUP_ENABLED,
       .black_hole_growth_rate = POST_MERGER_BLACK_HOLE_GROWTH_RATE,
       .quasar_mode_efficiency = POST_MERGER_QUASAR_MODE_EFFICIENCY,
-      /* SAGE26's run_params->BulgeSizeOn and Hubble_h */
-      .bulge_size = {BULGE_SIZE_ON, ctx->params != NULL ? ctx->params->Hubble_h : 0.0},
-      /* SAGE26's run_params->SFprescription */
-      .sf_prescription = SF_PRESCRIPTION,
-      /* SAGE26's run_params->FIREmodeOn and ZZ, which every burst's FIRE budget reads with the
-       * snapshot being evolved to */
-      .fire_mode_on = FIRE_MODE_ON,
-      .redshift_config = ctx->params,
-      /* SAGE26's run_params->CGMrecipeOn, which every burst's feedback and yield and the recheck's
-       * wind read */
-      .cgm_recipe_on = CGM_RECIPE_ON,
   };
 
   if (ctx->active_event != NULL) {
@@ -473,10 +388,6 @@ int sage26rate_starburst_feedback_cleanup(void) {
   POST_MERGER_STAR_FORMING_DISK_FACTOR = 0.0;
   POST_MERGER_BLACK_HOLE_GROWTH_RATE = 0.0;
   POST_MERGER_QUASAR_MODE_EFFICIENCY = 0.0;
-  AGN_RECIPE_ON = MIMIC_SAGE_AGN_RECIPE_OFF;
-  BULGE_SIZE_ON = MIMIC_SAGE_BULGE_SIZE_OFF;
-  FIRE_MODE_ON = MIMIC_SAGE_FIRE_MODE_OFF;
-  CGM_RECIPE_ON = MIMIC_SAGE_CGM_RECIPE_OFF;
   VERBOSE_LOG("SAGE starburst feedback module cleaned up");
   return 0;
 }

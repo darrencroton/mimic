@@ -1,6 +1,6 @@
 # `sage26rate_determine_regime`
 
-Classifies every central (Type 0) galaxy of the FoF group, once per snapshot before the infall budget, as CGM regime (`Regime` 0, gas held in the `CGMgas` reservoir) or hot-halo regime (`Regime` 1, gas held in `HotGas`) from its virial mass against the Dekel & Birnboim (2006) shock mass. The module classifies only with `CGMrecipeOn 1`; the regime then selects the reservoir that infall, cooling, feedback and metal deposits use.
+Classifies every central (Type 0) galaxy of the FoF group, once per snapshot before the infall budget, as CGM regime (`Regime` 0, gas held in the `CGMgas` reservoir) or hot-halo regime (`Regime` 1, gas held in `HotGas`) from its virial mass against the Dekel & Birnboim (2006) shock mass. The regime selects the reservoir that infall, cooling, feedback and metal deposits use.
 
 ## Physics
 
@@ -21,17 +21,16 @@ The shock mass is `Mshock = MShockMsun * Hubble_h / 1e10` in 1e10 Msun/h. A gala
 1. Exactly one entry, in `pre_timestep`, and none in `post_timestep` or a substep phase.
 2. When `sage26rate_prepare_infall_budget` is configured in `pre_timestep`, this module must precede it — the infall routing reads the central's regime.
 
-**Not refused here:** the module's absence. `sage26rate_calculate_cooling_budget` refuses `CGMrecipeOn 1` without this module in `pre_timestep`. With `CGMrecipeOn 0` the module writes nothing and every reader of `Regime` sees its creation value -1, which takes the hot path.
+**Not refused here:** the module's absence. `sage26rate_regime_aware_cooling` refuses a run without this module in `pre_timestep`: every reader of `Regime` would see its creation value -1, which takes the hot path.
 
 ## Properties
 
 - Reads: `Type`, `Mvir`, `MostBoundID`, `RegimeDraw`
-- Writes: `Regime` (only with `CGMrecipeOn 1`; with 0 it keeps its creation value -1), and `RegimeDraw` once, when it is still unset
+- Writes: `Regime`, and `RegimeDraw` once, when it is still unset
 
 ## Parameters
 
-- `CGMrecipeOn`: required, 0 (no classification) or 1 (the classifier, the run files' value). With 1 this module, the regime-aware routing of deposits (`shared/sage_cgm_routing.h`) and `sage26rate_regime_aware_cooling` together run SAGE26's CGM recipe. Any other value, or a missing key, is refused naming it.
-- `MShockMsun`: the shock mass in physical Msun (no `h`); required and validated whatever `CGMrecipeOn` holds, positive and finite; the run files hold 6.0e11.
+- `MShockMsun`: the shock mass in physical Msun (no `h`); required, positive and finite; the run files hold 6.0e11.
 
 ## Notes
 
@@ -39,6 +38,6 @@ The shock mass is `Mshock = MShockMsun * Hubble_h / 1e10` in 1e10 Msun/h. A gala
 
 ## Tests
 
-- `_tests/test_unit_sage26rate_determine_regime.c`: no writes at `CGMrecipeOn 0`, the no-draw branch for zero and negative masses and the draw for a NaN one, deviates either side of and equal to the sigmoid value, centrals classified while satellites and orphans keep their `Regime`, the first-sighting step (set once, unchanged when the halo's `MostBoundID` differs later) and the refusal of an unset draw.
-- `_tests/test_integration_sage26rate_determine_regime.py`: runs the module in Mimic and checks that it writes only `Regime` at `CGMrecipeOn 1` and that both regimes occur.
+- `_tests/test_unit_sage26rate_determine_regime.c`: the no-draw branch for zero and negative masses and the draw for a NaN one, deviates either side of and equal to the sigmoid value, centrals classified while satellites and orphans keep their `Regime`, the first-sighting step (set once, unchanged when the halo's `MostBoundID` differs later) and the refusal of an unset draw.
+- `_tests/test_integration_sage26rate_determine_regime.py`: runs the module in Mimic and checks that it writes only `Regime` and that both regimes occur.
 - `halo_uniform` is tested by `../../shared/_tests/test_unit_sage_regime_draws.c`.

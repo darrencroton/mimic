@@ -4,9 +4,9 @@ module:
     Strips cold gas from Type 1 satellites inside the FoF central's Rvir by the ram pressure
     rho v^2 of the central's hot gas (isothermal) and CGM (the CGM recipe's profile): the gas of
     the satellite's exponential disc beyond x_s = 0.5 ln(P0 / P_ram) scale radii, below the
-    truncation RamPressureRadius it ratchets, joins the satellite's own CGM (CGMrecipeOn 1,
-    Regime 0) or hot gas with its metals, and H2gas and H1gas are fitted into the cold gas left.
-    Every Type 0 row's RamPressureRadius is reset to -1. RamPressureStrippingOn 0 strips nothing
+    truncation RamPressureRadius it ratchets, joins the satellite's own CGM
+    (Regime 0) or hot gas with its metals, and H2gas and H1gas are fitted into the cold gas left.
+    Every Type 0 row's RamPressureRadius is reset to -1
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -22,16 +22,14 @@ module:
       - BulgeMass
       - DiskScaleRadius # read: the disc's scale radius r_d
       - RamPressureRadius # read and written: the truncation x_t, -1 untruncated
-      - Regime          # read (CGMrecipeOn 1): the satellite's selects the destination
+      - Regime          # read: the satellite's selects the destination
       - H2gas           # written: fitted into the cold gas's hydrogen
       - H1gas
       - HotGas          # read: the central's; written: the satellite's (destination)
       - MetalsHotGas
       - CGMgas          # read: the central's; written: the satellite's (destination)
       - MetalsCGMgas
-    parameters:
-      - RamPressureStrippingOn # required: 0 or 1
-      - CGMrecipeOn            # required: 0 or 1
+    parameters: []
 
   tests:
     unit: _tests/test_unit_sage26rate_ram_pressure_stripping.c

@@ -3,10 +3,10 @@ module:
   description: >-
     SAGE26's per-substep merger and disruption pass (clock, gates, targets, the FoF central in place
     of a target removed earlier in the snapshot, event time) with its two transactions:
-    deal_with_galaxy_merger (ratio, pre-transfer morphology, with BulgeSizeOn 3 the remnant radius
+    deal_with_galaxy_merger (ratio, pre-transfer morphology, the remnant radius
     from the two progenitors, add_galaxies_together with its hydrogen clamp, regime-aware hot-gas
     routing and the satellite's disk stars placed by that morphology, the merger event to the
-    black-hole and burst consumers, the major-merger bulge, with BulgeSizeOn 3 the bulge-radius
+    black-hole and burst consumers, the major-merger bulge, the bulge-radius
     synchronisation and the remnant radius's major/minor assignment, and the timestamps) and
     disrupt_satellite_to_ICS
 
@@ -38,9 +38,9 @@ module:
       - ICS_sum_mt
       - CGMgas
       - MetalsCGMgas
-      - H2gas           # the satellite's added to the target's, then clamped (SFprescription 1)
+      - H2gas           # the satellite's added to the target's, then clamped
       - H1gas
-      - Regime          # read (CGMrecipeOn 1): the disruption or merger target's selects its pair
+      - Regime          # read: the disruption or merger target's selects its pair
       - MergTime
       - MergerDiskDominated
       - MergerEventTime # written on the target before each merger event
@@ -120,9 +120,6 @@ module:
     parameters:
       - ThresholdMajorMerger
       - ThresholdSatDisruption
-      - BulgeSizeOn     # required: 0 or 3
-      - CGMrecipeOn     # required: 0 or 1
-      - SFprescription  # required: 0 or 1, the merger's hydrogen clamp
 
   events:
     emits:

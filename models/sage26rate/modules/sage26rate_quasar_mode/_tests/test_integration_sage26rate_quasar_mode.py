@@ -13,8 +13,7 @@ sage26rate_quasar_mode grows the black hole from it. The merger channel (process
 exercised through the real merger producer in sage26rate_resolve_mergers_and_disruption/_tests/
 test_integration_sage26rate_merger_event_consumers.py.
 
-The test cases share three runs of GAS_PHASES (SFprescription 0, CGMrecipeOn 0, AGNrecipe 2),
-which differ in one parameter each:
+The test cases share three runs of GAS_PHASES, which differ in one parameter each:
   gas_mid      BlackHoleGrowthRate 0.01, QuasarModeEfficiency 0.001
   gas_growth   BlackHoleGrowthRate 0.02, QuasarModeEfficiency 0.001
   gas_wind     BlackHoleGrowthRate 0.01, QuasarModeEfficiency 0.01
@@ -61,13 +60,12 @@ GAS_PHASES = {
     "pre_timestep": [
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
         ("sage26rate_reionization", "process_full_halo"),
+        ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
     "galaxy_physics": [
         ("sage26rate_apply_infall", "process_full_halo"),
-        ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage26rate_radio_mode_heating", "process_by_galaxy"),
-        ("sage26rate_apply_cooling", "process_by_galaxy"),
+        ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         ("sage26rate_calculate_star_formation", "process_by_galaxy"),
         ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
         ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -80,32 +78,21 @@ GAS_PHASES = {
 
 
 def gas_params(black_hole_growth_rate, quasar_mode_efficiency):
-    """Model parameters of GAS_PHASES with the two quasar parameters (SFprescription 0)."""
+    """Model parameters of GAS_PHASES with the two quasar parameters."""
     return {
-        "BulgeSizeOn": 0,
         "BlackHoleGrowthRate": black_hole_growth_rate,
         "QuasarModeEfficiency": quasar_mode_efficiency,
-        "SFprescription": 0,
-        "CGMrecipeOn": 0,
         "StarFormingDiskFactor": 3.0,
         "GlobalBaryonFraction": 0.17,
         "Reionization_z0": 8.0,
         "Reionization_zr": 7.0,
-        "AGNrecipe": 2,
+        "MShockMsun": 6.0e11,
         "RadioModeEfficiency": 0.08,
-        "H2RadialIntegrationOn": 1,
-        "H2RadialNBins": 25,
-        "H2RadialRMaxFactor": 5.0,
         "SfrEfficiency": 0.02,
         "EnergySN": 1.0e51,
         "EtaSN": 5.0e-3,
-        "ReionizationOn": 1,
-        "SupernovaRecipeOn": 1,
-        "DiskInstabilityOn": 1,
-        "DarkSAGEMode": 0,
         "FeedbackReheatingEpsilon": 3.0,
         "FeedbackEjectionEfficiency": 0.3,
-        "FIREmodeOn": 0,
         "RecycleFraction": 0.43,
     }
 
@@ -135,7 +122,7 @@ def test_quasar_physics_correctness():
       accreting row holds a black hole
     - Black holes in massive halos stay below 1e-3 of the halo mass, the upper end of the
       observed M_BH / M_halo relation; a growth rate or Vvir suppression that is off by orders of
-      magnitude exceeds it (the largest value here is about 5e-5)
+      magnitude exceeds it (the largest value here is about 3.3e-4)
     - Quasar accretion never exceeds the black-hole mass it is part of
     - The run exits 0 and its own leak report is clean
     """

@@ -11,10 +11,9 @@
  * changes the excess between substeps, or a binding gas cap, breaks that. A binding metal cap
  * leaves the gas composing and lowers only the metals moved. HaloBaryonFraction is the
  * satellite's own reionization_modifier * BaryonFrac, carried from sage26rate_reionization. The
- * required parameter CGMrecipeOn selects the reservoirs: with CGMrecipeOn 1 the gas is taken from
- * the satellite's CGM pair if the satellite is in the CGM regime (its own Regime 0) and given to
- * the central's CGM pair if the central is (the central's Regime 0), each independently, and from
- * or to the hot pair otherwise; with CGMrecipeOn 0 both are the hot pair. The central is credited
+ * gas is taken from the satellite's CGM pair if the satellite is in the CGM regime (its own Regime
+ * 0) and given to the central's CGM pair if the central is (the central's Regime 0), each
+ * independently, and from or to the hot pair otherwise. The central is credited
  * the metals the satellite is debited.
  *
  * Reference: Gnedin (2000), Kravtsov et al. (2004), Croton et al. (2006, 2016)
@@ -38,31 +37,18 @@
 // MODULE PARAMETERS
 // ============================================================================
 
-#define MODULE_NAME "sage26rate_satellite_stripping"
-
 static double GLOBAL_BARYON_FRAC;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and
- * checked at init */
-static int CGM_RECIPE_ON;
 
 // ============================================================================
 // MODULE LIFECYCLE FUNCTIONS
 // ============================================================================
 
 int sage26rate_satellite_stripping_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("GlobalBaryonFraction", GLOBAL_BARYON_FRAC, 0.0, 1.0,
                                     "cosmic baryon fraction must be physical");
 
   VERBOSE_LOG("SAGE satellite stripping module initialized");
   VERBOSE_LOG("  GlobalBaryonFraction = %.4f", GLOBAL_BARYON_FRAC);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
 
   return 0;
 }
@@ -113,7 +99,7 @@ int sage26rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
 
   /* The satellite's evaluated reionization_modifier * BaryonFrac, used as SAGE26
    * uses it even when zero. Only the -1.0 sentinel
-   * (sage26rate_reionization not configured: SAGE26 ReionizationOn 0, modifier 1.0)
+   * (sage26rate_reionization not configured, so nothing suppresses the accretion)
    * selects the global fraction. */
   const double halo_baryon_frac =
       (sat_gal->HaloBaryonFraction == -1.0) ? GLOBAL_BARYON_FRAC : sat_gal->HaloBaryonFraction;
@@ -141,8 +127,8 @@ int sage26rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
   if (stripped_gas > 0.0) {
     /* The source pair follows the satellite's regime and the destination pair the central's,
      * chosen independently */
-    const int take_from_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, sat_gal->Regime);
-    const int give_to_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, cen_gal->Regime);
+    const int take_from_cgm = mimic_sage_cgm_reservoir_selected(sat_gal->Regime);
+    const int give_to_cgm = mimic_sage_cgm_reservoir_selected(cen_gal->Regime);
 
     double *const sat_gas = take_from_cgm ? &sat_gal->CGMgas : &sat_gal->HotGas;
     double *const sat_metals = take_from_cgm ? &sat_gal->MetalsCGMgas : &sat_gal->MetalsHotGas;

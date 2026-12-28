@@ -53,13 +53,4 @@
  * conversion. */
 #define SAGE_SEC_PER_GIGAYEAR 3.155e16
 
-/* Hot-cooling return path, carried from sage26rate_calculate_cooling_budget to
- * sage26rate_apply_cooling in the CoolingReturnPath transport property. The values
- * 0 to 3 name the exits of SAGE26's cooling_recipe_hot. */
-#define SAGE_COOLING_PATH_NOT_EVALUATED -1 /* no positive interval: cooling not run */
-#define SAGE_COOLING_PATH_TAIL 0           /* the normal tail */
-#define SAGE_COOLING_PATH_OUTER_GUARD 1    /* HotGas > 0 && Vvir > 0 failed */
-#define SAGE_COOLING_PATH_LAMBDA 2         /* lambda <= 0 early return */
-#define SAGE_COOLING_PATH_RHO_RCOOL 3      /* rho_rcool <= 0 early return */
-
 #endif /* MIMIC_SHARED_SAGE_CONSTANTS_H */

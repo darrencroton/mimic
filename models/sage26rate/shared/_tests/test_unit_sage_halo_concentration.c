@@ -1,7 +1,7 @@
 /**
  * @file    test_unit_sage_halo_concentration.c
  * @brief   Tests of shared/sage_halo_concentration.h (SAGE26's
- *          concentration_from_vmax_vvir, the ConcentrationOn 3 dispatch and the validator)
+ *          concentration_from_vmax_vvir and get_halo_concentration)
  *
  * Each expectation is derived independently of the helpers: a literal where the input makes the
  * result exact, or SAGE26's own loop written here (sage26_inline_inversion), never by calling a
@@ -26,10 +26,8 @@
  *     inline loop bit for bit: 1.5 (typical), 10 (saturates at exactly 200, c_hi at its bound)
  *     and a NaN Vmax (it passes the guards, so ratio_sq is NaN, c_hi falls at every step and the
  *     result is the double just above the lower bound 2.1626)
- *   - test_get_halo_concentration: mode 0 returns 0 forming nothing; mode 3 inverts the galaxy's
- *     current float Vmax and Vvir, each widened exactly (SAGE26's inline result); an unsupported
- *     mode (1, 2, -1 or 4) returns NaN
- *   - test_validator: 0 and 3 accepted; 1, 2, -1 and 4 refused naming ConcentrationOn
+ *   - test_get_halo_concentration: the galaxy's current float Vmax and Vvir are inverted, each
+ *     widened exactly (SAGE26's inline result)
  */
 
 #include <math.h>
@@ -373,8 +371,7 @@ int test_typical_and_saturated_ratios(void) {
 
 /**
  * @test    test_get_halo_concentration
- * @brief   Mode 0 returns 0 forming nothing; mode 3 inverts the current pair; an unsupported mode
- *          returns NaN
+ * @brief   The galaxy's current pair is inverted
  */
 int test_get_halo_concentration(void) {
   struct MimicSageHaloConcentrationLocals l;
@@ -383,49 +380,11 @@ int test_get_halo_concentration(void) {
   struct inline_result r;
   const double current = sage26_inline_inversion((double)vmax, (double)vvir, &r);
 
-  double c = mimic_sage_get_halo_concentration(0, vmax, vvir, &l);
-  printf("\n  mode 0: %a, pair absent %d", c, l.pair_absent);
-  TEST_ASSERT(double_bits(c) == double_bits(0.0) && l.pair_absent == 1,
-              "mode 0 must return 0 with no pair formed");
-  TEST_ASSERT(l.inversion.ratio_sq_absent == 1 && l.inversion.bracket_absent == 1,
-              "mode 0 must form nothing");
-
-  c = mimic_sage_get_halo_concentration(3, vmax, vvir, &l);
-  printf("\n  mode 3: %.17g (inline %.17g)", c, current);
-  TEST_ASSERT(double_bits(c) == double_bits(current) && l.pair_absent == 0 &&
-                  l.pair.vmax == (double)vmax && l.pair.vvir == (double)vvir,
-              "mode 3 must invert the current pair");
-
-  const int unsupported[4] = {1, 2, -1, 4};
-  for (int k = 0; k < 4; k++) {
-    c = mimic_sage_get_halo_concentration(unsupported[k], vmax, vvir, &l);
-    TEST_ASSERT(isnan(c), "an unsupported mode must return NaN");
-  }
-  return TEST_PASS;
-}
-
-/**
- * @test    test_validator
- * @brief   ConcentrationOn 0 and 3 accepted; 1, 2, -1 and 4 refused with an error naming it
- */
-int test_validator(void) {
-  TEST_ASSERT(mimic_sage_validate_concentration_on("test", 0) == 0, "0 must be accepted");
-  TEST_ASSERT(mimic_sage_validate_concentration_on("test", 3) == 0, "3 must be accepted");
-  const int refused[4] = {1, 2, -1, 4};
-  for (int k = 0; k < 4; k++) {
-    FILE *capture = tmpfile();
-    FILE *old_out = capture != NULL ? set_log_output(capture) : NULL;
-    const int status = mimic_sage_validate_concentration_on("test", refused[k]);
-    const char *log = "";
-    if (capture != NULL) {
-      set_log_output(old_out);
-      log = read_captured_log(capture);
-      fclose(capture);
-    }
-    printf("\n  ConcentrationOn %d: %d", refused[k], status);
-    TEST_ASSERT(status != 0, "an unsupported ConcentrationOn must be refused");
-    TEST_ASSERT(strstr(log, "ConcentrationOn") != NULL, "the error must name ConcentrationOn");
-  }
+  const double c = mimic_sage_get_halo_concentration(vmax, vvir, &l);
+  printf("\n  %.17g (inline %.17g)", c, current);
+  TEST_ASSERT(double_bits(c) == double_bits(current) && l.pair.vmax == (double)vmax &&
+                  l.pair.vvir == (double)vvir,
+              "the current pair must be inverted");
   return TEST_PASS;
 }
 
@@ -450,9 +409,8 @@ int main(void) {
   TEST_RUN(test_tie_at_visited_midpoint);
   TEST_RUN(test_typical_and_saturated_ratios);
 
-  printf("\n%s--- The Dispatch and the Validator ---%s\n", BLUE, NC);
+  printf("\n%s--- The Galaxy's Pair ---%s\n", BLUE, NC);
   TEST_RUN(test_get_halo_concentration);
-  TEST_RUN(test_validator);
 
   TEST_SUMMARY();
   return TEST_RESULT();

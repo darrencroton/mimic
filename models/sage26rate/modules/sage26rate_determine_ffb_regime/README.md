@@ -1,6 +1,6 @@
 # `sage26rate_determine_ffb_regime`
 
-Classifies the FoF central (the `Type` 0 galaxy) of the FoF group, once per snapshot before the substeps, as a feedback-free-burst (FFB) galaxy (`FFBRegime` 1) or a normal one (`FFBRegime` 0), from the Li et al. (2024) FFB fraction and the galaxy's own deterministic draw, `FFBDraw`. An FFB galaxy then forms its stars through `sage26rate_ffb_star_formation` instead of the ordinary disk chain. The module classifies only with `EnhancedStarFormationOn 1`.
+Classifies the FoF central (the `Type` 0 galaxy) of the FoF group, once per snapshot before the substeps, as a feedback-free-burst (FFB) galaxy (`FFBRegime` 1) or a normal one (`FFBRegime` 0), from the Li et al. (2024) FFB fraction and the galaxy's own deterministic draw, `FFBDraw`. An FFB galaxy then forms its stars through `sage26rate_ffb_star_formation` instead of the ordinary disk chain.
 
 ## Physics
 
@@ -22,18 +22,18 @@ Only centrals are classified, as for the CGM regime: a satellite's subhalo `Mvir
 
 1. Exactly one entry, in `pre_timestep`, as `process_full_halo`: an entry in a substep phase or `post_timestep`, a second entry or another mode is refused.
 2. Where `sage26rate_determine_regime` and `sage26rate_prepare_infall_budget` are configured in `pre_timestep`, this module must follow them.
-3. Only with `EnhancedStarFormationOn 1`: `sage26rate_ffb_star_formation` must be configured as `process_by_galaxy` in a substep phase — an FFB galaxy skips the ordinary star-formation chain, so without the FFB transaction it would form no stars.
+3. `sage26rate_ffb_star_formation` must be configured as `process_by_galaxy` in a substep phase — an FFB galaxy skips the ordinary star-formation chain, so without the FFB transaction it would form no stars.
 
 ## Properties
 
 - Reads: `Type`, `Mvir`, `MostBoundID`, `FFBDraw`
-- Writes: `FFBRegime` of `Type` 0 rows (only with `EnhancedStarFormationOn 1`; with 0 it keeps its creation value 0), which carries over between snapshots, and `FFBDraw` of every unmerged row once, when it is still unset
+- Writes: `FFBRegime` of `Type` 0 rows, which carries over between snapshots, and `FFBDraw` of every unmerged row once, when it is still unset
 
 `Hubble_h` is read from the run configuration.
 
 ## Parameters
 
-- `EnhancedStarFormationOn`: required, 0 (no classification) or 1 (the Li et al. 2024 classifier and FFB star formation, the run files' value). Value 2, the Boylan-Kolchin (2025) acceleration criterion, is not supported; it and any other value are refused at initialisation, naming the parameter.
+None.
 
 ## Notes
 
@@ -41,6 +41,6 @@ Only centrals are classified, as for the CGM regime: a satellite's subhalo `Mvir
 
 ## Tests
 
-- `_tests/test_unit_sage26rate_determine_ffb_regime.c`: no writes at `EnhancedStarFormationOn 0`, the classification of centrals only (a satellite and an orphan keep their `FFBRegime`), independence of the CGM regime, the inputs the result depends on (narrowed `Mvir`, current redshift, the stored draw), the first-sighting step (the draw set once from `MostBoundID`, the snapshot and stream 3, unchanged when the host's `MostBoundID` differs later, so a galaxy's threshold stays the same across snapshots), the refusal of an unset draw, the tie through the seam, and the misplacements.
-- `_tests/test_integration_sage26rate_determine_ffb_regime.py`: runs the module in Mimic and checks the no-op at `EnhancedStarFormationOn 0` and the written `FFBRegime` at 1.
+- `_tests/test_unit_sage26rate_determine_ffb_regime.c`: the classification of centrals only (a satellite and an orphan keep their `FFBRegime`), independence of the CGM regime, the inputs the result depends on (narrowed `Mvir`, current redshift, the stored draw), the first-sighting step (the draw set once from `MostBoundID`, the snapshot and stream 3, unchanged when the host's `MostBoundID` differs later, so a galaxy's threshold stays the same across snapshots), the refusal of an unset draw, the tie through the seam, and the misplacements.
+- `_tests/test_integration_sage26rate_determine_ffb_regime.py`: runs the module in Mimic and checks the written `FFBRegime`.
 - The shared arithmetic is tested by `../../shared/_tests/test_unit_sage_ffb_regime.c`, and `halo_uniform` by `../../shared/_tests/test_unit_sage_regime_draws.c`.

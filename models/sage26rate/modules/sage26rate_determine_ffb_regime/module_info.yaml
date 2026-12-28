@@ -5,8 +5,7 @@ module:
     with SAGE26's Li et al. (2024) FFB fraction of its Mvir at the current redshift, realised
     against the galaxy's own FFBDraw, which the module sets the first time it sees an unmerged
     row (halo_uniform of MostBoundID, the snapshot and stream 3, in shared/sage_regime_draws.h);
-    satellites and orphans keep their FFBRegime; runs only with EnhancedStarFormationOn 1 and
-    writes nothing with EnhancedStarFormationOn 0
+    satellites and orphans keep their FFBRegime
 
   supported_processing_modes: [process_full_halo]
 
@@ -15,10 +14,9 @@ module:
       - Type            # read: only Type 0 rows are classified; Type 3 rows are skipped
       - Mvir            # read (narrowed to SAGE26's float)
       - MostBoundID     # read: the halo key of the first-sighting draw
-      - FFBDraw         # read, and written once when still unset (EnhancedStarFormationOn 1 only)
-      - FFBRegime       # written (EnhancedStarFormationOn 1 only)
-    parameters:
-      - EnhancedStarFormationOn # required: 0 (no classification) or 1 (Li et al. (2024) classifier)
+      - FFBDraw         # read, and written once when still unset
+      - FFBRegime       # written
+    parameters: []
 
   tests:
     unit: _tests/test_unit_sage26rate_determine_ffb_regime.c

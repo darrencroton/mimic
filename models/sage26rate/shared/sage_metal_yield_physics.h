@@ -15,8 +15,8 @@
  *     selected metals (central) += Yield * stars
  *
  * The escaping metals go through SAGE26's add_metals_to_hot_reservoir (shared/sage_cgm_routing.h)
- * to the FoF central's selected metals: MetalsCGMgas with CGMrecipeOn 1 and the CENTRAL's Regime
- * 0, MetalsHotGas otherwise. sage26rate_apply_metal_enrichment and sage26rate_ffb_star_formation
+ * to the FoF central's selected metals: MetalsCGMgas with the CENTRAL's Regime 0, MetalsHotGas
+ * otherwise. sage26rate_apply_metal_enrichment and sage26rate_ffb_star_formation
  * both call this one implementation. The burst's yield, which also tests the merger ratio, is in
  * shared/sage_starburst_physics.h.
  *
@@ -59,14 +59,12 @@ struct MimicSageDiskYieldLocals {
  * @param stars              The stellar mass the yield is formed from (double)
  * @param yield              Yield
  * @param frac_z_leave_disk  FracZleaveDisk
- * @param cgm_recipe_on      CGMrecipeOn (0 or 1)
  * @param locals             Optional, may be NULL: receives the call's locals
  */
 static inline void mimic_sage_apply_disk_yield(struct GalaxyData *gal,
                                                struct GalaxyData *central_gal,
                                                const float central_mvir, const double stars,
                                                const double yield, const double frac_z_leave_disk,
-                                               const int cgm_recipe_on,
                                                struct MimicSageDiskYieldLocals *locals) {
   struct MimicSageDiskYieldLocals l = {-1, NAN, NAN, -1};
   l.coldgas_above_threshold = gal->ColdGas > SAGE_COLD_GAS_YIELD_THRESHOLD;
@@ -81,16 +79,16 @@ static inline void mimic_sage_apply_disk_yield(struct GalaxyData *gal,
 
     // The metals that leave the disk go to the FoF CENTRAL's selected metals by its Regime
     const double metals_leaving_disk = yield * FracZleaveDiskVal * stars;
-    mimic_sage_add_metals_to_hot_reservoir(central_gal, cgm_recipe_on, metals_leaving_disk);
+    mimic_sage_add_metals_to_hot_reservoir(central_gal, metals_leaving_disk);
     l.frac_z_leave_disk_val = FracZleaveDiskVal;
     l.metals_to_hot = metals_leaving_disk;
   } else {
     // All metals leave the disk when ColdGas is very low, to the same reservoir
     const double all_metals = yield * stars;
-    mimic_sage_add_metals_to_hot_reservoir(central_gal, cgm_recipe_on, all_metals);
+    mimic_sage_add_metals_to_hot_reservoir(central_gal, all_metals);
     l.metals_to_hot = all_metals;
   }
-  l.reservoir_cgm = mimic_sage_cgm_reservoir_selected(cgm_recipe_on, central_gal->Regime);
+  l.reservoir_cgm = mimic_sage_cgm_reservoir_selected(central_gal->Regime);
   if (locals != NULL) {
     *locals = l;
   }

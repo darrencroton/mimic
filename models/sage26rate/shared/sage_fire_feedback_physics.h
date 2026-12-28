@@ -1,12 +1,11 @@
 /**
  * @file sage_fire_feedback_physics.h
- * @brief SAGE26's FIRE supernova-feedback helpers (FIREmodeOn 1): the Muratov et al. (2015)
- *        velocity and redshift scaling, the capped reheating loading and the Hirschmann et al.
- *        (2016) energy-based ejection
+ * @brief SAGE26's FIRE supernova-feedback helpers: the Muratov et al. (2015) velocity and redshift
+ *        scaling, the capped reheating loading and the Hirschmann et al. (2016) energy-based
+ *        ejection
  *
- * Implements what SAGE26's FIREmodeOn 1 switches on in its supernova feedback
- * (starformation_and_feedback, starformation_ffb and the burst's copy in
- * collisional_starburst_recipe), and SAGE26's capped_eta_reheat and sn_energy_coupling:
+ * Implements the FIRE supernova feedback of SAGE26's starformation_and_feedback, starformation_ffb
+ * and collisional_starburst_recipe, with its capped_eta_reheat and sn_energy_coupling:
  *
  * - mimic_sage_fire_snapshot_redshift(): the redshift ZZ[snapshot] of the snapshot being evolved to
  *   (the module context's snapshot_number), never a galaxy's stored SnapNum, which names its
@@ -41,11 +40,6 @@
 #include "error.h"
 #include "types.h"
 
-/** @brief FIREmodeOn 0: SAGE26's fixed-epsilon Croton et al. (2016) feedback */
-#define MIMIC_SAGE_FIRE_MODE_OFF 0
-/** @brief FIREmodeOn 1: the FIRE scaling, capped loading and energy-based ejection */
-#define MIMIC_SAGE_FIRE_MODE_ON 1
-
 /** @brief SAGE26's FIRE_V_CRIT_KMS: the velocity separating the two slopes [km/s] */
 #define MIMIC_SAGE_FIRE_V_CRIT_KMS 60.0
 /** @brief SAGE26's FIRE_REDSHIFT_EXPONENT: eta ~ (1 + z)^1.25 */
@@ -56,26 +50,6 @@
 #define MIMIC_SAGE_FIRE_VELOCITY_FLOOR_KMS 1.0
 /** @brief SAGE26's MAX_SN_ENERGY_COUPLING: the cap on the coupling and the loading budget */
 #define MIMIC_SAGE_MAX_SN_ENERGY_COUPLING 2.0
-
-/**
- * @brief Refuse a FIREmodeOn the package does not support
- *
- * FIREmodeOn is a required package parameter, 0 or 1; each module that reads it loads it with the
- * required-parameter path and passes it here.
- *
- * @param module_name  The calling module, for the error message
- * @param value        The loaded FIREmodeOn
- * @return 0 for 0 or 1; -1 (with an error naming the parameter) otherwise
- */
-static inline int mimic_sage_validate_fire_mode(const char *module_name, const int value) {
-  if (value != MIMIC_SAGE_FIRE_MODE_OFF && value != MIMIC_SAGE_FIRE_MODE_ON) {
-    ERROR_LOG("%s: FIREmodeOn = %d is not supported: the package supports only 0 (fixed-epsilon "
-              "feedback) and 1 (FIRE scaling with energy-based ejection)",
-              module_name, value);
-    return -1;
-  }
-  return 0;
-}
 
 /**
  * @brief The redshift of the snapshot being evolved to, ZZ[snapshot], or a refusal

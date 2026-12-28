@@ -4,8 +4,7 @@ module:
     Strips gas from Type 1 satellites when baryon content exceeds HaloBaryonFraction × Mvir,
     each substep excess × (1 - exp(-dt / t_strip)) with dt the satellite's dT over the substep
     count and t_strip its Rvir / Vvir; transfers the gas and the metals debited to the central.
-    With CGMrecipeOn 1 the satellite's Regime selects the source (CGM or hot) and the central's
-    Regime the destination; with CGMrecipeOn 0 both are hot gas
+    The satellite's Regime selects the source (CGM or hot) and the central's Regime the destination
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -28,10 +27,9 @@ module:
       - ICS
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the satellite's selects the source, the central's the destination
+      - Regime          # read: the satellite's selects the source, the central's the destination
     parameters:
       - GlobalBaryonFraction
-      - CGMrecipeOn     # required: 0 or 1
 
   tests:
     unit: null

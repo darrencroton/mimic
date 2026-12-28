@@ -1,24 +1,21 @@
 /**
  * @file sage_cooling_physics.h
- * @brief SAGE26's cooling, radio-mode AGN heating and cooling transfer, shared by the cooling
- * modules
+ * @brief SAGE26's cooling and radio-mode AGN heating
  *
  * Implements SAGE26's cooling_recipe_hot and cooling_recipe_cgm (Carr et al. 2023 bulk CGM
  * cooling) with its density profile cgm_gas_density, the hot regime's cold streams (Dekel &
- * Birnboim 2006), interpolate_clustering_mass, agn_accretion_compute (Bondi accretion, AGNrecipe
- * 2), do_AGN_heating and cool_gas_onto_galaxy. Used by the CGMrecipeOn 0 path
- * (sage26rate_calculate_cooling_budget -> sage26rate_radio_mode_heating ->
- * sage26rate_apply_cooling) and by the CGMrecipeOn 1 cooling transaction
- * (sage26rate_regime_aware_cooling); helpers serving both paths take CGMrecipeOn as an argument.
+ * Birnboim 2006), interpolate_clustering_mass, agn_accretion_compute (Bondi accretion) and
+ * do_AGN_heating. Used by the cooling transaction (sage26rate_regime_aware_cooling), which moves
+ * the cooled gas; sage26rate_ram_pressure_stripping also reads the CGM's density profile.
  *
  * Radio-mode AGN heating acts on the hot recipe only. The CGM recipe has no AGN call and neither
  * reads nor writes Rheat: the heating radius is the entropy floor of a hot atmosphere, which a
  * CGM-regime halo lacks.
  *
- * The cooling helpers call get_metaldependent_cooling_rate from
- * sage26rate_calculate_cooling_budget's cooling_tables.c, so the tables must be loaded
- * (sage26rate_calculate_cooling_budget_init) before they run: unloaded tables return 0, which reads
- * as lambda <= 0. That include is the one coupling of this shared file to a module.
+ * The cooling helpers call get_metaldependent_cooling_rate from sage26rate_regime_aware_cooling's
+ * cooling_tables.c, so the tables must be loaded (sage26rate_regime_aware_cooling_init) before they
+ * run: unloaded tables return 0, which reads as lambda <= 0. That include is the one coupling of
+ * this shared file to a module.
  *
  * No helper writes the galaxy's mdot_cool or mdot_stream: the rates are returned in struct
  * MimicSageColdStreamLocals, scaled to the applied rate by mimic_sage_cooling_recipe_hot, and
@@ -45,11 +42,10 @@
 #include "types.h"
 #include "module_system/physical_constants.h"
 #include "shared/metallicity.h"
-#include "shared/sage_agn_recipe.h"
 #include "shared/sage_constants.h"
 #include "shared/sage_exp10.h"
 #include "shared/sage_fire_feedback_physics.h"
-#include "modules/sage26rate_calculate_cooling_budget/cooling_tables.h"
+#include "modules/sage26rate_regime_aware_cooling/cooling_tables.h"
 
 /* Mean molecular weight of a fully ionised gas */
 #define MIMIC_SAGE_MU_IONISED 0.59
@@ -60,14 +56,15 @@
 /* Dekel & Birnboim (2006) stream width factor f and logistic width in dex */
 #define MIMIC_SAGE_DB06_STREAM_MASS_FACTOR 3.0
 #define MIMIC_SAGE_STREAM_THRESHOLD_WIDTH_DEX 0.15
-/* The fraction of rcool at which a CGMrecipeOn 1 heating radius saturates */
+/* The fraction of rcool at which the heating radius saturates */
 #define MIMIC_SAGE_RHEAT_SATURATION 0.99
 
-/* Which cooling-mass branch mimic_sage_hot_cooling_budget took */
-#define MIMIC_SAGE_HOT_BRANCH_NONE -1   /* an early return: no cooling mass formed */
-#define MIMIC_SAGE_HOT_BRANCH_STATIC 0  /* CGMrecipeOn 0, rcool <= Rvir */
-#define MIMIC_SAGE_HOT_BRANCH_RAPID 1   /* CGMrecipeOn 0, rcool > Rvir */
-#define MIMIC_SAGE_HOT_BRANCH_STREAMS 2 /* CGMrecipeOn 1, the cold streams */
+/* Where mimic_sage_hot_cooling_budget returned */
+#define SAGE_COOLING_PATH_NOT_EVALUATED -1 /* the snapshot was refused: cooling not run */
+#define SAGE_COOLING_PATH_TAIL 0           /* the normal tail */
+#define SAGE_COOLING_PATH_OUTER_GUARD 1    /* HotGas > 0 && Vvir > 0 failed */
+#define SAGE_COOLING_PATH_LAMBDA 2         /* lambda <= 0 early return */
+#define SAGE_COOLING_PATH_RHO_RCOOL 3      /* rho_rcool <= 0 early return */
 
 /* How a reservoir cap of the cooling mass ended */
 #define MIMIC_SAGE_CAP_NOT_REACHED -1
@@ -90,8 +87,8 @@
  *
  * True when Omega is within 0.01 of Planck15's 0.3089 or of WMAP1's 0.25, the two cosmologies of
  * the clustering-mass tables. An Omega near neither still selects the Millennium (WMAP1) table
- * (mimic_sage_interpolate_clustering_mass); sage26rate_calculate_cooling_budget's init() warns once
- * per run when this is false, as SAGE26 does.
+ * (mimic_sage_interpolate_clustering_mass); sage26rate_regime_aware_cooling's init() warns once per
+ * run when this is false, as SAGE26 does.
  *
  * @param omega  The run's Omega
  * @return 1 when Omega is near a tabulated cosmology, 0 otherwise
@@ -115,7 +112,7 @@ struct MimicSageClusteringLocals {
  * The Press-Schechter clustering mass in log10 Msun (not Msun/h), linearly interpolated in a
  * 31-entry table: Uchuu (Planck15) for fabs(Omega - 0.3089) < 0.01, Millennium (WMAP1) otherwise.
  * Both tables are SAGE26's literal arrays, never recomputed. The warning for an Omega near neither
- * table is logged once per run by sage26rate_calculate_cooling_budget's init(), not here.
+ * table is logged once per run by sage26rate_regime_aware_cooling's init(), not here.
  *
  * SAGE parity: the interpolation is the fma(table[iz], 1 - fz, table[iz + 1] * fz) SAGE26
  * computes.
@@ -178,7 +175,7 @@ mimic_sage_interpolate_clustering_mass(const double z, const double omega,
 // THE HOT RECIPE UP TO THE AGN STEP
 // ============================================================================
 
-/** @brief The cold-stream locals of one CGMrecipeOn 1 hot call */
+/** @brief The cold-stream locals of one hot call */
 struct MimicSageColdStreamLocals {
   double z;                   /**< ZZ[snapshot], the current snapshot's redshift */
   double M_shock;             /**< MShockMsun * Hubble_h / 1e10 */
@@ -318,10 +315,9 @@ struct MimicSageHotCoolingLocals {
   double lambda;         /**< the cooling function; NaN when not formed */
   double x;              /**< PROTONMASS * BOLTZMANN * temp / lambda in code units */
   double rcool;          /**< the uncapped cooling radius */
-  int branch;            /**< MIMIC_SAGE_HOT_BRANCH_* */
-  double cooling_precap; /**< the branch's cooling mass before the cap; 0 when not formed */
+  double cooling_precap; /**< the cooling mass before the cap; 0 when not formed */
   int cap;               /**< MIMIC_SAGE_CAP_* */
-  struct MimicSageColdStreamLocals stream; /**< valid only for MIMIC_SAGE_HOT_BRANCH_STREAMS */
+  struct MimicSageColdStreamLocals stream; /**< valid only for SAGE_COOLING_PATH_TAIL */
 };
 
 /**
@@ -331,27 +327,25 @@ struct MimicSageHotCoolingLocals {
  * entry, then rcool / Rvir once the cooling radius is formed, so an early return leaves -1. The
  * cooling radius is where the isothermal hot gas reaches rho_rcool = x / tcool * (1.5 * 0.59) /
  * Hubble_h, the density whose cooling time is the code-unit tcool. Mvir, Rvir and Vvir are read
- * as SAGE26's floats. With CGMrecipeOn 0 the cooling mass is the rapid or static branch of an
- * isothermal hot halo; with 1 it is the cold streams, which read the redshift of the snapshot
- * being evolved to and can refuse it. The streams' mdot rates, before the cap and the AGN
- * suppression, are returned in l->stream, never written to the galaxy. On the -1 return l->path is
+ * as SAGE26's floats. The cooling mass is that of the cold streams and the hot halo between them
+ * (mimic_sage_cold_stream_cooling), which read the redshift of the snapshot being evolved to and
+ * can refuse it. The streams' mdot rates, before the cap and the AGN suppression, are returned in
+ * l->stream, never written to the galaxy. On the -1 return l->path is
  * SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is the streams' first
  * step).
  *
  * @param halo           Halo whose galaxy cools (galaxy not NULL)
  * @param params         Run configuration
- * @param snapshot       The snapshot being evolved to (ctx->snapshot_number); read only with
- *                       CGMrecipeOn 1
+ * @param snapshot       The snapshot being evolved to (ctx->snapshot_number)
  * @param dt             Substep interval, SAGE26's deltaT / effective_steps
- * @param cgm_recipe_on  CGMrecipeOn (0 or 1)
- * @param mshock_msun    MShockMsun (read only with CGMrecipeOn 1)
+ * @param mshock_msun    MShockMsun, the shock mass in physical Msun
  * @param l              Output: SAGE26's locals and the return path
  * @param cooling_out    Output: the post-cap, pre-suppression cooling mass (0 on early returns)
  * @return 0, or -1 when the streams refuse the snapshot
  */
 static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct MimicConfig *params,
                                                 const int snapshot, const double dt,
-                                                const int cgm_recipe_on, const double mshock_msun,
+                                                const double mshock_msun,
                                                 struct MimicSageHotCoolingLocals *l,
                                                 double *cooling_out) {
   struct GalaxyData *galaxy = halo->galaxy;
@@ -363,7 +357,6 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
   l->lambda = NAN;
   l->x = 0.0;
   l->rcool = 0.0;
-  l->branch = MIMIC_SAGE_HOT_BRANCH_NONE;
   l->cooling_precap = 0.0;
   l->cap = MIMIC_SAGE_CAP_NOT_REACHED;
   memset(&l->stream, 0, sizeof(l->stream));
@@ -397,8 +390,6 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
   const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
   l->lambda = lambda;
 
-  // SAGE parity: with CGMrecipeOn 0 the lambda <= 0 and rho_rcool <= 0 early returns skip the
-  // CoolingRate store, so CoolingRate keeps its earlier value
   if (lambda <= 0.0) {
     l->path = SAGE_COOLING_PATH_LAMBDA;
     return 0;
@@ -424,24 +415,11 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
 
   galaxy->RcoolToRvir = rcool / rvir;
 
-  if (cgm_recipe_on == 0) {
-    // rcool is uncapped, and the rapid and static branches are discontinuous by a factor 2 at
-    // rcool == Rvir
-    if (rcool > rvir) {
-      coolingGas = galaxy->HotGas / tcool * dt;
-      l->branch = MIMIC_SAGE_HOT_BRANCH_RAPID;
-    } else {
-      coolingGas = (galaxy->HotGas / rvir) * (rcool / (2.0 * tcool)) * dt;
-      l->branch = MIMIC_SAGE_HOT_BRANCH_STATIC;
-    }
-  } else {
-    l->path = SAGE_COOLING_PATH_NOT_EVALUATED; /* the value a snapshot refusal leaves */
-    if (mimic_sage_cold_stream_cooling(params, snapshot, mshock_msun, (float)halo->Mvir,
-                                       galaxy->HotGas, rvir, tcool, rcool, dt, &l->stream,
-                                       &coolingGas) != 0) {
-      return -1;
-    }
-    l->branch = MIMIC_SAGE_HOT_BRANCH_STREAMS;
+  l->path = SAGE_COOLING_PATH_NOT_EVALUATED; /* the value a snapshot refusal leaves */
+  if (mimic_sage_cold_stream_cooling(params, snapshot, mshock_msun, (float)halo->Mvir,
+                                     galaxy->HotGas, rvir, tcool, rcool, dt, &l->stream,
+                                     &coolingGas) != 0) {
+    return -1;
   }
   l->cooling_precap = coolingGas;
 
@@ -617,12 +595,12 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
 // ============================================================================
 
 /**
- * @brief Bondi-Hoyle accretion recipe (Bondi 1952), AGNrecipe 2
+ * @brief Bondi-Hoyle accretion recipe (Bondi 1952)
  *
  * SAGE26's Bondi branch of agn_accretion_compute, with x carried from the cooling budget rather
  * than recomputed from the cooling function. The unit system carries no h while the black-hole
  * mass is 1e10 Msun/h, so G x BlackHoleMass is h times the code-unit rate: the x factor of the
- * product is divided by Hubble_h, as SAGE26 writes it; x itself, the carried CoolingX, is not.
+ * product is divided by Hubble_h, as SAGE26 writes it; x itself is not.
  */
 static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, const double x,
                                                const double efficiency,
@@ -637,15 +615,10 @@ static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, con
  * The Bondi accretion rate, the Eddington cap, the reservoir cap, the heating
  * coefficient and the cap of heating to the suppressed cooling mass, in SAGE26's
  * order and with its Vvir > 0 and AGNcoeff > 0 guards. Reads no field it writes. The heating
- * coefficient uses SAGE26's float Vvir. Only the Bondi branch is implemented: its readers refuse
- * every AGNrecipe but 0 and 2 (shared/sage_agn_recipe.h), and none calls this with 0.
- * The uncapped accretion is the accreted mass after the Eddington and reservoir caps and before
- * the heating cap, a diagnostic no recipe reads.
+ * coefficient uses SAGE26's float Vvir. The uncapped accretion is the accreted mass after the
+ * Eddington and reservoir caps and before the heating cap, a diagnostic no recipe reads.
  *
  * @param halo            Halo whose galaxy accretes (galaxy not NULL)
- * @param agn_recipe      AGNrecipe (only 2 reaches here and forms the Bondi rate; no rate is
- *                        formed for any other value, where SAGE26 forms the empirical rate for
- *                        anything but 2 and 3)
  * @param efficiency      RadioModeEfficiency
  * @param dt              Substep interval
  * @param x               SAGE26's x of the calling recipe
@@ -656,20 +629,15 @@ static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, con
  * @param heating_out     Output: the heating mass
  * @param uncapped_out    Output: the accreted mass before the heating cap
  */
-static inline void mimic_sage_agn_accretion_compute(const struct Halo *halo, const int agn_recipe,
-                                                    const double efficiency, const double dt,
-                                                    const double x, const double coolingGas,
-                                                    const double reservoir_mass,
-                                                    const struct MimicConfig *params,
-                                                    double *accreted_out, double *heating_out,
-                                                    double *uncapped_out) {
+static inline void
+mimic_sage_agn_accretion_compute(const struct Halo *halo, const double efficiency, const double dt,
+                                 const double x, const double coolingGas,
+                                 const double reservoir_mass, const struct MimicConfig *params,
+                                 double *accreted_out, double *heating_out, double *uncapped_out) {
   const double black_hole_mass = halo->galaxy->BlackHoleMass;
   const double vvir = (float)halo->Vvir;
 
-  double AGNrate = 0.0;
-  if (agn_recipe == MIMIC_SAGE_AGN_RECIPE_BONDI) {
-    AGNrate = mimic_sage_agn_rate_bondi(black_hole_mass, x, efficiency, params);
-  }
+  double AGNrate = mimic_sage_agn_rate_bondi(black_hole_mass, x, efficiency, params);
 
   // Eddington-limited accretion: L_edd = 1.3e38 erg/s per Msun, radiative
   // efficiency 0.1, c^2 = 9e10 (km/s)^2
@@ -706,7 +674,7 @@ static inline void mimic_sage_agn_accretion_compute(const struct Halo *halo, con
 /** @brief The locals of one do_AGN_heating call, for tests */
 struct MimicSageAgnLocals {
   int suppressed; /**< 1 when the radius suppression formula ran, 0 when zeroed */
-  int saturated;  /**< 1 when the CGMrecipeOn 1 saturation zeroed it (Rheat >= 0.99 rcool) */
+  int saturated;  /**< 1 when the saturation zeroed it (0.99 rcool <= Rheat < rcool) */
   double cooling_gas_suppressed; /**< after the suppression */
   int reservoir_positive;        /**< HotGas was positive */
   double accreted;               /**< agn_accretion_compute's AGNaccreted; 0 when not formed */
@@ -717,10 +685,10 @@ struct MimicSageAgnLocals {
 
 /** @brief Whether SAGE26's heating-radius suppression applies */
 static inline int mimic_sage_agn_suppression_applies(const float rheat, const double rcool,
-                                                     const int cgm_recipe_on, int *saturated) {
-  // The cooling mass is suppressed only by the heating radius from earlier events; Rheat >= rcool
-  // suppresses it completely, and with CGMrecipeOn 1 so does Rheat >= 0.99 * rcool
-  if (rheat < rcool && !(cgm_recipe_on == 1 && rheat >= MIMIC_SAGE_RHEAT_SATURATION * rcool)) {
+                                                     int *saturated) {
+  // The cooling mass is suppressed only by the heating radius from earlier events; from
+  // Rheat >= 0.99 * rcool it is suppressed completely
+  if (rheat < rcool && !(rheat >= MIMIC_SAGE_RHEAT_SATURATION * rcool)) {
     *saturated = 0;
     return 1;
   }
@@ -737,22 +705,19 @@ static inline int mimic_sage_agn_suppression_applies(const float rheat, const do
  * can raise it up to rcool, which exceeds Rvir in a halo whose corona cools rapidly. Vvir is read
  * as SAGE26's float.
  *
- * @param halo           Halo whose galaxy is heated (galaxy not NULL)
- * @param params         Run configuration
- * @param agn_recipe     AGNrecipe
- * @param efficiency     RadioModeEfficiency
- * @param cgm_recipe_on  CGMrecipeOn (0 or 1)
- * @param dt             Substep interval, SAGE26's deltaT / effective_steps
- * @param coolingGas     Post-cap cooling mass of the hot recipe (positive)
- * @param x              SAGE26's x of the hot recipe
- * @param rcool          SAGE26's rcool of the hot recipe
- * @param l              Optional locals (may be NULL)
+ * @param halo        Halo whose galaxy is heated (galaxy not NULL)
+ * @param params      Run configuration
+ * @param efficiency  RadioModeEfficiency
+ * @param dt          Substep interval, SAGE26's deltaT / effective_steps
+ * @param coolingGas  Post-cap cooling mass of the hot recipe (positive)
+ * @param x           SAGE26's x of the hot recipe
+ * @param rcool       SAGE26's rcool of the hot recipe
+ * @param l           Optional locals (may be NULL)
  * @return The radius-suppressed cooling mass
  */
 static inline double
 mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *params,
-                              const int agn_recipe, const double efficiency,
-                              const int cgm_recipe_on, const double dt, double coolingGas,
+                              const double efficiency, const double dt, double coolingGas,
                               const double x, const double rcool, struct MimicSageAgnLocals *l) {
   struct GalaxyData *galaxy = halo->galaxy;
   const float vvir = (float)halo->Vvir;
@@ -765,8 +730,7 @@ mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *param
   l->uncapped = 0.0;
   l->ratchet_raised = 0;
 
-  l->suppressed =
-      mimic_sage_agn_suppression_applies(galaxy->Rheat, rcool, cgm_recipe_on, &l->saturated);
+  l->suppressed = mimic_sage_agn_suppression_applies(galaxy->Rheat, rcool, &l->saturated);
   if (l->suppressed) {
     coolingGas = (1.0 - galaxy->Rheat / rcool) * coolingGas;
   } else {
@@ -777,9 +741,8 @@ mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *param
   l->reservoir_positive = (galaxy->HotGas > 0.0) ? 1 : 0;
   if (galaxy->HotGas > 0.0) {
     double AGNaccreted, AGNheating, AGNuncapped;
-    mimic_sage_agn_accretion_compute(halo, agn_recipe, efficiency, dt, x, coolingGas,
-                                     galaxy->HotGas, params, &AGNaccreted, &AGNheating,
-                                     &AGNuncapped);
+    mimic_sage_agn_accretion_compute(halo, efficiency, dt, x, coolingGas, galaxy->HotGas, params,
+                                     &AGNaccreted, &AGNheating, &AGNuncapped);
     l->accreted = AGNaccreted;
     l->heating = AGNheating;
     l->uncapped = AGNuncapped;
@@ -813,7 +776,7 @@ mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *param
 }
 
 // ============================================================================
-// THE RECIPES' TAIL AND THE CLASSIC TRANSFER
+// THE RECIPES' TAIL
 // ============================================================================
 
 /**
@@ -841,72 +804,42 @@ static inline double mimic_sage_cooling_rate(const double coolingGas, const doub
                     : 0.0;
 }
 
-/**
- * @brief SAGE26's cool_gas_onto_galaxy: move the cooled mass from hot to cold gas
- *
- * Below the hot reservoir the mass moves with the hot gas's metallicity; at or above it the whole
- * hot reservoir, metals included, moves. The CGMrecipeOn 0 transfer.
- */
-static inline void mimic_sage_cool_gas_onto_galaxy(struct GalaxyData *galaxy,
-                                                   const double coolingGas) {
-  if (coolingGas > 0.0) {
-    if (coolingGas < galaxy->HotGas) {
-      const double metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
-      galaxy->ColdGas += coolingGas;
-      galaxy->MetalsColdGas += metallicity * coolingGas;
-      galaxy->HotGas -= coolingGas;
-      galaxy->MetalsHotGas -= metallicity * coolingGas;
-    } else {
-      galaxy->ColdGas += galaxy->HotGas;
-      galaxy->MetalsColdGas += galaxy->MetalsHotGas;
-      galaxy->HotGas = 0.0;
-      galaxy->MetalsHotGas = 0.0;
-    }
-  }
-}
-
 // ============================================================================
 // THE TWO RECIPES AS SAGE26 COMPOSES THEM
 // ============================================================================
 
-/** @brief The AGN configuration the hot recipe passes to its AGN call */
-struct MimicSageAgnConfig {
-  int recipe;        /**< AGNrecipe (0 off) */
-  double efficiency; /**< RadioModeEfficiency */
-};
-
 /**
  * @brief SAGE26's cooling_recipe_hot, with its AGN call and its tail, except the mdot stores
  *
- * The budget, do_AGN_heating when AGNrecipe > 0 and the post-cap mass is positive, the Cooling
- * energy, the cold-stream rates scaled to the applied rate, and CoolingRate on the paths that reach
- * the tail (the normal tail and the outer guard; the two early returns leave it). The one exception
- * to SAGE26's routine: its galaxy writes of mdot_cool and mdot_stream are not made; their
- * values are returned in l->stream for the caller. On the cold-stream branch with a positive
- * pre-cap mass both are multiplied by the applied mass over the pre-cap mass, after the reservoir
- * cap and the AGN suppression; the rapid and static branches leave them 0.
+ * The budget, do_AGN_heating when the post-cap mass is positive, the Cooling energy, the
+ * cold-stream rates scaled to the applied rate, and CoolingRate on the paths that reach the tail
+ * (the normal tail and the outer guard; the two early returns leave it). The one exception to
+ * SAGE26's routine: its galaxy writes of mdot_cool and mdot_stream are not made; their values are
+ * returned in l->stream for the caller. With a positive pre-cap mass both are multiplied by the
+ * applied mass over the pre-cap mass, after the reservoir cap and the AGN suppression.
  *
  * On the -1 return *cooling_out is 0 and the galaxy holds the budget's partial writes made before
  * the refusal (tcool, tff and RcoolToRvir; mimic_sage_hot_cooling_budget); the caller fails the
  * run, so no later step reads them.
  *
  * @param snapshot    The snapshot being evolved to (ctx->snapshot_number), passed to the budget
+ * @param radio_mode_efficiency  RadioModeEfficiency, passed to do_AGN_heating
  * @param agn_locals  Optional AGN locals (may be NULL); suppressed is -1 when AGN did not run
  * @param cooling_out Output: the mass SAGE26 returns (0 on the -1 return)
  * @return 0, or -1 when the streams refuse the snapshot
  */
-static inline int
-mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *params,
-                              const int snapshot, const struct MimicSageAgnConfig *agn,
-                              const int cgm_recipe_on, const double mshock_msun, const double dt,
-                              struct MimicSageHotCoolingLocals *l,
-                              struct MimicSageAgnLocals *agn_locals, double *cooling_out) {
+static inline int mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *params,
+                                                const int snapshot,
+                                                const double radio_mode_efficiency,
+                                                const double mshock_msun, const double dt,
+                                                struct MimicSageHotCoolingLocals *l,
+                                                struct MimicSageAgnLocals *agn_locals,
+                                                double *cooling_out) {
   double coolingGas = 0.0;
   *cooling_out = 0.0;
   if (agn_locals != NULL)
     agn_locals->suppressed = -1;
-  if (mimic_sage_hot_cooling_budget(halo, params, snapshot, dt, cgm_recipe_on, mshock_msun, l,
-                                    &coolingGas) != 0) {
+  if (mimic_sage_hot_cooling_budget(halo, params, snapshot, dt, mshock_msun, l, &coolingGas) != 0) {
     return -1;
   }
   *cooling_out = coolingGas;
@@ -914,16 +847,15 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
     return 0; /* the early returns skip the tail */
   }
   if (l->path == SAGE_COOLING_PATH_TAIL) {
-    if (agn->recipe > 0 && coolingGas > 0.0) {
-      coolingGas =
-          mimic_sage_do_agn_heating_hot(halo, params, agn->recipe, agn->efficiency, cgm_recipe_on,
-                                        dt, coolingGas, l->x, l->rcool, agn_locals);
+    if (coolingGas > 0.0) {
+      coolingGas = mimic_sage_do_agn_heating_hot(halo, params, radio_mode_efficiency, dt,
+                                                 coolingGas, l->x, l->rcool, agn_locals);
     }
     mimic_sage_cooling_energy(halo->galaxy, (float)halo->Vvir, coolingGas);
 
     // The stream and quasi-static rates as applied: both scaled by the factor the reservoir cap and
     // the AGN suppression applied to their sum
-    if (l->branch == MIMIC_SAGE_HOT_BRANCH_STREAMS && l->cooling_precap > 0.0) {
+    if (l->cooling_precap > 0.0) {
       const double applied = coolingGas / l->cooling_precap;
       l->stream.mdot_cool *= applied;
       l->stream.mdot_stream *= applied;

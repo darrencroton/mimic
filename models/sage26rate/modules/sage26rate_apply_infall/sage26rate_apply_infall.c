@@ -8,8 +8,8 @@
  * ejected reservoir first. The FoF central's interval decides the share: one share of the budget
  * per substep when it is positive, the whole budget once on the first substep at the first-snapshot
  * boundary state (SnapNum < 0, dT not positive), and an error at any other non-positive interval.
- * CGMrecipeOn selects the reservoir: the CGM pair with CGMrecipeOn 1 and Regime 0, the hot pair
- * otherwise. Implements SAGE26's add_infall_to_hot.
+ * The central's Regime selects the reservoir: the CGM pair for Regime 0, the hot pair otherwise.
+ * Implements SAGE26's add_infall_to_hot.
  *
  * Reference: Croton et al. (2006, 2016)
  *
@@ -24,33 +24,16 @@
 #include "shared/metallicity.h"
 #include "shared/sage_cgm_routing.h"
 #include "shared/time_parity.h"
-#include "module_system/parameter_helpers.h"
 #include "module_interface.h"
 #include "module_registry.h"
 #include "numeric.h"
 #include "types.h"
 
 // ============================================================================
-// MODULE PARAMETERS
-// ============================================================================
-
-#define MODULE_NAME "sage26rate_apply_infall"
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and
- * checked at init */
-static int CGM_RECIPE_ON;
-
-// ============================================================================
 // MODULE LIFECYCLE FUNCTIONS
 // ============================================================================
 
 int sage26rate_apply_infall_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-
   /* Dependency check: sage26rate_prepare_infall_budget must be present in pre_timestep */
   if (!module_configured_in_phase("sage26rate_prepare_infall_budget", MimicConfig.pre_timestep,
                                   MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO)) {
@@ -61,7 +44,6 @@ int sage26rate_apply_infall_init(void) {
   }
 
   VERBOSE_LOG("SAGE apply infall module initialized");
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
   return 0;
 }
 
@@ -123,11 +105,10 @@ int sage26rate_apply_infall_process(struct ModuleContext *ctx, struct Halo *halo
     }
   }
 
-  // The central's CGM pair for CGMrecipeOn 1 and Regime 0, else its hot pair. Both share one
+  // The central's CGM pair for Regime 0, else its hot pair. Both share one
   // arithmetic: the selected metals are debited only while positive and floored at zero, the
   // signed gas added, and both selected fields cleared if the gas becomes negative.
-  const int to_cgm =
-      (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON && galaxy->Regime == MIMIC_SAGE_REGIME_CGM);
+  const int to_cgm = mimic_sage_cgm_reservoir_selected(galaxy->Regime);
   double *const gas = to_cgm ? &galaxy->CGMgas : &galaxy->HotGas;
   double *const metals = to_cgm ? &galaxy->MetalsCGMgas : &galaxy->MetalsHotGas;
 

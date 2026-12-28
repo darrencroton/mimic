@@ -14,7 +14,7 @@ Turns the cooling and AGN-heating energies and the supernova-reheated mass accum
 
 1. No entry of this module, in any mode, in `pre_timestep` or a substep phase, and exactly one entry in `post_timestep`, as `process_full_halo`.
 
-**Not refused:** its position among the other `post_timestep` modules; the absence of the modules that accumulate the sums or write the raw rates (it normalises whatever the substeps left); `CGMrecipeOn`, which it does not read.
+**Not refused:** its position among the other `post_timestep` modules; the absence of the modules that accumulate the sums or write the raw rates (it normalises whatever the substeps left).
 
 ## Properties
 
@@ -27,9 +27,9 @@ None. The unit factors are the run's (`UnitMass_in_g`, `UnitTime_in_s`).
 
 ## Notes
 
-During the substeps, `sage26rate_apply_cooling` and `sage26rate_radio_mode_heating` (or, with `CGMrecipeOn 1`, `sage26rate_regime_aware_cooling`) add `0.5 * m * Vvir^2` to `Cooling` and `Heating`, and the feedback commits add each event's reheated mass to `SupernovaOutflowRate`, all undivided. This module multiplies the three by `1 / dT` of each row's own `dT`, the interval that galaxy accumulated them over, for every galaxy that has not merged or been disrupted this snapshot (`Type` other than 3). Where a row has no positive interval (the core's snapshot-zero birth) no physics ran for it, and its three are set to 0.
+During the substeps, `sage26rate_regime_aware_cooling` adds `0.5 * m * Vvir^2` to `Cooling` and `Heating`, and the feedback commits add each event's reheated mass to `SupernovaOutflowRate`, all undivided. This module multiplies the three by `1 / dT` of each row's own `dT`, the interval that galaxy accumulated them over, for every galaxy that has not merged or been disrupted this snapshot (`Type` other than 3). Where a row has no positive interval (the core's snapshot-zero birth) no physics ran for it, and its three are set to 0.
 
-`mdot_cool_raw` and `mdot_stream_raw` are package-private code-unit rates written only by `sage26rate_regime_aware_cooling`: the hot recipe's quasi-static and cold-stream rates as applied, each formed in double, multiplied by the applied mass over the pre-cap mass (after the reservoir cap and the AGN suppression) and narrowed to float when stored. For every galaxy this module finalises, on both paths, it converts them to the outputs `mdot_cool` and `mdot_stream` in Msun/yr with SAGE26's writer arithmetic (`raw * UnitMass_in_g / UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS`, left to right, narrowed to float). The conversion is done here rather than by an `output_convert`, whose grouping of the factors can round differently. `SEC_PER_YEAR` (3.155e7) and `SOLAR_MASS` (1.989e33) equal SAGE26's. A rate never assigned is the raw creation value 0, written as 0; with `CGMrecipeOn 0` nothing writes the raw rates and both outputs are 0.
+`mdot_cool_raw` and `mdot_stream_raw` are package-private code-unit rates written only by `sage26rate_regime_aware_cooling`: the hot recipe's quasi-static and cold-stream rates as applied, each formed in double, multiplied by the applied mass over the pre-cap mass (after the reservoir cap and the AGN suppression) and narrowed to float when stored. For every galaxy this module finalises, it converts them to the outputs `mdot_cool` and `mdot_stream` in Msun/yr with SAGE26's writer arithmetic (`raw * UnitMass_in_g / UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS`, left to right, narrowed to float). The conversion is done here rather than by an `output_convert`, whose grouping of the factors can round differently. `SEC_PER_YEAR` (3.155e7) and `SOLAR_MASS` (1.989e33) equal SAGE26's. A rate never assigned is the raw creation value 0, written as 0.
 
 ## Tests
 
