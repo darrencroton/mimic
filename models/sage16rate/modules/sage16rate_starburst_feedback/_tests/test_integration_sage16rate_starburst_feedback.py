@@ -39,12 +39,6 @@ from framework import (
 
 RUNS = SharedRuns()
 
-# Lowest MetalsEjectedGas allowed on a row whose EjectedGas is itself a cancellation residue (at
-# most EJECTED_RESIDUE_CEILING), 800 times the measured -1.2e-18 and the package baseline test's
-# RANGE_ATOL; the residue rows measured carry EjectedGas up to 6e-23
-METALS_EJECTED_RESIDUE_FLOOR = -1.0e-15
-EJECTED_RESIDUE_CEILING = 1.0e-15
-
 # The gas supply (reionization, infall, reincorporation, cooling), the instability trigger and
 # the burst. There is no disk star formation module and no merger module, so every star in the
 # output comes from the burst module's disk-instability channel.
@@ -54,10 +48,11 @@ FULL_PIPELINE_PHASES = {
         ("sage16rate_prepare_infall_budget", "process_full_halo"),
         ("sage16rate_set_disk_scale_radius", "process_full_halo"),
     ],
+    "flows": [
+        ("sage16rate_infall", "process_rates"),
+        ("sage16rate_reincorporation", "process_rates"),
+    ],
     "galaxy_physics": [
-        # Gas accretion chain
-        ("sage16rate_apply_infall", "process_full_halo"),
-        ("sage16rate_reincorporation", "process_full_halo"),
         # Cooling chain
         ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
         ("sage16rate_apply_cooling", "process_by_galaxy"),
@@ -92,13 +87,6 @@ def test_full_pipeline_burst():
     The only writer of StarFormationRate in this pipeline is the burst, so a positive rate
     marks a galaxy that burst in its last snapshot. Such a galaxy formed stars, put them in
     its bulge and reheated gas into its outflow.
-
-    Every written reservoir is held to 0 except MetalsEjectedGas, which may be negative only on a
-    row with EjectedGas at most EJECTED_RESIDUE_CEILING and down to METALS_EJECTED_RESIDUE_FLOOR.
-    The subtraction in sage16rate_reincorporation (Z * reincorporated, after reincorporated is
-    clamped to EjectedGas) can leave a rounding residue in MetalsEjectedGas (a SAGE-parity
-    behaviour). The figures quoted were measured on the float parent: on micro-Uchuu 17 of 309,156
-    rows, minimum -1.22e-18; mini-Millennium is too small to show it.
     """
     if not MIMIC_EXE.exists():
         raise TestSkipped("Mimic not built")
@@ -134,16 +122,7 @@ def test_full_pipeline_burst():
     ):
         values = halos[name]
         assert np.all(np.isfinite(values)), f"{name} should be finite"
-        if name == "MetalsEjectedGas":
-            residue = (halos["EjectedGas"] <= EJECTED_RESIDUE_CEILING) & (
-                values >= METALS_EJECTED_RESIDUE_FLOOR
-            )
-            assert np.all((values >= 0.0) | residue), (
-                f"{name} should be non-negative, or a residue down to "
-                f"{METALS_EJECTED_RESIDUE_FLOOR} where EjectedGas is a residue"
-            )
-        else:
-            assert np.all(values >= 0.0), f"{name} should be non-negative"
+        assert np.all(values >= 0.0), f"{name} should be non-negative"
 
     # Some galaxies burst, and a bursting galaxy carries the burst's products
     bursting = halos["StarFormationRate"] > 0.0

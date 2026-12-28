@@ -26,3 +26,7 @@ None.
 ## Notes
 
 `CoolingGas` is a transport property. If no upstream module sets it, this module has no gas budget to apply.
+
+## Differences from the Parent
+
+- **No negative residue.** Cooling nearly all of the hot gas can round its metals to a small negative mass, which this module sets to zero.

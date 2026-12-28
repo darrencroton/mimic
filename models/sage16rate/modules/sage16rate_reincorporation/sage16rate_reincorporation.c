@@ -1,124 +1,66 @@
 /**
  * @file    sage16rate_reincorporation.c
- * @brief   SAGE reincorporation module - returns ejected gas to hot halo in massive systems
+ * @brief   Rate law of reincorporation: ejected gas falls back into the hot gas of massive haloes
  *
- * Massive halos (Vvir > Vcrit) recapture previously ejected gas back to the hot halo,
- * with rate proportional to (Vvir/Vcrit - 1) and inverse dynamical time. Metallicity
- * is preserved during the transfer from ejected to hot reservoir.
+ * Supernovae throw gas out of a halo at some speed. A halo whose potential is deep enough for that
+ * speed takes the gas back, faster the deeper it is.
+ *
+ *     dHot/dt = -dEjected/dt = k * Ejected
+ *
+ *     with  k = (Vvir / Vcrit - 1) / t_dyn   when Vvir > Vcrit, and 0 otherwise
+ *     and   t_dyn = Rvir / Vvir
+ *     and   Vcrit = 445.48 km/s * ReIncorporationFactor
+ *
+ * Symbols, in internal units:
+ *     Hot, Ejected   HotGas and EjectedGas of the FoF central [1e10 Msun/h]
+ *     k              specific rate on the ejected gas [1 / time]
+ *     Vvir           virial velocity of the central's halo [km/s]
+ *     Rvir           virial radius of the central's halo [Mpc/h]
+ *     t_dyn          dynamical time of the halo [(Mpc/h) / (km/s)]
+ *     Vcrit          virial velocity above which gas returns [km/s]
+ *     ReIncorporationFactor   scales Vcrit [dimensionless, above 0]
+ *
+ * The returning gas brings its metals with it.
  *
  * Reference: Croton et al. (2006, 2016)
  */
 
-#include "constants.h"
 #include "error.h"
 #include "module_interface.h"
-#include "module_registry.h"
-#include "types.h"
-#include "shared/metallicity.h"
-#include "shared/time_parity.h"
+#include "module_system/generated/rate_contracts.h"
 #include "module_system/parameter_helpers.h"
+#include "types.h"
 
-// ============================================================================
-// MODULE PARAMETERS
-// ============================================================================
+/** Vcrit at a ReIncorporationFactor of 1: a supernova wind of 630 km/s over sqrt(2) [km/s] */
+static const double WIND_VCRIT = 445.48;
 
 static double REINCORPORATION_FACTOR;
 
-// ============================================================================
-// MODULE LIFECYCLE FUNCTIONS
-// ============================================================================
-
 int sage16rate_reincorporation_init(void) {
-  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("ReIncorporationFactor", REINCORPORATION_FACTOR, 0.0, 10.0,
-                                    "reincorporation efficiency factor");
+  /* The law divides by Vcrit, so a factor of 0 is refused. */
+  LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("ReIncorporationFactor", REINCORPORATION_FACTOR, 0.0, 10.0,
+                                    "scales the critical velocity, which must be above 0");
 
-  VERBOSE_LOG("SAGE reincorporation module initialized");
+  VERBOSE_LOG("SAGE reincorporation rate law initialized");
   VERBOSE_LOG("  ReIncorporationFactor = %.3f", REINCORPORATION_FACTOR);
-  VERBOSE_LOG("  Critical velocity = %.2f km/s", 445.48 * REINCORPORATION_FACTOR);
-
+  VERBOSE_LOG("  Critical velocity = %.2f km/s", WIND_VCRIT * REINCORPORATION_FACTOR);
   return 0;
 }
 
-int sage16rate_reincorporation_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
-  double dt_obj = 0.0;
-  enum MimicObjectTimeStatus dt_status;
-  struct Halo *central_halo;
-  struct GalaxyData *gal;
+int sage16rate_reincorporation_rates(const struct RateContext *ctx, const struct Halo *halo,
+                                     double *coefficients) {
+  (void)ctx;
+  const double Vcrit = WIND_VCRIT * REINCORPORATION_FACTOR;
 
-  /* SAGE parity: acts on the FOF central only (model_infall.c reincorporate_gas). */
-  if (ctx == NULL || halos == NULL || ngal <= 0 || ctx->central_galaxy == NULL) {
+  /* Only the FoF central holds ejected gas that can return. */
+  if (halo->Type != 0 || halo->Vvir <= Vcrit || halo->Rvir <= 0.0) {
     return 0;
   }
 
-  // Direct single-halo calls on satellites/orphans should remain a no-op.
-  if (ngal == 1 && halos[0].Type != 0) {
-    return 0;
-  }
-
-  central_halo = ctx->central_galaxy;
-  if (central_halo->Type != 0) {
-    return 0;
-  }
-
-  if (central_halo->galaxy == NULL) {
-    ERROR_LOG("Central halo has NULL galaxy data");
-    return -1;
-  }
-
-  gal = central_halo->galaxy;
-
-  // Skip if no ejected gas to reincorporate (no-op in SAGE too: the
-  // reincorporated mass scales with EjectedMass, so zero stays zero)
-  if (gal->EjectedGas <= 0.0) {
-    return 0;
-  }
-
-  const double Vvir = central_halo->Vvir;
-  const double Rvir = central_halo->Rvir;
-
-  // SN velocity 630 km/s → critical velocity = 630/sqrt(2) = 445.48 km/s
-  const double Vcrit = 445.48 * REINCORPORATION_FACTOR;
-
-  if (Vvir <= Vcrit) {
-    return 0;
-  }
-
-  dt_status = mimic_object_substep_dt(central_halo, ctx, &dt_obj);
-  if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
-    return 0;
-  }
-  if (dt_status != MIMIC_OBJECT_TIME_OK) {
-    ERROR_LOG("Invalid reincorporation dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, "
-              "status=%s)",
-              central_halo->HaloNr, central_halo->SnapNum, central_halo->dT,
-              (ctx != NULL) ? ctx->num_substeps : -1, mimic_object_time_status_str(dt_status));
-    return -1;
-  }
-
-  // Calculate reincorporation rate: (Vvir/Vcrit - 1) * M_eject / (Rvir/Vvir) * dt
-  double reincorporated = (Vvir / Vcrit - 1.0) * gal->EjectedGas / (Rvir / Vvir) * dt_obj;
-
-  if (reincorporated < 0.0) {
-    ERROR_LOG("Negative reincorporation: %.3e (Vvir=%.1f, Rvir=%.3f, EjectedGas=%.3e, dt=%.3e)",
-              reincorporated, Vvir, Rvir, gal->EjectedGas, dt_obj);
-    return -1;
-  }
-
-  if (reincorporated > gal->EjectedGas) {
-    reincorporated = gal->EjectedGas;
-  }
-
-  const double metallicity = mimic_get_metallicity(gal->EjectedGas, gal->MetalsEjectedGas);
-
-  gal->EjectedGas -= reincorporated;
-  gal->MetalsEjectedGas -= metallicity * reincorporated;
-  gal->HotGas += reincorporated;
-  gal->MetalsHotGas += metallicity * reincorporated;
-
+  const double t_dyn = halo->Rvir / halo->Vvir;
+  coefficients[SAGE16RATE_REINCORPORATION_TRANSFER_REINCORPORATION] =
+      (halo->Vvir / Vcrit - 1.0) / t_dyn;
   return 0;
 }
 
-int sage16rate_reincorporation_cleanup(void) {
-  VERBOSE_LOG("SAGE reincorporation module cleaned up");
-  return 0;
-}
+int sage16rate_reincorporation_cleanup(void) { return 0; }

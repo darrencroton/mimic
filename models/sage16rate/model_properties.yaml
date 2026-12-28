@@ -36,7 +36,7 @@ galaxy_properties:
     type: double  # SAGE parity: infallingGas is a double local in SAGE's evolve loop
     units: 1e10 Msun/h
     description: Cosmological gas infalling onto galaxy this snapshot
-    notes: Transport scratch buffer written by sage16rate_prepare_infall_budget (pre_timestep); read by sage16rate_apply_infall (galaxy_physics)
+    notes: Transport scratch buffer written by sage16rate_prepare_infall_budget (pre_timestep); read by sage16rate_infall (the rate phase)
     output: false
     init_source: default
     init_value: 0.0

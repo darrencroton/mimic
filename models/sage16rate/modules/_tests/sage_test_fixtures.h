@@ -22,6 +22,7 @@
 #ifndef SAGE_TEST_FIXTURES_H
 #define SAGE_TEST_FIXTURES_H
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -140,6 +141,14 @@ static inline double live_metals(const struct Halo *halos, int ngal) {
     }
   }
   return sum;
+}
+
+/* Test premise: taking all the gas out by a plain subtraction of its metals' share, M - (M / G) *
+ * G, leaves metals behind, whether or not the compiler fuses the multiply and the subtraction */
+static inline int plain_subtraction_leaves_metals(double gas, double metals) {
+  const double metallicity = metals / gas;
+  const volatile double share = metallicity * gas;
+  return metals - share > 0.0 && fma(-metallicity, gas, metals) > 0.0;
 }
 
 /* Test fixture: free the galaxy attached to a locally-built test halo */

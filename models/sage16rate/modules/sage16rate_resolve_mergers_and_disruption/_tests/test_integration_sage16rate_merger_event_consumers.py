@@ -57,10 +57,13 @@ PRE_TIMESTEP_PHASE = [
     ("sage16rate_initialise_merger_clock", "process_full_halo"),
 ]
 
+FLOWS_MODULES = [
+    ("sage16rate_infall", "process_rates"),
+    ("sage16rate_reincorporation", "process_rates"),
+    ("sage16rate_stripping", "process_rates"),
+]
+
 GALAXY_PHYSICS_MODULES = [
-    ("sage16rate_apply_infall", "process_full_halo"),
-    ("sage16rate_reincorporation", "process_full_halo"),
-    ("sage16rate_satellite_stripping", "process_by_galaxy"),
     ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
     ("sage16rate_radio_mode_heating", "process_by_galaxy"),
     ("sage16rate_apply_cooling", "process_by_galaxy"),
@@ -83,6 +86,7 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True):
 
     return {
         "pre_timestep": PRE_TIMESTEP_PHASE,
+        "flows": FLOWS_MODULES,
         "galaxy_physics": GALAXY_PHYSICS_MODULES,
         "satellite_mergers": satellite_mergers,
         "post_timestep": [],

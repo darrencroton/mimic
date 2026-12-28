@@ -36,3 +36,7 @@ When `sage16rate_calculate_supernova_feedback` is configured it renormalises sta
 ## Notes
 
 This module consumes transport fields and should remain after the modules that calculate them. Disabling it means calculated star formation or feedback budgets are not committed to galaxy reservoirs. `Yield` and `FracZleaveDisk` belong to `sage16rate_apply_metal_enrichment`, which applies the disk-SF metal yield in a separate step after the disk-instability chain.
+
+## Differences from the Parent
+
+- **No rounding residue.** Gas that leaves a reservoir entirely, by star formation, reheating or ejection, takes all of its metals with it when they are within the gas. The parent subtracts the metals' share, which can round to a small mass of either sign where no gas is left.

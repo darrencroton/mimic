@@ -4,10 +4,11 @@ This directory contains helper APIs that are local to the SAGE model package. Th
 
 If another model needs similar behavior, copy or reimplement the helper in that model package and reconcile the property names, units, parameters, and tests there.
 
-Utility tests are registered in `shared/module_info.yaml`: `_tests/test_unit_metallicity.c` (`mimic_get_metallicity`, `mimic_remove_gas` and `mimic_add_carried_metals`) and `_tests/test_unit_time_parity.c` (`mimic_object_substep_dt` and `mimic_object_substep_time`, the status each input maps to).
+Utility tests are registered in `shared/module_info.yaml`: `_tests/test_unit_limited_rate.c` (`limited_rate`), `_tests/test_unit_metallicity.c` (`mimic_get_metallicity`, `mimic_remove_gas` and `mimic_add_carried_metals`) and `_tests/test_unit_time_parity.c` (`mimic_object_substep_dt` and `mimic_object_substep_time`, the status each input maps to).
 
 ## Available Helpers
 
+- **`limited_rate.h`** — `limited_rate(demand, content, time)`: the specific rate on a reservoir that is asked for `demand`, `demand / (content + demand * time)`. A full reservoir gives the demand; one that empties drains on `time` and no faster. The rate laws use it.
 - **`metallicity.h`** — `mimic_get_metallicity(gas, metals)`: safe metal mass fraction with zero/negative guards and a 1.0 cap (SAGE parity). `mimic_remove_gas(&gas, &metals, amount)`: take gas out of a reservoir with its share of the metals, leaving nothing negative. `mimic_add_carried_metals(gas, &metals, amount)`: add new metals as far as the metal-free gas can carry them, returning the rest.
 - **`central_link.h`** — FoF central index resolution: `mimic_find_fof_central_index`, `mimic_resolve_type2_target_index`, `mimic_resolve_immediate_target_index` for the live galaxy that receives a merging or disrupted satellite.
 - **`time_parity.h`** — Substep timestep and midpoint time: `mimic_object_substep_dt` and `mimic_object_substep_time` with strict initial-boundary handling (SAGE parity).

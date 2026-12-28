@@ -4,9 +4,8 @@ sage16rate_prepare_infall_budget Module - Integration Test
 
 Validates: the module reads the GlobalBaryonFraction model parameter and uses it as the baryon
 fraction of every FoF central when no sage16rate_reionization precedes it. The pipeline's other
-behaviour (the budget itself, applied to the group's baryons) is witnessed through its consumer in
-the sage16rate_apply_infall integration test; the budget arithmetic, consolidation and clamps are
-asserted by the unit test.
+behaviour is covered by unit tests: the budget arithmetic, consolidation and clamps by the module's
+own, and what becomes of the budget by that of its consumer, sage16rate_infall.
 
 Test cases:
   - test_parameters_configurable: with GlobalBaryonFraction 0.20 and no reionization, every

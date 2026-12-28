@@ -49,8 +49,10 @@ SUPPLY_PHASES = {
         ("sage16rate_reionization", "process_full_halo"),
         ("sage16rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "flows": [
+        ("sage16rate_infall", "process_rates"),
+    ],
     "galaxy_physics": [
-        ("sage16rate_apply_infall", "process_full_halo"),
         ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
         ("sage16rate_apply_cooling", "process_by_galaxy"),
         ("sage16rate_calculate_star_formation", "process_by_galaxy"),
@@ -92,8 +94,8 @@ def test_property_values_physical():
 
     MetalsHotGas is not negative on any row. sage16rate_apply_star_formation_supernova ejects all
     of a central's hot gas on some rows here, and no yield reaches the hot gas while a galaxy's
-    ColdGas is above the metal enrichment's threshold (FracZleaveDisk 0). With that module's
-    clamp removed this test fails on arm64.
+    ColdGas is above the metal enrichment's threshold (FracZleaveDisk 0). With a plain
+    subtraction of the metals in that module, which can round below zero, this test fails on arm64.
     """
     run = supply_run()
     assert check_no_memory_leaks(run.stdout, run.stderr), "Should not have memory leaks"

@@ -33,6 +33,10 @@ static void cool_gas_onto_galaxy(struct Halo *halo, const double coolingGas, con
       halo->galaxy->MetalsColdGas += metallicity * coolingGas;
       halo->galaxy->HotGas -= coolingGas;
       halo->galaxy->MetalsHotGas -= metallicity * coolingGas;
+      /* Cooling nearly all the hot gas can leave a rounding residue below zero. */
+      if (halo->galaxy->MetalsHotGas < 0.0) {
+        halo->galaxy->MetalsHotGas = 0.0;
+      }
     } else {
       halo->galaxy->ColdGas += halo->galaxy->HotGas;
       halo->galaxy->MetalsColdGas += halo->galaxy->MetalsHotGas;

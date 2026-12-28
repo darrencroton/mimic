@@ -27,14 +27,13 @@ modules:
   # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
   phases:
 
+    # The rate phase: these laws are integrated together, so their order here does not matter
+    flows:
+      - sage16rate_infall:                    process_rates
+      - sage16rate_reincorporation:           process_rates
+      - sage16rate_stripping:                 process_rates
+
     galaxy_physics:
-      # Baryon supply (central-only, full-halo)
-      - sage16rate_apply_infall:              process_full_halo
-      - sage16rate_reincorporation:           process_full_halo
-
-      # Satellite stripping
-      - sage16rate_satellite_stripping:       process_by_galaxy
-
       # Cooling and AGN suppression
       - sage16rate_calculate_cooling_budget:  process_by_galaxy
       - sage16rate_radio_mode_heating:        process_by_galaxy

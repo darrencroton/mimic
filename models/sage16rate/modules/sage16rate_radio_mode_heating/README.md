@@ -26,4 +26,8 @@ Suppresses cooling through AGN radio-mode heating. The black hole accretes hot g
 
 ## Notes
 
-`CoolingGas` remains a transport budget after this module.
+`CoolingGas` remains a transport budget after this module. The metals that fall into the black hole with the gas leave the galaxy, because the black hole has no metal tracer, so this module changes the conserved total `metals`.
+
+## Differences from the Parent
+
+- **No rounding residue.** If accretion takes all the hot gas, all of its metals go with it. The parent subtracts the metals' share, which can round to a small mass of either sign where no gas is left.

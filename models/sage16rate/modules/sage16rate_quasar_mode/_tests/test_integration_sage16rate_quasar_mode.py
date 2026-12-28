@@ -62,8 +62,10 @@ GAS_PHASES = {
         ("sage16rate_reionization", "process_full_halo"),
         ("sage16rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "flows": [
+        ("sage16rate_infall", "process_rates"),
+    ],
     "galaxy_physics": [
-        ("sage16rate_apply_infall", "process_full_halo"),
         ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
         ("sage16rate_radio_mode_heating", "process_by_galaxy"),
         ("sage16rate_apply_cooling", "process_by_galaxy"),

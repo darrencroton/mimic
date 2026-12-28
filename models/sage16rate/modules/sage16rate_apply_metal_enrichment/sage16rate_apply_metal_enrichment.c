@@ -13,6 +13,10 @@
  * The starburst channel applies its own yield inside the burst kernel, exactly
  * as SAGE's collisional_starburst_recipe() does.
  *
+ * The yield goes only where metal-free gas can carry it: first to the cold gas of the galaxy and
+ * the hot gas of the central in the recipe's shares, then to the central's ejected gas. What
+ * still finds no carrier is not made.
+ *
  * Reference: Croton et al. (2006, 2016), SAGE model_starformation_and_feedback.c
  */
 
@@ -24,6 +28,7 @@
 #include "module_interface.h"
 #include "module_registry.h"
 #include "types.h"
+#include "shared/metallicity.h"
 #include "shared/sage_constants.h"
 #include "module_system/parameter_helpers.h"
 
@@ -108,14 +113,20 @@ int sage16rate_apply_metal_enrichment_process(struct ModuleContext *ctx, struct 
   // Formation of new metals - instantaneous recycling approximation - only SNII
   // SAGE parity: the Krumholz & Dekel (2011) ejection scale uses the FOF
   // central's Mvir
+  double uncarried_metals;
   if (gal->ColdGas > SAGE_COLD_GAS_YIELD_THRESHOLD) {
     const double FracZleaveDiskVal =
         FRAC_Z_LEAVE_DISK * exp(-1.0 * ctx->central_galaxy->Mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
-    gal->MetalsColdGas += YIELD * (1.0 - FracZleaveDiskVal) * stars;
-    central_gal->MetalsHotGas += YIELD * FracZleaveDiskVal * stars;
+    uncarried_metals = mimic_add_carried_metals(gal->ColdGas, &gal->MetalsColdGas,
+                                                YIELD * (1.0 - FracZleaveDiskVal) * stars);
+    uncarried_metals += mimic_add_carried_metals(central_gal->HotGas, &central_gal->MetalsHotGas,
+                                                 YIELD * FracZleaveDiskVal * stars);
   } else {
-    central_gal->MetalsHotGas += YIELD * stars;
+    uncarried_metals =
+        mimic_add_carried_metals(central_gal->HotGas, &central_gal->MetalsHotGas, YIELD * stars);
   }
+  mimic_add_carried_metals(central_gal->EjectedGas, &central_gal->MetalsEjectedGas,
+                           uncarried_metals);
 
   DEBUG_LOG("Type=%d: Applied metal yield for stars=%.3e (ColdGas=%.3e)", halo->Type, stars,
             gal->ColdGas);

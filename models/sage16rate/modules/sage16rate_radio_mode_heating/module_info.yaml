@@ -6,6 +6,9 @@ module:
 
   supported_processing_modes: [process_by_galaxy]
 
+  # A black hole has no metal tracer: the metals that fall in with the gas leave the total
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - Type
@@ -25,7 +28,7 @@ module:
       - RadioModeEfficiency
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage16rate_radio_mode_heating.c
     integration: null
     scientific: []
 

@@ -29,7 +29,7 @@ module:
       - RecycleFraction
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage16rate_apply_star_formation_supernova.c
     integration: null
     scientific: []
 

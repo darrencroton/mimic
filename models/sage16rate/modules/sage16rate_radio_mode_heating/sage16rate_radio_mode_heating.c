@@ -62,11 +62,10 @@ static double calculate_agn_rate_bondi(const double black_hole_mass, const doubl
  * Eddington rate. Updates BlackHoleMass, HotGas, MetalsHotGas, Rheat, Heating.
  */
 static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const double dt) {
-  double AGNrate, EDDrate, AGNaccreted, AGNcoeff, AGNheating, metallicity;
+  double AGNrate, EDDrate, AGNaccreted, AGNcoeff, AGNheating;
 
   // Get properties
   const double hot_gas = halo->galaxy->HotGas;
-  const double metals_hot_gas = halo->galaxy->MetalsHotGas;
   const double black_hole_mass = halo->galaxy->BlackHoleMass;
   const double lambda = halo->galaxy->CoolingLambda;
   const double rheat = halo->galaxy->Rheat;
@@ -120,11 +119,10 @@ static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const d
       AGNheating = coolingGas;
     }
 
-    // Update galaxy properties
-    metallicity = mimic_get_metallicity(hot_gas, metals_hot_gas);
+    // Update galaxy properties. The black hole has no metal tracer: the metals that fall in with
+    // the gas leave the galaxy.
     halo->galaxy->BlackHoleMass += AGNaccreted;
-    halo->galaxy->HotGas -= AGNaccreted;
-    halo->galaxy->MetalsHotGas -= metallicity * AGNaccreted;
+    mimic_remove_gas(&halo->galaxy->HotGas, &halo->galaxy->MetalsHotGas, AGNaccreted);
 
     // Update heating radius
     if (rheat < rcool && coolingGas > 0.0) {

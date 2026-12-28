@@ -6,20 +6,26 @@ module:
 
   supported_processing_modes: [process_by_galaxy]
 
+  # The yield is new metal
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - Type
       - Mvir
       - ColdGas
       - MetalsColdGas
+      - HotGas
       - MetalsHotGas
+      - EjectedGas
+      - MetalsEjectedGas
       - NewStellarMass
     parameters:
       - Yield
       - FracZleaveDisk
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage16rate_apply_metal_enrichment.c
     integration: []
     scientific: []
 

@@ -140,15 +140,13 @@ int sage16rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
   // STAR FORMATION: Update gas and stars with recycling
   // ========================================================================
 
-  double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-
   // Remove gas consumed by star formation (accounting for recycling)
-  gal->ColdGas -= (1.0 - RECYCLE_FRACTION) * stars;
-  gal->MetalsColdGas -= metallicity * (1.0 - RECYCLE_FRACTION) * stars;
+  const double locked_mass = (1.0 - RECYCLE_FRACTION) * stars;
+  const double locked_metals = mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, locked_mass);
 
   // Add to stellar mass (accounting for recycling)
-  gal->StellarMass += (1.0 - RECYCLE_FRACTION) * stars;
-  gal->MetalsStellarMass += metallicity * (1.0 - RECYCLE_FRACTION) * stars;
+  gal->StellarMass += locked_mass;
+  gal->MetalsStellarMass += locked_metals;
 
   // Accumulate star formation rate
   if (halo->dT > 0.0) {
@@ -159,16 +157,13 @@ int sage16rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
   // SUPERNOVA FEEDBACK: Reheating (cold → hot)
   // ========================================================================
 
-  // Recompute metallicity after star formation
-  metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-
-  // Remove reheated gas from this galaxy's cold phase
-  gal->ColdGas -= reheated_mass;
-  gal->MetalsColdGas -= metallicity * reheated_mass;
+  // Remove reheated gas from this galaxy's cold phase, at its metallicity after star formation
+  const double reheated_metals =
+      mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, reheated_mass);
 
   // Add reheated gas to central's hot halo (satellites are stripped)
   central_gal->HotGas += reheated_mass;
-  central_gal->MetalsHotGas += metallicity * reheated_mass;
+  central_gal->MetalsHotGas += reheated_metals;
 
   // ========================================================================
   // SUPERNOVA FEEDBACK: Ejection (hot → ejected)
@@ -179,21 +174,13 @@ int sage16rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
     ejected_mass = central_gal->HotGas;
   }
 
-  // Calculate central's hot gas metallicity
-  const double metallicity_hot =
-      mimic_get_metallicity(central_gal->HotGas, central_gal->MetalsHotGas);
-
   // Remove ejected gas from central's hot phase
-  central_gal->HotGas -= ejected_mass;
-  central_gal->MetalsHotGas -= metallicity_hot * ejected_mass;
-  /* Ejecting all the hot gas can leave a rounding residue below zero. */
-  if (central_gal->MetalsHotGas < 0.0) {
-    central_gal->MetalsHotGas = 0.0;
-  }
+  const double ejected_metals =
+      mimic_remove_gas(&central_gal->HotGas, &central_gal->MetalsHotGas, ejected_mass);
 
   // Add ejected gas to central's ejected reservoir
   central_gal->EjectedGas += ejected_mass;
-  central_gal->MetalsEjectedGas += metallicity_hot * ejected_mass;
+  central_gal->MetalsEjectedGas += ejected_metals;
 
   // Accumulate outflow rate
   if (halo->dT > 0.0) {
