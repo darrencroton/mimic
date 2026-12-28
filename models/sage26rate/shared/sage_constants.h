@@ -31,8 +31,7 @@
 #define SAGE_MERGTIME_CEILING 998.0
 #define SAGE_MERGTIME_IMMEDIATE -1.0
 
-/* The disk-SF yield and collisional_starburst_recipe both gate the retained metals on this
- * cold-gas floor */
+/* collisional_starburst_recipe retains metals in the disk only above this cold-gas floor */
 #define SAGE_COLD_GAS_YIELD_THRESHOLD 1.0e-8
 
 /* Krumholz & Dekel (2011) metal-ejection halo-mass scale, in 1e10 Msun/h:
@@ -41,25 +40,20 @@
 #define SAGE_METAL_EJECTION_MVIR_SCALE 30.0
 
 /* SAGE26's HYDROGEN_MASS_FRAC, the primordial hydrogen mass fraction, as the double 0.74.
- * Used by the H I diagnostic, the radial H2 annulus, sfr_br06's H2 cap and the star-formation
- * commits' hydrogen caps. */
+ * Used for the molecular and the atomic gas of the cold disk and the hydrogen caps of the
+ * events. */
 #define SAGE_HYDROGEN_MASS_FRAC 0.74
 
 /* Virial temperature coefficient: T_vir[K] = 35.9 * (Vvir[km/s])^2,
  * i.e. T = mu * m_p * Vvir^2 / (2 k_B) with mu = 0.59 for ionized gas. */
 #define SAGE_TVIR_K_PER_SQKMS 35.9
 
-/* SAGE26's SEC_PER_GIGAYEAR, 3.155e16 seconds per gigayear. Used by the cooling diagnostics'
- * conversion. */
-#define SAGE_SEC_PER_GIGAYEAR 3.155e16
+/* sqrt(2 * 0.1) times the speed of light [km/s]: the radio mode releases a tenth of the rest-mass
+ * energy of the gas it accretes, so a unit of accreted mass releases half this velocity squared. */
+#define SAGE_RADIO_MODE_VELOCITY 1.34e5
 
-/* Hot-cooling return path, carried from sage26rate_calculate_cooling_budget to
- * sage26rate_apply_cooling in the CoolingReturnPath transport property. The values
- * 0 to 3 name the exits of SAGE26's cooling_recipe_hot. */
-#define SAGE_COOLING_PATH_NOT_EVALUATED -1 /* no positive interval: cooling not run */
-#define SAGE_COOLING_PATH_TAIL 0           /* the normal tail */
-#define SAGE_COOLING_PATH_OUTER_GUARD 1    /* HotGas > 0 && Vvir > 0 failed */
-#define SAGE_COOLING_PATH_LAMBDA 2         /* lambda <= 0 early return */
-#define SAGE_COOLING_PATH_RHO_RCOOL 3      /* rho_rcool <= 0 early return */
+/* SAGE26's SEC_PER_GIGAYEAR, 3.155e16 seconds per gigayear. Used to write the cooling rate and
+ * the cooling times. */
+#define SAGE_SEC_PER_GIGAYEAR 3.155e16
 
 #endif /* MIMIC_SHARED_SAGE_CONSTANTS_H */

@@ -1,8 +1,62 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage it is a stepped copy of that package, with its modules renamed to `sage26rate_*`: the same physics, timestep scheme and default parameter values. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities, so its galaxies differ from `sage26`'s. The change of precision propagates through the recipes, so individual galaxies can differ by more than rounding: on mini-Millennium at z = 0 the two packages give the same galaxies, types and regimes, the median relative difference in each of those fifteen properties is below 1e-6 and their summed values agree to better than 1e-6, while the largest difference among them is 0.9% (one `MetalsColdGas`) and `CoolingRate` differs by 2.5% in one galaxy. These figures are for that run only.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage six of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
 
-It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md).
+## The Rate Phase
+
+The run files put these modules in the rate phase `flows`, which runs first in each of ten substeps of fixed length. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used.
+
+- [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas
+- [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
+- [`sage26rate_stripping`](modules/sage26rate_stripping/README.md): the excess diffuse gas of a Type 1 satellite to the central's
+- [`sage26rate_cooling`](modules/sage26rate_cooling/README.md): a galaxy's hot gas and CGM to its cold gas, and a little of the hot gas to its black hole, whose heat offsets part of the cooling
+- [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md): a galaxy's cold gas to stars, in feedback-free bursts too, and the gas their supernovae reheat and eject
+- [`sage26rate_metal_yield`](modules/sage26rate_metal_yield/README.md): the metals those stars make
+
+A central's diffuse gas is its CGM where its `Regime` is 0 and its hot gas otherwise. The README of each module gives its law and how it differs from `sage26`.
+
+Two small modules sample the star formation histories of the disc: [`sage26rate_note_segment_start`](modules/sage26rate_note_segment_start/README.md) directly before the rate phase and [`sage26rate_sample_disk_history`](modules/sage26rate_sample_disk_history/README.md) directly after it.
+
+The other modules of the substep are discrete events and run after that, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`. The core stops a run in which a total changes undeclared. It judges a whole pass at once, all the galaxy-by-galaxy modules of a phase or one full-halo module with the consumers of its events, and lets the change through when any module of the pass declares the total, so it does not guard each module.
+
+After the last substep [`sage26rate_record_rates`](modules/sage26rate_record_rates/README.md) turns the masses the laws and the bursts moved into the output rates, and writes the mass loading, the phases of the cold gas and the state of the cooling at the end of the snapshot.
+
+## Corrections to the Metals
+
+These keep the metals of a gas reservoir from exceeding its gas. `sage26` can leave metals in a CGM that holds no gas.
+
+- **New metals need a carrier.** The yield of the disk's star formation, a rate law, falls with the metal-free fraction of the gas that takes it. The yield of a starburst goes to the reservoirs `sage26` names only as far as their metal-free gas can carry it, then to the central's ejected gas under the same limit. What finds no carrier is not made.
+- **Gas that leaves entirely takes all of its metals.** Every discrete module that takes part of a reservoir's gas does so through one function, `mimic_remove_gas` in [`shared/metallicity.h`](shared/metallicity.h), which leaves no metals without gas and nothing below zero. In the rate phase the core moves the metals with the gas, at the same specific rate.
+
+The README of each module that a correction changes says what `sage26` does there.
+
+It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from the switches below.
+
+## One Configuration
+
+`sage26` selects among prescriptions with run-file switches. This package has none of them: each module holds the one path that `sage26`'s shipped values select, and a run file that carries one of these keys is refused at start-up, as any key no module reads is.
+
+| Switch of `sage26` | Its value there | What this package runs |
+| --- | --- | --- |
+| `ReionizationOn` | 1 | Gnedin (2000) suppression of the infall |
+| `CGMrecipeOn` | 1 | The two-regime circumgalactic medium |
+| `EnhancedStarFormationOn` | 1 | Feedback-free bursts, classified as Li et al. (2024) |
+| `ConcentrationOn` | 3 | The halo concentration inverted from Vmax/Vvir |
+| `SFprescription` | 1 | Star formation from the Blitz & Rosolowsky (2006) molecular gas |
+| `H2RadialIntegrationOn` | 1 | That gas integrated over the disk's annuli |
+| `H2RadialNBins` | 25 | `MIMIC_SAGE_H2_ANNULI` in `shared/sage_h2_physics.h` |
+| `H2RadialRMaxFactor` | 5.0 | 25 annuli of `MIMIC_SAGE_H2_ANNULUS_WIDTH`, 0.2 scale radii, in the same header |
+| `StarburstColdGasOn` | 1 | Starbursts that consume the total cold gas |
+| `SupernovaRecipeOn` | 1 | Supernova feedback |
+| `FIREmodeOn` | 1 | The FIRE mass loading and energy-based ejection |
+| `RamPressureStrippingOn` | 1 | Ram-pressure stripping of satellites' cold gas |
+| `AGNrecipe` | 2 | Bondi–Hoyle radio-mode accretion, and black-hole growth in mergers and instabilities |
+| `BulgeSizeOn` | 3 | Separate merger and instability bulge sizes (Tonini et al. 2016) |
+| `DiskInstabilityOn` | 1 | The disk instability |
+| `DarkSAGEMode` | 0 | Disks that are not radially resolved |
+| `DustySAGEMode` | 0 | No dust |
+
+`sage26`'s optional `KarpovModeOn` and `H2DepletionMode`, which accept only 0 and which its run files leave out, are not here either. Nor are its modules `sage26_calculate_cooling_budget`, `sage26_radio_mode_heating` and `sage26_apply_cooling`, which cool only with `CGMrecipeOn` 0: `sage26rate_cooling` owns all the cooling, and the cooling tables with it. A process is switched off by removing its module and the parameters only that module reads from the run file, where the other modules' start-up checks allow it.
 
 ## Licence and Attribution
 

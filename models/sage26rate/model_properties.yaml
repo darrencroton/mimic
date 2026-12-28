@@ -34,25 +34,13 @@ galaxy_properties:
     type: double
     units: 1e10 Msun/h
     description: Cosmological gas infalling onto galaxy this snapshot
-    notes: Transport scratch buffer written by sage26rate_prepare_infall_budget (pre_timestep); read by sage26rate_apply_infall (galaxy_physics)
+    notes: Transport scratch buffer written by sage26rate_prepare_infall_budget (pre_timestep); read by the rate law sage26rate_infall (flows)
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true
     range: [-100000.0, 100000.0]  # Can be negative for mass loss
     sentinels: [0.0]  # Can be zero if no infall (e.g., satellites)
-
-  - name: CoolingGas
-    type: double
-    units: 1e10 Msun/h
-    description: Gas mass cooling from hot to cold this substep
-    notes: Transport scratch buffer carrying SAGE26's coolingGas. sage26rate_calculate_cooling_budget writes the capped, pre-suppression mass on every call; sage26rate_radio_mode_heating overwrites it with the AGN-suppressed mass; sage26rate_apply_cooling consumes it
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true
-    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (cannot be negative)
-    sentinels: [0.0]  # Can legitimately be zero (no cooling)
 
   - name: ColdGas
     type: double
@@ -65,6 +53,19 @@ galaxy_properties:
     output_source: galaxy_property
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (generous upper bound)
     sentinels: [0.0]  # Legitimate to have no cold gas
+
+  - name: CooledGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Hot gas and CGM that cooled onto the cold gas since the previous snapshot
+    notes: Gathered by the rate phase from the transfers hot_cooling and cgm_cooling of sage26rate_cooling; read by sage26rate_record_rates
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when nothing has cooled
 
   - name: HotGas
     type: double
@@ -130,23 +131,36 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
     sentinels: [0.0]  # Zero if no satellites have been disrupted
 
-  - name: NewStellarMass
+  - name: DiscStarsFormed
     type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: New stars formed this timestep
-    notes: Transport scratch buffer written by sage26rate_calculate_star_formation; read by sage26rate_calculate_supernova_feedback and sage26rate_apply_star_formation_supernova
+    description: Mass that star formation in the disc added to the stars since the previous snapshot, recycled fraction excluded
+    notes: Gathered by the rate phase from the transfer stars of sage26rate_star_formation, in a feedback-free burst as in any other galaxy; a starburst adds nothing to it. Read by sage26rate_note_segment_start and sage26rate_sample_disk_history in each substep and by sage26rate_record_rates after the last
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no star formation occurring
+    sentinels: [0.0]  # Zero when no stars formed
+
+  - name: SegmentStartDiscStars
+    type: double
+    units: 1e10 Msun/h
+    description: DiscStarsFormed directly before the substep's rate phase
+    notes: Scratch value written by sage26rate_note_segment_start in every substep and read by sage26rate_sample_disk_history directly after the rate phase
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # As DiscStarsFormed
+    sentinels: [0.0]
 
   - name: StarFormationRate
     type: float
     units: Msun/yr
     description: Average star formation rate over snapshot (total stars formed / dT)
-    notes: The package's snapshot-averaged diagnostic, not a SAGE26 output (SAGE26's rates are SfrDisk and SfrBulge). Reset each snapshot and accumulated over the snapshot interval dT by sage26rate_apply_star_formation_supernova (disk star formation), the collisional-burst transaction (shared/sage_starburst_physics.h) and, with EnhancedStarFormationOn 1, sage26rate_ffb_star_formation on an FFBRegime 1 row (the burst's stars, as committed).
+    notes: The package's snapshot-averaged diagnostic, not a SAGE26 output (SAGE26's rates are SfrDisk and SfrBulge). Reset each snapshot. Each starburst (shared/sage_starburst_physics.h) adds its stars / dT, and sage26rate_record_rates adds the disk's once per snapshot, DiscStarsFormed / ((1 - RecycleFraction) * dT). It counts the stars formed, not only the mass that stays in them.
     output: true
     init_source: default
     init_value: 0.0
@@ -171,6 +185,18 @@ galaxy_properties:
     output_source: galaxy_property
     range: [0.0, 100000.0]  # Must be <= StellarMass
     sentinels: [0.0]  # Primordial stars (Pop III) would have zero metals
+
+  - name: SegmentStartMetalsStellarMass
+    type: double
+    units: 1e10 Msun/h
+    description: MetalsStellarMass directly before the substep's rate phase
+    notes: Scratch value written by sage26rate_note_segment_start in every substep and read by sage26rate_sample_disk_history directly after the rate phase
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # As MetalsStellarMass
+    sentinels: [0.0]
 
   - name: MetalsBulgeMass
     type: double
@@ -262,8 +288,8 @@ galaxy_properties:
   - name: RadioModeBHaccretionMass
     type: float
     units: 1e10 Msun/h
-    description: Black hole mass accreted in radio mode from the hot gas since the previous snapshot, after the cap that limits the heating to the cooling
-    notes: Accumulated by the hot recipe's radio-mode AGN call (shared/sage_cooling_physics.h, mimic_sage_do_agn_heating_hot), through sage26rate_radio_mode_heating with CGMrecipeOn 0 and sage26rate_regime_aware_cooling with CGMrecipeOn 1; the CGM recipe has no radio mode. The same mass BlackHoleMass gains. An output diagnostic no recipe reads. Reset for every inherited galaxy each snapshot (init_repeat).
+    description: Black hole mass accreted in radio mode from the hot gas since the previous snapshot
+    notes: Set by sage26rate_record_rates from RadioModeAccretedGas, the same mass BlackHoleMass gained; the CGM has no radio mode. An output diagnostic no law reads. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -272,51 +298,41 @@ galaxy_properties:
     range: [0.0, 1.0]  # Typically << galaxy mass
     sentinels: [0.0]  # Zero if no radio-mode accretion
 
-  - name: RadioModeBHaccretionMassUncapped
-    type: float
+  - name: RadioModeAccretedGas
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Radio-mode black hole accretion since the previous snapshot before the cap that limits the heating to the cooling; the Bondi rate times RadioModeEfficiency, Eddington-limited, times each substep, capped to the hot gas
-    notes: Accumulated beside RadioModeBHaccretionMass by the same call; at least as large as it, larger wherever the heating cap binds. A diagnostic no recipe reads; the black hole grows by RadioModeBHaccretionMass only. Reset for every inherited galaxy each snapshot (init_repeat).
-    output: true
+    description: Hot gas the black hole accreted in the radio mode since the previous snapshot
+    notes: Gathered by the rate phase from the transfer accretion of sage26rate_cooling; read by sage26rate_record_rates
+    output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
-    output_source: galaxy_property
-    range: [0.0, 1.0]  # Typically << galaxy mass
-    sentinels: [0.0]  # Zero if no radio-mode accretion
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero without a black hole or cooling hot gas
 
   # =============================================================================
   # ENERGY & FEEDBACK
   # =============================================================================
 
-  - name: SupernovaReheatedMass
+  - name: ReheatedGas
     type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Gas mass to be reheated by supernova feedback this timestep
-    notes: Transport scratch buffer written by sage26rate_calculate_supernova_feedback; consumed by sage26rate_apply_star_formation_supernova
+    description: Cold gas that the supernovae of star formation in the disc reheated since the previous snapshot
+    notes: Gathered by the rate phase from the transfers reheating_hot and reheating_cgm of sage26rate_star_formation, on the galaxy that lost the gas; a starburst adds nothing to it. Read by sage26rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no feedback occurring
-
-  - name: SupernovaEjectedMass
-    type: double
-    units: 1e10 Msun/h
-    description: Gas mass to be ejected by supernova feedback this timestep
-    notes: Transport scratch buffer written by sage26rate_calculate_supernova_feedback; consumed by sage26rate_apply_star_formation_supernova
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true  # Reset each snapshot
-    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no feedback occurring
+    sentinels: [0.0]  # Zero when no stars formed
 
   - name: Cooling
-    type: double  # Note: double precision for energy accumulation over time
+    type: double
     units: log10(erg/s)
-    description: Cooling luminosity in log10(erg/s) - the energy 0.5 * m * Vvir^2 of the gas cooled over the snapshot's substeps, which sage26rate_finalize_cooling_heating divides by the galaxy's own snapshot interval (0 without a positive interval)
+    description: Cooling luminosity in log10(erg/s) - the energy 0.5 * Vvir^2 per unit mass of the gas that cooled since the previous snapshot, over the galaxy's own snapshot interval (0 without a positive interval)
+    notes: Set by sage26rate_record_rates from CooledGas, once per snapshot. Reset for every inherited galaxy each snapshot (init_repeat). It uses the Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written column is calculated again from the catalogue, so the value need not reproduce from it
     output: true
     init_source: default
     init_value: 0.0
@@ -324,13 +340,14 @@ galaxy_properties:
     output_source: galaxy_property
     output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
     output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
-    range: [0.0, 1000000.0]  # Energy can accumulate to very large values
+    range: [0.0, 1000000.0]  # log10 of a power in erg/s; the bound is generous
     sentinels: [0.0]  # Can be zero if no cooling has occurred
 
   - name: Heating
-    type: double  # Note: double precision for energy accumulation over time
+    type: double
     units: log10(erg/s)
-    description: Radio-mode heating luminosity in log10(erg/s) - the energy 0.5 * m * Vvir^2 of the gas heated over the snapshot's substeps, which sage26rate_finalize_cooling_heating divides by the galaxy's own interval (0 without a positive interval)
+    description: Radio-mode heating luminosity in log10(erg/s) - the energy 0.5 * (1.34e5 km/s)^2 per unit mass of the hot gas the black hole accreted since the previous snapshot, over the galaxy's own snapshot interval (0 without a positive interval)
+    notes: Set by sage26rate_record_rates from RadioModeAccretedGas, once per snapshot. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -338,59 +355,14 @@ galaxy_properties:
     output_source: galaxy_property
     output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
     output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
-    range: [0.0, 1000000.0]  # Energy can accumulate to very large values
-    sentinels: [0.0]  # Can be zero if no AGN heating has occurred
-
-  - name: Rcool
-    type: double
-    units: Mpc/h
-    description: Cooling radius calculated this substep
-    notes: Transport state carrying SAGE26's rcool from the hot cooling recipe. Written by sage26rate_calculate_cooling_budget on every call (0 where the recipe returns before forming it); read by sage26rate_radio_mode_heating for the AGN heating
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true
-    range: [0.0, 10.0]  # 0 to 10 Mpc/h (cannot be negative)
-    sentinels: [0.0]  # Can be zero if no cooling
-
-  - name: CoolingX
-    type: double
-    units: Internal
-    description: SAGE26's cooling quantity x = m_p k_B T_vir / Lambda(T, Z) in code units (s g/cm^3 over UnitDensity_in_cgs * UnitTime_in_s) from the last cooling call
-    notes: Transport state carrying SAGE26's x from the hot cooling recipe, carried exactly rather than recomputed from Lambda. Written by sage26rate_calculate_cooling_budget on every call (0 where the recipe returns before forming it); read by sage26rate_radio_mode_heating for the Bondi accretion rate. Never written to output
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true
-    sentinels: [0.0]  # 0 = not formed this call
-
-  - name: CoolingReturnPath
-    type: int
-    units: dimensionless
-    description: Return path of SAGE26's hot cooling on the last call - -1 not evaluated (no positive interval), 0 the normal tail, 1 the HotGas/Vvir outer guard, 2 the lambda <= 0 early return, 3 the rho_rcool <= 0 early return
-    notes: Transport state marking where the hot cooling recipe returned. Written by sage26rate_calculate_cooling_budget on every call; read by sage26rate_apply_cooling, which updates Cooling and CoolingRate only on paths 0 and 1, as SAGE26's early returns skip that tail. Used only with CGMrecipeOn 0; with CGMrecipeOn 1 the budget writes -1 (and 0 to CoolingGas, CoolingX and Rcool), the radio and apply modules write nothing, and sage26rate_regime_aware_cooling runs the whole regime-aware recipe without this marker. Never written to output
-    output: false
-    init_source: default
-    init_value: 0
-    init_repeat: true
-    range: [-1, 3]
-
-  - name: Rheat
-    type: float
-    units: Mpc/h
-    description: Radio-mode AGN heating radius, a ratchet used in the hot regime only (cooling is suppressed inside it); it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius
-    notes: Set by the hot recipe's radio-mode AGN call (the ratchet to (heating / cooling) * rcool, at most rcool); the CGM recipe neither reads nor writes it, so a CGM-regime galaxy keeps the value it has.
-    output: true
-    init_source: default
-    init_value: 0.0
-    range: [0.0, 10.0]  # Up to the cooling radius, which can exceed Rvir
+    range: [0.0, 1000000.0]  # log10 of a power in erg/s; the bound is generous
     sentinels: [0.0]  # Can be zero if no AGN heating has occurred
 
   - name: SupernovaOutflowRate
     type: float
     units: Msun/yr
     description: Supernova-reheated gas outflow rate, SAGE26's OutflowRate
-    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26rate_finalize_cooling_heating divides each unmerged galaxy's sum by that galaxy's own dT, once per snapshot; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
+    notes: The feedback commit of a starburst (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the mass it reheats, and sage26rate_record_rates adds ReheatedGas, the mass the disk's star formation reheated, and divides each unmerged galaxy's sum by that galaxy's own dT, once per snapshot; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -560,7 +532,7 @@ galaxy_properties:
     type: int
     units: dimensionless
     description: Gas accretion regime of the halo - 0 = CGM regime, 1 = hot-halo regime, -1 = not yet assigned
-    notes: With CGMrecipeOn 1 (SAGE26's default and the run files' value) sage26rate_determine_regime classifies every Type 0 row once per snapshot in pre_timestep, as 0 or 1 against the galaxy's own RegimeDraw; satellites and orphans keep the regime they had. With CGMrecipeOn 0 it writes nothing and the value stays -1. SAGE26's HDF5 text calls regime 1 the ICM regime
+    notes: sage26rate_determine_regime classifies every Type 0 row once per snapshot in pre_timestep, as 0 or 1 against the galaxy's own RegimeDraw; satellites and orphans keep the regime they had. Without that module the value stays -1. SAGE26's HDF5 text calls regime 1 the ICM regime
     output: true
     init_source: default
     init_value: -1
@@ -571,7 +543,7 @@ galaxy_properties:
     type: int
     units: dimensionless
     description: Feedback-free-burst regime of the halo - 0 = normal halo, 1 = FFB halo
-    notes: With EnhancedStarFormationOn 1 (SAGE26's default and the run files' value) sage26rate_determine_ffb_regime writes it once per FoF in pre_timestep; with EnhancedStarFormationOn 0 it writes nothing and every row keeps 0. Only Type 0 rows are classified, as for the CGM regime, and a satellite or orphan keeps the value of its last snapshot as a central. A central gets 1 when the galaxy's own FFBDraw falls below the FFB fraction, the Li et al. (2024) sigmoid 0.15 dex wide about the threshold mass, evaluated at the row's float Mvir and the current redshift. Persists between snapshots (no init_repeat), as SAGE26's member does.
+    notes: sage26rate_determine_ffb_regime writes it once per FoF in pre_timestep; without that module every row keeps 0. Only Type 0 rows are classified, as for the CGM regime, and a satellite or orphan keeps the value of its last snapshot as a central. A central gets 1 when the galaxy's own FFBDraw falls below the FFB fraction, the Li et al. (2024) sigmoid 0.15 dex wide about the threshold mass, evaluated at the row's float Mvir and the current redshift. Persists between snapshots (no init_repeat), as SAGE26's member does.
     output: true
     init_source: default
     init_value: 0
@@ -592,7 +564,7 @@ galaxy_properties:
     type: double
     units: dimensionless
     description: The galaxy's uniform deviate for the feedback-free-burst classification, fixed for its life; -1 = not yet drawn
-    notes: Internal. sage26rate_determine_ffb_regime sets it the first time it classifies the row (EnhancedStarFormationOn 1), to halo_uniform (shared/sage_regime_draws.h) of the row's MostBoundID, the snapshot being evolved to and stream 3, which for a galaxy created in a FoF central halo is the creating halo and snapshot; it never writes it again. Carried unchanged along the galaxy's life by whole-record inheritance (no init_repeat). No other module reads or writes it
+    notes: Internal. sage26rate_determine_ffb_regime sets it the first time it sees the row, to halo_uniform (shared/sage_regime_draws.h) of the row's MostBoundID, the snapshot being evolved to and stream 3, which for a galaxy created in a FoF central halo is the creating halo and snapshot; it never writes it again. Carried unchanged along the galaxy's life by whole-record inheritance (no init_repeat). No other module reads or writes it
     output: false
     init_source: default
     init_value: -1.0
@@ -604,7 +576,7 @@ galaxy_properties:
     reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos
-    notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26rate_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26rate_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26rate_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise; with CGMrecipeOn 0 it adds CGM to CGM, both 0
+    notes: The central's migration in sage26rate_prepare_infall_budget, infall, stripping, reincorporation, the supernovae of the disk (sage26rate_star_formation) and of the bursts, the quasar wind and disruption deposit into or take from it by Regime, and sage26rate_cooling cools it whatever the Regime, with no radio-mode accretion from it. A merger in sage26rate_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise
     output: true
     init_source: default
     init_value: 0.0
@@ -615,7 +587,7 @@ galaxy_properties:
     reservoir: {kind: tracer, total: metals, parent: CGMgas}
     units: 1e10 Msun/h
     description: Metal mass in the circumgalactic medium (CGM) gas
-    notes: With CGMrecipeOn 1 (the run files' value) it moves with CGMgas in each transfer listed under CGMgas, and the escaping metals of the disk yield (sage26rate_apply_metal_enrichment and, on an FFBRegime 1 row, sage26rate_ffb_star_formation, both through shared/sage_metal_yield_physics.h) and of the burst yield reach it when the FoF central's Regime is 0; with CGMrecipeOn 0 it stays 0
+    notes: It moves with CGMgas in each transfer listed under CGMgas, and escaping new metals reach it when the FoF central's Regime is 0. Those of the disk (sage26rate_metal_yield) ride on the reheated gas and are never more than its metal-free part. Those of a burst come as far as the CGM's metal-free gas can carry them, and the rest goes to the central's MetalsEjectedGas under the same limit
     output: true
     init_source: default
     init_value: 0.0
@@ -628,8 +600,8 @@ galaxy_properties:
   - name: tcool
     type: float
     units: Gyr/h
-    description: Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir), or with CGMrecipeOn 1 the CGM recipe's cooling time 1.5 mu x / rho_eff / Hubble_h; 0 after the CGM reset; -1 until first set
-    notes: Both paths store h times the time in Gyr, as the label says - each converts the code time with float(t * UnitTime_in_s/SEC_PER_GIGAYEAR), the code time unit carrying a 1/h, and the CGM cooling time is divided by Hubble_h to bring it to code time units. With CGMrecipeOn 0 sage26rate_calculate_cooling_budget resets it to 0 on every call and then writes the hot-path value before the recipe's early returns. With CGMrecipeOn 1 sage26rate_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir, Mvir, Rvir and lambda guards, keeps its earlier value when that gas fails any of them (as an orphan's always does, its Mvir being 0) and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
+    description: Cooling time of one diffuse reservoir in Gyr/h - the hot gas's dynamical time Rvir/Vvir, or the CGM's cooling time 0.885 x / (Hubble_h rho_eff); 0 where neither law runs; -1 until first set
+    notes: It describes the reservoir the galaxy's Regime names (0 the CGM, any other value the hot gas) if its cooling law runs there, otherwise the other, as tff and RcoolToRvir do. Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. It is h times the time in Gyr, as the label says - the code time unit carries a 1/h. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: -1.0
@@ -638,8 +610,8 @@ galaxy_properties:
   - name: tff
     type: float
     units: Gyr/h
-    description: Free-fall diagnostic in Gyr/h - the hot recipe's sqrt(2) float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or with CGMrecipeOn 1 the CGM recipe's free-fall time with the same conversion, or -1 (reset, restored hot); -1 until first set
-    notes: Both paths store h times the free-fall time in Gyr, as the label says and as tcool does. With CGMrecipeOn 0 sage26rate_calculate_cooling_budget writes it on the hot path but, unlike tcool, does not reset it at the start of a call, so an outer-guard failure leaves it stale. With CGMrecipeOn 1 sage26rate_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails any CGM guard (Vvir, Mvir, Rvir or lambda; an orphan's always fails) leaves it stale
+    description: Free-fall time of the CGM from Rvir in Gyr/h, sqrt(2 Rvir^3 / (G Mvir)); -1 where tcool describes the hot gas, where neither law runs and until first set
+    notes: It describes the reservoir the galaxy's Regime names (0 the CGM, any other value the hot gas) if its cooling law runs there, otherwise the other, as tcool does. Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. It is h times the time in Gyr, as the label says. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: -1.0
@@ -648,8 +620,8 @@ galaxy_properties:
   - name: RcoolToRvir
     type: float
     units: dimensionless
-    description: Cooling radius over the float virial radius at the last cooling call (uncapped, can exceed 1); -1 when that call formed no cooling radius (an early return of the hot recipe, no hot gas, or CGM cooling only) or before the first call
-    notes: Every cooling call sets it to -1 first, and the hot cooling recipe then writes rcool / Rvir once it forms a cooling radius (rcool is uncapped, so the ratio can exceed 1); CGM cooling never writes it. With CGMrecipeOn 0 sage26rate_calculate_cooling_budget's hot budget sets it, -1 at entry; with CGMrecipeOn 1 sage26rate_regime_aware_cooling sets -1 at the start of every call, so a Regime 0 galaxy and a hot-regime galaxy without hot gas or whose hot recipe returned early end at -1
+    description: Cooling radius of the hot gas over the virial radius, without a limit (it can exceed 1); -1 where tcool describes the CGM, where neither law runs and until first set
+    notes: It describes the reservoir the galaxy's Regime names (0 the CGM, any other value the hot gas) if its cooling law runs there, otherwise the other, as tcool does. Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: -1.0
@@ -658,8 +630,8 @@ galaxy_properties:
   - name: CoolingRate
     type: float
     units: Msun/Gyr
-    description: Cooling rate in Msun/Gyr, with no factor of h - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s; CGMrecipeOn 0 the suppressed hot mass at SAGE26's tail, CGMrecipeOn 1 the applied CGM plus hot mass
-    notes: Written by cooling on every call, so the last call wins. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr. With CGMrecipeOn 0 sage26rate_apply_cooling writes it at the hot recipe's tail, which the early returns skip; with CGMrecipeOn 1 sage26rate_regime_aware_cooling's tail always overwrites it with the total CGM plus hot mass applied after both reservoir caps. SAGE26 gives it no creation value; the package's 0 stays until the first cooling call that reaches a tail
+    description: Rate at which the hot gas and the CGM cool onto the cold gas at the end of the interval, radio-mode heating included, in Msun/Gyr with no factor of h
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr. A value at one moment, not the mean over the interval, which Cooling gives as a luminosity. 0 where neither law runs. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: 0.0
@@ -667,8 +639,8 @@ galaxy_properties:
   - name: mdot_cool
     type: float
     units: Msun/yr
-    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
-    notes: sage26rate_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0
+    description: The hot gas's part of CoolingRate, heating included, that comes from inside the cooling radius at the end of the interval, in Msun/yr
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The hot gas's flux is split between the two terms of its rate without heating, cold streams and the gas inside the cooling radius, in the proportion they have there; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: 0.0
@@ -676,27 +648,9 @@ galaxy_properties:
   - name: mdot_stream
     type: float
     units: Msun/yr
-    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
-    notes: sage26rate_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0
+    description: The hot gas's part of CoolingRate, heating included, that comes from the cold streams at the end of the interval, in Msun/yr
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The hot gas's flux is split between the two terms of its rate without heating, cold streams and the gas inside the cooling radius, in the proportion they have there; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
-    init_source: default
-    init_value: 0.0
-
-  - name: mdot_cool_raw
-    type: float
-    units: Internal
-    description: SAGE26's raw float mdot_cool, the hot_halo_cooling / dt of the cold-stream recipe multiplied by the applied over the pre-cap cooling mass (after the reservoir cap and AGN), in double and narrowed to float when stored
-    notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26rate_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied hot_halo_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26rate_finalize_cooling_heating converts it to mdot_cool. Never written to output
-    output: false
-    init_source: default
-    init_value: 0.0
-
-  - name: mdot_stream_raw
-    type: float
-    units: Internal
-    description: SAGE26's raw float mdot_stream, the cold_stream_cooling / dt of the cold-stream recipe multiplied by the applied over the pre-cap cooling mass (after the reservoir cap and AGN), in double and narrowed to float when stored
-    notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26rate_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied cold_stream_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26rate_finalize_cooling_heating converts it to mdot_stream. Never written to output
-    output: false
     init_source: default
     init_value: 0.0
 
@@ -708,7 +662,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of molecular hydrogen (H2) in the cold gas reservoir
-    notes: With SFprescription 1 (BR06 with radial integration, the run files' value) sage26rate_calculate_star_formation writes it on every disk star-formation call from the Blitz & Rosolowsky (2006) molecular fraction, 0 where the galaxy's Vvir or scale radius is not positive, capped at ColdGas * 0.74; each later step that removes cold gas (the star-formation commit and the reheating, under every SFprescription, and black-hole accretion and every burst's hydrogen refresh) caps it again at the hydrogen of the cold gas it leaves, and a quasar wind that ejects all the cold gas sets it to 0. A merger adds the satellite's to the target's and, under SFprescription 1, caps the sum at the hydrogen of the merged cold gas. On the feedback-free-burst path (EnhancedStarFormationOn 1 and FFBRegime 1) sage26rate_ffb_star_formation sets it to 0; with SFprescription 0 nothing else raises it, and the commits' cap only lowers it. Inherited between snapshots, as in SAGE26.
+    notes: The Blitz & Rosolowsky (2006) molecular gas of the cold disk (shared/sage_h2_physics.h), from the function the star formation law uses. sage26rate_record_rates sets it once per snapshot from the state at the end of the interval, in a feedback-free burst (FFBRegime 1) as in any other galaxy; 0 without cold gas or a disk radius. It is at most 0.74 * ColdGas. The events of the substeps (ram-pressure stripping, black-hole growth, bursts and mergers) fit the value carried from the previous snapshot into the hydrogen they leave, and the recorder then replaces it.
     output: true
     init_source: default
     init_value: 0.0
@@ -718,17 +672,17 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Mass of atomic hydrogen (HI) in the cold gas reservoir
-    notes: sage26rate_calculate_star_formation writes it on every disk star-formation call from the cold gas before that substep's star formation, as (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2; on the feedback-free-burst path sage26rate_ffb_star_formation writes it the same way (shared/sage_hi_physics.h) after zeroing H2gas. A merger adds the satellite's to the target's. Under every SFprescription the star-formation commit and the reheating, of the disk path, the feedback-free burst and every burst, each cap it at what is left, after H2gas, of the hydrogen of the cold gas they leave (H2gas is capped at that hydrogen first, so the two together fit within it); under SFprescription 0, where it is formed from the cold gas before star formation, this fits it into the hydrogen left. Under SFprescription 1 (the run files' value) the merger's addition and black-hole accretion cap it the same way, and every burst then overwrites it the same way as the star-formation step, (ColdGas * 0.74 - H2gas, floored at 0) * (1 - f_ion), from the cold gas, H2gas and disk radius the burst leaves (shared/sage_hi_physics.h); under SFprescription 0 the merger's addition and black-hole accretion do not cap it and no burst overwrites it, so black-hole accretion can leave it above the hydrogen of the cold gas left until the next commit. A quasar wind that ejects all the cold gas sets it to 0 under every SFprescription. Inherited between snapshots, as in SAGE26.
+    notes: (0.74 * ColdGas - H2gas, floored at 0) * (1 - f_ion), f_ion the ionised fraction of an exponential disk below 0.5 Msun/pc^2 (shared/sage_hi_physics.h). sage26rate_record_rates sets it with H2gas, once per snapshot from the state at the end of the interval, so the two together are at most 0.74 * ColdGas. The events of the substeps treat the value carried from the previous snapshot as they treat H2gas, and the recorder then replaces it.
     output: true
     init_source: default
     init_value: 0.0
-    range: [0.0, 100000.0]  # Below ColdGas; SFprescription 0 accretion can leave it above its hydrogen
+    range: [0.0, 100000.0]  # Below ColdGas
 
   - name: H2DepletionTime_Gyr
     type: float
     units: Gyr
     description: Molecular-gas depletion time from the K13 prescription, -1 if not applicable
-    notes: No module writes it. SAGE26 assigns it only in its K13 H2 routine and a star-formation path the package does not support, and SFprescription 1's BR06 integration does not produce it, so every galaxy keeps the creation value -1, as in SAGE26.
+    notes: No module writes it. SAGE26 assigns it only in its K13 H2 routine and a star-formation path the package does not support, and the BR06 integration does not produce it, so every galaxy keeps the creation value -1, as in SAGE26.
     output: true
     init_source: default
     init_value: -1.0
@@ -738,7 +692,7 @@ galaxy_properties:
     type: float
     units: Msun/yr
     description: Disk star formation rate averaged over the snapshot substeps, in Msun/yr
-    notes: Averaged from the per-substep history SfrDiskBin0-9, to which sage26rate_apply_star_formation_supernova and, with EnhancedStarFormationOn 1, sage26rate_ffb_star_formation add stars / dt. sage26rate_finalize_sfr_histories averages the bins once per FoF in post_timestep with SAGE26's writer expression (each bin converted to Msun/yr and divided by sfr_rate_divisor(SubstepsUsed)), so this field holds the final value and has no output_convert.
+    notes: Averaged from the per-substep history SfrDiskBin0-9, to which sage26rate_sample_disk_history adds each substep's stars formed / dt. sage26rate_finalize_sfr_histories averages the bins once per FoF in post_timestep with SAGE26's writer expression (each bin converted to Msun/yr and divided by sfr_rate_divisor(SubstepsUsed)), so this field holds the final value and has no output_convert.
     output: true
     init_source: default
     init_value: 0.0
@@ -758,7 +712,7 @@ galaxy_properties:
     type: float
     units: dimensionless
     description: Metallicity (metal mass / cold gas mass) of the cold gas forming disk stars, gas-weighted over the samples within each substep bin and averaged over the bins
-    notes: sage26rate_finalize_sfr_histories computes it once per FoF in post_timestep from the histories SfrDiskColdGasBin0-9 and SfrDiskColdGasMetalsBin0-9 (to which disk and feedback-free-burst star formation each add the cold gas they sample), summing metals / gas / sfr_metallicity_divisor(SubstepsUsed) over the bins whose gas is positive, as SAGE26's writer does; the field is written as it is. Dimensionless; SAGE26's HDF5 label is Unitless.
+    notes: sage26rate_finalize_sfr_histories computes it once per FoF in post_timestep from the histories SfrDiskColdGasBin0-9 and SfrDiskColdGasMetalsBin0-9 (to which sage26rate_sample_disk_history adds the cold gas and its metals at the end of each substep's rate phase, so the value depends on the number of substeps), summing metals / gas / sfr_metallicity_divisor(SubstepsUsed) over the bins whose gas is positive, as SAGE26's writer does; the field is written as it is. Dimensionless; SAGE26's HDF5 label is Unitless.
     output: true
     init_source: default
     init_value: 0.0
@@ -787,7 +741,7 @@ galaxy_properties:
     type: float_per_snapshot
     units: 1e10 Msun/h
     description: Stellar mass formed into the disk in each snapshot, indexed by snapshot number (0 for a snapshot not yet reached), recycled fraction excluded; a disk-to-bulge move or a merger carries disk bins to SFHMassBulge
-    notes: Per-snapshot bins, not cumulative sums, as SAGE26's HDF5 Description says (one bin per snapshot, not cumulative). sage26rate_apply_star_formation_supernova and sage26rate_ffb_star_formation add (1 - RecycleFraction) * stars into the bin of the snapshot being evolved to (ctx->snapshot_number); a major merger (sage26rate_resolve_mergers_and_disruption) moves every bin to SFHMassBulge and a disk instability (sage26rate_disk_instability and the burst's post-merger recheck) moves the fraction unstable_stars / (StellarMass - BulgeMass) of each. Always computed and written; SAGE26's SaveFullSFH is not read
+    notes: Per-snapshot bins, not cumulative sums, as SAGE26's HDF5 Description says (one bin per snapshot, not cumulative). sage26rate_sample_disk_history adds the mass each substep's star formation locked in stars into the bin of the snapshot being evolved to (ctx->snapshot_number); a major merger (sage26rate_resolve_mergers_and_disruption) moves every bin to SFHMassBulge and a disk instability (sage26rate_disk_instability and the burst's post-merger recheck) moves the fraction unstable_stars / (StellarMass - BulgeMass) of each. Always computed and written; SAGE26's SaveFullSFH is not read
     output: true
     init_source: default
     init_value: 0.0
@@ -809,7 +763,7 @@ galaxy_properties:
     type: float_per_snapshot
     units: 1e10 Msun/h
     description: Metals locked in the stars formed into the disk in each snapshot, indexed by snapshot number (0 for a snapshot not yet reached), recycled fraction excluded; a disk-to-bulge move or a merger carries disk bins to MHMetalsBulge
-    notes: Per-snapshot bins, not cumulative sums. The disk star-formation sites add metallicity * (1 - RecycleFraction) * stars, the cold-gas metallicity taken before the commit, beside SFHMassDisk; the moves take the same fraction of each bin as of SFHMassDisk. The metal yield never enters it. Always computed and written; SAGE26's SaveFullMH is not read
+    notes: Per-snapshot bins, not cumulative sums. sage26rate_sample_disk_history adds what MetalsStellarMass gained in each substep's rate phase, beside SFHMassDisk; the moves take the same fraction of each bin as of SFHMassDisk. The metal yield never enters it. Always computed and written; SAGE26's SaveFullMH is not read
     output: true
     init_source: default
     init_value: 0.0
@@ -855,7 +809,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[0], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -864,7 +818,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[1], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -873,7 +827,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[2], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -882,7 +836,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[3], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -891,7 +845,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[4], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -900,7 +854,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[5], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -909,7 +863,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[6], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -918,7 +872,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[7], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -927,7 +881,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[8], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -936,7 +890,7 @@ galaxy_properties:
     type: float
     units: Internal
     description: SAGE26 SfrDisk[9], the disk star formation rate stars / dt summed over the substeps mapped to this bin, in 1e10 Msun/h per code time
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds stars / dt on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    notes: Package-private history element; sage26rate_sample_disk_history adds the mass of stars each substep formed / dt. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1034,8 +988,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin0
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[0], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[0], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1043,8 +997,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin1
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[1], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[1], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1052,8 +1006,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin2
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[2], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[2], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1061,8 +1015,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin3
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[3], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[3], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1070,8 +1024,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin4
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[4], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[4], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1079,8 +1033,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin5
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[5], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[5], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1088,8 +1042,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin6
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[6], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[6], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1097,8 +1051,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin7
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[7], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[7], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1106,8 +1060,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin8
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[8], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[8], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1115,8 +1069,8 @@ galaxy_properties:
   - name: SfrDiskColdGasBin9
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGas[9], the cold gas before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds ColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGas[9], the cold gas at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds ColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1124,8 +1078,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin0
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[0], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[0], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1133,8 +1087,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin1
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[1], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[1], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1142,8 +1096,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin2
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[2], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[2], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1151,8 +1105,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin3
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[3], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[3], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1160,8 +1114,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin4
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[4], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[4], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1169,8 +1123,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin5
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[5], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[5], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1178,8 +1132,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin6
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[6], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[6], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1187,8 +1141,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin7
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[7], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[7], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1196,8 +1150,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin8
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[8], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[8], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1205,8 +1159,8 @@ galaxy_properties:
   - name: SfrDiskColdGasMetalsBin9
     type: float
     units: 1e10 Msun/h
-    description: SAGE26 SfrDiskColdGasMetals[9], the cold-gas metals before the disk star formation, summed over the substeps mapped to this bin
-    notes: Package-private history element; sage26rate_apply_star_formation_supernova adds MetalsColdGas on every disk star-formation call, and sage26rate_ffb_star_formation on every feedback-free-burst call (EnhancedStarFormationOn 1). Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
+    description: SAGE26 SfrDiskColdGasMetals[9], the cold-gas metals at the end of the rate phase, summed over the substeps mapped to this bin
+    notes: Package-private history element; sage26rate_sample_disk_history adds MetalsColdGas directly after each substep's rate phase. Read by sage26rate_finalize_sfr_histories through shared/sage_sfr_history.h. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1394,8 +1348,8 @@ galaxy_properties:
   - name: MassLoading
     type: float
     units: dimensionless
-    description: Supernova mass-loading factor eta, the ratio of reheated gas mass to stars formed in the current star formation episode
-    notes: With FIREmodeOn 1 (the run files' value) sage26rate_calculate_supernova_feedback writes the capped reheating loading, before the cold-gas renormalisation, on the disk path of every row that is not FFBRegime 1, also when no stars form; with EnhancedStarFormationOn 1 sage26rate_ffb_star_formation writes it on an FFBRegime 1 row with a FoF central, the capped loading when the FIRE scaling is valid (Vvir > 0 and a non-negative redshift) and 0 otherwise. Neither writes a row in the first-snapshot boundary state (SnapNum < 0 and dT <= 0, shared/time_parity.h), no burst writes it, and with FIREmodeOn 0 it keeps its creation value 0. Inherited, not a snapshot accumulator
+    description: Supernova mass-loading factor eta of star formation in the disk, the mass of gas reheated per unit mass of stars formed
+    notes: eta of the star formation law, min(FeedbackReheatingEpsilon * F, 2 V_w^2 / Vvir^2) (modules/sage26rate_star_formation). sage26rate_record_rates sets it once per snapshot from the state at the end of the interval, whether or not the galaxy forms stars and in a feedback-free burst as in any other galaxy; 0 where Vvir is not positive. No starburst writes it. It uses the Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written column is calculated again from the catalogue, so the value need not reproduce from it
     output: true
     init_source: default
     init_value: 0.0
@@ -1408,7 +1362,7 @@ galaxy_properties:
     type: float
     units: Mpc/h
     description: Effective (half-mass) radius of the bulge, 0 for a galaxy with no bulge mass
-    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) each get_bulge_radius (shared/sage_bulge_size_physics.h) stores the MergerBulgeMass- and InstabilityBulgeMass-weighted average of the two component radii, 0 when their sum is not positive. It is called in the FoF central's synchronisation after sage26rate_set_disk_scale_radius, after every instability-radius update, and in sage26rate_resolve_mergers_and_disruption's merger transaction after the burst and after the remnant assignment. With BulgeSizeOn 0 each of those calls zeroes it
+    notes: Each get_bulge_radius (shared/sage_bulge_size_physics.h) stores the MergerBulgeMass- and InstabilityBulgeMass-weighted average of the two component radii, 0 when their sum is not positive. It is called in the FoF central's synchronisation after sage26rate_set_disk_scale_radius, after every instability-radius update, and in sage26rate_resolve_mergers_and_disruption's merger transaction after the burst and after the remnant assignment
     output: true
     init_source: default
     init_value: 0.0
@@ -1418,7 +1372,7 @@ galaxy_properties:
     type: float
     units: Mpc/h
     description: Half-mass radius of the merger-built (classical) bulge, 0 for a galaxy with no bulge mass
-    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) a major merger, and a minor merger onto a target that was spheroid-dominated before the addition, store the energy-conservation remnant radius of the two progenitors before the addition, from the target's stored BulgeRadius and DiskScaleRadius and the satellite's (sage26rate_resolve_mergers_and_disruption through shared/sage_merger_physics.h). get_bulge_radius (shared/sage_bulge_size_physics.h) zeroes it when MergerBulgeMass is 0 or negative and gives a positive MergerBulgeMass with a non-positive radius the Shen et al. (2003) fallback. With BulgeSizeOn 0 every get_bulge_radius zeroes it
+    notes: A major merger, and a minor merger onto a target that was spheroid-dominated before the addition, store the energy-conservation remnant radius of the two progenitors before the addition, from the target's stored BulgeRadius and DiskScaleRadius and the satellite's (sage26rate_resolve_mergers_and_disruption through shared/sage_merger_physics.h). get_bulge_radius (shared/sage_bulge_size_physics.h) zeroes it when MergerBulgeMass is 0 or negative and gives a positive MergerBulgeMass with a non-positive radius the Shen et al. (2003) fallback
     output: true
     init_source: default
     init_value: 0.0
@@ -1428,7 +1382,7 @@ galaxy_properties:
     type: float
     units: Mpc/h
     description: Half-mass radius of the disk-instability-built (pseudo) bulge, 0 for a galaxy with no bulge mass
-    notes: With BulgeSizeOn 3 (SAGE26's default and the run files' value) update_instability_bulge_radius (shared/sage_bulge_size_physics.h) sets it after each transfer into the instability channel (a disk instability, the satellite disk stars of a merger onto a target disk-dominated before the merger, an instability-channel burst) to the mass-weighted average of its old value and 0.2 times the disk radius saved before the transfer. get_bulge_radius zeroes it when InstabilityBulgeMass is 0 or negative and gives a positive InstabilityBulgeMass with a non-positive radius 0.2 times DiskScaleRadius, or the Shen et al. (2003) fallback when that is not positive. With BulgeSizeOn 0 every get_bulge_radius zeroes it and the update leaves it as it is
+    notes: update_instability_bulge_radius (shared/sage_bulge_size_physics.h) sets it after each transfer into the instability channel (a disk instability, the satellite disk stars of a merger onto a target disk-dominated before the merger, an instability-channel burst) to the mass-weighted average of its old value and 0.2 times the disk radius saved before the transfer. get_bulge_radius zeroes it when InstabilityBulgeMass is 0 or negative and gives a positive InstabilityBulgeMass with a non-positive radius 0.2 times DiskScaleRadius, or the Shen et al. (2003) fallback when that is not positive
     output: true
     init_source: default
     init_value: 0.0
@@ -1438,7 +1392,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Stellar mass of the bulge built through mergers
-    notes: Written only in a merger, in the satellite_mergers phase, in the order of SAGE26's deal_with_galaxy_merger - sage26rate_resolve_mergers_and_disruption adds the satellite's MergerBulgeMass and, when the target was not disk-dominated before the merger (its StellarMass - BulgeMass at most half its StellarMass, the test MergerDiskDominated records), the satellite's disk stars; sage26rate_starburst_feedback's merger consumer adds the burst's recycled stars when the merger selects the merger channel (a major merger, or a minor one onto a target that was spheroid-dominated before the addition, read from MergerDiskDominated); and a major merger then sets it to StellarMass. Disk-instability bursts and disruptions leave it unchanged. With BulgeSizeOn 3 it weights MergerBulgeRadius in BulgeRadius
+    notes: Written only in a merger, in the satellite_mergers phase, in the order of SAGE26's deal_with_galaxy_merger - sage26rate_resolve_mergers_and_disruption adds the satellite's MergerBulgeMass and, when the target was not disk-dominated before the merger (its StellarMass - BulgeMass at most half its StellarMass, the test MergerDiskDominated records), the satellite's disk stars; sage26rate_starburst_feedback's merger consumer adds the burst's recycled stars when the merger selects the merger channel (a major merger, or a minor one onto a target that was spheroid-dominated before the addition, read from MergerDiskDominated); and a major merger then sets it to StellarMass. Disk-instability bursts and disruptions leave it unchanged. It weights MergerBulgeRadius in BulgeRadius
     output: true
     init_source: default
     init_value: 0.0
@@ -1448,7 +1402,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Stellar mass of the bulge built through disk instabilities (the instability channel of BulgeMass)
-    notes: Each disk instability adds its unstable stars, uncapped and in every BulgeSizeOn mode, through the shared instability transaction (shared/sage_disk_instability_physics.h), run by sage26rate_disk_instability for every galaxy that is not FFBRegime 1 and by the post-minor-merger recheck inside the burst transaction; every instability-channel burst of sage26rate_starburst_feedback (an unstable disk, the recheck, or a minor merger onto a disk-dominated target) adds its recycled stars. In a merger sage26rate_resolve_mergers_and_disruption adds the satellite's InstabilityBulgeMass and, when the target was disk-dominated before the merger (its StellarMass - BulgeMass above half its StellarMass, the test MergerDiskDominated records), the satellite's disk stars, and a major merger zeroes it after the burst; disruptions leave it unchanged and it is inherited between snapshots. With BulgeSizeOn 3 it weights InstabilityBulgeRadius in BulgeRadius, though adding the satellite's own InstabilityBulgeMass raises the mass without updating that radius
+    notes: Each disk instability adds its unstable stars, uncapped, through the shared instability transaction (shared/sage_disk_instability_physics.h), run by sage26rate_disk_instability for every galaxy that is not FFBRegime 1 and by the post-minor-merger recheck inside the burst transaction; every instability-channel burst of sage26rate_starburst_feedback (an unstable disk, the recheck, or a minor merger onto a disk-dominated target) adds its recycled stars. In a merger sage26rate_resolve_mergers_and_disruption adds the satellite's InstabilityBulgeMass and, when the target was disk-dominated before the merger (its StellarMass - BulgeMass above half its StellarMass, the test MergerDiskDominated records), the satellite's disk stars, and a major merger zeroes it after the burst; disruptions leave it unchanged and it is inherited between snapshots. It weights InstabilityBulgeRadius in BulgeRadius, though adding the satellite's own InstabilityBulgeMass raises the mass without updating that radius
     output: true
     init_source: default
     init_value: 0.0
@@ -1519,8 +1473,8 @@ galaxy_properties:
   - name: Concentration
     type: float
     units: dimensionless
-    description: NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's inversion of its current Vmax/Vvir (ConcentrationOn 3, a former satellite included), 0 if (Vmax/Vvir)^2 < 1; 0 throughout with ConcentrationOn 0
-    notes: With ConcentrationOn 3 (SAGE26's default and the run files' value) sage26rate_set_halo_concentration writes it in pre_timestep for each row whose new Type is 0 and whose PreviousType is 0 or 1, from its current Vmax and Vvir narrowed to float, a former satellite's included, since SAGE26 sets Type to 0 before the call (shared/sage_halo_concentration.h); satellites keep the value from their last central snapshot, a new galaxy keeps 0, and ConcentrationOn 0 writes nothing. Mode 3 inverts (Vmax/Vvir)^2 = 0.21621 c / mu(c) by 60 bisection steps on c in [2.1626, 200], the branch on which the relation rises, which holds one root for every (Vmax/Vvir)^2 from 1 to its value at c = 200 (about 10.04); it gives 0 when a velocity is not positive or the ratio is below 1, and saturates at 200 above about 10.04. A ratio of exactly 1 gives about 2.19, the smallest concentration finite velocities produce. Modes 1 (the Ishiyama et al. 2021 table), 2 (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not supported; a value other than 0 or 3, or a missing key, is refused at initialisation
+    description: NFW halo concentration, set at joining for a new FoF central that was a Type 0 or 1 by SAGE26's inversion of its current Vmax/Vvir (a former satellite included), 0 if (Vmax/Vvir)^2 < 1
+    notes: sage26rate_set_halo_concentration writes it in pre_timestep for each row whose new Type is 0 and whose PreviousType is 0 or 1, from its current Vmax and Vvir narrowed to float, a former satellite's included, since SAGE26 sets Type to 0 before the call (shared/sage_halo_concentration.h); satellites keep the value from their last central snapshot, and a new galaxy keeps 0. The inversion solves (Vmax/Vvir)^2 = 0.21621 c / mu(c) by 60 bisection steps on c in [2.1626, 200], the branch on which the relation rises, which holds one root for every (Vmax/Vvir)^2 from 1 to its value at c = 200 (about 10.04); it gives 0 when a velocity is not positive or the ratio is below 1, and saturates at 200 above about 10.04. A ratio of exactly 1 gives about 2.19, the smallest concentration finite velocities produce
     output: true
     init_source: default
     init_value: 0.0

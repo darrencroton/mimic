@@ -41,12 +41,6 @@ from framework import (
 
 RUNS = SharedRuns()
 
-# Lowest MetalsEjectedGas allowed on a row whose EjectedGas is itself a cancellation residue (at
-# most EJECTED_RESIDUE_CEILING): about 1,000 times the -8.5e-19 measured on the parent sage26,
-# whose reservoirs are float (its residue rows carry EjectedGas up to 6e-23). The reservoirs here
-# are double, so the floor is far looser than their rounding
-METALS_EJECTED_RESIDUE_FLOOR = -1.0e-15
-EJECTED_RESIDUE_CEILING = 1.0e-15
 FLOAT_TINY = np.finfo(np.float32).tiny
 
 # The gas supply (reionization, infall, reincorporation, cooling), the instability trigger and
@@ -55,16 +49,17 @@ FLOAT_TINY = np.finfo(np.float32).tiny
 FULL_PIPELINE_PHASES = {
     "pre_timestep": [
         ("sage26rate_reionization", "process_full_halo"),
+        ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
     ],
+    # Gas accretion and cooling
+    "flows": [
+        ("sage26rate_infall", "process_rates"),
+        ("sage26rate_reincorporation", "process_rates"),
+        ("sage26rate_cooling", "process_rates"),
+    ],
     "galaxy_physics": [
-        # Gas accretion chain
-        ("sage26rate_apply_infall", "process_full_halo"),
-        ("sage26rate_reincorporation", "process_full_halo"),
-        # Cooling chain
-        ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage26rate_apply_cooling", "process_by_galaxy"),
         # Disk instability sets UnstableDiskGasFraction; the burst consumes it
         ("sage26rate_disk_instability", "process_by_galaxy"),
         ("sage26rate_starburst_feedback", "process_by_galaxy"),
@@ -74,20 +69,13 @@ FULL_PIPELINE_PHASES = {
 }
 
 FULL_PIPELINE_PARAMS = {
-    # Required by the burst module: SFprescription 0, cold-gas bursts, fixed-epsilon feedback,
-    # no CGM routing, no bulge sizes
-    "SFprescription": 0,
-    "StarburstColdGasOn": 1,
-    "FIREmodeOn": 0,
-    "CGMrecipeOn": 0,
-    "BulgeSizeOn": 0,
     # Infall and reionization
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
-    # No AGNrecipe: no module here reads it (no radio mode, quasar mode or regime-aware cooling,
-    # and the burst module reads it only for a process_per_event quasar mode), and Mimic refuses
-    # a key that no configured module reads
+    # Regime and cooling
+    "MShockMsun": 6.0e11,
+    "RadioModeEfficiency": 0.0584,
     # Reincorporation
     "ReIncorporationFactor": 0.15,
     # Disk instability
@@ -95,9 +83,6 @@ FULL_PIPELINE_PARAMS = {
     # The burst
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "DiskInstabilityOn": 1,
-    "DarkSAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.5,
     "RecycleFraction": 0.43,
@@ -114,14 +99,6 @@ def test_full_pipeline_burst():
     marks a galaxy that burst in its last snapshot. Such a galaxy formed stars, put them in
     its bulge through the instability channel (the pipeline has no mergers, so the merger
     channel's MergerBulgeMass stays 0 in every row) and reheated gas into its outflow.
-
-    Every written reservoir is held to 0 except MetalsEjectedGas, which may be negative only on a
-    row with EjectedGas at most EJECTED_RESIDUE_CEILING and down to
-    METALS_EJECTED_RESIDUE_FLOOR. sage26rate_reincorporation subtracts Z * reincorporated after
-    clamping reincorporated to EjectedGas, which can leave a cancellation residue in
-    MetalsEjectedGas (a SAGE-parity behaviour). Measured on the parent sage26, whose reservoirs are
-    float, on micro-Uchuu: 10 of 309,156 rows, minimum -8.5e-19; mini-Millennium is too small to
-    show it.
 
     The outflow check skips a StarFormationRate below the smallest normal float: measured on the
     parent sage26 on micro-Uchuu, 3 orphans of 309,156 carry about 1e-44 with ColdGas 0 and an
@@ -170,16 +147,7 @@ def test_full_pipeline_burst():
     ):
         values = halos[name]
         assert np.all(np.isfinite(values)), f"{name} should be finite"
-        if name == "MetalsEjectedGas":
-            residue = (halos["EjectedGas"] <= EJECTED_RESIDUE_CEILING) & (
-                values >= METALS_EJECTED_RESIDUE_FLOOR
-            )
-            assert np.all((values >= 0.0) | residue), (
-                f"{name} should be non-negative, or a residue down to "
-                f"{METALS_EJECTED_RESIDUE_FLOOR} where EjectedGas is a residue"
-            )
-        else:
-            assert np.all(values >= 0.0), f"{name} should be non-negative"
+        assert np.all(values >= 0.0), f"{name} should be non-negative"
 
     # Some galaxies burst, and a bursting galaxy carries the burst's products
     bursting = halos["StarFormationRate"] > 0.0

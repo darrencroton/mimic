@@ -15,8 +15,7 @@
  * version. Fixtures that differ between test files (e.g. per-module
  * create_test_halo() builders) stay local to those files. The helpers every file would
  * otherwise copy verbatim live here: log capture (read_captured_log), bit-pattern
- * conversions (double_bits, f32_from_bits), the post_timestep builders and the CGMrecipeOn
- * parameter setter.
+ * conversions (double_bits, f32_from_bits) and the post_timestep builders.
  *
  * This header carries fixtures only: it must never weaken or absorb test
  * assertions.
@@ -46,6 +45,22 @@ static int failed = 0;
 static inline void reset_config(void) { memset(&MimicConfig, 0, sizeof(MimicConfig)); }
 #endif
 
+/* Test fixture: Mimic's units (1e10 Msun/h, Mpc/h, km/s) and Millennium's Omega, for a chosen
+ * Hubble parameter */
+static inline void set_test_units(const double hubble_h) {
+  const double mass = 1.989e43, length = 3.08568e24, velocity = 1.0e5;
+  MimicConfig.UnitMass_in_g = mass;
+  MimicConfig.UnitLength_in_cm = length;
+  MimicConfig.UnitVelocity_in_cm_per_s = velocity;
+  MimicConfig.UnitTime_in_s = length / velocity;
+  MimicConfig.UnitDensity_in_cgs = mass / (length * length * length);
+  MimicConfig.UnitEnergy_in_cgs = mass * velocity * velocity;
+  MimicConfig.G = 6.672e-8 * mass / (length * velocity * velocity);
+  MimicConfig.Hubble_h = hubble_h;
+  MimicConfig.Omega = 0.25;
+  MimicConfig.OmegaLambda = 0.75;
+}
+
 /* Test fixture: ensure modules are registered (only once) */
 static inline void ensure_modules_registered(void) {
   static int modules_registered = 0;
@@ -67,15 +82,8 @@ static inline void set_test_model_parameters(void) {
       {"GlobalBaryonFraction", "0.17"},
       {"Reionization_z0", "8.0"},
       {"Reionization_zr", "7.0"},
-      /* Switches with one supported value */
-      {"ReionizationOn", "1"},
-      {"SupernovaRecipeOn", "1"},
-      {"DiskInstabilityOn", "1"},
-      {"DarkSAGEMode", "0"},
-      {"DustySAGEMode", "0"},
       /* Cooling & AGN feedback */
       {"RadioModeEfficiency", "0.01"},
-      {"AGNrecipe", "2"}, /* Bondi: the package accepts only 0 and 2 */
       /* Star formation */
       {"SfrEfficiency", "0.02"},
       /* Stellar feedback */
@@ -96,8 +104,6 @@ static inline void set_test_model_parameters(void) {
       {"ThresholdSatDisruption", "1.0"},
       /* Disk instability */
       {"StarFormingDiskFactor", "3.0"},
-      /* Bulge sizes: off */
-      {"BulgeSizeOn", "0"},
   };
   const int n = (int)(sizeof(params) / sizeof(params[0]));
   for (int i = 0; i < n; i++) {
@@ -120,31 +126,15 @@ static const struct {
     {"GlobalBaryonFraction", "0.17"},
     {"Reionization_z0", "8.0"},
     {"Reionization_zr", "7.0"},
-    {"ReionizationOn", "1"},
-    {"SupernovaRecipeOn", "1"},
-    {"DiskInstabilityOn", "1"},
-    {"DarkSAGEMode", "0"},
-    {"DustySAGEMode", "0"},
-    {"CGMrecipeOn", "1"},
     {"MShockMsun", "6.0e11"},
-    {"EnhancedStarFormationOn", "1"},
     {"EnhancedSFEfficiency", "0.2"},
-    {"ConcentrationOn", "3"},
     {"SfrEfficiency", "0.05"},
     {"StarFormingDiskFactor", "3.0"},
-    {"SFprescription", "1"},
-    {"H2RadialIntegrationOn", "1"},
-    {"H2RadialNBins", "25"},
-    {"H2RadialRMaxFactor", "5.0"},
-    {"StarburstColdGasOn", "1"},
     {"EnergySN", "1.0e51"},
     {"EtaSN", "5.0e-3"},
     {"FeedbackReheatingEpsilon", "2.9"},
     {"FeedbackEjectionEfficiency", "0.3"},
-    {"FIREmodeOn", "1"},
     {"ReIncorporationFactor", "0.19"},
-    {"RamPressureStrippingOn", "1"},
-    {"AGNrecipe", "2"},
     {"RadioModeEfficiency", "0.0584"},
     {"BlackHoleGrowthRate", "0.015"},
     {"QuasarModeEfficiency", "0.005"},
@@ -154,7 +144,6 @@ static const struct {
     {"ThresholdMajorMerger", "0.3"},
     {"ThresholdSatDisruption", "1.0"},
     {"MergerTimeFactor", "2.0"},
-    {"BulgeSizeOn", "3"},
 };
 
 static inline void sage26rate_test_load_run_file_parameters(const char *const (*overrides)[2],
@@ -175,28 +164,7 @@ static inline void sage26rate_test_load_run_file_parameters(const char *const (*
   MimicConfig.NumModelParams = (int)n;
 }
 
-/*
- * Test fixture: the required parameters SAGE26's SF prescription selects, for a test that
- * initialises a module reading them with its own parameters rather than the run files'. Each
- * test adds exactly the keys its modules read (a union of the flags below):
- * sage26rate_calculate_star_formation reads SFprescription and the three H2 integration
- * parameters, sage26rate_quasar_mode SFprescription, and sage26rate_starburst_feedback
- * SFprescription, StarburstColdGasOn and FIREmodeOn (0, fixed-epsilon feedback: a required
- * parameter). A key already present is not added twice.
- */
-#define SAGE26RATE_TEST_KEY_SF_PRESCRIPTION 1 /* SFprescription: 0 (the Croton law) */
-#define SAGE26RATE_TEST_KEYS_H2_RADIAL                                                             \
-  2                                              /* H2RadialIntegrationOn 1, H2RadialNBins 25,     \
-                                                    H2RadialRMaxFactor 5.0 (SAGE26's defaults) */
-#define SAGE26RATE_TEST_KEY_STARBURST_COLD_GAS 4 /* StarburstColdGasOn: 1 (cold-gas bursts) */
-#define SAGE26RATE_TEST_KEY_FIRE_MODE 8          /* FIREmodeOn: 0 (fixed-epsilon feedback) */
-#define SAGE26RATE_TEST_KEYS_SF_MODULE                                                             \
-  (SAGE26RATE_TEST_KEY_SF_PRESCRIPTION | SAGE26RATE_TEST_KEYS_H2_RADIAL)
-#define SAGE26RATE_TEST_KEYS_QUASAR_MODULE SAGE26RATE_TEST_KEY_SF_PRESCRIPTION
-#define SAGE26RATE_TEST_KEYS_STARBURST_MODULE                                                      \
-  (SAGE26RATE_TEST_KEY_SF_PRESCRIPTION | SAGE26RATE_TEST_KEY_STARBURST_COLD_GAS |                  \
-   SAGE26RATE_TEST_KEY_FIRE_MODE)
-
+/* Test fixture: append one model parameter; a key already present is not added twice */
 static inline void sage26rate_test_append_model_parameter(const char *name, const char *value) {
   for (int i = 0; i < MimicConfig.NumModelParams; i++) {
     if (strcmp(MimicConfig.ModelParams[i].param_name, name) == 0) {
@@ -207,55 +175,6 @@ static inline void sage26rate_test_append_model_parameter(const char *name, cons
   strncpy(MimicConfig.ModelParams[idx].param_name, name, MAX_STRING_LEN - 1);
   strncpy(MimicConfig.ModelParams[idx].value, value, MAX_STRING_LEN - 1);
   MimicConfig.NumModelParams = idx + 1;
-}
-
-static inline void add_test_sf_prescription_parameters(const int keys) {
-  if (keys & SAGE26RATE_TEST_KEY_SF_PRESCRIPTION) {
-    sage26rate_test_append_model_parameter("SFprescription", "0");
-  }
-  if (keys & SAGE26RATE_TEST_KEYS_H2_RADIAL) {
-    sage26rate_test_append_model_parameter("H2RadialIntegrationOn", "1");
-    sage26rate_test_append_model_parameter("H2RadialNBins", "25");
-    sage26rate_test_append_model_parameter("H2RadialRMaxFactor", "5.0");
-  }
-  if (keys & SAGE26RATE_TEST_KEY_STARBURST_COLD_GAS) {
-    sage26rate_test_append_model_parameter("StarburstColdGasOn", "1");
-  }
-  if (keys & SAGE26RATE_TEST_KEY_FIRE_MODE) {
-    sage26rate_test_append_model_parameter("FIREmodeOn", "0");
-  }
-}
-
-/*
- * Test fixture: the required CGMrecipeOn at value 0, for a test that initialises
- * sage26rate_prepare_infall_budget, sage26rate_apply_infall, sage26rate_ram_pressure_stripping,
- * sage26rate_satellite_stripping, sage26rate_reincorporation,
- * sage26rate_apply_star_formation_supernova, sage26rate_apply_metal_enrichment,
- * sage26rate_starburst_feedback, sage26rate_quasar_mode, sage26rate_resolve_mergers_and_disruption
- * or sage26rate_calculate_cooling_budget with its own parameters rather than the run files'. A key
- * already present is not added twice.
- */
-static inline void add_test_cgm_recipe_parameter(void) {
-  sage26rate_test_append_model_parameter("CGMrecipeOn", "0");
-}
-
-/*
- * Test fixture: set the run-file parameter CGMrecipeOn to `value`, or remove it when `value`
- * is NULL (the key is required, so a missing one must be refused at init).
- */
-static inline void set_test_cgm_recipe_on(const char *value) {
-  int kept = 0;
-  for (int i = 0; i < MimicConfig.NumModelParams; i++) {
-    if (strcmp(MimicConfig.ModelParams[i].param_name, "CGMrecipeOn") != 0) {
-      MimicConfig.ModelParams[kept++] = MimicConfig.ModelParams[i];
-    }
-  }
-  if (value != NULL) {
-    snprintf(MimicConfig.ModelParams[kept].param_name, MAX_STRING_LEN, "%s", "CGMrecipeOn");
-    snprintf(MimicConfig.ModelParams[kept].value, MAX_STRING_LEN, "%s", value);
-    kept++;
-  }
-  MimicConfig.NumModelParams = kept;
 }
 
 /**

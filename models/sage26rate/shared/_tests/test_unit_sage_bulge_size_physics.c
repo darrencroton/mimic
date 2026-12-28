@@ -1,8 +1,8 @@
 /**
  * @file    test_unit_sage_bulge_size_physics.c
- * @brief   Unit tests for the BulgeSizeOn 3 bulge sizes and the merger remnant radius
+ * @brief   Unit tests for the bulge sizes and the merger remnant radius
  *
- * Checks shared/sage_bulge_size_physics.h's mode-3 routines, mimic_sage_get_bulge_radius() and
+ * Checks shared/sage_bulge_size_physics.h's routines, mimic_sage_get_bulge_radius() and
  * mimic_sage_update_instability_bulge_radius(), and shared/sage_merger_physics.h's
  * mimic_sage_merger_remnant_radius() against expressions written here from the documented
  * equations (h is the Hubble parameter, masses in 1e10 Msun/h, radii in Mpc/h):
@@ -20,11 +20,11 @@
  * against a hand-computed literal.
  *
  * Test cases:
- *   - test_get_bulge_radius_mode3: the weighted average, the zeroing of a channel with no mass,
+ *   - test_get_bulge_radius: the weighted average, the zeroing of a channel with no mass,
  *     the Shen merger fallback, the 0.2 DiskScaleRadius and Shen instability fallbacks, the
  *     zeroing for a non-positive total, and the zeroing of a stale radius beside a negative
  *     channel mass (SAGE26's M <= 0.0 test), in either channel
- *   - test_update_instability_bulge_radius_mode3: the first transfer, the eq. 15 average, an
+ *   - test_update_instability_bulge_radius: the first transfer, the eq. 15 average, an
  *     old mass without a radius, and a non-positive transfer that changes nothing
  *   - test_merger_remnant_radius: gas-rich and gas-free pairs, each zero-radius fallback, the
  *     two zero returns and the mass-weighted fallback for a non-positive total energy
@@ -51,8 +51,6 @@ static int failed = 0;
 #define DOUBLE_RTOL 1e-12
 #define FLOAT_RTOL 0x1p-23
 
-static const struct MimicSageBulgeSize MODE3 = {MIMIC_SAGE_BULGE_SIZE_TONINI, TEST_H};
-
 /** Shen et al. (2003) eq. 33, as the header documents it */
 static double shen_radius(double mass) {
   return pow(10.0, 0.56 * log10(mass * 1.0e10 / TEST_H) - 5.54) * 1.0e-3 * TEST_H;
@@ -68,15 +66,15 @@ static int near_float(float actual, double expected) {
 }
 
 /**
- * @test    test_get_bulge_radius_mode3
- * @brief   get_bulge_radius with BulgeSizeOn 3, branch by branch
+ * @test    test_get_bulge_radius
+ * @brief   get_bulge_radius, branch by branch
  *
  * Hand check of the Shen row: 0.5 * 1e10 / 0.5 = 1e10, so log R_kpc = 0.56 * 10 - 5.54 = 0.06
  * and R = 10^0.06 * 1e-3 * 0.5 = 5.7407681e-4. A channel of negative mass has its radius zeroed
  * (M <= 0.0) and, with no fallback for a non-positive mass, weighs into the average with radius 0:
  * merger mass -0.5 beside instability 1 at 0.003 gives (-0.5 * 0 + 1 * 0.003) / 0.5 = 0.006.
  */
-int test_get_bulge_radius_mode3(void) {
+int test_get_bulge_radius(void) {
   const float rm = 0.004f, ri = 0.003f, rd = 0.01f;
   const struct {
     const char *name;
@@ -111,7 +109,7 @@ int test_get_bulge_radius_mode3(void) {
     gal.InstabilityBulgeRadius = rows[r].r_inst;
     gal.DiskScaleRadius = rows[r].r_disc;
     gal.BulgeRadius = 9.0f;
-    const double returned = mimic_sage_get_bulge_radius(&gal, &MODE3, NULL);
+    const double returned = mimic_sage_get_bulge_radius(&gal, TEST_H, NULL);
     const int row_ok = near(returned, rows[r].bulge, DOUBLE_RTOL) &&
                        near_float(gal.BulgeRadius, rows[r].bulge) &&
                        near_float(gal.MergerBulgeRadius, rows[r].merger) &&
@@ -130,8 +128,8 @@ int test_get_bulge_radius_mode3(void) {
 }
 
 /**
- * @test    test_update_instability_bulge_radius_mode3
- * @brief   update_instability_bulge_radius with BulgeSizeOn 3, then the synchronisation
+ * @test    test_update_instability_bulge_radius
+ * @brief   update_instability_bulge_radius, then the synchronisation
  *
  * The caller has already added dM to InstabilityBulgeMass, so M_old = InstabilityBulgeMass - dM.
  * The disk radius passed (0.01) is the caller's saved one, not the galaxy's DiskScaleRadius
@@ -139,7 +137,7 @@ int test_get_bulge_radius_mode3(void) {
  * the stale BulgeRadius 9 survives only where nothing runs. Hand check of the eq. 15 row:
  * (0.004 * 1 + 0.2 * 0.01 * 1) / 2 = 0.003.
  */
-int test_update_instability_bulge_radius_mode3(void) {
+int test_update_instability_bulge_radius(void) {
   const float rm = 0.004f, r_old = 0.004f;
   const double r_disc = 0.01;
   const struct {
@@ -166,7 +164,7 @@ int test_update_instability_bulge_radius_mode3(void) {
     gal.InstabilityBulgeRadius = rows[r].r_inst_old;
     gal.DiskScaleRadius = 0.03f;
     gal.BulgeRadius = 9.0f;
-    mimic_sage_update_instability_bulge_radius(&gal, rows[r].delta, r_disc, &MODE3, NULL);
+    mimic_sage_update_instability_bulge_radius(&gal, rows[r].delta, r_disc, TEST_H, NULL);
     const int row_ok = near_float(gal.InstabilityBulgeRadius, rows[r].inst) &&
                        near_float(gal.BulgeRadius, rows[r].bulge) && gal.MergerBulgeRadius == rm;
     if (!row_ok) {
@@ -295,12 +293,12 @@ int main(void) {
 
   printf("%s", BLUE);
   printf("============================================================\n");
-  printf("Unit Test Suite: SAGE26 Bulge Sizes (BulgeSizeOn 3) and Remnant Radius\n");
+  printf("Unit Test Suite: SAGE26 Bulge Sizes and Remnant Radius\n");
   printf("============================================================\n");
   printf("%s", NC);
 
-  TEST_RUN(test_get_bulge_radius_mode3);
-  TEST_RUN(test_update_instability_bulge_radius_mode3);
+  TEST_RUN(test_get_bulge_radius);
+  TEST_RUN(test_update_instability_bulge_radius);
   TEST_RUN(test_merger_remnant_radius);
 
   TEST_SUMMARY();

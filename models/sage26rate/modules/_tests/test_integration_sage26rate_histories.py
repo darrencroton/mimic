@@ -80,8 +80,8 @@ WRONG_WIDTH = 50
 # galaxies and that has snapshots after it (32 of 64 on mini-Millennium)
 EARLIER_SNAPSHOTS = {"mini-millennium": 32}
 
-# The simulations whose committed test trees form bulges (mini-Millennium's do, on 1105 of the
-# 4195 rows of snapshot 63)
+# The simulations whose committed test trees form bulges (mini-Millennium's do, on 1079 of the
+# 4196 rows of snapshot 63)
 BULGE_SIMULATIONS = frozenset({"mini-millennium"})
 
 # Each closure identity: its label, the history arrays that sum to it, and the mass they sum to
@@ -97,10 +97,10 @@ IDENTITIES = (
 MASS_FIELDS = ("StellarMass", "BulgeMass", "MetalsStellarMass")
 
 # Per-row tolerance of the identities. The histories are float32 and the masses double, accumulated
-# by different routes, so they agree to rounding, not exactly: the sums close to 3e-6 relative on
-# mini-Millennium's rows; 1e-5 is a few times that and far below any
-# error a missed update leaves. The floor (1e10 Msun/h, so 1e-10 Msun/h) matters only on rows whose
-# mass is zero, and is far below any stellar mass
+# by different routes, so they agree to rounding, not exactly: the sums close to 2.2e-7 relative on
+# mini-Millennium's rows; 1e-5 is well above that and far below any error a missed update leaves.
+# The floor (1e10 Msun/h, so 1e-10 Msun/h) matters only on rows whose mass is zero, and is far below
+# any stellar mass
 CLOSURE_RTOL = 1e-5
 CLOSURE_ATOL = 1e-20
 

@@ -9,10 +9,10 @@
  * current Vmax and Vvir, Type being set to 0 first), or the expectation is a literal.
  *
  * Software quality:
- * - test_module_lifecycle: module_system_init in pre_timestep with ConcentrationOn 0 (which needs
- *   no recorder), cleanup, no leaks
+ * - test_module_lifecycle: module_system_init in pre_timestep with the recorder in
+ *   post_timestep, cleanup, no leaks
  *
- * Behaviour (ConcentrationOn 3 unless stated):
+ * Behaviour:
  * - test_current_pair_for_every_new_central: a new Type 0 with PreviousType 0 or 1 takes its
  *   current pair; a former satellite's infall pair would give a different result; a new central
  *   whose current ratio is below 1 is overwritten with 0, whatever its infall pair
@@ -21,9 +21,8 @@
  *   an empty or NULL workspace writes nothing
  * - test_float_store: the stored float is SAGE26's (float) of the double, a visible rounding, with
  *   each core double velocity narrowed to SAGE26's float first
- * - test_off_writes_nothing: with ConcentrationOn 0 no row changes
  *
- * Joining compositions (ConcentrationOn 3): the core's inheritance service
+ * Joining compositions: the core's inheritance service
  * (inherit_descendant_halos, src/core/inheritance.c) joins one progenitor into its descendant,
  * then the module runs on the joined rows, as the run files order them in pre_timestep. Each
  * progenitor's PreviousType is its Type, as sage26rate_record_transition_state wrote it at the end
@@ -76,11 +75,9 @@ static struct PhaseModuleConfig post_timestep_entries[1];
 
 /**
  * @brief Configure the shipped placement: the clock and the module in pre_timestep, the recorder
- *        in post_timestep (each process_full_halo), and the parameter's run-file text
- *
- * @param concentration_on  ConcentrationOn's run-file text
+ *        in post_timestep (each process_full_halo)
  */
-static void configure(const char *concentration_on) {
+static void configure(void) {
   reset_config();
   pre_timestep_entries[0] = (struct PhaseModuleConfig){clock_name, PROCESSING_MODE_FULL_HALO, NULL};
   pre_timestep_entries[1] =
@@ -91,12 +88,11 @@ static void configure(const char *concentration_on) {
       (struct PhaseModuleConfig){recorder_name, PROCESSING_MODE_FULL_HALO, NULL};
   MimicConfig.post_timestep = post_timestep_entries;
   MimicConfig.num_post_timestep = 1;
-  sage26rate_test_append_model_parameter("ConcentrationOn", concentration_on);
 }
 
-/** @brief Configure the shipped placement with the given ConcentrationOn and initialise */
-static int init_ok(const char *concentration_on) {
-  configure(concentration_on);
+/** @brief Configure the shipped placement and initialise */
+static int init_ok(void) {
+  configure();
   return sage26rate_set_halo_concentration_init();
 }
 
@@ -181,15 +177,15 @@ static CONCENTRATION_TEST_NOINLINE double sage26_inline_concentration(const floa
 /**
  * @test    test_module_lifecycle
  * @brief   The module registers, initialises through module_system_init in pre_timestep with
- *          ConcentrationOn 0, cleans up, no leaks
+ *          its recorder in post_timestep, cleans up, no leaks
  */
 int test_module_lifecycle(void) {
   reset_config();
   init_memory_system(0);
   ensure_modules_registered();
   test_pre_timestep_add(MODULE_NAME, PROCESSING_MODE_FULL_HALO);
+  test_post_timestep_add(RECORDER_NAME, PROCESSING_MODE_FULL_HALO);
   set_test_model_parameters();
-  sage26rate_test_append_model_parameter("ConcentrationOn", "0");
 
   const int result = module_system_init();
   TEST_ASSERT(result == 0, "module system initialisation must succeed");
@@ -212,7 +208,7 @@ int test_module_lifecycle(void) {
  *          infall pair: the earlier value is not kept
  */
 int test_current_pair_for_every_new_central(void) {
-  TEST_ASSERT(init_ok("3") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   struct Halo halos[4];
   struct GalaxyData gals[4];
   /* former central: current 300/200 (ratio 1.5), infall 100/200 (ratio 0.25 -> 0) */
@@ -255,7 +251,7 @@ int test_current_pair_for_every_new_central(void) {
  *          or NULL workspace writes nothing, though the same row is assigned when it is passed
  */
 int test_kept_rows(void) {
-  TEST_ASSERT(init_ok("3") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   const int new_type[9] = {0, 0, 0, 1, 1, 1, 2, 2, 2};
   const int prev_type[9] = {-1, 2, 3, 0, 1, -1, 0, 1, 2};
   struct Halo halos[9];
@@ -304,7 +300,7 @@ int test_kept_rows(void) {
  *          a former satellite
  */
 int test_float_store(void) {
-  TEST_ASSERT(init_ok("3") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   struct Halo halos[2];
   struct GalaxyData gals[2];
   const double vvir_core = 200.00001;   /* not a float */
@@ -327,37 +323,6 @@ int test_float_store(void) {
               "the store must be (float) of SAGE26's double of the narrowed pair");
   TEST_ASSERT((double)gals[0].Concentration != d0 && (double)gals[1].Concentration != d1,
               "the rounding to float must be visible for these inputs");
-  sage26rate_set_halo_concentration_cleanup();
-  return TEST_PASS;
-}
-
-/**
- * @test    test_off_writes_nothing
- * @brief   With ConcentrationOn 0 no row is written, whatever its Type, PreviousType and pairs
- *          (SAGE26 makes no call)
- */
-int test_off_writes_nothing(void) {
-  TEST_ASSERT(init_ok("0") == 0, "init must succeed");
-  struct Halo halos[4];
-  struct GalaxyData gals[4];
-  make_row(&halos[0], &gals[0], 0, 0, 300.0, 200.0, 330.0, 200.0);
-  make_row(&halos[1], &gals[1], 0, 1, 300.0, 200.0, 330.0, 200.0);
-  make_row(&halos[2], &gals[2], 0, 0, 180.0, 200.0, 330.0, 200.0);
-  make_row(&halos[3], &gals[3], 1, 0, 300.0, 200.0, 330.0, 200.0);
-  struct Halo halos_before[4];
-  struct GalaxyData gals_before[4];
-  memcpy(halos_before, halos, sizeof(halos));
-  memcpy(gals_before, gals, sizeof(gals));
-  struct ModuleContext ctx = make_context();
-  TEST_ASSERT(sage26rate_set_halo_concentration_process(&ctx, halos, 4) == 0,
-              "process must succeed");
-  for (int i = 0; i < 4; i++) {
-    printf("\n  row %d: Concentration %.9g", i, (double)gals[i].Concentration);
-  }
-  TEST_ASSERT(memcmp(gals, gals_before, sizeof(gals)) == 0,
-              "ConcentrationOn 0 must write no galaxy");
-  TEST_ASSERT(memcmp(halos, halos_before, sizeof(halos)) == 0,
-              "ConcentrationOn 0 must leave the rows unchanged");
   sage26rate_set_halo_concentration_cleanup();
   return TEST_PASS;
 }
@@ -423,7 +388,7 @@ static int join_then_process(struct GalaxyPool *pool, struct Halo *workspace,
  *          infall pair's result differs
  */
 int test_join_type1_to_0_current_pair(void) {
-  TEST_ASSERT(init_ok("3") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   struct GalaxyPool *pool = galaxy_pool_create(4);
   struct Halo source;
   struct GalaxyData source_gal;
@@ -455,7 +420,7 @@ int test_join_type1_to_0_current_pair(void) {
  *          halo's Vmax and the new Vvir, not the pre-join pair, whose result differs
  */
 int test_join_type0_to_0_updated_current_pair(void) {
-  TEST_ASSERT(init_ok("3") == 0, "init must succeed");
+  TEST_ASSERT(init_ok() == 0, "init must succeed");
   struct GalaxyPool *pool = galaxy_pool_create(4);
   struct Halo source;
   struct GalaxyData source_gal;
@@ -500,7 +465,6 @@ int main(void) {
   TEST_RUN(test_current_pair_for_every_new_central);
   TEST_RUN(test_kept_rows);
   TEST_RUN(test_float_store);
-  TEST_RUN(test_off_writes_nothing);
 
   printf("\n%s--- Joining Composition Tests ---%s\n", BLUE, NC);
   TEST_RUN(test_join_type1_to_0_current_pair);

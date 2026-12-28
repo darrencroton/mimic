@@ -5,7 +5,7 @@
  * Validates SAGE26's infall_recipe: the budget HaloBaryonFraction * Mvir minus every baryon of the
  * FoF group, the satellites' surrender of ejected gas and ICS (with its assembly history) to the
  * central, the central's consolidation clamps, the fallback of an unset HaloBaryonFraction to
- * GlobalBaryonFraction, and the CGMrecipeOn handling of the CGM reservoirs.
+ * GlobalBaryonFraction, and the central's migration between its CGM and hot reservoirs.
  *
  * Test cases:
  *   - test_module_initialization: a pipeline with the module in pre_timestep initialises
@@ -17,8 +17,8 @@
  *     assembly history is rebooked as accreted, satellites are zeroed, the budget counts the pool
  *   - test_central_consolidation_clamps: the ejected, CGM and ICS clamp chains of the central
  *   - test_null_central_galaxy_is_an_error: a Type 0 row without galaxy data is an error
- *   - test_cgm_central_migration_by_regime: CGMrecipeOn 1 migrates only the central's own gas by
- *     its regime, no satellite CGM pooled; CGMrecipeOn 0 on the same input pools it
+ *   - test_cgm_central_migration_by_regime: only the central's own gas migrates, by its regime, and
+ *     no satellite CGM is pooled
  *
  * Process cases initialise the module directly with the parameters they need and build their
  * groups on the stack or with create_test_halo(); the group's central is always row 0.
@@ -45,24 +45,19 @@ extern int sage26rate_prepare_infall_budget_init(void);
 extern int sage26rate_prepare_infall_budget_process(struct ModuleContext *, struct Halo *, int);
 
 /**
- * @brief Initialise the module directly with GlobalBaryonFraction `gbf` and CGMrecipeOn `cgm`
+ * @brief Initialise the module directly with GlobalBaryonFraction `gbf`
  * @return init()'s status, 0 on success
  */
-static int init_with(const char *gbf, const char *cgm) {
+static int init_with(const char *gbf) {
   reset_config();
   sage26rate_test_append_model_parameter("GlobalBaryonFraction", gbf);
-  sage26rate_test_append_model_parameter("CGMrecipeOn", cgm);
   return sage26rate_prepare_infall_budget_init();
 }
 
-/** @brief Initialise with GlobalBaryonFraction 0.17 and CGMrecipeOn `cgm` */
-static int cgm_init(const char *cgm) { return init_with("0.17", cgm); }
-
-/** @brief Initialise for a physics case: memory system up, GlobalBaryonFraction `gbf`, CGMrecipeOn
- * 0 */
+/** @brief Initialise for a physics case: memory system up, GlobalBaryonFraction `gbf` */
 static int setup_module_for_physics_test(const char *gbf) {
   init_memory_system(0);
-  return init_with(gbf, "0");
+  return init_with(gbf);
 }
 
 /** @brief Run the module over `ngal` halos whose central is row 0 */
@@ -118,7 +113,6 @@ int test_module_initialization(void) {
   MimicConfig.num_pre_timestep = 1;
   MimicConfig.SubSteps = 1;
   set_test_model_parameters();
-  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 
   /* ===== EXECUTE ===== */
   int result = module_system_init();
@@ -216,10 +210,9 @@ int test_physics_calculation_basic(void) {
 /**
  * @test    test_orphan_hot_gas_retained
  * @brief   Type 2 orphan hot gas is NOT consolidated to the
- *          central. SAGE26 infall_recipe consolidates satellites' ejected gas,
- *          ICS and, with CGMrecipeOn 0 (as here), CGM, never their hot gas; with the CGM
- *          recipe off it adds the group's CGM, zero here, to the central's hot gas. Orphans
- *          keep their hot gas and cool it themselves until merging.
+ *          central. SAGE26 infall_recipe consolidates satellites' ejected gas
+ *          and ICS, never their hot gas. Orphans keep their hot gas and cool it themselves until
+ *          merging. The central is in the hot regime, so its own hot gas stays where it is.
  *
  * Expected: Central keeps only its own hot gas; orphan retains its hot gas.
  */
@@ -233,6 +226,7 @@ int test_orphan_hot_gas_retained(void) {
   halos[1] = create_test_halo(2, 0.0);   /* Type 2 orphan */
 
   halos[0].galaxy->HaloBaryonFraction = 0.17f;
+  halos[0].galaxy->Regime = 1;
   halos[0].galaxy->HotGas = 5.0f;
   halos[0].galaxy->MetalsHotGas = 0.1f;
 
@@ -348,7 +342,7 @@ int test_multiple_satellites(void) {
  *          to mass, a negative mass cleared with its metals, negative metals floored
  *
  * Each row loads the same (mass, metals) pair into all three reservoirs of a lone central and
- * expects the clamped pair in each (CGMrecipeOn 1, Regime 0, so the CGM pair meets only its own
+ * expects the clamped pair in each (Regime 0, so the CGM pair meets only its own
  * clamp). A mass of -0.5 with metals 0.25 is first capped to -0.5 and then cleared with it.
  */
 int test_central_consolidation_clamps(void) {
@@ -364,7 +358,7 @@ int test_central_consolidation_clamps(void) {
 
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     char msg[96];
-    TEST_ASSERT(cgm_init("1") == 0, "init must accept CGMrecipeOn 1");
+    TEST_ASSERT(init_with("0.17") == 0, "init must succeed");
     struct GalaxyData gal;
     struct Halo halo;
     memset(&gal, 0, sizeof(gal));
@@ -411,14 +405,13 @@ int test_null_central_galaxy_is_an_error(void) {
 }
 
 // ============================================================================
-// CGMrecipeOn 1 AGAINST 0
+// THE CENTRAL'S MIGRATION
 // ============================================================================
 //
-// SAGE26's infall_recipe with CGMrecipeOn 1 keeps the satellites' CGM, adds none of it to the
-// central and migrates only the central's own gas by its Regime; with CGMrecipeOn 0 it zeroes the
-// satellites' CGM and adds the group's CGM totals to the central's hot gas. Every input below is a
-// short binary fraction, so each migration, each sum and the budget are
-// exact, and each expectation is written as its literal value.
+// SAGE26's infall_recipe keeps the satellites' CGM, adds none of it to the central and migrates
+// only the central's own gas by its Regime. Every input below is a short binary fraction, so each
+// migration, each sum and the budget are exact, and each expectation is written as its literal
+// value.
 
 struct cgm_group {
   struct Halo halos[2];
@@ -468,18 +461,16 @@ static void cgm_make_group(struct cgm_group *g, const int central_regime,
 
 /**
  * @test    test_cgm_central_migration_by_regime
- * @brief   CGMrecipeOn 1 migrates only the central's own gas by its regime, pooling no satellite
- *          CGM; CGMrecipeOn 0 on the same input pools the group's CGM into the central's hot gas
+ * @brief   Only the central's own gas migrates, by its regime, and no satellite CGM is pooled
  *
- * Group CGM 1.5 + 0.5 = 2.0 (metals 0.1875); budget 0.25 * 64 - 8.0625 = 7.9375 either way, since
- * SAGE26 counts every galaxy's CGM in the baryon sum.
+ * Group CGM 1.5 + 0.5 = 2.0; budget 0.25 * 64 - 8.0625 = 7.9375 in either regime, since SAGE26
+ * counts every galaxy's CGM in the baryon sum.
  */
 int test_cgm_central_migration_by_regime(void) {
   for (int regime = 0; regime <= 1; regime++) {
     struct cgm_group g;
 
-    /* CGMrecipeOn 1 */
-    TEST_ASSERT(cgm_init("1") == 0, "init must accept CGMrecipeOn 1");
+    TEST_ASSERT(init_with("0.17") == 0, "init must succeed");
     cgm_make_group(&g, regime, 1 - regime);
     TEST_ASSERT(run_process(g.halos, 2) == 0, "process must succeed");
     const struct GalaxyData *c = &g.gal[0];
@@ -499,26 +490,11 @@ int test_cgm_central_migration_by_regime(void) {
       TEST_ASSERT(c->CGMgas == 0.0f && c->MetalsCGMgas == 0.0f,
                   "a Regime 1 central's CGM pair must be zeroed");
     }
-    TEST_ASSERT(s->CGMgas == 0.5f && s->MetalsCGMgas == 0.0625f,
-                "a satellite must keep its CGM with CGMrecipeOn 1");
+    TEST_ASSERT(s->CGMgas == 0.5f && s->MetalsCGMgas == 0.0625f, "a satellite must keep its CGM");
     TEST_ASSERT(s->HotGas == 0.75f && s->MetalsHotGas == 0.0625f,
                 "a satellite's hot pair must be unchanged");
     TEST_ASSERT(c->EjectedGas == 0.75f && c->MetalsEjectedGas == 0.09375f && s->EjectedGas == 0.0f,
                 "the ejected pooling must be unchanged");
-
-    /* CGMrecipeOn 0, the same input */
-    TEST_ASSERT(cgm_init("0") == 0, "init must accept CGMrecipeOn 0");
-    cgm_make_group(&g, regime, 1 - regime);
-    TEST_ASSERT(run_process(g.halos, 2) == 0, "process must succeed");
-    TEST_ASSERT(c->InfallingGas == 7.9375, "the budget must not depend on CGMrecipeOn");
-    TEST_ASSERT(c->HotGas == 4.0f && c->MetalsHotGas == 0.4375f,
-                "CGMrecipeOn 0 adds the group's CGM totals to the central's hot gas");
-    TEST_ASSERT(c->CGMgas == 1.5f && c->MetalsCGMgas == 0.125f,
-                "CGMrecipeOn 0 leaves the central's own CGM in place (SAGE26's off-branch quirk)");
-    TEST_ASSERT(s->CGMgas == 0.0f && s->MetalsCGMgas == 0.0f,
-                "CGMrecipeOn 0 zeroes a satellite's CGM");
-    TEST_ASSERT(s->HotGas == 0.75f && s->MetalsHotGas == 0.0625f,
-                "a satellite's hot pair must be unchanged");
   }
   return TEST_PASS;
 }
@@ -551,7 +527,7 @@ int main(void) {
   TEST_RUN(test_central_consolidation_clamps);
   TEST_RUN(test_null_central_galaxy_is_an_error);
 
-  /* CGMrecipeOn 1 against 0 */
+  /* The central's migration */
   printf("\n%s=== CGM Regime Routing Tests ===%s\n", BLUE, NC);
   TEST_RUN(test_cgm_central_migration_by_regime);
 

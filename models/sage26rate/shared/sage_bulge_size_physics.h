@@ -3,20 +3,18 @@
  * @brief SAGE26's bulge sizes: get_bulge_radius and update_instability_bulge_radius
  *
  * Implements SAGE26's two bulge-size routines, get_bulge_radius and
- * update_instability_bulge_radius, for the two bulge-size modes the package supports:
- * BulgeSizeOn 0 (no bulge sizes) and 3 (Tonini et al. 2016's separate merger and instability
- * bulges).
+ * update_instability_bulge_radius, for Tonini et al. (2016)'s separate merger and instability
+ * bulges.
  *
- * - mimic_sage_get_bulge_radius(): mode 0 zeroes the three radii and returns 0. Mode 3 sums the
- *   two channel masses; a non-positive sum zeroes the three radii and returns 0; otherwise a
- *   component radius is zeroed when its channel mass is zero or negative, a positive channel
- *   mass with a non-positive radius takes a fallback (Shen et al. 2003 eq. 33 for the merger
- *   channel; 0.2 * DiskScaleRadius, or Shen when the disk radius is not positive, for the
- *   instability channel), and the channel-mass-weighted average is stored in BulgeRadius and
- *   returned.
+ * - mimic_sage_get_bulge_radius(): sums the two channel masses; a non-positive sum zeroes the
+ *   three radii and returns 0; otherwise a component radius is zeroed when its channel mass is zero
+ *   or negative, a positive channel mass with a non-positive radius takes a fallback (Shen et al.
+ *   2003 eq. 33 for the merger channel; 0.2 * DiskScaleRadius, or Shen when the disk radius is not
+ *   positive, for the instability channel), and the channel-mass-weighted average is stored in
+ *   BulgeRadius and returned.
  * - mimic_sage_update_instability_bulge_radius(): Tonini et al. 2016 eq. 15, called after the
- *   instability channel mass has already been increased by delta_mass. Mode 0 returns at once,
- *   as does a non-positive delta_mass; otherwise the radius is the mass-weighted average of the
+ *   instability channel mass has already been increased by delta_mass. A non-positive
+ *   delta_mass returns at once; otherwise the radius is the mass-weighted average of the
  *   old radius and 0.2 times the disk radius saved by the caller (or that contribution alone
  *   for the first transfer), stored in InstabilityBulgeRadius, and get_bulge_radius follows.
  *
@@ -30,9 +28,8 @@
  * @note Used by sage26rate_set_disk_scale_radius (the FoF central's synchronisation after its disk
  *       radius), by the disk-instability transfer (sage_disk_instability_physics.h), by the
  *       satellite disk-star transfer of add_galaxies_together (sage_merger_physics.h), by the
- *       burst's instability channel (sage_starburst_physics.h) and, with BulgeSizeOn 3, by the
- *       merger transaction's synchronisation and remnant assignment
- *       (sage26rate_resolve_mergers_and_disruption).
+ *       burst's instability channel (sage_starburst_physics.h) and by the merger transaction's
+ *       synchronisation and remnant assignment (sage26rate_resolve_mergers_and_disruption).
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -44,14 +41,8 @@
 #include <math.h>
 #include <stddef.h>
 
-#include "error.h"
 #include "types.h"
 #include "shared/sage_exp10.h"
-
-/** @brief BulgeSizeOn 0: no bulge sizes, every radius zeroed */
-#define MIMIC_SAGE_BULGE_SIZE_OFF 0
-/** @brief BulgeSizeOn 3: Tonini et al. 2016 merger and instability bulges */
-#define MIMIC_SAGE_BULGE_SIZE_TONINI 3
 
 /* SAGE26's Shen et al. (2003) eq. 33 coefficients and Tonini et al. (2016) eq. 15 disk
  * fraction */
@@ -60,42 +51,10 @@
 #define MIMIC_SAGE_TONINI16_DISK_FRAC 0.2
 
 /**
- * @brief The bulge-size configuration a size routine reads
- *
- * SAGE26 reads run_params->BulgeSizeOn and, in mode 3, run_params->Hubble_h. A module fills it
- * from its BulgeSizeOn parameter and the core's Hubble_h.
- */
-struct MimicSageBulgeSize {
-  int bulge_size_on; /**< MIMIC_SAGE_BULGE_SIZE_OFF or MIMIC_SAGE_BULGE_SIZE_TONINI */
-  double hubble_h;   /**< little h, read only in mode 3 */
-};
-
-/**
- * @brief Refuse a BulgeSizeOn the package does not support
- *
- * The package supports exactly SAGE26's modes 0 and 3; modes 1 and 2 (Shen-only sizes) are not
- * supported. Each module that calls a size routine loads the
- * required parameter BulgeSizeOn at initialisation and passes it here.
- *
- * @param module_name  The calling module, for the error message
- * @param value        The loaded BulgeSizeOn
- * @return 0 for 0 or 3; -1 (with an error naming the parameter) otherwise
- */
-static inline int mimic_sage_validate_bulge_size_on(const char *module_name, const int value) {
-  if (value != MIMIC_SAGE_BULGE_SIZE_OFF && value != MIMIC_SAGE_BULGE_SIZE_TONINI) {
-    ERROR_LOG("%s: BulgeSizeOn = %d is not supported: the package supports only 0 (no bulge "
-              "sizes) and 3 (Tonini et al. 2016 merger and instability bulges)",
-              module_name, value);
-    return -1;
-  }
-  return 0;
-}
-
-/**
  * @brief The locals of one get_bulge_radius call, for a caller to inspect
  *
- * Each double is SAGE26's local of the same name, NAN where the
- * call does not form it; each flag is -1 where the call does not evaluate it.
+ * Each double is SAGE26's local of the same name, NAN where the call does not form it; each flag is
+ * -1 where the call does not evaluate it.
  */
 struct MimicSageBulgeRadiusLocals {
   double M_merger;                  /**< the float MergerBulgeMass widened */
@@ -119,8 +78,8 @@ struct MimicSageBulgeRadiusLocals {
 /**
  * @brief The locals of one update_instability_bulge_radius call, for a caller to inspect
  *
- * Each double is SAGE26's local of the same name, NAN where the
- * call does not form it; each flag is -1 where the call does not evaluate it.
+ * Each double is SAGE26's local of the same name, NAN where the call does not form it; each flag is
+ * -1 where the call does not evaluate it.
  */
 struct MimicSageInstabilityRadiusLocals {
   double M_old;                  /**< post-store float mass widened, minus delta_mass */
@@ -132,7 +91,7 @@ struct MimicSageInstabilityRadiusLocals {
   double M_new;                  /**< the post-store float mass widened */
   double R_new_kpc;              /**< the eq. 15 average in kpc */
   double R_new;                  /**< the radius stored, as a double */
-  int returned_early;            /**< 1 mode is not 3, 2 delta_mass <= 0, 0 ran */
+  int returned_early;            /**< 1 delta_mass <= 0, 0 ran */
   int incremental;               /**< M_old > 0 && R_old > 0 */
 };
 
@@ -179,28 +138,18 @@ mimic_sage_instability_radius_locals_reset(struct MimicSageInstabilityRadiusLoca
 }
 
 /**
- * @brief SAGE26's get_bulge_radius for BulgeSizeOn 0 and 3
+ * @brief SAGE26's get_bulge_radius
  *
- * @param gal     The galaxy; its three bulge radii are written
- * @param sizes   The bulge-size configuration (mode and, for mode 3, Hubble_h)
- * @param locals  Optional (NULL in production): receives SAGE26's locals
+ * @param gal       The galaxy; its three bulge radii are written
+ * @param hubble_h  The run's Hubble_h
+ * @param locals    Optional (NULL in production): receives SAGE26's locals
  * @return The bulge radius as a double, before its float store (0.0 where the radii are zeroed)
  */
-static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
-                                                 const struct MimicSageBulgeSize *sizes,
+static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal, const double hubble_h,
                                                  struct MimicSageBulgeRadiusLocals *locals) {
   mimic_sage_bulge_radius_locals_reset(locals);
 
-  /* BulgeSizeOn 0 zeroes the three radii and returns 0; the package accepts only 0 and 3
-   * (mimic_sage_validate_bulge_size_on), so every other mode here is 0 */
-  if (sizes->bulge_size_on != MIMIC_SAGE_BULGE_SIZE_TONINI) {
-    gal->BulgeRadius = 0.0f;
-    gal->MergerBulgeRadius = 0.0f;
-    gal->InstabilityBulgeRadius = 0.0f;
-    return 0.0;
-  }
-
-  const double h = sizes->hubble_h;
+  const double h = hubble_h;
 
   /* The two float channel masses are widened separately and summed in double; the combined size
    * is weighted by the channels, not BulgeMass */
@@ -291,7 +240,7 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
 }
 
 /**
- * @brief SAGE26's update_instability_bulge_radius for BulgeSizeOn 0 and 3
+ * @brief SAGE26's update_instability_bulge_radius
  *
  * The caller has already added delta_mass to InstabilityBulgeMass (a float store); M_old is
  * recovered from that post-store mass, as SAGE26 does.
@@ -300,30 +249,24 @@ static inline double mimic_sage_get_bulge_radius(struct GalaxyData *gal,
  *                         three radii are written
  * @param delta_mass       The mass just credited to the instability channel (double)
  * @param old_disk_radius  The disk radius the caller saved before its transfer (double)
- * @param sizes            The bulge-size configuration
+ * @param hubble_h         The run's Hubble_h
  * @param locals           Optional (NULL in production): receives SAGE26's locals
  */
-static inline void mimic_sage_update_instability_bulge_radius(
-    struct GalaxyData *gal, const double delta_mass, const double old_disk_radius,
-    const struct MimicSageBulgeSize *sizes, struct MimicSageInstabilityRadiusLocals *locals) {
+static inline void
+mimic_sage_update_instability_bulge_radius(struct GalaxyData *gal, const double delta_mass,
+                                           const double old_disk_radius, const double hubble_h,
+                                           struct MimicSageInstabilityRadiusLocals *locals) {
   mimic_sage_instability_radius_locals_reset(locals);
 
-  /* Mode 0 returns at once, leaving every radius as it was; so does a non-positive transfer.
-   * Neither synchronises */
-  if (sizes->bulge_size_on != MIMIC_SAGE_BULGE_SIZE_TONINI) {
+  // A non-positive transfer leaves every radius as it was, with no synchronisation
+  if (delta_mass <= 0.0) {
     if (locals != NULL) {
       locals->returned_early = 1;
     }
     return;
   }
-  if (delta_mass <= 0.0) {
-    if (locals != NULL) {
-      locals->returned_early = 2;
-    }
-    return;
-  }
 
-  const double h = sizes->hubble_h;
+  const double h = hubble_h;
 
   /* SAGE parity: M_old is recovered from the POST-store float channel mass widened, minus the
    * double transfer, not from the mass before the store */
@@ -367,7 +310,7 @@ static inline void mimic_sage_update_instability_bulge_radius(
   }
 
   // SAGE26 synchronises the combined radius at once; its return is discarded
-  (void)mimic_sage_get_bulge_radius(gal, sizes, NULL);
+  (void)mimic_sage_get_bulge_radius(gal, hubble_h, NULL);
 }
 
 #endif /* MIMIC_SHARED_SAGE_BULGE_SIZE_PHYSICS_H */

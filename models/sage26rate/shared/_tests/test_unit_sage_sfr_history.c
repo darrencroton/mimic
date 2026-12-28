@@ -20,9 +20,11 @@
  *   - test_rate_rounds_once: the rate is the float element plus the double quotient,
  *     rounded once to float, as SAGE26's float `+=` of a double
  *   - test_sampling_rejects_invalid_bin: an invalid bin or galaxy writes nothing
- *   - test_record_history_stars_columns: new stars go into the given column of the disk or the
- *     bulge pair only, the mass bin fma(1 - R, stars, bin) and the metal bin the rounded product
- *     Z * (1 - R) * stars added to the bin, at the first, a middle and the last column
+ *   - test_record_disk_history_columns: the mass and metals locked in new disk stars go into the
+ *     given column of the disk pair only, at the first, a middle and the last column
+ *   - test_record_burst_history_columns: a burst's stars go into the given column of the bulge pair
+ *     only, the mass bin fma(1 - R, stars, bin) and the metal bin the rounded product
+ *     Z * (1 - R) * stars added to the bin
  *   - test_record_history_rounds_once: each bin is the float of one double result (a case where
  *     rounding the increment to float first gives a different bin)
  *   - test_record_history_column_fatal: a column of -1 or MIMIC_SNAPSHOT_ARRAY_LENGTH is fatal,
@@ -243,63 +245,75 @@ static void seed_snapshot_histories(struct GalaxyData *gal, const float scale) {
 static int same_bits(const float a, const float b) { return memcmp(&a, &b, sizeof(a)) == 0; }
 
 /**
- * @test    test_record_history_stars_columns
- * @brief   New stars go into one column of one pair, with SAGE26's values
- *
- * SAGE26 (starformation_and_feedback, starformation_ffb, collisional_starburst_recipe):
- *   SFH[snapnum] += (1.0 - RecycleFraction) * stars;
- *   MH[snapnum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
- * which its -O2 build computes as fma(1 - R, stars, bin) for the mass bin and, with locked_dust 0,
- * the rounded product added to the bin for the metal bin, each rounded once to float.
+ * @test    test_record_disk_history_columns
+ * @brief   What the disk's new stars hold goes into one column of the disk pair, as given
  */
-int test_record_history_stars_columns(void) {
+int test_record_disk_history_columns(void) {
   const struct {
-    enum MimicSageHistoryComponent component;
     int column;
-    double stars, metallicity, recycle;
-  } rows[] = {
-      {MIMIC_SAGE_HISTORY_DISK, 0, 0.37, 0.0123, 0.43},
-      {MIMIC_SAGE_HISTORY_DISK, 41, 1.0e-3, 0.02, 0.25},
-      {MIMIC_SAGE_HISTORY_BULGE, 17, 2.5, 0.0088, 0.43},
-      {MIMIC_SAGE_HISTORY_BULGE, MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 0.0, 0.03, 0.43},
-  };
+    double locked_stars, locked_metals;
+  } rows[] = {{0, 0.21, 0.0026}, {41, 7.5e-4, 1.5e-5}, {MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 0.0, 0.0}};
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     static struct GalaxyData gal, before;
     memset(&gal, 0, sizeof(gal));
     seed_snapshot_histories(&gal, 1.0f);
     before = gal;
     const int c = rows[r].column;
-    const int bulge = rows[r].component == MIMIC_SAGE_HISTORY_BULGE;
-    TEST_ASSERT(mimic_sage_record_history_stars(&gal, rows[r].component, c, rows[r].stars,
-                                                rows[r].metallicity, rows[r].recycle) == 0,
-                "the write succeeds");
+    mimic_sage_record_disk_history(&gal, c, rows[r].locked_stars, rows[r].locked_metals);
 
-    const float mass_prior = bulge ? before.SFHMassBulge[c] : before.SFHMassDisk[c];
-    const float metal_prior = bulge ? before.MHMetalsBulge[c] : before.MHMetalsDisk[c];
+    const float mass = (float)((double)before.SFHMassDisk[c] + rows[r].locked_stars);
+    const float metals = (float)((double)before.MHMetalsDisk[c] + rows[r].locked_metals);
+    TEST_ASSERT(same_bits(gal.SFHMassDisk[c], mass), "the mass bin gains the mass locked");
+    TEST_ASSERT(same_bits(gal.MHMetalsDisk[c], metals), "the metal bin gains the metals locked");
+    before.SFHMassDisk[c] = mass;
+    before.MHMetalsDisk[c] = metals;
+    TEST_ASSERT(memcmp(&gal, &before, sizeof(gal)) == 0,
+                "nothing but the column of the disk pair is written");
+  }
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_record_burst_history_columns
+ * @brief   A burst's stars go into one column of the bulge pair, with SAGE26's values
+ *
+ * SAGE26 (collisional_starburst_recipe):
+ *   SFH[snapnum] += (1.0 - RecycleFraction) * stars;
+ *   MH[snapnum] += metallicity * (1.0 - RecycleFraction) * stars + locked_dust;
+ * which its -O2 build computes as fma(1 - R, stars, bin) for the mass bin and, with locked_dust 0,
+ * the rounded product added to the bin for the metal bin, each rounded once to float.
+ */
+int test_record_burst_history_columns(void) {
+  const struct {
+    int column;
+    double stars, metallicity, recycle;
+  } rows[] = {{0, 0.37, 0.0123, 0.43},
+              {41, 1.0e-3, 0.02, 0.25},
+              {17, 2.5, 0.0088, 0.43},
+              {MIMIC_SNAPSHOT_ARRAY_LENGTH - 1, 0.0, 0.03, 0.43}};
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    static struct GalaxyData gal, before;
+    memset(&gal, 0, sizeof(gal));
+    seed_snapshot_histories(&gal, 1.0f);
+    before = gal;
+    const int c = rows[r].column;
+    mimic_sage_record_burst_history(&gal, c, rows[r].stars, rows[r].metallicity, rows[r].recycle);
+
     const float mass_expected =
-        (float)fma(1.0 - rows[r].recycle, rows[r].stars, (double)mass_prior);
+        (float)fma(1.0 - rows[r].recycle, rows[r].stars, (double)before.SFHMassBulge[c]);
     const double metals_product =
         fma(rows[r].metallicity * (1.0 - rows[r].recycle), rows[r].stars, 0.0);
-    const float metal_expected = (float)((double)metal_prior + metals_product);
-    const float mass_got = bulge ? gal.SFHMassBulge[c] : gal.SFHMassDisk[c];
-    const float metal_got = bulge ? gal.MHMetalsBulge[c] : gal.MHMetalsDisk[c];
-    TEST_ASSERT(same_bits(mass_got, mass_expected), "the mass bin takes SAGE26's value");
-    TEST_ASSERT(same_bits(metal_got, metal_expected), "the metal bin takes SAGE26's value");
+    const float metal_expected = (float)((double)before.MHMetalsBulge[c] + metals_product);
+    TEST_ASSERT(same_bits(gal.SFHMassBulge[c], mass_expected), "the mass bin takes SAGE26's value");
+    TEST_ASSERT(same_bits(gal.MHMetalsBulge[c], metal_expected),
+                "the metal bin takes SAGE26's value");
 
     /* Every other element of the four arrays, and the rest of the galaxy, unchanged */
-    if (bulge) {
-      before.SFHMassBulge[c] = mass_got;
-      before.MHMetalsBulge[c] = metal_got;
-    } else {
-      before.SFHMassDisk[c] = mass_got;
-      before.MHMetalsDisk[c] = metal_got;
-    }
+    before.SFHMassBulge[c] = mass_expected;
+    before.MHMetalsBulge[c] = metal_expected;
     TEST_ASSERT(memcmp(&gal, &before, sizeof(gal)) == 0,
-                "nothing but the column of the selected pair is written");
+                "nothing but the column of the bulge pair is written");
   }
-  TEST_ASSERT(mimic_sage_record_history_stars(NULL, MIMIC_SAGE_HISTORY_DISK, 0, 1.0, 0.0, 0.0) ==
-                  -1,
-              "a NULL galaxy is rejected");
   return TEST_PASS;
 }
 
@@ -316,22 +330,28 @@ int test_record_history_rounds_once(void) {
   const double q = ldexp(1.0, -24) + ldexp(1.0, -50);
   gal.SFHMassBulge[3] = 1.0f;
   gal.MHMetalsBulge[3] = 1.0f;
-  TEST_ASSERT(mimic_sage_record_history_stars(&gal, MIMIC_SAGE_HISTORY_BULGE, 3, q, 1.0, 0.0) == 0,
-              "the write succeeds");
+  gal.SFHMassDisk[3] = 1.0f;
+  gal.MHMetalsDisk[3] = 1.0f;
+  mimic_sage_record_burst_history(&gal, 3, q, 1.0, 0.0);
+  mimic_sage_record_disk_history(&gal, 3, q, q);
   const float once = (float)(1.0 + q);
   const float twice = 1.0f + (float)q;
   TEST_ASSERT(once != twice, "the case separates the two roundings");
-  TEST_ASSERT(gal.SFHMassBulge[3] == once && gal.MHMetalsBulge[3] == once, "each bin rounds once");
+  TEST_ASSERT(gal.SFHMassBulge[3] == once && gal.MHMetalsBulge[3] == once &&
+                  gal.SFHMassDisk[3] == once && gal.MHMetalsDisk[3] == once,
+              "each bin rounds once");
   return TEST_PASS;
 }
 
 /** @brief Child body: one write at the "<component>:<column>" that `arg` names */
 static void record_out_of_range_body(const char *arg) {
   static struct GalaxyData gal;
-  const enum MimicSageHistoryComponent component =
-      (arg[0] == 'b') ? MIMIC_SAGE_HISTORY_BULGE : MIMIC_SAGE_HISTORY_DISK;
   const int column = atoi(strchr(arg, ':') + 1);
-  (void)mimic_sage_record_history_stars(&gal, component, column, 1.0, 0.01, 0.43);
+  if (arg[0] == 'b') {
+    mimic_sage_record_burst_history(&gal, column, 1.0, 0.01, 0.43);
+  } else {
+    mimic_sage_record_disk_history(&gal, column, 0.57, 0.0057);
+  }
 }
 
 /**
@@ -466,7 +486,8 @@ int main(void) {
   TEST_RUN(test_bulge_sampling_operators);
   TEST_RUN(test_rate_rounds_once);
   TEST_RUN(test_sampling_rejects_invalid_bin);
-  TEST_RUN(test_record_history_stars_columns);
+  TEST_RUN(test_record_disk_history_columns);
+  TEST_RUN(test_record_burst_history_columns);
   TEST_RUN(test_record_history_rounds_once);
   TEST_RUN(test_record_history_column_fatal);
   TEST_RUN(test_add_satellite_histories);

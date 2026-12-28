@@ -36,8 +36,8 @@ Test cases:
       one, so a value changed in every horizontal file, or in every vertical file, fails
     - test_known_bad_parameter_value_is_caught: a copy with SfrEfficiency changed fails naming
       the copy and modules.parameters.SfrEfficiency
-    - test_known_bad_parameter_type_is_caught: copies with ReionizationOn written 1.0 and on
-      instead of 1 fail naming the copy and modules.parameters.ReionizationOn
+    - test_known_bad_parameter_type_is_caught: copies with FracZleaveDisk written 0 and off
+      instead of 0.0 fail naming the copy and modules.parameters.FracZleaveDisk
     - test_known_bad_horizontal_reference_is_caught: a copy of the horizontal reference with
       SfrEfficiency changed fails against the vertical reference, naming the copy, the vertical
       reference and the key
@@ -294,16 +294,16 @@ def test_horizontal_reference_matches_vertical_reference():
 
 
 def test_known_bad_parameter_type_is_caught():
-    """Copies of the Millennium run file with ReionizationOn written 1.0 and on instead of 1 fail,
-    naming the key: a value matches only a value of its own type."""
-    for spelling in ("1.0", "on"):
+    """Copies of the Millennium run file with FracZleaveDisk written 0 and off instead of 0.0
+    fail, naming the key: a value matches only a value of its own type."""
+    for spelling in ("0", "off"):
         copy = known_bad_copy(
             f"type_{spelling}",
             INPUT_DIR / "sage26rate_millennium.yaml",
-            "    ReionizationOn: 1 ",
-            f"    ReionizationOn: {spelling} ",
+            "    FracZleaveDisk: 0.0 ",
+            f"    FracZleaveDisk: {spelling} ",
         )
-        assert_caught(copy, "modules.parameters.ReionizationOn")
+        assert_caught(copy, "modules.parameters.FracZleaveDisk")
 
 
 def test_known_bad_horizontal_reference_is_caught():

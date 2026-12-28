@@ -18,19 +18,15 @@
 # these rules:
 #
 # * Every continuous parameter whose domain in models/sage26/README.md's parameter table is an
-#   interval has an entry. A setting whose domain is a single value (H2RadialRMaxFactor, 5.0;
-#   H2RadialNBins, 25) and every flag or choice (CGMrecipeOn, EnhancedStarFormationOn,
-#   ConcentrationOn, SFprescription, H2RadialIntegrationOn, StarburstColdGasOn, FIREmodeOn,
-#   RamPressureStrippingOn, AGNrecipe, BulgeSizeOn, ReionizationOn, SupernovaRecipeOn,
-#   DiskInstabilityOn, DarkSAGEMode, DustySAGEMode, and the optional KarpovModeOn and
-#   H2DepletionMode, which the run files leave out) has none: a calibration spec declares each
-#   one the run file carries under switches.
+#   interval, and which this package reads, has an entry. This package has no flag or choice among
+#   its parameters, so a calibration spec declares none under switches.
 # * A searched parameter that sage16 also has takes the range rule that parameter's reason states
 #   in models/sage16/parameter_ranges.yaml (a factor 5 either side unless the reason states other
 #   factors or fixed bounds), applied to sage26rate's run-file value and clipped to the bound the
 #   reading modules enforce; Yield takes sage16's cited range. Where sage16's lower bound lies a
 #   decade below its factor 5 (SfrEfficiency, RadioModeEfficiency, QuasarModeEfficiency), so does
-#   sage26rate's, about sage26rate's run-file value.
+#   sage26rate's, about sage26rate's run-file value. RadioModeEfficiency takes its own upper end,
+#   for the reason its entry gives.
 # * RecycleFraction and GlobalBaryonFraction are held for sage16's reasons, with sage16's ranges.
 # * A parameter only sage26rate has is searched over the range a cited source states, or held with
 #   the reason its entry gives.
@@ -128,8 +124,9 @@ parameters:
     searched: true
     reason: >-
       the range is a factor 5 below and 10/3 above the run file's 3.0; its upper end, 10, is
-      also the bound the modules enforce. This is a design choice about the shipped value, not a
-      literature bound.
+      also the bound the modules enforce. The star-formation module refuses 0, since it divides by
+      the disk's dynamical time. This is a design choice about the shipped value, not a literature
+      bound.
 
   # models/sage26/README.md domain: positive and finite. Cut to one decade either side of 1.0e51
   # erg.
@@ -188,23 +185,27 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 either side of the run file's 0.19. This is a design choice about
-      the shipped value, not a literature bound.
+      the range is a factor 5 either side of the run file's 0.19. The module enforces (0, 10].
+      This is a design choice about the shipped value, not a literature bound.
 
   - name: RadioModeEfficiency
-    description: Radio-mode AGN heating efficiency
-    range: [0.001168, 0.292]
+    description: >-
+      Scales the Bondi accretion rate of the radio mode, whose heating offsets the cooling of the
+      hot gas
+    range: [0.001168, 1.46]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 above the run file's 0.0584 and a factor 50 below it. Its lower end
-      lies a decade below the factor-5 bound, 0.01168, as sage16's rule has it: sage16's lower
-      bounds for this parameter, `SfrEfficiency` and `QuasarModeEfficiency` lie a decade below
-      the factor-5 bound, so that a best point near that bound lies inside the search box, not on
-      its face. The Bondi rate carries a factor 1/h beside this parameter, so its
-      normalisation is `RadioModeEfficiency` / h, and the range is set about the run file's
-      0.0584, not SAGE26's code default 0.08. The modules enforce [0, 1]. This is a design choice
-      about the shipped value, not a literature bound.
+      the range is a factor 25 above the run file's 0.0584 and a factor 50 below it. The upper end
+      is wider than sage16's factor 5 because heat offsets cooling as it happens and leaves no
+      memory: none of it carries over to hold back later cooling. The lower end lies a decade below
+      the factor-5 bound, 0.01168, as sage16's rule has it: sage16's lower bounds for this
+      parameter, `SfrEfficiency` and `QuasarModeEfficiency` lie a decade below the factor-5 bound,
+      so that a best point near that bound lies inside the search box, not on its face. The Bondi
+      rate carries a factor 1/h beside this parameter, so its normalisation is
+      `RadioModeEfficiency` / h, and the range is set about the run file's 0.0584, not SAGE26's
+      code default 0.08. The module enforces [0, 10]. This is a design choice about the shipped
+      value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: Black-hole growth efficiency in mergers and instabilities
@@ -241,8 +242,9 @@ parameters:
       model's initial mass function is fixed, so this fraction is not free: the calibration specs
       compare the model with masses and rates that are Chabrier's or are brought to it (Muzzin et
       al.'s Kroupa masses, by -0.04 dex), and take Baldry et al.'s masses, each galaxy's log M a
-      mean of Kroupa and Chabrier estimates, as Chabrier's. The range, a design choice about the
-      shipped value, is not searched.
+      mean of Kroupa and Chabrier estimates, as Chabrier's. The modules that divide by 1 - R
+      refuse a fraction of 1. The range, a design choice about the shipped value, is not
+      searched.
 
   - name: Yield
     description: Metal yield per unit stellar mass formed

@@ -42,23 +42,18 @@ from framework import (
 )
 
 MERGER_MODEL_PARAMS = {
-    "BulgeSizeOn": 0,
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
     "SfrEfficiency": 0.05,
+    "EnhancedSFEfficiency": 0.2,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "SupernovaRecipeOn": 1,
-    "DiskInstabilityOn": 1,
-    "DarkSAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
-    "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback
     "ReIncorporationFactor": 0.15,
-    "AGNrecipe": 2,
+    "MShockMsun": 6.0e11,
     "RadioModeEfficiency": 0.08,
     "BlackHoleGrowthRate": 0.015,
     "QuasarModeEfficiency": 0.005,
@@ -67,32 +62,25 @@ MERGER_MODEL_PARAMS = {
     "FracZleaveDisk": 0.0,
     "ThresholdMajorMerger": 0.3,
     "ThresholdSatDisruption": 1.0,
-    # Required by the SF module and the burst module, with SFprescription 0
-    "SFprescription": 0,
-    "H2RadialIntegrationOn": 1,
-    "H2RadialNBins": 25,
-    "H2RadialRMaxFactor": 5.0,
-    "StarburstColdGasOn": 1,
-    "CGMrecipeOn": 0,  # required by the infall modules (the CGM recipe off)
 }
 
 PRE_TIMESTEP_PHASE = [
     ("sage26rate_reionization", "process_full_halo"),
+    ("sage26rate_determine_regime", "process_full_halo"),
     ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ("sage26rate_set_disk_scale_radius", "process_full_halo"),
     ("sage26rate_initialise_merger_clock", "process_full_halo"),
 ]
 
+FLOWS_PHASE = [
+    ("sage26rate_infall", "process_rates"),
+    ("sage26rate_reincorporation", "process_rates"),
+    ("sage26rate_stripping", "process_rates"),
+    ("sage26rate_cooling", "process_rates"),
+    ("sage26rate_star_formation", "process_rates"),
+]
+
 GALAXY_PHYSICS_MODULES = [
-    ("sage26rate_apply_infall", "process_full_halo"),
-    ("sage26rate_reincorporation", "process_full_halo"),
-    ("sage26rate_satellite_stripping", "process_by_galaxy"),
-    ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-    ("sage26rate_radio_mode_heating", "process_by_galaxy"),
-    ("sage26rate_apply_cooling", "process_by_galaxy"),
-    ("sage26rate_calculate_star_formation", "process_by_galaxy"),
-    ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
-    ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
     ("sage26rate_disk_instability", "process_by_galaxy"),
     ("sage26rate_quasar_mode", "process_by_galaxy"),
     ("sage26rate_starburst_feedback", "process_by_galaxy"),
@@ -109,6 +97,7 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True, galaxy_phy
 
     return {
         "pre_timestep": PRE_TIMESTEP_PHASE,
+        "flows": FLOWS_PHASE,
         "galaxy_physics": GALAXY_PHYSICS_MODULES if galaxy_physics is None else galaxy_physics,
         "satellite_mergers": satellite_mergers,
         "post_timestep": [],
@@ -116,6 +105,10 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True, galaxy_phy
 
 
 RUNS = SharedRuns()
+
+# How long ago, in Myr/h as the timestamps are written, a recent merger happened at most: within the
+# last two snapshot intervals of mini-Millennium, which are 192 and 201 Myr/h long
+RECENT_MERGER_MYR_PER_H = 300.0
 
 
 def merger_run(name, phase_config, model_params=MERGER_MODEL_PARAMS):
@@ -183,12 +176,11 @@ BOUND_PHASES = build_phase_config(
     starburst_consumer=False, galaxy_physics=BOUND_GALAXY_PHYSICS_MODULES
 )
 # Mimic refuses a parameter no configured module reads: the metal-yield keys belong to modules
-# the bound pipeline omits (the burst module, the metal enrichment), and so do the cold-gas burst
-# switch and the disk-instability switch (the disk-instability module)
+# this pipeline omits or never had (the burst module, the metal yield of the disk)
 BOUND_MODEL_PARAMS = {
     name: value
     for name, value in MERGER_MODEL_PARAMS.items()
-    if name not in ("Yield", "FracZleaveDisk", "StarburstColdGasOn", "DiskInstabilityOn")
+    if name not in ("Yield", "FracZleaveDisk")
 }
 
 # SAGE26's never-merged timestamp, -1
@@ -258,10 +250,9 @@ def merger_bulge_bound_holds(stellar, bulge):
     Why it holds. In that pipeline a galaxy's StellarMass, BulgeMass and their metals
     start at 0 (creation) and change only through:
 
-    - disk star formation, StellarMass += (1 - RecycleFraction) * stars and its metals
-      += Z * (1 - RecycleFraction) * stars, with stars >= 0 and Z >= 0 (get_metallicity):
-      a non-negative addend, and rounding is monotone, so the double result is never below
-      the old value, and the bulge is untouched;
+    - star formation in the rate phase, which only moves gas and its metals into StellarMass and
+      MetalsStellarMass: non-negative addends, and rounding is monotone, so the double result is
+      never below the old value, and the bulge is untouched;
     - add_galaxies_together, StellarMass += p.StellarMass and BulgeMass += p.StellarMass,
       and the same for the metals: the same double addend on both sides, and double addition
       is monotone (x <= y implies fl(x + s) <= fl(y + s) for any s), so bulge <= stellar
@@ -302,11 +293,11 @@ def test_quasar_consumer_receives_merger_events():
     bh_delta = float(np.sum(base_bh - no_quasar_bh))
     accretion_delta = float(np.sum(base_accretion - no_quasar_accretion))
 
-    # ~0.05 M_sun/h total BH mass added across merger remnants in the test snapshot
+    # About 0.31 (1e10 Msun/h) of total BH mass is added across merger remnants in the test snapshot
     assert (
         bh_delta > 0.05
     ), "satellite_mergers quasar consumer should increase remnant BH mass via merger events"
-    # ~0.002 M_sun/h total accretion recorded across merger remnants
+    # About 0.0069 (1e10 Msun/h) of total accretion is recorded across merger remnants
     assert (
         accretion_delta > 0.002
     ), "satellite_mergers quasar consumer should record merger-driven BH accretion"
@@ -315,9 +306,9 @@ def test_quasar_consumer_receives_merger_events():
 def test_starburst_consumer_receives_merger_events():
     """Disabling the satellite_mergers starburst consumer must remove merger-driven bulge growth.
 
-    In SAGE26's deal_with_galaxy_merger the quasar wind (grow_black_hole -> quasar_mode_wind)
-    ejects cold gas before the burst, so the net cold-gas reduction attributable to the burst is a
-    few M_sun/h (~-4.7 here).
+    The burst also consumes cold gas, which shows in the remnants of recent mergers only: the
+    others have cooled gas again since, and the difference between the two runs then has either
+    sign.
     """
     base = merger_run("merger_event_base", BASE_PHASES)
     no_starburst = merger_run("merger_event_no_starburst", NO_STARBURST_PHASES)
@@ -335,24 +326,36 @@ def test_starburst_consumer_receives_merger_events():
     _, base_cold_gas, no_starburst_cold_gas = common_merger_field_values(
         base_halos, no_starburst_halos, "ColdGas"
     )
+    _, base_minor, _ = common_merger_field_values(
+        base_halos, no_starburst_halos, "TimeOfLastMinorMerger"
+    )
+    _, base_major, _ = common_merger_field_values(
+        base_halos, no_starburst_halos, "TimeOfLastMajorMerger"
+    )
+    recent = ((base_minor > 0.0) & (base_minor <= RECENT_MERGER_MYR_PER_H)) | (
+        (base_major > 0.0) & (base_major <= RECENT_MERGER_MYR_PER_H)
+    )
 
     bulge_delta = float(np.sum(base_bulge - no_starburst_bulge))
     stellar_delta = float(np.sum(base_stellar - no_starburst_stellar))
-    cold_gas_delta = float(np.sum(base_cold_gas - no_starburst_cold_gas))
+    recent_cold_gas = float(np.sum(base_cold_gas[recent], dtype=np.float64))
+    recent_cold_gas_unburnt = float(np.sum(no_starburst_cold_gas[recent], dtype=np.float64))
 
-    # ~9 M_sun/h total bulge mass added across merger remnants in the test snapshot
+    # About 30 (1e10 Msun/h) of total bulge mass is added across merger remnants
     assert (
         bulge_delta > 5.0
     ), "satellite_mergers starburst consumer should increase merger-remnant bulge mass"
-    # ~6.5 M_sun/h net stellar mass increase from burst star formation
+    # About 33 (1e10 Msun/h) of net stellar mass comes from burst star formation
     assert (
         stellar_delta > 5.0
     ), "satellite_mergers starburst consumer should form additional stars in merger remnants"
-    # The burst net-consumes a few M_sun/h of cold gas.
-    # The merger quasar wind fires before the starburst and ejects some cold gas first.
-    assert (
-        cold_gas_delta < -3.0
-    ), "satellite_mergers starburst consumer should net-consume cold gas in merger remnants"
+    # The 42 recent remnants hold 11.4 (1e10 Msun/h) of cold gas with bursts and 14.5 without,
+    # 22% less
+    assert np.count_nonzero(recent) >= 20, "Test dataset should produce recent mergers"
+    assert recent_cold_gas < 0.9 * recent_cold_gas_unburnt, (
+        "satellite_mergers starburst consumer should consume cold gas in recent merger remnants: "
+        f"{recent_cold_gas} with it, {recent_cold_gas_unburnt} without"
+    )
 
 
 def test_merger_bulge_bound():

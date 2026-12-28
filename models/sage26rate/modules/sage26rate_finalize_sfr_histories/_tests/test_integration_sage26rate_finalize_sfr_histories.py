@@ -4,13 +4,13 @@ sage26rate_finalize_sfr_histories - Integration Test
 
 Validates: the module's effect on a real run, in post_timestep of the physics pipeline.
 
-Disk star formation samples the per-substep history SfrDisk[bin] += stars / dt on
-every call, and the finaliser averages the bins into SfrDisk, SfrBulge, SfrDiskZ and
-SfrBulgeZ once per FoF, as SAGE26's writer does. Without bursts in the pipeline,
-the mean disk rate over the substeps is the snapshot's disk stellar mass formed over
-its interval, which the package's StarFormationRate diagnostic also holds (it adds
-stars / dT per substep); the two are formed in different float orders, so they agree
-to float rounding, not bit for bit.
+sage26rate_sample_disk_history adds the stars each substep's rate phase formed, over the substep,
+to the per-substep history SfrDisk[bin], and the finaliser averages the bins into SfrDisk,
+SfrBulge, SfrDiskZ and SfrBulgeZ once per FoF, as SAGE26's writer does. Without bursts in the
+pipeline, the mean disk rate over the substeps is the snapshot's disk stellar mass formed over
+its interval, which StarFormationRate also holds (sage26rate_record_rates forms it from the whole
+snapshot's stars); the two are formed in different float orders, so they agree to float rounding,
+not bit for bit.
 
 Each distinct configuration is run once and shared between the cases: the pipeline with the
 finaliser at 10 substeps, the same without it, and the pipeline with the finaliser at 13.
@@ -53,57 +53,48 @@ PRE_TIMESTEP = [
     ("sage26rate_initialise_merger_clock", "process_full_halo"),
     ("sage26rate_set_disk_scale_radius", "process_full_halo"),
     ("sage26rate_reionization", "process_full_halo"),
+    ("sage26rate_determine_regime", "process_full_halo"),
     ("sage26rate_prepare_infall_budget", "process_full_halo"),
 ]
 
-# Cooling feeds the cold disk; the SF chain samples the disk history. No burst module.
-GALAXY_PHYSICS = [
-    ("sage26rate_apply_infall", "process_full_halo"),
-    ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-    ("sage26rate_radio_mode_heating", "process_by_galaxy"),
-    ("sage26rate_apply_cooling", "process_by_galaxy"),
-    ("sage26rate_calculate_star_formation", "process_by_galaxy"),
-    ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
-    ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
-    ("sage26rate_apply_metal_enrichment", "process_by_galaxy"),
+# The rate phase feeds the cold disk and forms its stars and metals
+FLOWS = [
+    ("sage26rate_infall", "process_rates"),
+    ("sage26rate_cooling", "process_rates"),
+    ("sage26rate_star_formation", "process_rates"),
+    ("sage26rate_metal_yield", "process_rates"),
 ]
 
-# The pipeline with the finaliser, and the same without it
+# StarFormationRate, with which SfrDisk is compared
+RECORD_RATES = ("sage26rate_record_rates", "process_by_galaxy")
+
+# The pipeline with the finaliser, and the same without it: the disk history is sampled around the
+# rate phase, and there is no burst module
 WITH_FINALISER = {
     "pre_timestep": PRE_TIMESTEP,
-    "galaxy_physics": GALAXY_PHYSICS,
-    "satellite_mergers": [],
-    "post_timestep": [("sage26rate_finalize_sfr_histories", "process_full_halo")],
+    "segment_start": [("sage26rate_note_segment_start", "process_by_galaxy")],
+    "flows": FLOWS,
+    "disk_history": [("sage26rate_sample_disk_history", "process_by_galaxy")],
+    "post_timestep": [RECORD_RATES, ("sage26rate_finalize_sfr_histories", "process_full_halo")],
 }
-WITHOUT_FINALISER = {**WITH_FINALISER, "post_timestep": []}
+WITHOUT_FINALISER = {**WITH_FINALISER, "post_timestep": [RECORD_RATES]}
 
 MODEL_PARAMS = {
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
-    "AGNrecipe": 2,
+    "MShockMsun": 6.0e11,
     "RadioModeEfficiency": 0.0584,
     "SfrEfficiency": 0.05,
+    "EnhancedSFEfficiency": 0.2,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "SupernovaRecipeOn": 1,
-    "DarkSAGEMode": 0,
-    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 2.9,
     "FeedbackEjectionEfficiency": 0.3,
-    "FIREmodeOn": 0,  # required by the SN module, the fixed-epsilon feedback
     "RecycleFraction": 0.43,
     "Yield": 0.025,
     "FracZleaveDisk": 0.0,
-    "BulgeSizeOn": 0,
-    # Required by the SF module
-    "SFprescription": 0,
-    "H2RadialIntegrationOn": 1,
-    "H2RadialNBins": 25,
-    "H2RadialRMaxFactor": 5.0,
-    "CGMrecipeOn": 0,  # required by the infall modules (the CGM recipe off)
 }
 
 

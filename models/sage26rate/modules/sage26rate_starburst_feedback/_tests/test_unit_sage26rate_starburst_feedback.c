@@ -29,11 +29,16 @@
  *     merger or a spheroid-dominated target and InstabilityBulgeMass for a minor merger onto a
  *     disk-dominated target
  *   - test_per_event_recheck_black_hole_gating: the post-minor-merger recheck grows the black
- *     hole only with the quasar consumer configured, AGNrecipe 2 and a ratio at most
- *     ThresholdMajorMerger (equality included)
+ *     hole only with the quasar consumer configured and a ratio at most ThresholdMajorMerger
+ *     (equality included)
  *   - test_merger_burst_yield_at_threshold: a merger burst at a ratio equal to
  *     ThresholdMajorMerger keeps its yield share in the cold gas; one double above it sends the
  *     whole yield to the central
+ *   - test_burst_yield_carriers: the yield goes to the reservoirs the recipe names, then to the
+ *     central's ejected gas, each only as far as its metal-free gas can carry it: with room for
+ *     all, for part, in hot-phase gas the same burst has ejected, and with no carrier anywhere
+ *   - test_burst_empties_reservoirs: a burst that locks up or reheats all the cold gas, or ejects
+ *     all of the central's hot-phase gas, leaves no metals without gas and loses none
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
  *   - test_process_guards: process() on bad state (ngal != 1, a NULL host galaxy, a NULL central
@@ -57,9 +62,7 @@
  *   - test_burst_clamps_bulge_to_stellar: three consecutive instability bursts whose
  *     BulgeMass sum ends above StellarMass by rounding: BulgeMass is clamped to StellarMass,
  *     exactly
- *   - test_hydrogen_refresh_module_wiring: initialised with SFprescription 1 the module wires the
- *     prescription into the burst (the hydrogen refresh runs), and with SFprescription 0 it does
- *     not; the commits cap H2gas under both
+ *   - test_hydrogen_refresh_module_wiring: the module's burst caps H2gas and refreshes H1gas
  *   - test_hydrogen_refresh_invariants: the refresh overwrites a stale H1gas with the atomic
  *     remainder less its ionised fraction (none without a disk radius), caps H2gas only against
  *     the double budget, floors a negative remainder to 0, keeps a -0.0 H2gas and runs for a
@@ -68,21 +71,19 @@
  *     refresh: H1gas is SAGE26's neutral_atomic_hydrogen of the cold gas the burst leaves, below
  *     the plain remainder
  *   - test_hydrogen_cap_recheck_growth: the post-minor-merger recheck's black-hole growth
- *     receives the burst's SFprescription (its hydrogen-cap locals)
- *   - test_fire_burst_budget_independent: FIREmodeOn 1: the burst's FIRE budget against
+ *     caps the hydrogen (its hydrogen-cap locals)
+ *   - test_fire_burst_budget_independent: the burst's FIRE budget against
  *     SAGE26's expressions written in the test, across the scaling's guards, floor and slopes
  *     and both caps, MassLoading left unwritten
- *   - test_fire_burst_on_versus_off: the same burst with FIREmodeOn 1 and 0 (the fixed-epsilon
- *     budget), neither writing MassLoading; the burst reads its host's float Vvir, not its FoF
+ *   - test_fire_burst_reads_host_and_snapshot: the burst reads its host's float Vvir, not its FoF
  *     central's, and the redshift of the snapshot being evolved to, not the stored snapshot's of
- *     its host or its central
+ *     its host or its central; it writes no MassLoading
  *   - test_fire_burst_wiring_by_channel: each module channel (the merger burst, the instability
  *     burst) bursts its host with the host's own Vvir and the current snapshot's redshift
- *   - test_fire_burst_wiring_recheck: the post-minor-merger recheck's own burst takes the FIRE
- *     branch with the host's values
+ *   - test_fire_burst_wiring_recheck: the post-minor-merger recheck's own burst forms its FIRE
+ *     budget from the host's values
  *   - test_fire_burst_snapshot_refused: a snapshot being evolved to of -1 or the table size is
- *     refused through a burst, naming it and the table size, and the burst writes nothing; with
- *     FIREmodeOn 0 the same snapshot is a fatal per-snapshot history column
+ *     refused through a burst, naming it and the table size, and the burst writes nothing
  *   - test_burst_writes_bulge_history_bins: a burst writes SFHMassBulge and MHMetalsBulge of the
  *     bursting galaxy at the snapshot being evolved to (not its stored SnapNum), with SAGE26's
  *     values, after the commit; no disk bin and no other column changes
@@ -90,9 +91,9 @@
  *     recheck; with it, the recheck's stellar transfer moves the same fraction of every disk bin
  *     to the bulge and its own burst adds to the merger burst's bulge bin, all through the shared
  *     helpers the burst calls (not a module entry point)
- *   - test_cgm_burst_module_channels: CGMrecipeOn 1 against 0 on the same input, through the
- *     module's two channels: the feedback and the escaping yield reach the FoF central's CGM
- *     pair (its Regime 0) or hot pair (Regime 1, or CGMrecipeOn 0); the burst host holds the
+ *   - test_cgm_burst_module_channels: both regimes on the same input, through the module's two
+ *     channels: the feedback and the escaping yield reach the FoF central's CGM
+ *     pair (its Regime 0) or hot pair (Regime 1); the burst host holds the
  *     other Regime; the unselected pair and the host's own pairs unchanged
  *   - test_cgm_burst_recheck_sites: the post-minor-merger recheck's own sites: its quasar wind
  *     selects by the burst HOST's Regime, its nested burst's feedback and yield by the FoF
@@ -103,6 +104,11 @@
  *     states are bytewise equal but for FFBRegime, which each target keeps; the recheck is shown
  *     to act (bulge, black hole, accretion and cold gas differ from the run without it) and to
  *     conserve the baryons of the target and its central
+ *
+ * The burst's loading and coupling carry the FIRE scaling (1 + z)^1.25 * (Vvir / 60)^-1 (for a Vvir
+ * of at least 60 km/s). A test whose hand-worked masses take FeedbackReheatingEpsilon and
+ * FeedbackEjectionEfficiency as they stand bursts where that scaling is 1: at Vvir 60 and redshift
+ * 0 where it needs it exactly, and otherwise at the redshift set_unit_fire_scaling gives.
  *
  * In the hydrogen tests the remainder is formed with C's correctly rounded fma, as the shared
  * helper forms it, and the ionised fraction is SAGE26's expression written in the test. In the FIRE
@@ -115,7 +121,6 @@
  */
 
 #include "../../../../tests/framework/test_framework.h"
-#include "../../../../tests/framework/child_capture.h"
 #include "core/module_registry.h"
 #include "../../../../tests/framework/test_phase_config.h"
 #include "core/module_interface.h"
@@ -136,6 +141,7 @@
 
 /* Shared sage26rate test fixture boilerplate (counters, config reset, module registration) */
 #define SAGE_TEST_LOCAL_RESET_CONFIG /* this file keeps a custom reset_config() */
+#include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
 
 /* Module functions (extern declarations for direct testing) */
@@ -199,14 +205,23 @@ static void reset_config(void) {
 
   /* Set Hubble_h before module init - required for SN code-unit constant calculation */
   MimicConfig.Hubble_h = 0.73;
-  MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5; /* 1 km/s */
+  MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;          /* 1 km/s */
+  MimicConfig.Snaplistlen = MIMIC_SNAPSHOT_ARRAY_LENGTH; /* the redshift table, every entry 0 */
+}
+
+/**
+ * @brief Give the snapshot being evolved to the redshift at which SAGE26's FIRE scaling is 1 (to
+ *        rounding) for a host of `vvir` km/s, at least 60: (1 + z)^1.25 = vvir / 60
+ */
+static void set_unit_fire_scaling(const double vvir) {
+  MimicConfig.ZZ[sb_snapshot] = pow(vvir / 60.0, 0.8) - 1.0;
 }
 
 /**
  * @brief   Setup test galaxy with specified properties
  *
  * The stellar and bulge metals carry the cold gas's metallicity (zero for a galaxy with no
- * cold gas).
+ * cold gas). The galaxy is in the hot regime (Regime 1), so its selected pair is its hot gas.
  *
  * @param   halo            Halo structure to initialize
  * @param   gal             Galaxy structure to initialize
@@ -247,6 +262,7 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   gal->StarFormationRate = 0.0;
   gal->SupernovaOutflowRate = 0.0;
   gal->UnstableDiskGasFraction = 0.0;
+  gal->Regime = 1;
   /* The event time the resolver writes on a merger target before each merger event */
   gal->MergerEventTime = SB_MERGER_EVENT_TIME;
   gal->TimeOfLastQuasarBurst = -1.0f;
@@ -290,14 +306,7 @@ static void setup_test_parameters(double reheating_eps, double ejection_eff, dou
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "ThresholdMajorMerger");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", threshold_major);
 
-  /* The required bulge-size mode: BulgeSizeOn 0 (no sizes) */
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "BulgeSizeOn");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", 0);
-
   MimicConfig.NumModelParams = idx;
-  /* The module's required SFprescription and StarburstColdGasOn */
-  add_test_sf_prescription_parameters(SAGE26RATE_TEST_KEYS_STARBURST_MODULE);
-  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 }
 
 static void append_model_param(const char *param_name, double value) {
@@ -312,16 +321,6 @@ static void setup_post_merger_recheck_parameters(int include_quasar) {
   if (include_quasar) {
     append_model_param("BlackHoleGrowthRate", 0.02);
     append_model_param("QuasarModeEfficiency", 0.001);
-    sage26rate_test_append_model_parameter("AGNrecipe", "2"); /* 0 or 2, read with the quasar */
-  }
-}
-
-/** @brief Set the parameter list's AGNrecipe (the recheck parameters add it) to `value` */
-static void set_agn_recipe(const char *value) {
-  for (int i = 0; i < MimicConfig.NumModelParams; i++) {
-    if (strcmp(MimicConfig.ModelParams[i].param_name, "AGNrecipe") == 0) {
-      snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
-    }
   }
 }
 
@@ -379,25 +378,6 @@ static struct ModuleEvent merger_event(const double mass_ratio, const double dt)
   return event;
 }
 
-/** @brief Set or replace a model parameter's value; NULL removes it */
-static void set_model_param(const char *name, const char *value) {
-  int n = MimicConfig.NumModelParams;
-  for (int i = 0; i < n; i++) {
-    if (strcmp(MimicConfig.ModelParams[i].param_name, name) == 0) {
-      if (value == NULL) {
-        MimicConfig.ModelParams[i] = MimicConfig.ModelParams[n - 1];
-        MimicConfig.NumModelParams = n - 1;
-      } else {
-        snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
-      }
-      return;
-    }
-  }
-  if (value != NULL) {
-    sage26rate_test_append_model_parameter(name, value);
-  }
-}
-
 // ============================================================================
 // BULGE STAR-FORMATION HISTORY ACCESS
 // ============================================================================
@@ -446,15 +426,14 @@ static void seed_snapshot_histories(struct GalaxyData *gal) {
  * enabled) and the merger event it processes.
  */
 struct MinorMerger {
-  int disk_instability;   /**< sage26rate_disk_instability by galaxy: the post-merger recheck */
-  int quasar;             /**< sage26rate_quasar_mode per event: the recheck grows the black hole */
-  int quasar_consumer;    /**< also run the quasar module's own merger event, before the burst */
-  const char *agn_recipe; /**< AGNrecipe of the quasar parameters, NULL for the default 2 */
-  double ratio;           /**< the event's mass ratio (value0) */
-  double event_dt;        /**< the event's substep dt (value1) */
-  int ffb_regime;         /**< the target's FFBRegime */
-  int num_substeps;       /**< the context's substep count */
-  int substep_number;     /**< the context's substep */
+  int disk_instability; /**< sage26rate_disk_instability by galaxy: the post-merger recheck */
+  int quasar;           /**< sage26rate_quasar_mode per event: the recheck grows the black hole */
+  int quasar_consumer;  /**< also run the quasar module's own merger event, before the burst */
+  double ratio;         /**< the event's mass ratio (value0) */
+  double event_dt;      /**< the event's substep dt (value1) */
+  int ffb_regime;       /**< the target's FFBRegime */
+  int num_substeps;     /**< the context's substep count */
+  int substep_number;   /**< the context's substep */
   double merger_event_time; /**< the target's MergerEventTime, as the resolver writes it */
   int seed_histories;       /**< seed the target's per-snapshot bins (seed_snapshot_histories) */
 };
@@ -490,9 +469,6 @@ static int run_minor_merger(const struct MinorMerger *cfg, struct GalaxyData *ta
   setup_test_parameters(1.0, 0.0, 0.43, 0.03, 0.0, 0.3);
   if (cfg->disk_instability || cfg->quasar) {
     setup_post_merger_recheck_parameters(cfg->quasar);
-    if (cfg->agn_recipe != NULL) {
-      set_agn_recipe(cfg->agn_recipe);
-    }
   }
   if (cfg->disk_instability) {
     test_phase_add("galaxy_physics", "sage26rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
@@ -560,7 +536,8 @@ static int run_minor_merger(const struct MinorMerger *cfg, struct GalaxyData *ta
  * @brief   A disk-instability burst (mode 1: eburst is the unstable fraction itself) of a central
  *          with ColdGas 10, Mvir 100, StellarMass 5, BulgeMass 1, HotGas 50 and MetalsHotGas 1,
  *          at FeedbackReheatingEpsilon 3, FeedbackEjectionEfficiency 0.5, RecycleFraction 0.43,
- *          Yield 0.03, FracZleaveDisk 0.5 and ThresholdMajorMerger 0.3
+ *          Yield 0.03, FracZleaveDisk 0.5 and ThresholdMajorMerger 0.3, at the redshift where
+ *          the FIRE scaling is 1
  *
  * Every expectation is worked by hand from SAGE26's recipe. With a trigger of 0.5, stars would be
  * 5 and the reheated mass 15, more than the 10 of cold gas, so both scale by 10 / 20: stars 2.5,
@@ -570,8 +547,7 @@ static int run_minor_merger(const struct MinorMerger *cfg, struct GalaxyData *ta
  * branch, (mode == 1 || mass_ratio <= ThreshMajorMerger) with more than 1e-8 of cold gas left,
  * whatever the unstable fraction: FracZleaveDisk * exp(-Mvir / 30) = 0.0178370 of it escapes to
  * the hot gas and the rest enriches the cold gas (0.0736622 of metals for 2.5 of stars). A SAGE26
- * energy product
- * EtaSN * EnergySN of 251382.604 (in the test's units) makes the ejection
+ * energy product EtaSN * EnergySN of 251382.604 (in the test's units) makes the ejection
  * (0.5 * 251382.6 / Vvir^2 - 3) * stars, negative and so floored to 0 at Vvir 300.
  * Rows:
  *   - Vvir 300, trigger 0.5 (above ThresholdMajorMerger): renormalised, no ejection, the yield
@@ -617,6 +593,7 @@ int test_disk_instability_starburst(void) {
     setup_test_galaxy(&halo, &gal, 0, 100.0, rows[k].vvir, 10.0, rows[k].metals_cold, 5.0, 1.0,
                       50.0, 1.0);
     gal.UnstableDiskGasFraction = rows[k].trigger;
+    set_unit_fire_scaling(rows[k].vvir);
     struct ModuleContext ctx;
     setup_test_context(&ctx, &halo);
 
@@ -669,12 +646,14 @@ int test_disk_instability_starburst(void) {
 
 /**
  * @test    test_energy_and_eta_are_parameters
- * @brief   EnergySN and EtaSN set the burst's supernova codes: the Vvir 100 burst of
- *          test_disk_instability_starburst ejects the amount SAGE26's formula gives from them
+ * @brief   EnergySN and EtaSN set the burst's supernova codes: a burst at Vvir 100 and redshift 0
+ *          ejects the amount SAGE26's formula gives from them
  *
- * Stars 2.5 and FeedbackEjectionEfficiency 0.5 give ejected = (0.5 * EtaSNcode * EnergySNcode /
- * Vvir^2 - 3) * 2.5 with the codes formed as SAGE26 forms them, in the module's operand order
- * (the float Vvir squared in float), the rest in double. Known-good: EnergySN
+ * The trigger 0.5 on ColdGas 10 gives stars 5 and, with the FIRE scaling s = 1 / (100 / 60) and
+ * FeedbackReheatingEpsilon 3, reheated 3 s * 5, both scaled down to the 10 of cold gas. With
+ * FeedbackEjectionEfficiency 0.5 the supernova energy is 0.5 s * 0.5 * stars * EtaSNcode *
+ * EnergySNcode, the lifting energy 0.5 * reheated * Vvir^2 and the ejection their difference over
+ * 0.5 * Vvir^2, with the codes formed as SAGE26 forms them. Known-good: EnergySN
  * 1.0e51 and EtaSN 5.0e-3 give, bit for bit, the codes formed from those values. Known-bad: with
  * EnergySN or EtaSN doubled the ejected mass differs from it and equals, bit for bit, the formula
  * with the doubled code, so a parameter the module ignored would be caught.
@@ -707,8 +686,16 @@ int test_energy_and_eta_are_parameters(void) {
     const double energy_code = sets[i][0] / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
     const double eta_code =
         sets[i][1] * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
-    const float vvir = 100.0f;
-    const double expected_double = (0.5 * (eta_code * energy_code) / (vvir * vvir) - 3.0) * 2.5;
+    const double vvir = 100.0;
+    const double scaling = 1.0 / (vvir / 60.0);
+    double stars = 0.5 * 10.0;
+    double reheated = 3.0 * scaling * stars;
+    const double fac = 10.0 / (stars + reheated);
+    stars *= fac;
+    reheated *= fac;
+    const double energy_fb = 0.5 * scaling * 0.5 * stars * (eta_code * energy_code);
+    const double energy_lift = 0.5 * reheated * vvir * vvir;
+    const double expected_double = (energy_fb - energy_lift) / (0.5 * vvir * vvir);
     TEST_ASSERT(expected_double > 0.0, "the row ejects, so the codes matter");
     TEST_ASSERT(memcmp(&ejected[i], &expected_double, sizeof(double)) == 0,
                 "The ejected mass is SAGE26's formula from EnergySN and EtaSN, bit for bit");
@@ -725,7 +712,7 @@ int test_energy_and_eta_are_parameters(void) {
  * The instability channel bursts a central whose UnstableDiskGasFraction is 0.5 over a halo
  * interval `host_dt` of `num_substeps` substeps. The merger channel bursts a satellite target
  * (halo interval `host_dt`) onto its central (halo interval `central_dt`) with an event of ratio
- * 0.3 and substep dt `event_dt`.
+ * 0.3 and substep dt `event_dt`. The FIRE scaling of either host is 1.
  */
 static void run_rate_burst(const int merger, const double host_dt, const int num_substeps,
                            const double event_dt, const double central_dt,
@@ -749,6 +736,7 @@ static void run_rate_burst(const int merger, const double host_dt, const int num
     setup_test_context(&ctx, &host);
   }
   host.dT = host_dt;
+  set_unit_fire_scaling(host.Vvir);
   ctx.num_substeps = num_substeps;
   sage26rate_starburst_feedback_process(&ctx, &host, 1);
   *host_out = host_gal;
@@ -763,7 +751,7 @@ static void run_rate_burst(const int merger, const double host_dt, const int num
  *          independent of the merger event's substep dt (value1)
  *
  * The outflow is SAGE26's undivided OutflowRate += reheated mass (normalised once per halo by
- * sage26rate_finalize_cooling_heating), so it involves no interval at all: it is bit-identical
+ * sage26rate_record_rates), so it involves no interval at all: it is bit-identical
  * between two runs that differ only in their intervals.
  *
  * Rows: the instability burst (stars 2.5, reheated 7.5 after the renormalisation) at dT 0.2 with
@@ -872,12 +860,13 @@ int test_merger_burst_bulge_channel(void) {
  *
  * SAGE26's yield test is ColdGas > 1e-8 && (mode == 1 || mass_ratio <= ThreshMajorMerger), the
  * complement of the major test mass_ratio > ThreshMajorMerger. The target holds ColdGas 10 with
- * metals 0.2 (Z 0.02), Mvir 100, HotGas 50 with metals 1; FeedbackReheatingEpsilon 1, no
- * ejection (efficiency 0), RecycleFraction 0.43, Yield 0.03 and FracZleaveDisk 0.5, so
- * stars = 0.56 * ratio^0.7 * 10, reheated = stars, no renormalisation, and the cold metals lose
- * Z * (0.57 + 1) * stars to the commits while the hot metals gain Z * stars. The retained branch
- * then adds 0.03 * (1 - f) * stars to the cold metals and 0.03 * f * stars to the hot metals,
- * f = 0.5 * exp(-100 / 30); the escaping branch adds 0.03 * stars to the hot metals.
+ * metals 0.2 (Z 0.02), Mvir 100, HotGas 50 with metals 1; FeedbackReheatingEpsilon 1 at the
+ * redshift where the FIRE scaling is 1, no ejection (efficiency 0), RecycleFraction 0.43, Yield
+ * 0.03 and FracZleaveDisk 0.5, so stars = 0.56 * ratio^0.7 * 10, reheated = stars, no
+ * renormalisation, and the cold metals lose Z * (0.57 + 1) * stars to the commits while the hot
+ * metals gain Z * stars. The retained branch then adds 0.03 * (1 - f) * stars to the cold metals
+ * and 0.03 * f * stars to the hot metals, f = 0.5 * exp(-100 / 30); the escaping branch adds 0.03 *
+ * stars to the hot metals.
  */
 int test_merger_burst_yield_at_threshold(void) {
   const double threshold = 0.3;
@@ -903,6 +892,7 @@ int test_merger_burst_yield_at_threshold(void) {
     struct GalaxyData gal;
     setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
     gal.MergerDiskDominated = 1;
+    set_unit_fire_scaling(halo.Vvir);
     struct ModuleContext ctx;
     setup_test_context(&ctx, &halo);
     struct ModuleEvent event = merger_event(rows[k].ratio, 0.1);
@@ -924,6 +914,172 @@ int test_merger_burst_yield_at_threshold(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_burst_yield_carriers
+ * @brief   New metals go only where there is metal-free gas to carry them
+ *
+ * A satellite with ColdGas 1 bursts beside a central of either Regime and of no mass, so that the
+ * share leaving the disk is FracZleaveDisk itself. RecycleFraction, Yield and FracZleaveDisk are
+ * 0.5 and nothing is reheated. Two bursts:
+ *   instability, unstable fraction 0.5: stars 0.5, of which 0.25 are locked, so 0.75 of cold gas is
+ *     left at its first metallicity; of the 0.25 of new metals half go to it and half to the
+ *     central's selected gas
+ *   merger, ratio 1 (major): stars 0.56, 0.28 of them locked, 0.72 of cold gas left; all of the
+ *     0.28 of new metals go to the central's selected gas. In the case that ejects, an efficiency
+ *     of 0.3 at Vvir 60 and redshift 0 ejects 0.3 * 0.56 * 251382.6 / 3600 = 11.7, more than the
+ *     selected gas holds
+ */
+int test_burst_yield_carriers(void) {
+  const struct {
+    const char *name;
+    int merger;
+    double ejection;                                                              /* efficiency */
+    double metals_cold, gas, metals, ejected, metals_ejected;                     /* before */
+    double metals_cold_out, gas_out, metals_out, ejected_out, metals_ejected_out; /* expected */
+    double made;
+  } rows[] = {
+      {"instability, room for all", 0, 0.0, 0.2, 2.0, 0.5, 1.0, 0.25, 0.275, 2.0, 0.625, 1.0, 0.25,
+       0.25},
+      {"instability, cold gas with room for part", 0, 0.0, 0.9, 2.0, 0.5, 1.0, 0.25, 0.75, 2.0,
+       0.625, 1.0, 0.3, 0.25},
+      {"instability, both with room for part", 0, 0.0, 0.9, 2.0, 1.9, 1.0, 0.25, 0.75, 2.0, 2.0,
+       1.0, 0.325, 0.25},
+      {"instability, no selected gas", 0, 0.0, 0.2, 0.0, 0.0, 1.0, 0.25, 0.275, 0.0, 0.0, 1.0,
+       0.375, 0.25},
+      {"instability, no carrier", 0, 0.0, 1.0, 2.0, 2.0, 0.0, 0.0, 0.75, 2.0, 2.0, 0.0, 0.0, 0.0},
+      {"merger, room for all", 1, 0.0, 0.2, 2.0, 0.5, 1.0, 0.25, 0.144, 2.0, 0.78, 1.0, 0.25, 0.28},
+      {"merger, selected gas with room for part", 1, 0.0, 0.2, 2.0, 1.9, 1.0, 0.25, 0.144, 2.0, 2.0,
+       1.0, 0.43, 0.28},
+      {"merger, ejected gas with room for part too", 1, 0.0, 0.2, 2.0, 1.9, 1.0, 0.95, 0.144, 2.0,
+       2.0, 1.0, 1.0, 0.15},
+      {"merger, selected gas emptied by the burst", 1, 0.3, 0.2, 2.0, 0.5, 1.0, 0.25, 0.144, 0.0,
+       0.0, 3.0, 1.03, 0.28},
+      {"merger, selected gas emptied by the burst, room for part", 1, 0.3, 0.2, 2.0, 1.9, 1.0, 0.95,
+       0.144, 0.0, 0.0, 3.0, 3.0, 0.15},
+      {"merger, no gas at the central", 1, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.144, 0.0, 0.0, 0.0, 0.0,
+       0.0},
+      {"merger, the central's gas is all metals", 1, 0.0, 0.2, 2.0, 2.0, 1.0, 1.0, 0.144, 2.0, 2.0,
+       1.0, 1.0, 0.0},
+  };
+
+  init_memory_system(0);
+  for (size_t run = 0; run < 2 * sizeof(rows) / sizeof(rows[0]); run++) {
+    const size_t k = run / 2;
+    const int regime = (int)(run % 2);
+    char name[112];
+    snprintf(name, sizeof(name), "%s, central Regime %d", rows[k].name, regime);
+    reset_config();
+    setup_test_parameters(0.0, rows[k].ejection, 0.5, 0.5, 0.5, 0.3);
+    ROW_ASSERT(sage26rate_starburst_feedback_init() == 0, name, "init succeeds");
+
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    setup_test_galaxy(&halos[0], &gal[0], 0, 0.0, 200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    setup_test_galaxy(&halos[1], &gal[1], 1, 10.0, 60.0, 1.0, rows[k].metals_cold, 0.0, 0.0, 0.0,
+                      0.0);
+    gal[0].Regime = regime;
+    gal[1].Regime = 1 - regime;
+    *(regime == 0 ? &gal[0].CGMgas : &gal[0].HotGas) = rows[k].gas;
+    *(regime == 0 ? &gal[0].MetalsCGMgas : &gal[0].MetalsHotGas) = rows[k].metals;
+    gal[0].EjectedGas = rows[k].ejected;
+    gal[0].MetalsEjectedGas = rows[k].metals_ejected;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halos[0]);
+    const struct ModuleEvent event = merger_event(1.0, 0.1);
+    if (rows[k].merger) {
+      ctx.active_event = &event;
+    } else {
+      gal[1].UnstableDiskGasFraction = 0.5;
+    }
+    const double baryons_before = group_baryons(halos, 2);
+    const double metals_before = group_metals(halos, 2);
+
+    ROW_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halos[1], 1) == 0, name,
+               "the burst succeeds");
+    const double gas_out = regime == 0 ? gal[0].CGMgas : gal[0].HotGas;
+    const double metals_out = regime == 0 ? gal[0].MetalsCGMgas : gal[0].MetalsHotGas;
+    ROW_ASSERT(conserved(gal[1].StellarMass, rows[k].merger ? 0.28 : 0.25), name,
+               "the stars locked");
+    ROW_ASSERT(conserved(gal[1].MetalsColdGas, rows[k].metals_cold_out), name, "MetalsColdGas");
+    ROW_ASSERT(gas_out == rows[k].gas_out && conserved(metals_out, rows[k].metals_out), name,
+               "the central's selected gas and metals");
+    ROW_ASSERT(gal[0].EjectedGas == rows[k].ejected_out &&
+                   conserved(gal[0].MetalsEjectedGas, rows[k].metals_ejected_out),
+               name, "the central's ejected gas and metals");
+    ROW_ASSERT(conserved(group_baryons(halos, 2), baryons_before), name,
+               "the baryons are conserved");
+    /* To 1e-12 of the metals made, or to the rounding of the sums where none are */
+    ROW_ASSERT(fabs(group_metals(halos, 2) - metals_before - rows[k].made) <=
+                   fmax(1e-12 * rows[k].made, 1e-15 * metals_before),
+               name, "the metals made are those that found a carrier");
+    ROW_ASSERT(tracers_within_parents(&gal[0]) && tracers_within_parents(&gal[1]), name,
+               "no tracer is above its parent");
+    sage26rate_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_burst_empties_reservoirs
+ * @brief   Gas that leaves entirely takes all of its metals, whichever step of the burst takes it
+ *
+ * The metals are chosen so that removing them at the gas's metallicity rounds above zero. The whole
+ * disk bursts (an unstable fraction of 1) at Vvir 60 and redshift 0, with no yield:
+ *   nothing recycled or reheated: the stars lock up all the cold gas, and an efficiency of 0.3
+ *     ejects 0.3 * 2.7 * 251382.6 / 3600 = 57, more than the central's selected gas
+ *   nothing recycled, a loading of 2.9: the stars and the reheating share the cold gas between
+ *     them, so what the second leaves is at most a rounding of it
+ */
+int test_burst_empties_reservoirs(void) {
+  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+  init_memory_system(0);
+  for (int run = 0; run < 4; run++) {
+    const int reheats = run / 2, regime = run % 2;
+    char name[96];
+    snprintf(name, sizeof(name), "%s, central Regime %d", reheats ? "reheating" : "stars, ejection",
+             regime);
+    reset_config();
+    setup_test_parameters(reheats ? 2.9 : 0.0, reheats ? 0.0 : 0.3, 0.0, 0.0, 0.0, 0.3);
+    ROW_ASSERT(sage26rate_starburst_feedback_init() == 0, name, "init succeeds");
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    setup_test_galaxy(&halos[0], &gal[0], 0, 100.0, 200.0, 0.0, 0.0, 0.0, 0.0, RESIDUE_GAS,
+                      RESIDUE_METALS);
+    setup_test_galaxy(&halos[1], &gal[1], 1, 10.0, 60.0, RESIDUE_GAS, RESIDUE_METALS, 0.0, 0.0, 0.0,
+                      0.0);
+    gal[0].CGMgas = RESIDUE_GAS;
+    gal[0].MetalsCGMgas = RESIDUE_METALS;
+    gal[0].Regime = regime;
+    gal[1].UnstableDiskGasFraction = 1.0;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halos[0]);
+    const double baryons_before = group_baryons(halos, 2);
+    const double metals_before = group_metals(halos, 2);
+
+    ROW_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halos[1], 1) == 0, name,
+               "the burst succeeds");
+    const double gas_out = regime == 0 ? gal[0].CGMgas : gal[0].HotGas;
+    const double metals_out = regime == 0 ? gal[0].MetalsCGMgas : gal[0].MetalsHotGas;
+    if (reheats) {
+      ROW_ASSERT(gal[1].ColdGas <= 1e-15 && gal[1].MetalsColdGas <= gal[1].ColdGas, name,
+                 "no metals stay beyond the cold gas left");
+    } else {
+      ROW_ASSERT(gal[1].ColdGas == 0.0 && gal[1].MetalsColdGas == 0.0, name,
+                 "the emptied cold gas holds no metals");
+      ROW_ASSERT(gas_out == 0.0 && metals_out == 0.0, name,
+                 "the emptied selected gas holds no metals");
+    }
+    ROW_ASSERT(conserved(group_baryons(halos, 2), baryons_before), name, "no baryons are lost");
+    ROW_ASSERT(conserved(group_metals(halos, 2), metals_before), name, "no metals are lost");
+    ROW_ASSERT(tracers_within_parents(&gal[0]) && tracers_within_parents(&gal[1]), name,
+               "no tracer is above its parent");
+    sage26rate_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 // ============================================================================
 // THE POST-MINOR-MERGER RECHECK
 // ============================================================================
@@ -931,10 +1087,9 @@ int test_merger_burst_yield_at_threshold(void) {
 /**
  * @test    test_per_event_recheck_black_hole_gating
  * @brief   The post-minor-merger disk-instability recheck grows the black hole only when the
- *          quasar event consumer is configured, AGNrecipe is 2 (SAGE26's AGNrecipeOn 0 skips
- *          grow_black_hole in check_disk_instability) and the merger is minor (SAGE26's
- *          mass_ratio <= ThreshMajorMerger, the complement of the major test: a ratio equal to the
- *          threshold is rechecked, a major merger is not)
+ *          quasar event consumer is configured and the merger is minor (SAGE26's mass_ratio <=
+ * ThreshMajorMerger, the complement of the major test: a ratio equal to the threshold is rechecked,
+ * a major merger is not)
  *
  * The scenario is a minor-merger target of black hole 0.05 with sage26rate_disk_instability
  * configured; the merger burst forms stars in every row, grown black hole or not.
@@ -943,15 +1098,13 @@ int test_per_event_recheck_black_hole_gating(void) {
   const struct {
     const char *name;
     int quasar;
-    const char *agn_recipe;
     double ratio;
     int grows;
   } rows[] = {
-      {"no quasar event consumer", 0, "2", 0.2, 0},
-      {"quasar consumer, AGNrecipe 0", 1, "0", 0.2, 0},
-      {"quasar consumer, AGNrecipe 2", 1, "2", 0.2, 1},
-      {"major merger runs no recheck", 1, "2", 0.5, 0},
-      {"ratio at the threshold is minor and rechecked", 1, "2", 0.3, 1},
+      {"no quasar event consumer", 0, 0.2, 0},
+      {"quasar event consumer", 1, 0.2, 1},
+      {"major merger runs no recheck", 1, 0.5, 0},
+      {"ratio at the threshold is minor and rechecked", 1, 0.3, 1},
   };
 
   init_memory_system(0);
@@ -960,7 +1113,6 @@ int test_per_event_recheck_black_hole_gating(void) {
     struct MinorMerger cfg = MINOR_MERGER_DEFAULT;
     cfg.disk_instability = 1;
     cfg.quasar = rows[k].quasar;
-    cfg.agn_recipe = rows[k].agn_recipe;
     cfg.ratio = rows[k].ratio;
     struct GalaxyData target;
     ROW_ASSERT(run_minor_merger(&cfg, &target, NULL) == 0, name, "init and process succeed");
@@ -1366,12 +1518,7 @@ int test_module_initialization(void) {
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "0.5");
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "ThresholdMajorMerger");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "0.3");
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "BulgeSizeOn");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "0");
   MimicConfig.NumModelParams = idx;
-  /* The module's required SFprescription and StarburstColdGasOn */
-  add_test_sf_prescription_parameters(SAGE26RATE_TEST_KEYS_STARBURST_MODULE);
-  add_test_cgm_recipe_parameter(); /* CGMrecipeOn: 0, required */
 
   /* ===== EXECUTE ===== */
   int result = module_system_init();
@@ -1399,8 +1546,9 @@ int test_module_initialization(void) {
  * burst's dt is the galaxy's substep interval, dT / 13 (SAGE26's starformation_and_feedback dt
  * handed to collisional_starburst_recipe). The burst mass is formed here with the kernel's
  * own expressions (mode 1: eburst = the unstable fraction; the feedback
- * renormalisation), and the sample is taken before the burst consumes the cold gas. A
- * second burst in the same bin adds its own rate and its own (smaller) cold gas.
+ * renormalisation) at Vvir 60 and redshift 0, where the FIRE scaling is exactly 1, and the sample
+ * is taken before the burst consumes the cold gas. A second burst in the same bin adds its own rate
+ * and its own (smaller) cold gas.
  */
 int test_instability_burst_samples_bulge_history(void) {
   init_memory_system(0);
@@ -1410,7 +1558,7 @@ int test_instability_burst_samples_bulge_history(void) {
 
   struct Halo halo;
   struct GalaxyData gal;
-  setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 60.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
   halo.dT = 0.13;
   gal.UnstableDiskGasFraction = 0.5;
   struct ModuleContext ctx;
@@ -1465,7 +1613,7 @@ int test_instability_burst_samples_bulge_history(void) {
  * @brief Run one merger-event burst on a fresh central with the given event dt (value1)
  *
  * Substep 9 of 10 (bin 9); the target's own dT / num_substeps is 0.01, which the
- * event's satellite dt must override.
+ * event's satellite dt must override. Vvir 60 and redshift 0 make the FIRE scaling exactly 1.
  */
 static int run_merger_burst(const double event_dt, struct GalaxyData *gal_out) {
   reset_config();
@@ -1474,7 +1622,7 @@ static int run_merger_burst(const double event_dt, struct GalaxyData *gal_out) {
     return -1;
   }
   static struct Halo halo;
-  setup_test_galaxy(&halo, gal_out, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+  setup_test_galaxy(&halo, gal_out, 0, 100.0, 60.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
   struct ModuleContext ctx;
   setup_test_context(&ctx, &halo);
   ctx.num_substeps = 10;
@@ -1577,7 +1725,8 @@ int test_post_merger_recheck_samples_with_event_dt(void) {
  *
  * BulgeMass adds the rounded double recycled_stars = (1 - RecycleFraction) * stars and is then
  * clamped to StellarMass, which takes the same product through a fused multiply-add, so the two
- * can round differently. With the default parameters, ColdGas 1, StellarMass = BulgeMass one
+ * can round differently. With the default parameters, Vvir 60 and redshift 0 (a FIRE scaling
+ * of exactly 1), ColdGas 1, StellarMass = BulgeMass one
  * double above 1 and three mode-1 bursts of the ratios below, each fed the previous output
  * (stars = ratio * ColdGas, no renormalisation, ColdGas then losing the locked stars by a fused
  * multiply-add and the reheated 2.9 * stars), the values worked from those expressions in exact
@@ -1589,6 +1738,7 @@ int test_post_merger_recheck_samples_with_event_dt(void) {
  * StellarMass and BulgeMass are compared exactly, and BulgeMass never ends above StellarMass.
  */
 int test_burst_clamps_bulge_to_stellar(void) {
+  reset_config();
   struct GalaxyData gal;
   struct Halo halo;
   memset(&gal, 0, sizeof(gal));
@@ -1596,13 +1746,14 @@ int test_burst_clamps_bulge_to_stellar(void) {
   halo.galaxy = &gal;
   halo.Type = 0;
   halo.Mvir = 100.0;
-  halo.Vvir = 200.0;
+  halo.Vvir = 60.0;
   halo.Vmax = 200.0;
 
   gal.StellarMass = 0x1.0000000000001p+0;
   gal.BulgeMass = 0x1.0000000000001p+0;
   gal.ColdGas = 1.0f;
   gal.HotGas = 10.0f;
+  gal.Regime = 1;
 
   struct ModuleContext ctx;
   memset(&ctx, 0, sizeof(ctx));
@@ -1620,9 +1771,9 @@ int test_burst_clamps_bulge_to_stellar(void) {
       .threshold_major_merger = 0x1.3333333333333p-2, /* 0.3 */
       .energy_sn_code = 0x1.e10f01e10f01dp-9,
       .eta_sn_code = 0x1.0547d7abd5eafp+26,
-      .disk_instability_on = 1,
+      .instability_recheck = 1,
       .star_forming_disk_factor = 3.0,
-      .agn_recipe_on = 1,
+      .recheck_grows_black_hole = 1,
       .black_hole_growth_rate = 0x1.eb851eb851eb8p-7, /* 0.015 */
       .quasar_mode_efficiency = 0x1.47ae147ae147bp-8, /* 0.005 */
   };
@@ -1686,60 +1837,46 @@ static float expected_refreshed_h1(const struct GalaxyData *gal, const double h)
 
 /**
  * @test    test_hydrogen_refresh_module_wiring
- * @brief   The module passes its required SFprescription into the burst's parameter bundle
+ * @brief   The module's burst caps H2gas and refreshes H1gas
  *
  * One instability burst through process() on a galaxy whose stale H2gas is far above the
- * hydrogen of the cold gas the burst leaves. Under both prescriptions the commits cap H2gas at the
- * 0.74 of the remaining cold gas. With SFprescription 1 the refresh then overwrites the
- * stale H1gas of 0 with neutral_atomic_hydrogen, which with the disk radius 0.01 and the context's
- * Hubble_h 0.73 removes an ionised fraction; with SFprescription 0 the refresh does not run and
- * H1gas keeps its 0. Dropping the bundle's sf_prescription initialiser would silently disable
- * every burst's refresh, which this test catches.
+ * hydrogen of the cold gas the burst leaves. The commits cap H2gas at 0.74 of the remaining cold
+ * gas. The refresh then overwrites the stale H1gas of 0 with neutral_atomic_hydrogen, which with
+ * the disk radius 0.01 and the context's Hubble_h 0.73 removes an ionised fraction.
  */
 int test_hydrogen_refresh_module_wiring(void) {
-  const int prescriptions[2] = {1, 0};
-  for (int k = 0; k < 2; k++) {
-    init_memory_system(0);
-    reset_config();
-    setup_test_parameters(3.0, 0.5, 0.43, 0.03, 0.5, 0.3);
-    for (int i = 0; i < MimicConfig.NumModelParams; i++) {
-      if (strcmp(MimicConfig.ModelParams[i].param_name, "SFprescription") == 0) {
-        snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%d", prescriptions[k]);
-      }
-    }
-    TEST_ASSERT(sage26rate_starburst_feedback_init() == 0, "init succeeds");
+  init_memory_system(0);
+  reset_config();
+  setup_test_parameters(3.0, 0.5, 0.43, 0.03, 0.5, 0.3);
+  TEST_ASSERT(sage26rate_starburst_feedback_init() == 0, "init succeeds");
 
-    struct Halo halo;
-    struct GalaxyData gal;
-    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
-    gal.H2gas = 9.0f;
-    gal.H1gas = 0.0f;
-    gal.DiskScaleRadius = 0.01f;
-    gal.UnstableDiskGasFraction = 0.5;
-    struct ModuleContext ctx;
-    setup_test_context(&ctx, &halo);
-    TEST_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halo, 1) == 0, "process succeeds");
-    TEST_ASSERT(gal.ColdGas < 10.0f && gal.ColdGas > 0.0f, "the burst consumes some cold gas");
+  struct Halo halo;
+  struct GalaxyData gal;
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+  gal.H2gas = 9.0f;
+  gal.H1gas = 0.0f;
+  gal.DiskScaleRadius = 0.01f;
+  gal.UnstableDiskGasFraction = 0.5;
+  struct ModuleContext ctx;
+  setup_test_context(&ctx, &halo);
+  TEST_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halo, 1) == 0, "process succeeds");
+  TEST_ASSERT(gal.ColdGas < 10.0f && gal.ColdGas > 0.0f, "the burst consumes some cold gas");
 
-    const double bound = gal.ColdGas * 0.74;
-    TEST_ASSERT(gal.H2gas == (float)bound, "the commits cap H2gas at the bound, stored as float");
-    if (prescriptions[k] == 1) {
-      TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73),
-                  "SFprescription 1: H1gas is the refreshed, ionisation-corrected remainder");
-    } else {
-      TEST_ASSERT(gal.H1gas == 0.0f, "SFprescription 0: no refresh, H1gas keeps its 0");
-    }
-    sage26rate_starburst_feedback_cleanup();
-    check_memory_leaks();
-  }
+  const double bound = gal.ColdGas * 0.74;
+  TEST_ASSERT(gal.H2gas == (float)bound, "the commits cap H2gas at the bound, stored as float");
+  TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73),
+              "H1gas is the refreshed, ionisation-corrected remainder");
+  sage26rate_starburst_feedback_cleanup();
+  check_memory_leaks();
   return TEST_PASS;
 }
 
-/** @brief One zero-star instability burst (mode 1, trigger 0) with SFprescription 1, Hubble_h
- *         0.73 and the given disk radius */
+/** @brief One zero-star instability burst (mode 1, trigger 0) with Hubble_h 0.73 and the given disk
+ *         radius */
 static void zero_star_burst(struct GalaxyData *gal, const double cold_gas, const float h2,
                             const float h1, const float disk_radius,
                             struct MimicSageStarburstLocals *locals) {
+  reset_config();
   struct Halo halo;
   setup_test_galaxy(&halo, gal, 0, 100.0, 300.0, 1.0, 0.02, 5.0, 1.0, 50.0, 1.0);
   gal->ColdGas = cold_gas;
@@ -1762,7 +1899,6 @@ static void zero_star_burst(struct GalaxyData *gal, const double cold_gas, const
       .energy_sn_code = 0.0036701860231271991,
       .eta_sn_code = 68493150.684931502,
       .star_forming_disk_factor = 3.0,
-      .sf_prescription = 1,
   };
   mimic_apply_collisional_starburst(0.0, &halo, &halo, 1, 0, 0.0, 0.0, 0, 0.01, NAN, &ctx, &params,
                                     locals);
@@ -1783,7 +1919,6 @@ int test_hydrogen_refresh_invariants(void) {
   zero_star_burst(&gal, 2.0f, 0.5f, 0.0f, 0.0f, &b);
   TEST_ASSERT(b.stars == 0.0, "a zero trigger forms no stars");
   TEST_ASSERT(gal.ColdGas == 2.0f, "a zero-star burst leaves the cold gas");
-  TEST_ASSERT(b.hydrogen_refresh.tracks_h2 == 1, "SFprescription 1 runs the refresh");
   TEST_ASSERT(gal.H2gas == 0.5f && b.hydrogen_refresh.h2_cap_binds == 0, "H2gas below is kept");
   TEST_ASSERT(b.hydrogen_refresh.f_ion == 0.0, "no disk radius: nothing is ionised");
   TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73) && gal.H1gas > 0.0f,
@@ -1821,15 +1956,17 @@ int test_hydrogen_refresh_invariants(void) {
  * @brief   A burst that forms stars refreshes H1gas with SAGE26's neutral_atomic_hydrogen
  *
  * An instability burst (mode 1, fraction 0.2) of a galaxy with ColdGas 2, H2gas 0.5, a stale
- * H1gas of 0 and DiskScaleRadius 0.01 at Hubble_h 0.73: stars 0.4 and reheated 0.4 (epsilon 1)
- * leave 2 - 0.57 * 0.4 - 0.4 = 1.372 of cold gas, whose hydrogen 0.74 * 1.372 exceeds the 0.5 of
- * H2gas. The refresh then writes H1gas = (ColdGas * 0.74 - H2gas) * (1 - f_ion) with f_ion the
- * ionised fraction of that cold disk, written in the test; the plain remainder is larger.
+ * H1gas of 0 and DiskScaleRadius 0.01 at Hubble_h 0.73, Vvir 60 and redshift 0 (a FIRE scaling of
+ * 1): stars 0.4 and reheated 0.4 (epsilon 1) leave 2 - 0.57 * 0.4 - 0.4 = 1.372 of cold gas, whose
+ * hydrogen 0.74 * 1.372 exceeds the 0.5 of H2gas. The refresh then writes H1gas = (ColdGas * 0.74 -
+ * H2gas) * (1 - f_ion) with f_ion the ionised fraction of that cold disk, written in the test; the
+ * plain remainder is larger.
  */
 int test_burst_hydrogen_refresh_ionisation_cut(void) {
+  reset_config();
   struct Halo halo;
   struct GalaxyData gal;
-  setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 2.0, 0.04, 5.0, 1.0, 50.0, 1.0);
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 60.0, 2.0, 0.04, 5.0, 1.0, 50.0, 1.0);
   gal.H2gas = 0.5f;
   gal.H1gas = 0.0f;
   gal.DiskScaleRadius = 0.01f;
@@ -1848,7 +1985,6 @@ int test_burst_hydrogen_refresh_ionisation_cut(void) {
       .energy_sn_code = 0.0036701860231271991,
       .eta_sn_code = 68493150.684931502,
       .star_forming_disk_factor = 3.0,
-      .sf_prescription = 1,
   };
   struct MimicSageStarburstLocals b;
   TEST_ASSERT(mimic_apply_collisional_starburst(0.2, &halo, &halo, 1, 0, 0.01, 0.0, 0, 0.01, NAN,
@@ -1870,14 +2006,14 @@ int test_burst_hydrogen_refresh_ionisation_cut(void) {
 
 /**
  * @brief One minor-merger burst (mode 0, ratio 0.2 below ThresholdMajorMerger 0.3) whose
- *        instability recheck reaches its gas branch and grows the black hole (AGN on)
+ *        instability recheck reaches its gas branch and grows the black hole
  *
  * The host's disk is far above its critical mass (Vmax 50 km/s, DiskScaleRadius 0.001), so the
  * recheck bursts most of the cold gas; H2gas 0 makes the burst refresh set H1gas to the whole
  * hydrogen of the cold gas, which the recheck's accretion then leaves above the new bound.
  */
-static void recheck_growth_burst(const int sf_prescription, struct GalaxyData *gal,
-                                 struct MimicSageStarburstLocals *locals) {
+static void recheck_growth_burst(struct GalaxyData *gal, struct MimicSageStarburstLocals *locals) {
+  reset_config();
   static struct Halo central, host;
   static struct GalaxyData central_gal;
   setup_test_galaxy(&central, &central_gal, 0, 120.0, 220.0, 4.0, 0.08, 6.0, 1.5, 40.0, 0.8);
@@ -1900,12 +2036,11 @@ static void recheck_growth_burst(const int sf_prescription, struct GalaxyData *g
       .threshold_major_merger = 0.3,
       .energy_sn_code = 0.0036701860231271991,
       .eta_sn_code = 68493150.684931502,
-      .disk_instability_on = 1,
+      .instability_recheck = 1,
       .star_forming_disk_factor = 3.0,
-      .agn_recipe_on = 1,
+      .recheck_grows_black_hole = 1,
       .black_hole_growth_rate = 0.015,
       .quasar_mode_efficiency = 0.001,
-      .sf_prescription = sf_prescription,
   };
   mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01,
                                     SB_MERGER_EVENT_TIME, &ctx, &params, locals);
@@ -1913,37 +2048,27 @@ static void recheck_growth_burst(const int sf_prescription, struct GalaxyData *g
 
 /**
  * @test    test_hydrogen_cap_recheck_growth
- * @brief   The post-minor-merger recheck's black-hole growth receives the burst's SFprescription
+ * @brief   The post-minor-merger recheck's black-hole growth caps the hydrogen
  *
  * The cap is end-state invariant here (the recheck's own burst re-caps and refreshes the
- * hydrogen), so its locals are the evidence: with SFprescription 1 the growth's guard holds and
- * the refreshed H1gas binds its cap at a positive bound; with SFprescription 0 the guard
- * fails and nothing is capped. Dropping the recheck's sf_prescription argument fails this test.
+ * hydrogen), so its locals are the evidence: the refreshed H1gas binds its cap at a positive
+ * bound.
  */
 int test_hydrogen_cap_recheck_growth(void) {
   struct GalaxyData gal;
   struct MimicSageStarburstLocals b;
 
-  recheck_growth_burst(1, &gal, &b);
+  recheck_growth_burst(&gal, &b);
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
-  TEST_ASSERT(b.recheck_bh_caps.clamp_ran == 1,
-              "SFprescription 1: the recheck's growth evaluates the hydrogen cap");
   TEST_ASSERT(b.recheck_bh_caps.max_h > 0.0f, "the bound is 0.74 of the cold gas left");
   TEST_ASSERT(b.recheck_bh_caps.h2_cap_binds == 0, "H2gas 0 lies below the bound");
   TEST_ASSERT(b.recheck_bh_caps.h1_cap_binds == 1,
               "the refreshed H1gas lies above the bound the accretion lowered");
-
-  recheck_growth_burst(0, &gal, &b);
-  TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
-  TEST_ASSERT(b.recheck_bh_caps.clamp_ran == 0,
-              "SFprescription 0: the recheck's growth skips the hydrogen cap");
-  TEST_ASSERT(isnan(b.recheck_bh_caps.max_h) && b.recheck_bh_caps.h1_cap_binds == -1,
-              "no bound is formed and no cap evaluated");
   return TEST_PASS;
 }
 
 // ============================================================================
-// FIREmodeOn: THE BURST'S FIRE BUDGET
+// THE BURST'S FIRE BUDGET
 // ============================================================================
 
 /* The burst parameters the FIRE tests use: FeedbackReheatingEpsilon 2.9 and
@@ -2035,7 +2160,7 @@ static void sb_fire_redshift_table(void) {
 }
 
 /** @brief The burst bundle of the FIRE helper-level tests */
-static struct MimicStarburstParams sb_fire_params(const int fire_mode_on, const int recheck) {
+static struct MimicStarburstParams sb_fire_params(const int recheck) {
   struct MimicStarburstParams p;
   memset(&p, 0, sizeof(p));
   p.feedback_reheating_epsilon = FIRE_TEST_EPS;
@@ -2045,13 +2170,11 @@ static struct MimicStarburstParams sb_fire_params(const int fire_mode_on, const 
   p.threshold_major_merger = 0.3;
   p.energy_sn_code = FIRE_TEST_ENERGY_SN;
   p.eta_sn_code = FIRE_TEST_ETA_SN;
-  p.disk_instability_on = recheck;
+  p.instability_recheck = recheck;
   p.star_forming_disk_factor = 3.0;
-  p.agn_recipe_on = recheck;
+  p.recheck_grows_black_hole = recheck;
   p.black_hole_growth_rate = 0.015;
   p.quasar_mode_efficiency = 0.001;
-  p.fire_mode_on = fire_mode_on;
-  p.redshift_config = &MimicConfig;
   return p;
 }
 
@@ -2098,7 +2221,7 @@ int test_fire_burst_budget_independent(void) {
   } cases[] = {{0.5f, 2.35},          {1.0f, 2.35},  {1.5f, 2.35},   {59.5f, 2.35},   {60.0f, 0.0},
                {0x1.e00168p+5f, 0.0}, {80.0f, 2.35}, {300.0f, 2.35}, {100.0f, 14.09}, {30.0f, 2.35},
                {0.0f, 2.35},          {-5.0f, 2.35}, {80.0f, -0.5}};
-  const struct MimicStarburstParams params = sb_fire_params(MIMIC_SAGE_FIRE_MODE_ON, 0);
+  const struct MimicStarburstParams params = sb_fire_params(0);
   for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
     struct Halo host;
     struct GalaxyData gal;
@@ -2118,7 +2241,7 @@ int test_fire_burst_budget_independent(void) {
     printf("\n  Vvir %.9g z %.4g: scaling %.17g reheated %.17g ejected %.17g", cases[k].vvir,
            cases[k].z, b.fire.l.scaling, b.reheated_mass, b.ejected_mass);
     TEST_ASSERT(status == 0, "the burst must run");
-    TEST_ASSERT(b.fire.fire_mode == 1 && b.fire.snapnum == 40, "the FIRE branch, snapshot 40");
+    TEST_ASSERT(b.fire.snapnum == 40, "the burst read snapshot 40");
     TEST_ASSERT(double_bits(b.fire.l.scaling) == double_bits(e.scaling),
                 "the FIRE scaling must equal SAGE26's expression");
     TEST_ASSERT(double_bits(b.stars) == double_bits(e.stars) &&
@@ -2131,84 +2254,58 @@ int test_fire_burst_budget_independent(void) {
 }
 
 /**
- * @test    test_fire_burst_on_versus_off
- * @brief   The same burst with FIREmodeOn 1 and 0: 1 is the inline FIRE budget, 0 the
- *          fixed-epsilon one (the float Vvir squared in float); neither
- *          writes MassLoading
+ * @test    test_fire_burst_reads_host_and_snapshot
+ * @brief   The burst's FIRE budget reads its host's float Vvir and the redshift of the snapshot
+ *          being evolved to, and no burst writes MassLoading
  *
  * The host (Vvir 80) and its FoF central (Vvir 300) differ in Vvir, and the FIRE budget must be
  * the host's: the record of the burst names the snapshot being evolved to (45), the host's float
  * Vvir and the redshift ZZ[45], where the host's stored snapshot (40) and the central's (50) have
  * other redshifts, and the central's Vvir would give a different budget.
  */
-int test_fire_burst_on_versus_off(void) {
+int test_fire_burst_reads_host_and_snapshot(void) {
   reset_config();
   sb_fire_redshift_table();
-  double reheated[2], ejected[2];
-  for (int fire = 0; fire <= 1; fire++) {
-    struct Halo host, central;
-    struct GalaxyData host_gal, central_gal;
-    sb_fire_pair(&host, &host_gal, &central, &central_gal);
-    struct ModuleContext ctx;
-    setup_test_context(&ctx, &central);
-    const struct MimicStarburstParams params = sb_fire_params(fire, 0);
-    struct MimicSageStarburstLocals b;
-    TEST_ASSERT(mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01,
-                                                  NAN, &ctx, &params, &b) == 0,
-                "the burst must run");
-    reheated[fire] = b.reheated_mass;
-    ejected[fire] = b.ejected_mass;
-    TEST_ASSERT(host_gal.MassLoading == 7.25f && central_gal.MassLoading == 3.5f,
-                "no burst writes MassLoading, in either mode");
-    const double stars = 0.1 * (double)1.0f;
-    if (fire) {
-      const struct SbFireBudget e =
-          sb_fire_expected(80.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
-      TEST_ASSERT(double_bits(b.reheated_mass) == double_bits(e.reheated) &&
-                      double_bits(b.ejected_mass) == double_bits(e.ejected),
-                  "FIREmodeOn 1: SAGE26's FIRE budget with the host's Vvir");
-      TEST_ASSERT(b.fire.fire_mode == 1 && b.fire.snapnum == SB_FIRE_SNAPSHOT &&
-                      b.fire.vvir == (double)80.0f,
-                  "the burst read the current snapshot and its host's Vvir");
-      TEST_ASSERT(double_bits(b.fire.l.redshift) == double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
-                  "the burst read ZZ[45], the snapshot being evolved to");
-      const struct SbFireBudget stored_e =
-          sb_fire_expected(80.0f, MimicConfig.ZZ[40], stars, 1.0, FIRE_TEST_ESN);
-      TEST_ASSERT(e.reheated != stored_e.reheated,
-                  "a reading of the host's stored snapshot would differ");
-      const struct SbFireBudget central_e =
-          sb_fire_expected(300.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
-      TEST_ASSERT(e.reheated != central_e.reheated, "the central's budget would differ");
-    } else {
-      const float v = 80.0f;
-      const double e_reheated = FIRE_TEST_EPS * stars;
-      double e_ejected =
-          (FIRE_TEST_EJ * (FIRE_TEST_ETA_SN * FIRE_TEST_ENERGY_SN) / (v * v) - FIRE_TEST_EPS) *
-          stars;
-      if (e_ejected < 0.0) {
-        e_ejected = 0.0;
-      }
-      TEST_ASSERT(b.fire.fire_mode == 0 && b.fire.snapnum == -1 && isnan(b.fire.l.scaling),
-                  "FIREmodeOn 0 forms no FIRE value");
-      TEST_ASSERT(double_bits(b.reheated_mass) == double_bits(e_reheated) &&
-                      double_bits(b.ejected_mass) == double_bits(e_ejected),
-                  "FIREmodeOn 0: the fixed-epsilon budget");
-    }
-  }
-  TEST_ASSERT(reheated[0] != reheated[1] && ejected[0] != ejected[1],
-              "the two modes must differ on this input");
+  struct Halo host, central;
+  struct GalaxyData host_gal, central_gal;
+  sb_fire_pair(&host, &host_gal, &central, &central_gal);
+  struct ModuleContext ctx;
+  setup_test_context(&ctx, &central);
+  const struct MimicStarburstParams params = sb_fire_params(0);
+  struct MimicSageStarburstLocals b;
+  TEST_ASSERT(mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01, NAN,
+                                                &ctx, &params, &b) == 0,
+              "the burst must run");
+  TEST_ASSERT(host_gal.MassLoading == 7.25f && central_gal.MassLoading == 3.5f,
+              "no burst writes MassLoading");
+  const double stars = 0.1 * (double)1.0f;
+  const struct SbFireBudget e =
+      sb_fire_expected(80.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
+  TEST_ASSERT(double_bits(b.reheated_mass) == double_bits(e.reheated) &&
+                  double_bits(b.ejected_mass) == double_bits(e.ejected),
+              "SAGE26's FIRE budget with the host's Vvir");
+  TEST_ASSERT(b.fire.snapnum == SB_FIRE_SNAPSHOT && b.fire.vvir == (double)80.0f,
+              "the burst read the current snapshot and its host's Vvir");
+  TEST_ASSERT(double_bits(b.fire.l.redshift) == double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
+              "the burst read ZZ[45], the snapshot being evolved to");
+  const struct SbFireBudget stored_e =
+      sb_fire_expected(80.0f, MimicConfig.ZZ[40], stars, 1.0, FIRE_TEST_ESN);
+  TEST_ASSERT(e.reheated != stored_e.reheated,
+              "a reading of the host's stored snapshot would differ");
+  const struct SbFireBudget central_e =
+      sb_fire_expected(300.0f, MimicConfig.ZZ[SB_FIRE_SNAPSHOT], stars, 1.0, FIRE_TEST_ESN);
+  TEST_ASSERT(e.reheated != central_e.reheated, "the central's budget would differ");
   return TEST_PASS;
 }
 
 /**
- * @brief Initialise the module with the FIRE tests' burst parameters and FIREmodeOn `value`
+ * @brief Initialise the module with the FIRE tests' burst parameters
  * @return The init status
  */
-static int sb_fire_init(const char *value) {
+static int sb_fire_init(void) {
   init_memory_system(0);
   reset_config();
   setup_test_parameters(FIRE_TEST_EPS, FIRE_TEST_EJ, 0.43, 0.025, 0.0, 0.3);
-  set_model_param("FIREmodeOn", value);
   sb_fire_redshift_table();
   MimicConfig.G = 43.00707785642063;
   return sage26rate_starburst_feedback_init();
@@ -2238,7 +2335,7 @@ int test_fire_burst_wiring_by_channel(void) {
 
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     const char *name = rows[k].name;
-    ROW_ASSERT(sb_fire_init("1") == 0, name, "init must succeed with FIREmodeOn 1");
+    ROW_ASSERT(sb_fire_init() == 0, name, "init must succeed");
     struct Halo host, central;
     struct GalaxyData host_gal, central_gal;
     sb_fire_pair(&host, &host_gal, &central, &central_gal);
@@ -2276,7 +2373,7 @@ int test_fire_burst_wiring_by_channel(void) {
 
 /**
  * @test    test_fire_burst_wiring_recheck
- * @brief   The post-minor-merger recheck's own burst takes the FIRE branch with the host's own
+ * @brief   The post-minor-merger recheck's own burst forms its FIRE budget from the host's own
  *          float Vvir and the current snapshot's redshift, not the central's Vvir
  */
 int test_fire_burst_wiring_recheck(void) {
@@ -2297,15 +2394,14 @@ int test_fire_burst_wiring_recheck(void) {
   ctx.snapshot_number = SB_FIRE_SNAPSHOT;
   MimicConfig.G = 43.00707785642063;
   MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
-  const struct MimicStarburstParams params = sb_fire_params(MIMIC_SAGE_FIRE_MODE_ON, 1);
+  const struct MimicStarburstParams params = sb_fire_params(1);
   struct MimicSageStarburstLocals b;
   TEST_ASSERT(mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01,
                                                 SB_MERGER_EVENT_TIME, &ctx, &params, &b) == 0,
               "the merger burst and its recheck must run");
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
-  TEST_ASSERT(b.recheck_fire.fire_mode == 1 && b.recheck_fire.snapnum == SB_FIRE_SNAPSHOT &&
-                  b.recheck_fire.vvir == (double)140.0f,
-              "the recheck's burst took the FIRE branch with the current snapshot and host's Vvir");
+  TEST_ASSERT(b.recheck_fire.snapnum == SB_FIRE_SNAPSHOT && b.recheck_fire.vvir == (double)140.0f,
+              "the recheck's burst read the current snapshot and its host's Vvir");
   TEST_ASSERT(double_bits(b.recheck_fire.l.redshift) ==
                   double_bits(MimicConfig.ZZ[SB_FIRE_SNAPSHOT]),
               "the recheck's burst read ZZ[45], the snapshot being evolved to");
@@ -2316,26 +2412,12 @@ int test_fire_burst_wiring_recheck(void) {
   return TEST_PASS;
 }
 
-/** @brief Child body: a FIREmodeOn 0 burst at the snapshot being evolved to that `arg` names */
-static void fire_off_burst_body(const char *arg) {
-  struct Halo host, central;
-  struct GalaxyData host_gal, central_gal;
-  sb_fire_pair(&host, &host_gal, &central, &central_gal);
-  sb_snapshot = atoi(arg);
-  struct ModuleContext ctx;
-  setup_test_context(&ctx, &central);
-  const struct MimicStarburstParams off = sb_fire_params(MIMIC_SAGE_FIRE_MODE_OFF, 0);
-  (void)mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0, 0.01, NAN, &ctx,
-                                          &off, NULL);
-}
-
 /**
  * @test    test_fire_burst_snapshot_refused
  * @brief   Through a burst, a snapshot being evolved to of -1 or the table size (64) is refused
  *          with an error naming the snapshot and the table, and writes nothing, though the
- *          host's stored SnapNum (40) is inside the table; FIREmodeOn 0 reads no redshift, but
- *          its per-snapshot history column is out of range, which is fatal, naming the property
- *          and the column; the merger channel's process() fails on the refusal
+ *          host's stored SnapNum (40) is inside the table; the merger channel's process() fails on
+ * the refusal
  */
 int test_fire_burst_snapshot_refused(void) {
   reset_config();
@@ -2349,7 +2431,7 @@ int test_fire_burst_snapshot_refused(void) {
     const struct GalaxyData host_before = host_gal, central_before = central_gal;
     struct ModuleContext ctx;
     setup_test_context(&ctx, &central);
-    const struct MimicStarburstParams params = sb_fire_params(MIMIC_SAGE_FIRE_MODE_ON, 0);
+    const struct MimicStarburstParams params = sb_fire_params(0);
     FILE *capture = tmpfile();
     FILE *old_out = capture != NULL ? set_log_output(capture) : NULL;
     const int status = mimic_apply_collisional_starburst(0.1, &host, &central, 1, 0, 0.0, 0.0, 0,
@@ -2369,17 +2451,9 @@ int test_fire_burst_snapshot_refused(void) {
     TEST_ASSERT(memcmp(&host_before, &host_gal, sizeof(host_gal)) == 0 &&
                     memcmp(&central_before, &central_gal, sizeof(central_gal)) == 0,
                 "a refused burst writes nothing");
-    /* FIREmodeOn 0 reads no redshift, but the burst's per-snapshot history write needs the
-     * snapshot as its column: outside [0, MIMIC_SNAPSHOT_ARRAY_LENGTH) that is fatal, naming
-     * the property and the column */
-    char snapshot[16], column[32];
-    snprintf(snapshot, sizeof(snapshot), "%d", refused[k]);
-    snprintf(column, sizeof(column), "column %d is outside", refused[k]);
-    TEST_ASSERT(expect_fatal(snapshot, fire_off_burst_body, "SFHMassBulge", column) == 1,
-                "FIREmodeOn 0 at that snapshot ends fatally, naming SFHMassBulge and the column");
   }
 
-  TEST_ASSERT(sb_fire_init("1") == 0, "init must succeed with FIREmodeOn 1");
+  TEST_ASSERT(sb_fire_init() == 0, "init must succeed");
   struct Halo target, central;
   struct GalaxyData target_gal, central_gal;
   sb_fire_pair(&target, &target_gal, &central, &central_gal);
@@ -2424,8 +2498,8 @@ int test_fire_burst_snapshot_refused(void) {
  * SAGE26's -O2 build computes them: the mass bin one multiply-add, the metal product (fused with
  * locked_dust, 0 here) rounded and then added. The scenario of
  * test_instability_burst_samples_bulge_history: a mode-1 burst of trigger 0.5 on ColdGas 10 at
- * FeedbackReheatingEpsilon 3, renormalised to stars 2.5, RecycleFraction 0.43, metallicity
- * 0.2 / 10 before the commit.
+ * FeedbackReheatingEpsilon 3 (Vvir 60 and redshift 0), renormalised to stars 2.5, RecycleFraction
+ * 0.43, metallicity 0.2 / 10 before the commit.
  */
 int test_burst_writes_bulge_history_bins(void) {
   init_memory_system(0);
@@ -2435,7 +2509,7 @@ int test_burst_writes_bulge_history_bins(void) {
 
   struct Halo halo;
   struct GalaxyData gal;
-  setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 60.0, 10.0, 0.2, 5.0, 1.0, 50.0, 1.0);
   seed_snapshot_histories(&gal);
   halo.SnapNum = 40; /* the progenitor's; the burst's column is the snapshot being evolved to */
   gal.UnstableDiskGasFraction = 0.5;
@@ -2535,17 +2609,17 @@ int test_recheck_reaches_history_bins(void) {
 }
 
 // ============================================================================
-// CGM ROUTING TESTS (CGMrecipeOn)
+// CGM ROUTING TESTS
 // ============================================================================
 //
-// SAGE26's burst commits its feedback through update_from_feedback to the FoF CENTRAL, whose CGM
-// pair it uses with CGMrecipeOn 1 and the central's Regime 0 and whose hot pair otherwise, and
-// sends its escaping yield through add_metals_to_hot_reservoir to the same central's selected
-// metals. The burst host is given the other Regime throughout. The parameters
-// make the instability burst exact: FeedbackReheatingEpsilon 1, FeedbackEjectionEfficiency 0 (the
-// ejection (0 - 1) * stars is floored to 0), RecycleFraction 0.5, Yield 0.5,
-// FracZleaveDisk 1 with the central's Mvir 0 (FracZleaveDiskVal = 1 * exp(-0 / 30) = 1),
-// ThresholdMajorMerger 0.3, a host with ColdGas 1 and no cold metals:
+// The burst commits its feedback to the FoF CENTRAL, whose CGM pair it uses with the central's
+// Regime 0 and whose hot pair otherwise, and sends its escaping yield to the same central's
+// selected metals, which here always have the gas to carry it. The burst host is given the other
+// Regime throughout. The parameters make the instability burst exact: a host Vvir of 60 at redshift
+// 0 (a FIRE scaling of exactly 1), FeedbackReheatingEpsilon 1, FeedbackEjectionEfficiency 0 (the
+// ejection (0 - 1) * stars is floored to 0), RecycleFraction 0.5, Yield 0.5, FracZleaveDisk 1 with
+// the central's Mvir 0 (FracZleaveDiskVal = 1 * exp(-0 / 30) = 1), ThresholdMajorMerger 0.3, a host
+// with ColdGas 1 and no cold metals:
 //   instability (mode 1, fraction 0.25): eburst 0.25, stars 0.25, reheated 0.25,
 //   no renormalisation (0.5 <= 1); the host keeps 1 - 0.125 - 0.25 = 0.625 of cold gas, so the
 //   yield takes the retained branch with nothing retained and 0.5 * 1 * 0.25 = 0.125
@@ -2561,41 +2635,38 @@ static __attribute__((noinline)) double cgm_merger_burst_stars(double mass_ratio
   return 0.56 * pow(ratio, 0.7) * cold_gas;
 }
 
-/** @brief Initialise with the exact-burst parameters and CGMrecipeOn `cgm` */
-static int cgm_init(const char *cgm) {
+/** @brief Initialise with the exact-burst parameters */
+static int cgm_init(void) {
   init_memory_system(0);
   reset_config();
   setup_test_parameters(1.0, 0.0, 0.5, 0.5, 1.0, 0.3);
-  set_model_param("CGMrecipeOn", cgm);
   return sage26rate_starburst_feedback_init();
 }
 
 /**
  * @test    test_cgm_burst_module_channels
- * @brief   Both module channels pass CGMrecipeOn to the burst, whose feedback and yield reach the
- *          FoF central's selected pair
+ * @brief   The burst of both module channels sends its feedback and yield to the FoF central's
+ *          selected pair
  */
 int test_cgm_burst_module_channels(void) {
   const struct {
-    const char *cgm;
     int central_regime;
     int to_cgm;
-  } runs[] = {{"1", 0, 1}, {"1", 1, 0}, {"0", 0, 0}, {"0", 1, 0}};
+  } runs[] = {{0, 1}, {1, 0}};
   const double merger_stars = cgm_merger_burst_stars(0.5);
   for (int channel = 0; channel < 2; channel++) { /* 0 the instability, 1 the merger event */
     for (size_t r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
       char name[96];
-      snprintf(name, sizeof(name), "%s, CGMrecipeOn %s, central Regime %d",
-               channel == 0 ? "instability burst" : "merger burst", runs[r].cgm,
-               runs[r].central_regime);
-      ROW_ASSERT(cgm_init(runs[r].cgm) == 0, name, "init must accept CGMrecipeOn 0 and 1");
+      snprintf(name, sizeof(name), "%s, central Regime %d",
+               channel == 0 ? "instability burst" : "merger burst", runs[r].central_regime);
+      ROW_ASSERT(cgm_init() == 0, name, "init must succeed");
       struct Halo host, central;
       struct GalaxyData host_gal, central_gal;
       setup_test_galaxy(&central, &central_gal, 0, 0.0, 200.0, 3.0, 0.0, 4.0, 1.0, 2.0, 0.25);
       central_gal.CGMgas = 2.0f;
       central_gal.MetalsCGMgas = 0.25f;
       central_gal.Regime = runs[r].central_regime;
-      setup_test_galaxy(&host, &host_gal, 1, 10.0, 120.0, 1.0, 0.0, 2.0, 0.5, 5.0, 0.5);
+      setup_test_galaxy(&host, &host_gal, 1, 10.0, 60.0, 1.0, 0.0, 2.0, 0.5, 5.0, 0.5);
       host_gal.MetalsStellarMass = 0.0f;
       host_gal.MetalsBulgeMass = 0.0f;
       host_gal.CGMgas = 5.0f;
@@ -2654,14 +2725,14 @@ int test_cgm_burst_module_channels(void) {
  */
 int test_cgm_burst_recheck_sites(void) {
   const struct {
-    int cgm;
     int central_regime;
     int host_regime;
-  } runs[] = {{1, 0, 1}, {1, 1, 0}, {0, 0, 1}, {0, 1, 0}};
+  } runs[] = {{0, 1}, {1, 0}};
   for (size_t r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
     char name[96];
-    snprintf(name, sizeof(name), "CGMrecipeOn %d, central Regime %d, host Regime %d", runs[r].cgm,
-             runs[r].central_regime, runs[r].host_regime);
+    snprintf(name, sizeof(name), "central Regime %d, host Regime %d", runs[r].central_regime,
+             runs[r].host_regime);
+    reset_config();
     static struct Halo central, host;
     static struct GalaxyData central_gal, gal;
     setup_test_galaxy(&central, &central_gal, 0, 120.0, 220.0, 4.0, 0.08, 6.0, 1.5, 40.0, 0.8);
@@ -2688,19 +2759,18 @@ int test_cgm_burst_recheck_sites(void) {
         .threshold_major_merger = 0.3,
         .energy_sn_code = 0.0036701860231271991,
         .eta_sn_code = 68493150.684931502,
-        .disk_instability_on = 1,
+        .instability_recheck = 1,
         .star_forming_disk_factor = 3.0,
-        .agn_recipe_on = 1,
+        .recheck_grows_black_hole = 1,
         .black_hole_growth_rate = 0.015,
         .quasar_mode_efficiency = 0.001,
-        .cgm_recipe_on = runs[r].cgm,
     };
     struct MimicSageStarburstLocals b;
     ROW_ASSERT(mimic_apply_collisional_starburst(0.2, &host, &central, 0, 1, 0.0, 0.0, 0, 0.01,
                                                  SB_MERGER_EVENT_TIME, &ctx, &params, &b) == 0,
                name, "the burst must run");
-    const int central_cgm = runs[r].cgm == 1 && runs[r].central_regime == 0;
-    const int host_cgm = runs[r].cgm == 1 && runs[r].host_regime == 0;
+    const int central_cgm = runs[r].central_regime == 0;
+    const int host_cgm = runs[r].host_regime == 0;
     ROW_ASSERT(b.instability_recheck_ran == 1 && b.recheck_wind.reservoir_cgm != -1 &&
                    b.recheck_feedback_reservoir_cgm != -1 && b.recheck_yield_reservoir_cgm != -1,
                name, "the recheck must run its wind and its nested burst");
@@ -2816,6 +2886,8 @@ int main(void) {
   TEST_RUN(test_burst_rates_use_full_interval);
   TEST_RUN(test_merger_burst_bulge_channel);
   TEST_RUN(test_merger_burst_yield_at_threshold);
+  TEST_RUN(test_burst_yield_carriers);
+  TEST_RUN(test_burst_empties_reservoirs);
 
   /* The post-minor-merger recheck */
   TEST_RUN(test_per_event_recheck_black_hole_gating);
@@ -2842,7 +2914,7 @@ int main(void) {
 
   /* FIRE */
   TEST_RUN(test_fire_burst_budget_independent);
-  TEST_RUN(test_fire_burst_on_versus_off);
+  TEST_RUN(test_fire_burst_reads_host_and_snapshot);
   TEST_RUN(test_fire_burst_wiring_by_channel);
   TEST_RUN(test_fire_burst_wiring_recheck);
   TEST_RUN(test_fire_burst_snapshot_refused);

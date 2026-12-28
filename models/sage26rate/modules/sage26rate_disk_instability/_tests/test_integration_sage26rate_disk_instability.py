@@ -5,10 +5,11 @@ sage26rate_disk_instability - Integration Test
 Validates the disk instability module through one real Mimic run on the committed test trees, in a
 pipeline that supplies the disks an instability needs.
 
-The supply pipeline (CGMrecipeOn 0, SFprescription 0): infall supplies the hot gas, cooling the
-cold gas, and the star-formation chain the stellar disk; sage26rate_disk_instability then moves the
-stars of unstable disks to the bulge. Disk instability alone would act on empty galaxies and write
-zeros, so no case runs it that way. The run is configured once and shared by the cases.
+The supply pipeline: infall supplies the gas to each central's hot or CGM reservoir by its regime,
+cooling the cold gas, star formation the stellar disk and the yield its metals;
+sage26rate_disk_instability then moves the stars of unstable disks to the bulge. Disk instability
+alone would act on empty galaxies and write zeros, so no case runs it that way. The run is
+configured once and shared by the cases.
 
 Test cases:
   - test_property_values_physical: the run reports no memory leak; unstable disks occur (some rows
@@ -41,49 +42,38 @@ from framework import (  # noqa: E402
 
 RUNS = SharedRuns()
 
-# The gas supply and the star-formation chain, then the disk instability and the metal yield that
-# gives the stars, and so the bulge, their metals
+# The gas supply, star formation and the metal yield that gives the stars, and so the bulge, their
+# metals, then the disk instability
 SUPPLY_PHASES = {
     "pre_timestep": [
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
         ("sage26rate_reionization", "process_full_halo"),
+        ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
-    "galaxy_physics": [
-        ("sage26rate_apply_infall", "process_full_halo"),
-        ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage26rate_apply_cooling", "process_by_galaxy"),
-        ("sage26rate_calculate_star_formation", "process_by_galaxy"),
-        ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
-        ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
-        ("sage26rate_disk_instability", "process_by_galaxy"),
-        ("sage26rate_apply_metal_enrichment", "process_by_galaxy"),
+    "flows": [
+        ("sage26rate_infall", "process_rates"),
+        ("sage26rate_cooling", "process_rates"),
+        ("sage26rate_star_formation", "process_rates"),
+        ("sage26rate_metal_yield", "process_rates"),
     ],
+    "galaxy_physics": [("sage26rate_disk_instability", "process_by_galaxy")],
     "satellite_mergers": [],
     "post_timestep": [],
 }
 SUPPLY_PARAMS = {
-    "BulgeSizeOn": 0,
     "StarFormingDiskFactor": 3.0,
-    "SFprescription": 0,
-    "CGMrecipeOn": 0,
+    "MShockMsun": 6.0e11,
+    "RadioModeEfficiency": 0.0584,
     "GlobalBaryonFraction": 0.17,
     "Reionization_z0": 8.0,
     "Reionization_zr": 7.0,
-    "H2RadialIntegrationOn": 1,
-    "H2RadialNBins": 25,
-    "H2RadialRMaxFactor": 5.0,
     "SfrEfficiency": 0.02,
+    "EnhancedSFEfficiency": 0.2,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
-    "ReionizationOn": 1,
-    "SupernovaRecipeOn": 1,
-    "DiskInstabilityOn": 1,
-    "DarkSAGEMode": 0,
-    "DustySAGEMode": 0,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
-    "FIREmodeOn": 0,
     "RecycleFraction": 0.43,
     "Yield": 0.025,
     "FracZleaveDisk": 0.0,

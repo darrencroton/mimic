@@ -2,9 +2,9 @@ module:
   name: sage26rate_prepare_infall_budget
   description: >-
     Prepares the per-halo infall budget: consolidates satellite ejected gas and ICS to the central,
-    then computes cosmological gas infall; stores result in InfallingGas. With CGMrecipeOn 1
-    satellites keep their CGM and the central migrates its own gas between its hot and CGM
-    reservoirs by its Regime; with CGMrecipeOn 0 the group's CGM goes to the central's hot gas
+    then computes cosmological gas infall; stores result in InfallingGas. The
+    satellites keep their CGM, and the central migrates its own gas between its hot and CGM
+    reservoirs by its Regime
 
   supported_processing_modes: [process_full_halo]
 
@@ -28,10 +28,9 @@ module:
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
-      - Regime          # read (CGMrecipeOn 1): the central's regime selects its migration
+      - Regime          # read: the central's regime selects its migration
     parameters:
       - GlobalBaryonFraction
-      - CGMrecipeOn     # required: 0 or 1
 
   tests:
     unit: _tests/test_unit_sage26rate_prepare_infall_budget.c

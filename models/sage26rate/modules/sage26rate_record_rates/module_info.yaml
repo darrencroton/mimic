@@ -1,0 +1,54 @@
+module:
+  name: sage26rate_record_rates
+  description: >-
+    Writes a galaxy's output rates once per snapshot: star formation, supernova outflow, cooling,
+    radio-mode heating and accretion from the masses the rate laws and the bursts moved, and the
+    mass loading, the molecular and atomic gas and the cooling rate, times and radius from the laws
+    at the end of the interval
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - Mvir
+      - Rvir
+      - Vvir
+      - dT
+      - Regime                    # read: selects the reservoir tcool, tff and RcoolToRvir describe
+      - HotGas
+      - MetalsHotGas
+      - CGMgas
+      - MetalsCGMgas
+      - BlackHoleMass
+      - ColdGas
+      - StellarMass
+      - BulgeMass
+      - DiskScaleRadius
+      - DiscStarsFormed
+      - ReheatedGas
+      - CooledGas
+      - RadioModeAccretedGas
+      - StarFormationRate         # read as the rate of the bursts, written with the disc's added
+      - MassLoading
+      - H2gas
+      - H1gas
+      - Cooling
+      - Heating
+      - RadioModeBHaccretionMass
+      - SupernovaOutflowRate      # read as the mass the bursts reheated, written as a rate
+      - CoolingRate
+      - mdot_cool
+      - mdot_stream
+      - tcool
+      - tff
+      - RcoolToRvir
+    parameters:
+      - RecycleFraction
+
+  tests:
+    unit: _tests/test_unit_sage26rate_record_rates.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

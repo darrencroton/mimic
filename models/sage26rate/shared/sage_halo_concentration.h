@@ -1,19 +1,16 @@
 /**
  * @file    sage_halo_concentration.h
- * @brief   SAGE26's NFW halo concentration for ConcentrationOn 0 and 3: the Vmax/Vvir inversion,
- *          the dispatch on the galaxy's current Vmax and Vvir and the ConcentrationOn validator
+ * @brief   SAGE26's NFW halo concentration: the Vmax/Vvir inversion of the galaxy's current Vmax
+ *          and Vvir
  *
  * Implements SAGE26's concentration_from_vmax_vvir, which inverts
  * (Vmax / Vvir)^2 = A c / mu(c), mu(c) = ln(1 + c) - c / (1 + c), by a fixed 60-step bisection on
  * [NFW_C_MIN, 200], NFW_C_MIN = 2.1626 being where A c / mu(c) has its minimum (about 0.99997),
  * so the bracket holds only the rising branch: every ratio_sq from 1 to f(200) (about 10.04) has
- * one root in it, and a larger one has none and saturates at 200; and get_halo_concentration for
- * the two modes the package supports, as SAGE26 calls it at progenitor joining: ConcentrationOn 0
- * returns 0, and ConcentrationOn 3 inverts the galaxy's current Vmax/Vvir. SAGE26 sets Type = 0
- * before the call, so its mode-3 branch for a galaxy of another Type (the infall-frozen
- * infallVmax/infallVvir) is never reached there, a former satellite included. Modes 1 (the Ishiyama
- * et al. 2021 table), 2 (Vmax/Vvir for every Type) and 4 (DarkSage's concentration) are not
- * supported and are refused by mimic_sage_validate_concentration_on.
+ * one root in it, and a larger one has none and saturates at 200; and get_halo_concentration as
+ * SAGE26 calls it at progenitor joining, inverting the galaxy's current Vmax/Vvir. SAGE26 sets
+ * Type = 0 before the call, so its branch for a galaxy of another Type (the infall-frozen
+ * infallVmax/infallVvir) is never reached there, a former satellite included.
  *
  * Each helper takes its inputs as arguments and reads no module state. The caller narrows each
  * core-owned double velocity to the float SAGE26 holds.
@@ -33,13 +30,6 @@
 
 #include <math.h>
 #include <stddef.h>
-
-#include "error.h"
-
-/** ConcentrationOn 0: no concentration */
-#define MIMIC_SAGE_CONCENTRATION_OFF 0
-/** ConcentrationOn 3: the Vmax/Vvir inversion of the new FoF central's current velocities */
-#define MIMIC_SAGE_CONCENTRATION_VMAX_VVIR 3
 
 /* SAGE26's literal 0.21621 (its comments say 0.2162) */
 #define MIMIC_SAGE_CONCENTRATION_A 0.21621
@@ -69,47 +59,18 @@ struct MimicSageConcentrationLocals {
 };
 
 /**
- * @brief The velocity pair the ConcentrationOn 3 dispatch passes to the inversion
+ * @brief The velocity pair get_halo_concentration passes to the inversion
  */
 struct MimicSageConcentrationPair {
   double vmax; /**< The galaxy's current float Vmax widened to double */
   double vvir; /**< The galaxy's current float Vvir widened to double */
 };
 
-/**
- * @brief The locals of one get_halo_concentration call, for the tests
- *
- * With ConcentrationOn 0 nothing is formed: pair_absent is 1 and the inversion's locals report
- * an early return with nothing formed.
- */
+/** @brief The locals of one get_halo_concentration call, for the tests */
 struct MimicSageHaloConcentrationLocals {
-  int pair_absent;                               /**< 1 when no pair was formed (mode 0) */
   struct MimicSageConcentrationPair pair;        /**< The pair inverted */
   struct MimicSageConcentrationLocals inversion; /**< The inversion's locals */
 };
-
-/**
- * @brief Refuse a ConcentrationOn the package does not support, naming the parameter
- *
- * The package supports SAGE26's modes 0 (off) and 3 (the Vmax/Vvir inversion). Mode 1 (the
- * Ishiyama et al. 2021 table), mode 2 (Vmax/Vvir for every Type) and mode 4 (DarkSage's
- * concentration) are not supported; there is no fallback default.
- *
- * @param module_name  The calling module, for the error message
- * @param value        The loaded ConcentrationOn
- * @return 0 for 0 or 3; -1 (with an error naming the parameter) otherwise
- */
-static inline int mimic_sage_validate_concentration_on(const char *module_name, const int value) {
-  if (value != MIMIC_SAGE_CONCENTRATION_OFF && value != MIMIC_SAGE_CONCENTRATION_VMAX_VVIR) {
-    ERROR_LOG("%s: ConcentrationOn = %d is not supported: the package supports only 0 (no "
-              "concentration) and 3 (the Vmax/Vvir inversion); "
-              "modes 1 (Ishiyama et al. 2021 table), 2 and 4 (DarkSage's concentration) are not "
-              "supported",
-              module_name, value);
-    return -1;
-  }
-  return 0;
-}
 
 /**
  * @brief Set the inversion's locals to "nothing evaluated, nothing formed"
@@ -193,43 +154,25 @@ mimic_sage_concentration_from_vmax_vvir(const double vmax, const double vvir,
 }
 
 /**
- * @brief SAGE26's get_halo_concentration for ConcentrationOn 0 and 3
+ * @brief SAGE26's get_halo_concentration at progenitor joining
  *
- * Mode 3 inverts the galaxy's current Vmax and Vvir, each float widened to double separately. The
- * redshift SAGE26 passes is not read by either mode. Any other mode returns NaN: the caller
- * validates ConcentrationOn first (mimic_sage_validate_concentration_on).
+ * Inverts the galaxy's current Vmax and Vvir, each float widened to double separately. The redshift
+ * SAGE26 passes is not read.
  *
- * @param concentration_on  ConcentrationOn, 0 or 3
- * @param vmax              The galaxy's float Vmax
- * @param vvir              The galaxy's float Vvir
- * @param locals            Receives SAGE26's locals; may be NULL
+ * @param vmax    The galaxy's float Vmax
+ * @param vvir    The galaxy's float Vvir
+ * @param locals  Receives SAGE26's locals; may be NULL
  * @return The concentration as the double SAGE26 returns; the caller stores it as a float
  */
 static inline double
-mimic_sage_get_halo_concentration(const int concentration_on, const float vmax, const float vvir,
+mimic_sage_get_halo_concentration(const float vmax, const float vvir,
                                   struct MimicSageHaloConcentrationLocals *locals) {
-  struct MimicSageConcentrationLocals *inversion = locals != NULL ? &locals->inversion : NULL;
   if (locals != NULL) {
-    locals->pair_absent = 1;
-    locals->pair.vmax = NAN;
-    locals->pair.vvir = NAN;
-    mimic_sage_concentration_locals_reset(inversion);
-  }
-
-  // Mode 0 returns 0
-  if (concentration_on == MIMIC_SAGE_CONCENTRATION_OFF) {
-    return 0.0;
-  }
-  if (concentration_on != MIMIC_SAGE_CONCENTRATION_VMAX_VVIR) {
-    return NAN;
-  }
-
-  if (locals != NULL) {
-    locals->pair_absent = 0;
     locals->pair.vmax = vmax;
     locals->pair.vvir = vvir;
   }
-  return mimic_sage_concentration_from_vmax_vvir(vmax, vvir, inversion);
+  return mimic_sage_concentration_from_vmax_vvir(vmax, vvir,
+                                                 locals != NULL ? &locals->inversion : NULL);
 }
 
 #endif /* MIMIC_SHARED_SAGE_HALO_CONCENTRATION_H */

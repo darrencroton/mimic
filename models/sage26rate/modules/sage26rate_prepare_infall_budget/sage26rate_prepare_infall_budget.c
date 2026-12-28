@@ -6,17 +6,11 @@
  * Implements SAGE26's infall_recipe: sums every galaxy's baryons in the FoF group (CGM included),
  * surrenders the satellites' ejected gas and ICS (with its assembly history) to the central,
  * computes the infall budget HaloBaryonFraction * Mvir minus those baryons, and applies SAGE26's
- * consolidation clamps in its order. Stores the budget in InfallingGas for sage26rate_apply_infall.
- * The required parameter CGMrecipeOn selects the CGM handling:
- *
- *   CGMrecipeOn 0: the satellites' CGM is zeroed and the FoF group's CGM totals
- *     are added to the central's hot gas.
- *   CGMrecipeOn 1: the satellites keep their CGM, which is never added to the
- *     central; the central migrates only its own gas by its Regime, set this snapshot by
- *     sage26rate_determine_regime: Regime 0 folds its hot pair into its CGM pair, any other
- *     its CGM pair into its hot pair, after the budget.
- *
- * The central's CGM safety checks follow in SAGE26's order either way.
+ * consolidation clamps in its order. Stores the budget in InfallingGas for sage26rate_infall.
+ * The satellites keep their CGM, which is never added to the central; the central migrates only its
+ * own gas by its Regime, set this snapshot by sage26rate_determine_regime: Regime 0 folds its hot
+ * pair into its CGM pair, any other its CGM pair into its hot pair, after the budget. The central's
+ * CGM safety checks follow in SAGE26's order.
  *
  * Reference: Croton et al. (2006, 2016)
  *
@@ -41,13 +35,7 @@
 // MODULE PARAMETERS
 // ============================================================================
 
-#define MODULE_NAME "sage26rate_prepare_infall_budget"
-
 static double GLOBAL_BARYON_FRAC;
-
-/* SAGE26's CGMrecipeOn (0 hot-gas routing, 1 regime-aware CGM routing), required and
- * checked at init */
-static int CGM_RECIPE_ON;
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -70,7 +58,6 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
   double tot_ICS = 0.0;
   double tot_ICSMetals = 0.0;
   double tot_CGMgas = 0.0;
-  double tot_MetalsCGMgas = 0.0;
 
   struct GalaxyData *central = halos[central_idx].galaxy;
 
@@ -91,11 +78,9 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
     tot_ICS += gal->ICS;
     tot_ICSMetals += gal->MetalsICS;
     tot_CGMgas += gal->CGMgas;
-    tot_MetalsCGMgas += gal->MetalsCGMgas;
 
     if (i != central_idx) {
-      // Satellites surrender ejected gas and ICS (and CGM only with CGMrecipeOn 0); hot gas is
-      // not consolidated
+      // Satellites surrender ejected gas and ICS; hot gas and CGM are not consolidated
       gal->EjectedGas = gal->MetalsEjectedGas = 0.0;
 
       // A satellite carrying ICS was a former group central: its ICS and its assembly history go
@@ -111,12 +96,6 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
         gal->ICS_sum_mt = 0.0f;
       }
       gal->ICS = gal->MetalsICS = 0.0;
-
-      // With CGMrecipeOn 1 a satellite keeps its CGM, neither zeroed nor given to the central;
-      // otherwise it is zeroed here
-      if (CGM_RECIPE_ON != MIMIC_SAGE_CGM_RECIPE_ON) {
-        gal->CGMgas = gal->MetalsCGMgas = 0.0;
-      }
     }
   }
 
@@ -143,26 +122,19 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
     central->MetalsEjectedGas = 0.0;
   }
 
-  if (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON) {
-    // The FoF CGM totals, which include the satellites' kept CGM, are not given to the central
-    if (central->Regime == MIMIC_SAGE_REGIME_CGM) {
-      // CGM-regime central: its hot gas folds into its CGM
-      central->CGMgas += central->HotGas;
-      central->MetalsCGMgas += central->MetalsHotGas;
-      central->HotGas = 0.0;
-      central->MetalsHotGas = 0.0;
-    } else {
-      // Hot-regime central: its CGM folds into its hot gas
-      central->HotGas += central->CGMgas;
-      central->MetalsHotGas += central->MetalsCGMgas;
-      central->CGMgas = 0.0;
-      central->MetalsCGMgas = 0.0;
-    }
+  // The FoF CGM total, which includes the satellites' kept CGM, is not given to the central
+  if (central->Regime == MIMIC_SAGE_REGIME_CGM) {
+    // CGM-regime central: its hot gas folds into its CGM
+    central->CGMgas += central->HotGas;
+    central->MetalsCGMgas += central->MetalsHotGas;
+    central->HotGas = 0.0;
+    central->MetalsHotGas = 0.0;
   } else {
-    // With CGMrecipeOn 0 the group's CGM totals go to the central's hot gas and its CGMgas is not
-    // cleared
-    central->HotGas += tot_CGMgas;
-    central->MetalsHotGas += tot_MetalsCGMgas;
+    // Hot-regime central: its CGM folds into its hot gas
+    central->HotGas += central->CGMgas;
+    central->MetalsHotGas += central->MetalsCGMgas;
+    central->CGMgas = 0.0;
+    central->MetalsCGMgas = 0.0;
   }
 
   // Safety checks on the central's CGM, in SAGE26's order: metals capped to gas, then a
@@ -204,12 +176,6 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
 // ============================================================================
 
 int sage26rate_prepare_infall_budget_init(void) {
-  /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
-
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("GlobalBaryonFraction", GLOBAL_BARYON_FRAC, 0.0, 1.0,
                                     "cosmic baryon fraction must be physical");
 
@@ -228,7 +194,6 @@ int sage26rate_prepare_infall_budget_init(void) {
 
   VERBOSE_LOG("SAGE prepare infall budget module initialized");
   VERBOSE_LOG("  GlobalBaryonFraction = %.4f", GLOBAL_BARYON_FRAC);
-  VERBOSE_LOG("  CGMrecipeOn = %d", CGM_RECIPE_ON);
 
   return 0;
 }
@@ -250,8 +215,8 @@ int sage26rate_prepare_infall_budget_process(struct ModuleContext *ctx, struct H
     return -1;
   }
 
-  /* -1.0 sentinel: sage26rate_reionization is not configured (SAGE26 ReionizationOn 0,
-   * whose modifier is 1.0), so the fraction is the global one. */
+  /* -1.0 sentinel: sage26rate_reionization is not configured, so nothing suppresses the infall and
+   * the fraction is the global one. */
   if (halos[central_idx].galaxy->HaloBaryonFraction == -1.0) {
     halos[central_idx].galaxy->HaloBaryonFraction = GLOBAL_BARYON_FRAC;
   }

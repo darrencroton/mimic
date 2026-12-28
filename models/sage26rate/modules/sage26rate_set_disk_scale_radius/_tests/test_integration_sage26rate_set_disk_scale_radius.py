@@ -4,8 +4,8 @@ SAGE26 Set Disk Scale Radius Module - Integration Test
 
 Validates: DiskScaleRadius on real halos against the Mo, Mao & White (1998) formula
 
-This test validates the sage26rate_set_disk_scale_radius module in a one-module pipeline
-(BulgeSizeOn 0), the only configuration it needs:
+This test validates the sage26rate_set_disk_scale_radius module in a one-module pipeline,
+the only configuration it needs:
 - The run completes without memory leaks and DiskScaleRadius is finite and non-negative
 - For FoF centrals DiskScaleRadius equals |J| / (1.414^2 * Vvir), the closed form of
   (lambda / 1.414) * Rvir with lambda = |J| / (1.414 * Vvir * Rvir), computed from the
@@ -37,14 +37,14 @@ from framework import (
 
 RUNS = SharedRuns()
 
-# The module alone in pre_timestep; BulgeSizeOn 0 is its required parameter
+# The module alone in pre_timestep; it reads no parameter
 PIPELINE = {
     "pre_timestep": [("sage26rate_set_disk_scale_radius", "process_full_halo")],
     "galaxy_physics": [],
     "satellite_mergers": [],
     "post_timestep": [],
 }
-PARAMS = {"BulgeSizeOn": 0, "DarkSAGEMode": 0}
+PARAMS = {}
 
 # The truncated literal SAGE26 uses in place of sqrt(2); sqrt(2) itself shifts every radius by 3e-4
 SQRT_REPLACEMENT = 1.414

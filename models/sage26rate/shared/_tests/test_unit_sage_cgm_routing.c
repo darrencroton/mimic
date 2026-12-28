@@ -3,18 +3,15 @@
  * @brief   Unit tests of SAGE26's regime-aware hot-phase deposits (shared/sage_cgm_routing.h)
  *
  * SAGE26's add_metals_to_hot_reservoir and add_gas_to_hot_reservoir deposit into the CGM pair
- * when CGMrecipeOn is 1 and the receiving galaxy's Regime is 0, and into the hot pair
- * otherwise. Every input and deposit is a short binary fraction, so each sum is exact and each
- * expectation is a literal.
+ * when the receiving galaxy's Regime is 0, and into the hot pair otherwise. Every input and deposit
+ * is a short binary fraction, so each sum is exact and each expectation is a literal.
  *
  * - test_metals_helper_selected_field: mimic_sage_add_metals_to_hot_reservoir adds to exactly
- *   MetalsCGMgas at (CGMrecipeOn 1, Regime 0) and to exactly MetalsHotGas at (1, Regime 1) and
- *   (0, Regime 0); every other field unchanged;
+ *   MetalsCGMgas at Regime 0 and to exactly MetalsHotGas at Regime 1; every other field unchanged;
+ *   it stops at the gas of that reservoir and returns the metals that found no carrier;
  * - test_gas_helper_selected_pair: mimic_sage_add_gas_to_hot_reservoir adds gas and metals to
- *   exactly the CGM pair at (1, Regime 0) and to the hot pair at (1, Regime 1) and (0, Regime 0);
- *   every other field unchanged;
- * - test_selection_and_validator: mimic_sage_cgm_reservoir_selected is CGMrecipeOn 1 && Regime 0,
- *   and mimic_sage_validate_cgm_recipe_on accepts 0 and 1 only.
+ *   exactly the CGM pair at Regime 0 and to the hot pair at Regime 1; every other field unchanged;
+ * - test_selection: mimic_sage_cgm_reservoir_selected selects the CGM pair at Regime 0 only.
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -50,29 +47,35 @@ static int holds(const struct GalaxyData *g, const double hot, const double meta
          g->MetalsCGMgas == metals_cgm && g->ColdGas == 0.75f && g->EjectedGas == 0.5f;
 }
 
-/** The three configurations: (CGMrecipeOn, Regime) and whether the CGM pair is selected */
+/** The two regimes, and whether the CGM pair is selected */
 static const struct {
-  int cgm_recipe_on;
   int regime;
   int selects_cgm;
-} RUNS[] = {{1, 0, 1}, {1, 1, 0}, {0, 0, 0}};
+} RUNS[] = {{0, 1}, {1, 0}};
 
 #define NUM_RUNS ((int)(sizeof(RUNS) / sizeof(RUNS[0])))
 
 /**
  * @test    test_metals_helper_selected_field
- * @brief   The metals deposit 0.0625 reaches exactly the selected metals field
+ * @brief   The metals deposit 0.0625 reaches exactly the selected metals field; a deposit of 4
+ * fills the selected gas and the rest, 4 less its metal-free gas, comes back
  */
 int test_metals_helper_selected_field(void) {
   for (int k = 0; k < NUM_RUNS; k++) {
     struct GalaxyData g = make_galaxy(RUNS[k].regime);
-    mimic_sage_add_metals_to_hot_reservoir(&g, RUNS[k].cgm_recipe_on, 0.0625);
+    const double returned = mimic_sage_add_metals_to_hot_reservoir(&g, 0.0625);
     const int ok = RUNS[k].selects_cgm ? holds(&g, 2.0f, 0.25f, 1.5f, 0.1875f)
                                        : holds(&g, 2.0f, 0.3125f, 1.5f, 0.125f);
-    printf("\n  CGMrecipeOn %d, Regime %d: hot %g / %g, CGM %g / %g", RUNS[k].cgm_recipe_on,
-           RUNS[k].regime, (double)g.HotGas, (double)g.MetalsHotGas, (double)g.CGMgas,
-           (double)g.MetalsCGMgas);
-    TEST_ASSERT(ok, "the metals must reach exactly the selected field, every other unchanged");
+    printf("\n  Regime %d: hot %g / %g, CGM %g / %g", RUNS[k].regime, (double)g.HotGas,
+           (double)g.MetalsHotGas, (double)g.CGMgas, (double)g.MetalsCGMgas);
+    TEST_ASSERT(ok && returned == 0.0,
+                "the metals must reach exactly the selected field, every other unchanged");
+
+    g = make_galaxy(RUNS[k].regime);
+    const double uncarried = mimic_sage_add_metals_to_hot_reservoir(&g, 4.0);
+    const int filled = RUNS[k].selects_cgm ? holds(&g, 2.0, 0.25, 1.5, 1.5) && uncarried == 2.625
+                                           : holds(&g, 2.0, 2.0, 1.5, 0.125) && uncarried == 2.25;
+    TEST_ASSERT(filled, "the metals must stop at the selected gas and the rest be returned");
   }
   return TEST_PASS;
 }
@@ -84,12 +87,11 @@ int test_metals_helper_selected_field(void) {
 int test_gas_helper_selected_pair(void) {
   for (int k = 0; k < NUM_RUNS; k++) {
     struct GalaxyData g = make_galaxy(RUNS[k].regime);
-    mimic_sage_add_gas_to_hot_reservoir(&g, RUNS[k].cgm_recipe_on, 0.5, 0.0625);
+    mimic_sage_add_gas_to_hot_reservoir(&g, 0.5, 0.0625);
     const int ok = RUNS[k].selects_cgm ? holds(&g, 2.0f, 0.25f, 2.0f, 0.1875f)
                                        : holds(&g, 2.5f, 0.3125f, 1.5f, 0.125f);
-    printf("\n  CGMrecipeOn %d, Regime %d: hot %g / %g, CGM %g / %g", RUNS[k].cgm_recipe_on,
-           RUNS[k].regime, (double)g.HotGas, (double)g.MetalsHotGas, (double)g.CGMgas,
-           (double)g.MetalsCGMgas);
+    printf("\n  Regime %d: hot %g / %g, CGM %g / %g", RUNS[k].regime, (double)g.HotGas,
+           (double)g.MetalsHotGas, (double)g.CGMgas, (double)g.MetalsCGMgas);
     TEST_ASSERT(ok,
                 "the gas and metals must reach exactly the selected pair, every other unchanged");
   }
@@ -97,18 +99,13 @@ int test_gas_helper_selected_pair(void) {
 }
 
 /**
- * @test    test_selection_and_validator
- * @brief   The selection is CGMrecipeOn 1 && Regime 0; only 0 and 1 are valid
+ * @test    test_selection
+ * @brief   The CGM pair is selected at Regime 0, the hot pair at any other
  */
-int test_selection_and_validator(void) {
-  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(1, 0) == 1, "CGMrecipeOn 1, Regime 0: CGM");
-  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(1, 1) == 0, "CGMrecipeOn 1, Regime 1: hot");
-  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(1, -1) == 0, "CGMrecipeOn 1, Regime -1: hot");
-  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(0, 0) == 0, "CGMrecipeOn 0, Regime 0: hot");
-  TEST_ASSERT(mimic_sage_validate_cgm_recipe_on("test", 0) == 0, "0 is valid");
-  TEST_ASSERT(mimic_sage_validate_cgm_recipe_on("test", 1) == 0, "1 is valid");
-  TEST_ASSERT(mimic_sage_validate_cgm_recipe_on("test", 2) != 0, "2 is refused");
-  TEST_ASSERT(mimic_sage_validate_cgm_recipe_on("test", -1) != 0, "-1 is refused");
+int test_selection(void) {
+  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(0) == 1, "Regime 0: CGM");
+  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(1) == 0, "Regime 1: hot");
+  TEST_ASSERT(mimic_sage_cgm_reservoir_selected(-1) == 0, "Regime -1: hot");
   return TEST_PASS;
 }
 
@@ -121,7 +118,7 @@ int main(void) {
 
   TEST_RUN(test_metals_helper_selected_field);
   TEST_RUN(test_gas_helper_selected_pair);
-  TEST_RUN(test_selection_and_validator);
+  TEST_RUN(test_selection);
 
   TEST_SUMMARY();
   return TEST_RESULT();

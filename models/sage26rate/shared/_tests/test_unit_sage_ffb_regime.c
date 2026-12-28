@@ -1,7 +1,6 @@
 /**
  * @file    test_unit_sage_ffb_regime.c
- * @brief   Tests of shared/sage_ffb_regime.h, SAGE26's FFB threshold and fraction, and the
- *          EnhancedStarFormationOn validator
+ * @brief   Tests of shared/sage_ffb_regime.h, SAGE26's FFB threshold and fraction
  *
  * Every expectation is derived independently of the helpers: literal inputs whose result is
  * exact, or SAGE26's expressions written in this file with their operand order, never by calling
@@ -14,7 +13,6 @@
  *   guards (NaN), an infinite one gives exactly 1
  * - test_fraction_inline: the fraction across the sigmoid equals SAGE26's expression written
  *   here, and Mvir equal to the threshold gives exactly 0.5 (at three redshifts)
- * - test_validator: EnhancedStarFormationOn 0 and 1 are accepted; 2, 3 and -1 refused, naming it
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -176,32 +174,6 @@ int test_fraction_inline(void) {
   return TEST_PASS;
 }
 
-/**
- * @test    test_validator
- * @brief   EnhancedStarFormationOn 0 and 1 are accepted; 2 (BK25, not supported), 3 and -1
- *          are refused, naming the parameter
- */
-int test_validator(void) {
-  TEST_ASSERT(mimic_sage_validate_enhanced_star_formation_on("test", 0) == 0, "0 is supported");
-  TEST_ASSERT(mimic_sage_validate_enhanced_star_formation_on("test", 1) == 0, "1 is supported");
-  const int refused[] = {2, 3, -1};
-  for (size_t k = 0; k < sizeof(refused) / sizeof(refused[0]); k++) {
-    FILE *capture = tmpfile();
-    FILE *old_out = capture != NULL ? set_log_output(capture) : NULL;
-    const int status = mimic_sage_validate_enhanced_star_formation_on("test", refused[k]);
-    const char *log = "";
-    if (capture != NULL) {
-      set_log_output(old_out);
-      log = read_captured_log(capture);
-      fclose(capture);
-    }
-    printf("\n  EnhancedStarFormationOn %d: %d", refused[k], status);
-    TEST_ASSERT(status != 0, "an unsupported value must be refused");
-    TEST_ASSERT(strstr(log, "EnhancedStarFormationOn") != NULL, "the refusal must name it");
-  }
-  return TEST_PASS;
-}
-
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -214,7 +186,6 @@ int main(void) {
   TEST_RUN(test_threshold_inline);
   TEST_RUN(test_fraction_guards);
   TEST_RUN(test_fraction_inline);
-  TEST_RUN(test_validator);
 
   TEST_SUMMARY();
   return TEST_RESULT();

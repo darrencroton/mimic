@@ -6,7 +6,7 @@
  * SAGE26's grow_black_hole, through both trigger channels (the disk instability's gas branch and
  * the merger event).
  *
- * Most cases run the module at SFprescription 0 and CGMrecipeOn 0. The tables are exact: every
+ * The tables are exact: every
  * expected accretion is a literal computed by hand from BlackHoleGrowthRate * trigger /
  * (1 + (280 / Vvir)^2) * ColdGas, never from the code under test.
  *
@@ -17,6 +17,9 @@
  *   - test_accretion_formula: rows over Vvir (below, at and above 280 km/s), growth rate, the cap
  *     at ColdGas (accretion above the cold gas) and a negative cold-metal reservoir floored at 0
  *     after a real accretion, at QuasarModeEfficiency 0 so the wind leaves the rows alone
+ *   - test_accretion_empties_the_cold_gas: an accretion of all the cold gas, by either channel,
+ *     leaves no metals behind, though they are chosen so that removing them at the cold gas's
+ *     metallicity rounds above zero
  *   - test_per_event_zero_ratio_accretes_nothing: a zero-ratio merger runs grow_black_hole, which
  *     still floors a negative MetalsColdGas
  *   - test_no_triggers: a zero instability trigger does not run grow_black_hole (it leaves a
@@ -25,28 +28,25 @@
  *     growth), for the instability channel and the merger event
  *   - test_per_event_refuses_invalid_event_time: a merger event whose target holds a negative or
  *     non-finite MergerEventTime is refused with an error naming source and target, writing
- *     nothing; 0 is accepted; with AGNrecipe 0 the time is not read, so a NaN is not refused
+ *     nothing; 0 is accepted
  *   - test_quasar_burst_time_channels: TimeOfLastQuasarBurst is -1 at creation and survives the
  *     per-snapshot reset (MergerEventTime does not); the instability channel stores the float of
  *     the substep's lookback time from the unstable row's own dT, the merger channel the float of
  *     the target's MergerEventTime, each bit for bit against the expression written in the test
  *     with values for which a wrong dT or substep gives another float; a zero accretion leaves the
  *     earlier value
- *   - test_hydrogen_clamp_within_hydrogen: SFprescription 1 caps H2gas at 0.74 of the cold gas the
- *     accretion leaves and H1gas at what the float H2gas leaves of it, so their sum fits
- *   - test_hydrogen_cap_off_prescription_zero: SFprescription 0 leaves H2gas and H1gas alone
+ *   - test_hydrogen_clamp_within_hydrogen: H2gas is capped at 0.74 of the cold gas the accretion
+ *     leaves and H1gas at what the float H2gas leaves of it, so their sum fits
  *   - test_emptying_wind_zeroes_hydrogen: a wind that ejects the whole cold gas sets H2gas and
- *     H1gas to 0 under SFprescription 0 and 1, including a case whose clamp leaves both positive
- *     before the wind
- *   - test_hydrogen_cap_module_wiring: each channel passes the module's SFprescription to the
- *     growth (0 leaves the hydrogen alone, 1 clamps it)
- *   - test_cgm_wind_energy_tests: CGMrecipeOn 1 against 0 on the same input, through both channels
+ *     H1gas to 0, including a case whose clamp leaves both positive before the wind
+ *   - test_hydrogen_cap_module_wiring: the growth of each channel clamps the hydrogen
+ *   - test_cgm_wind_energy_tests: both regimes on the same input, through both channels
  *     (the instability and the merger event): the wind's cold test and its second test on the
- *     WIND HOST's CGM pair (host Regime 0) or hot pair (Regime 1, or CGMrecipeOn 0), ejecting both,
+ *     WIND HOST's CGM pair (host Regime 0) or hot pair (Regime 1), ejecting both,
  *     only the cold gas (the original cold binding energy in the second test) or nothing; the FoF
  *     central always holds the other Regime and is untouched; the unselected pair unchanged
- *   - test_agn_recipe_channels: AGNrecipe 0 grows no black hole in either channel, AGNrecipe 2
- *     grows it by the exact accretion in the same setup
+ *   - test_growth_in_both_channels: the merger event and the instability each grow the black hole
+ *     by the exact accretion in the same setup
  *   - test_module_initialization: module_system_init accepts the module in its by-galaxy phase
  *
  * The hydrogen-clamp cases write the clamp's expectation in the test from the double bound.
@@ -73,6 +73,7 @@
 #include <math.h>
 
 /* Shared sage26rate test fixture boilerplate (counters, config reset, module registration) */
+#include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
 #include "shared/sage_agn_physics.h"
 
@@ -149,19 +150,6 @@ static void setup_test_parameters(double growth_rate, double quasar_efficiency) 
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", quasar_efficiency);
 
   MimicConfig.NumModelParams = idx;
-  /* The module's required SFprescription */
-  add_test_sf_prescription_parameters(SAGE26RATE_TEST_KEYS_QUASAR_MODULE);
-  add_test_cgm_recipe_parameter();                          /* CGMrecipeOn: 0, required */
-  sage26rate_test_append_model_parameter("AGNrecipe", "2"); /* required: 0 or 2 */
-}
-
-/** @brief Set the parameter list's `name` (setup_test_parameters adds it) to `value` */
-static void set_model_parameter(const char *name, const char *value) {
-  for (int i = 0; i < MimicConfig.NumModelParams; i++) {
-    if (strcmp(MimicConfig.ModelParams[i].param_name, name) == 0) {
-      snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
-    }
-  }
 }
 
 /**
@@ -355,6 +343,42 @@ int test_accretion_formula(void) {
   }
   check_memory_leaks();
   TEST_ASSERT(ok, "each row's accretion, cold gas and cold metals must match its hand calculation");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_accretion_empties_the_cold_gas
+ * @brief   The black hole that takes all of the cold gas takes all of its metals
+ *
+ * A trigger of 1e4 asks for more than the cold gas, and QuasarModeEfficiency 0 leaves no wind.
+ */
+int test_accretion_empties_the_cold_gas(void) {
+  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+  init_memory_system(0);
+  for (int channel = 0; channel < 2; channel++) { /* 0 the instability, 1 the merger event */
+    const char *name = channel == 0 ? "instability" : "merger event";
+    reset_config();
+    setup_test_parameters(0.01, 0.0);
+    CASE_ASSERT(sage26rate_quasar_mode_init() == 0, name, "init succeeds");
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, RESIDUE_GAS, RESIDUE_METALS, 0.0, 0.0, 0.0);
+    struct ModuleContext ctx;
+    setup_test_context(&ctx);
+    const struct ModuleEvent event = merger_event(1.0e4);
+    if (channel == 0) {
+      gal.UnstableDiskGasFraction = 1.0e4;
+    } else {
+      ctx.active_event = &event;
+    }
+    CASE_ASSERT(sage26rate_quasar_mode_process(&ctx, &halo, 1) == 0, name, "the module runs");
+    CASE_ASSERT(gal.BlackHoleMass == RESIDUE_GAS, name, "the black hole takes all of the gas");
+    CASE_ASSERT(gal.ColdGas == 0.0 && gal.MetalsColdGas == 0.0, name,
+                "the emptied cold gas holds no metals");
+    CASE_ASSERT(gal.EjectedGas == 0.0 && gal.MetalsEjectedGas == 0.0, name, "no wind blows");
+    sage26rate_quasar_mode_cleanup();
+  }
+  check_memory_leaks();
   return TEST_PASS;
 }
 
@@ -557,30 +581,25 @@ int test_process_guards(void) {
  * @test    test_per_event_refuses_invalid_event_time
  * @brief   A merger event whose target holds a negative or non-finite MergerEventTime (the
  *          resolver writes the event time on the target before each event) is refused: an error
- *          naming the field, the source and the target, status -1, nothing written; 0 is accepted.
- *          With AGNrecipe 0 the merger grows no black hole and the time is not read: a NaN gives
- *          status 0 and writes nothing
+ *          naming the field, the source and the target, status -1, nothing written; 0 is accepted
  */
 int test_per_event_refuses_invalid_event_time(void) {
   const struct {
     const char *name;
     double event_time;
     int refused;
-    const char *agn_recipe;
   } rows[] = {
-      {"MergerEventTime -1 (no event written)", -1.0, 1, "2"},
-      {"MergerEventTime just below 0", -0x1p-60, 1, "2"},
-      {"MergerEventTime NaN", NAN, 1, "2"},
-      {"MergerEventTime +inf", INFINITY, 1, "2"},
-      {"MergerEventTime 0", 0.0, 0, "2"},
-      {"MergerEventTime NaN with AGNrecipe 0 (not read)", NAN, 0, "0"},
+      {"MergerEventTime -1 (no event written)", -1.0, 1},
+      {"MergerEventTime just below 0", -0x1p-60, 1},
+      {"MergerEventTime NaN", NAN, 1},
+      {"MergerEventTime +inf", INFINITY, 1},
+      {"MergerEventTime 0", 0.0, 0},
   };
   int ok = 1;
   init_memory_system(0);
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     reset_config();
     setup_test_parameters(0.01, 0.001);
-    set_model_parameter("AGNrecipe", rows[r].agn_recipe);
     TEST_ASSERT(sage26rate_quasar_mode_init() == 0, "init must succeed");
     struct Halo halo;
     struct GalaxyData gal;
@@ -601,12 +620,10 @@ int test_per_event_refuses_invalid_event_time(void) {
       log = read_captured_log(capture);
     }
     const int untouched = memcmp(&before, &gal, sizeof(gal)) == 0;
-    const int agn_off = strcmp(rows[r].agn_recipe, "0") == 0;
     const int row_ok = rows[r].refused
                            ? (status == -1 && untouched && strstr(log, "MergerEventTime") != NULL &&
                               strstr(log, "source=1, target=0") != NULL)
-                       : agn_off ? (status == 0 && untouched)
-                                 : (status == 0 && gal.BlackHoleMass > before.BlackHoleMass);
+                           : (status == 0 && gal.BlackHoleMass > before.BlackHoleMass);
     if (!row_ok) {
       printf("\n  %s: status %d, untouched %d, log '%s'", rows[r].name, status, untouched, log);
       ok = 0;
@@ -617,8 +634,7 @@ int test_per_event_refuses_invalid_event_time(void) {
     sage26rate_quasar_mode_cleanup();
   }
   check_memory_leaks();
-  TEST_ASSERT(ok, "each invalid MergerEventTime must be refused, 0 accepted, and with AGNrecipe 0 "
-                  "the time left unread");
+  TEST_ASSERT(ok, "each invalid MergerEventTime must be refused and 0 accepted");
   return TEST_PASS;
 }
 
@@ -736,7 +752,7 @@ int test_quasar_burst_time_channels(void) {
 }
 
 // ============================================================================
-// HYDROGEN CAP (SFprescription 1)
+// HYDROGEN CAP
 // ============================================================================
 
 /** @brief The hydrogen of the cold gas the accretion leaves */
@@ -749,8 +765,7 @@ static double hydrogen_bound(const double cold_gas_after) {
  * @return The cold gas the accretion left
  */
 static double grow_with_hydrogen(struct GalaxyData *gal, const double vvir, const float h2,
-                                 const float h1, const int sf_prescription,
-                                 struct MimicSageBlackHoleLocals *locals) {
+                                 const float h1, struct MimicSageBlackHoleLocals *locals) {
   struct Halo halo;
   setup_test_galaxy(&halo, gal, 0, 100.0, vvir, 10.0, 0.2, 0.0, 0.0, 0.01);
   gal->H2gas = h2;
@@ -758,7 +773,7 @@ static double grow_with_hydrogen(struct GalaxyData *gal, const double vvir, cons
   struct ModuleContext ctx;
   setup_test_context(&ctx);
   (void)mimic_apply_black_hole_growth(&halo, 0.5, QUASAR_TEST_EVENT_TIME, 0.01, 0.001, &ctx,
-                                      sf_prescription, MIMIC_SAGE_CGM_RECIPE_OFF, locals);
+                                      locals);
   return gal->ColdGas;
 }
 
@@ -775,7 +790,7 @@ static void clamp_expected(const double bound, const float h2, const float h1, f
 
 /**
  * @test    test_hydrogen_clamp_within_hydrogen
- * @brief   With SFprescription 1, H2gas is capped strictly at the hydrogen of the remaining cold
+ * @brief   H2gas is capped strictly at the hydrogen of the remaining cold
  *          gas and H1gas at the hydrogen the capped H2gas leaves, so their sum fits within it
  *
  * The phases are floats and the bound a double, so the cases sit on the floats either side of it
@@ -787,9 +802,8 @@ int test_hydrogen_clamp_within_hydrogen(void) {
   struct GalaxyData gal;
   struct MimicSageBlackHoleLocals bh;
   /* The bound depends only on the accretion, which does not read the hydrogen */
-  const double cold_after = grow_with_hydrogen(&gal, 300.0, 0.0f, 0.0f, 1, &bh);
+  const double cold_after = grow_with_hydrogen(&gal, 300.0, 0.0f, 0.0f, &bh);
   const double bound = hydrogen_bound(cold_after);
-  TEST_ASSERT(bh.hydrogen_caps.clamp_ran == 1, "SFprescription 1 runs the clamp");
   TEST_ASSERT(bh.hydrogen_caps.max_h == bound, "the recorded bound is 0.74 * ColdGas");
   TEST_ASSERT(bh.wind.ejects_cold == 0, "this galaxy's wind keeps its cold gas");
 
@@ -814,7 +828,7 @@ int test_hydrogen_clamp_within_hydrogen(void) {
   for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
     float want_h2, want_h1;
     clamp_expected(bound, cases[k].h2, cases[k].h1, &want_h2, &want_h1);
-    (void)grow_with_hydrogen(&gal, 300.0, cases[k].h2, cases[k].h1, 1, &bh);
+    (void)grow_with_hydrogen(&gal, 300.0, cases[k].h2, cases[k].h1, &bh);
     TEST_ASSERT(gal.H2gas == want_h2, "H2gas is capped strictly at the bound");
     TEST_ASSERT(gal.H1gas == want_h1, "H1gas is capped at the hydrogen H2gas leaves");
     TEST_ASSERT((double)gal.H2gas + (double)gal.H1gas <= bound * (1.0 + FLT_EPSILON),
@@ -826,60 +840,38 @@ int test_hydrogen_clamp_within_hydrogen(void) {
 }
 
 /**
- * @test    test_hydrogen_cap_off_prescription_zero
- * @brief   With SFprescription 0 the guard (SFprescription != 0 && != 2) is false: stale hydrogen
- *          above the bound is left alone
- */
-int test_hydrogen_cap_off_prescription_zero(void) {
-  struct GalaxyData gal;
-  struct MimicSageBlackHoleLocals bh;
-  (void)grow_with_hydrogen(&gal, 300.0, 9.0f, 9.0f, 0, &bh);
-  TEST_ASSERT(bh.hydrogen_caps.clamp_ran == 0, "SFprescription 0 skips the cap");
-  TEST_ASSERT(isnan(bh.hydrogen_caps.max_h), "no bound is formed");
-  TEST_ASSERT(gal.H2gas == 9.0f && gal.H1gas == 9.0f, "the hydrogen is unchanged");
-  return TEST_PASS;
-}
-
-/**
  * @test    test_emptying_wind_zeroes_hydrogen
- * @brief   A wind that ejects the whole cold gas sets H2gas and H1gas to 0 under SFprescription 1
- *          (after the clamp has capped them at the bound of the cold gas before the wind) and
- *          under SFprescription 0 (where no clamp runs and the hydrogen arrives above any bound)
+ * @brief   A wind that ejects the whole cold gas sets H2gas and H1gas to 0, after the
+ *          clamp has capped them at the bound of the cold gas before the wind
  *
- * Cases: SFprescription 0 and 1 with H2gas 10 and H1gas 10, and SFprescription 1 with H2gas 1 and
- * H1gas 10, where the clamp before the wind leaves H2gas at 1 and H1gas at bound - 1 > 0 (from the
- * clamp's recorded bound, by the clamp written in the test), so a wind that cleared only H2gas, or
- * neither, would leave a positive phase.
+ * Cases: H2gas 10 and H1gas 10, and H2gas 1 and H1gas 10, where the clamp before the wind leaves
+ * H2gas at 1 and H1gas at bound - 1 > 0 (from the clamp's recorded bound, by the clamp written in
+ * the test), so a wind that cleared only H2gas, or neither, would leave a positive phase.
  */
 int test_emptying_wind_zeroes_hydrogen(void) {
   const struct {
-    int sf_prescription;
     float h2, h1;
-    int h1_positive_before_wind; /* the clamp leaves H1gas positive (SFprescription 1 only) */
-  } cases[] = {{0, 10.0f, 10.0f, 0}, {1, 10.0f, 10.0f, 0}, {1, 1.0f, 10.0f, 1}};
+    int h1_positive_before_wind; /* the clamp leaves H1gas positive */
+  } cases[] = {{10.0f, 10.0f, 0}, {1.0f, 10.0f, 1}};
   for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
     struct GalaxyData gal;
     struct MimicSageBlackHoleLocals bh;
     /* A low Vvir: little accretion, and a cold binding energy the wind exceeds */
-    (void)grow_with_hydrogen(&gal, 50.0, cases[c].h2, cases[c].h1, cases[c].sf_prescription, &bh);
+    (void)grow_with_hydrogen(&gal, 50.0, cases[c].h2, cases[c].h1, &bh);
     TEST_ASSERT(bh.wind.ejects_cold == 1, "the wind ejects the cold gas");
     TEST_ASSERT(gal.ColdGas == 0.0f && gal.MetalsColdGas == 0.0f, "no cold gas is left");
-    TEST_ASSERT(bh.hydrogen_caps.clamp_ran == cases[c].sf_prescription,
-                "the clamp before the wind runs for SFprescription 1 only");
-    if (cases[c].sf_prescription == 1) {
-      float h2_before_wind, h1_before_wind;
-      clamp_expected(bh.hydrogen_caps.max_h, cases[c].h2, cases[c].h1, &h2_before_wind,
-                     &h1_before_wind);
-      printf("\n  H2gas %g, H1gas %g: bound %.9g, before the wind H2gas %.9g, H1gas %.9g",
-             (double)cases[c].h2, (double)cases[c].h1, (double)bh.hydrogen_caps.max_h,
-             (double)h2_before_wind, (double)h1_before_wind);
-      TEST_ASSERT(bh.hydrogen_caps.max_h > 0.0f && h2_before_wind > 0.0f,
-                  "the clamp leaves H2gas positive before the wind");
-      if (cases[c].h1_positive_before_wind) {
-        TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == 0 && bh.hydrogen_caps.h1_cap_binds == 1 &&
-                        h1_before_wind > 0.0f,
-                    "the clamp leaves H1gas positive (bound - H2gas) before the wind");
-      }
+    float h2_before_wind, h1_before_wind;
+    clamp_expected(bh.hydrogen_caps.max_h, cases[c].h2, cases[c].h1, &h2_before_wind,
+                   &h1_before_wind);
+    printf("\n  H2gas %g, H1gas %g: bound %.9g, before the wind H2gas %.9g, H1gas %.9g",
+           (double)cases[c].h2, (double)cases[c].h1, (double)bh.hydrogen_caps.max_h,
+           (double)h2_before_wind, (double)h1_before_wind);
+    TEST_ASSERT(bh.hydrogen_caps.max_h > 0.0f && h2_before_wind > 0.0f,
+                "the clamp leaves H2gas positive before the wind");
+    if (cases[c].h1_positive_before_wind) {
+      TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == 0 && bh.hydrogen_caps.h1_cap_binds == 1 &&
+                      h1_before_wind > 0.0f,
+                  "the clamp leaves H1gas positive (bound - H2gas) before the wind");
     }
     TEST_ASSERT(gal.H2gas == 0.0f, "the emptying wind sets H2gas to 0");
     TEST_ASSERT(gal.H1gas == 0.0f, "the emptying wind sets H1gas to 0");
@@ -889,39 +881,31 @@ int test_emptying_wind_zeroes_hydrogen(void) {
 
 /**
  * @test    test_hydrogen_cap_module_wiring
- * @brief   Initialised with SFprescription 0 or 1, each channel (the instability and the merger
- *          event) passes it on to the growth: 1 caps the hydrogen, 0 leaves it alone
+ * @brief   The growth of each channel (the instability and the merger event) caps the hydrogen
  *
  * The growth (BlackHoleGrowthRate 0.01, trigger or ratio 0.5, Vvir 300, ColdGas 10) leaves
  * ColdGas about 9.97, so the bound is about 7.38. The instability row holds H2gas above it
- * and H1gas below it; the merger row holds both above it. A 0 passed to the growth in place of the
- * module's SFprescription would leave the fields above the bound.
+ * and H1gas below it; the merger row holds both above it.
  *
- * Expected: SFprescription 1: H2gas capped at the bound and H1gas at what H2gas leaves of it
- *           (clamp_expected); SFprescription 0: both unchanged
- * Validates: the SFprescription argument of both channels' calls
+ * Expected: H2gas capped at the bound and H1gas at what H2gas leaves of it (clamp_expected)
+ * Validates: the clamp of both channels' calls
  */
 int test_hydrogen_cap_module_wiring(void) {
   const struct {
     const char *name;
-    int per_event, sf_prescription;
+    int per_event;
     float h2, h1;
     int h2_above_bound, h1_above_bound;
   } rows[] = {
-      {"instability, SFprescription 1", 0, 1, 9.0f, 1.0f, 1, 0},
-      {"instability, SFprescription 0", 0, 0, 9.0f, 1.0f, 1, 0},
-      {"merger event, SFprescription 1", 1, 1, 7.5f, 7.6f, 1, 1},
-      {"merger event, SFprescription 0", 1, 0, 7.5f, 7.6f, 1, 1},
+      {"instability", 0, 9.0f, 1.0f, 1, 0},
+      {"merger event", 1, 7.5f, 7.6f, 1, 1},
   };
   int ok = 1;
   init_memory_system(0);
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     reset_config();
     setup_test_parameters(0.01, 0.001);
-    char value[8];
-    snprintf(value, sizeof(value), "%d", rows[r].sf_prescription);
-    set_model_parameter("SFprescription", value);
-    TEST_ASSERT(sage26rate_quasar_mode_init() == 0, "init with SFprescription 0 or 1 succeeds");
+    TEST_ASSERT(sage26rate_quasar_mode_init() == 0, "init must succeed");
 
     struct Halo halo;
     struct GalaxyData gal;
@@ -943,10 +927,8 @@ int test_hydrogen_cap_module_wiring(void) {
     const int accreted = gal.ColdGas < 10.0f && gal.ColdGas > 0.0f;
     const int binds_as_designed = (rows[r].h2 > bound) == rows[r].h2_above_bound &&
                                   (rows[r].h1 > bound) == rows[r].h1_above_bound;
-    float want_h2 = rows[r].h2, want_h1 = rows[r].h1;
-    if (rows[r].sf_prescription == 1) {
-      clamp_expected(bound, rows[r].h2, rows[r].h1, &want_h2, &want_h1);
-    }
+    float want_h2, want_h1;
+    clamp_expected(bound, rows[r].h2, rows[r].h1, &want_h2, &want_h1);
     if (status != 0 || !accreted || !binds_as_designed || gal.H2gas != want_h2 ||
         gal.H1gas != want_h1) {
       printf("\n  %s: status %d, ColdGas %.9g, bound %.9g, H2gas %.9g (want %.9g), H1gas %.9g "
@@ -958,18 +940,18 @@ int test_hydrogen_cap_module_wiring(void) {
     sage26rate_quasar_mode_cleanup();
   }
   check_memory_leaks();
-  TEST_ASSERT(ok, "each channel must pass its SFprescription to the hydrogen clamp");
+  TEST_ASSERT(ok, "each channel must clamp the hydrogen");
   return TEST_PASS;
 }
 
 // ============================================================================
-// CGM ROUTING TESTS (CGMrecipeOn)
+// CGM ROUTING TESTS
 // ============================================================================
 //
 // SAGE26's quasar_mode_wind ejects the WIND HOST's cold gas when the wind energy exceeds the cold
 // binding energy, then tests the wind energy against the ORIGINAL cold binding energy plus the
-// binding energy of the host's CGM pair when CGMrecipeOn is 1 and the host's Regime is 0, and of
-// its hot pair otherwise, ejecting that whole pair when it is exceeded. The host is the galaxy
+// binding energy of the host's CGM pair when the host's Regime is 0, and of its hot pair
+// otherwise, ejecting that whole pair when it is exceeded. The host is the galaxy
 // that grows the black hole (the unstable galaxy or the merger target); the FoF central in ctx is
 // given the other Regime, so a wind that read the central's regime would select the other pair.
 // The host's two pairs hold the same input, so the unselected pair must keep it.
@@ -1004,11 +986,10 @@ static __attribute__((noinline)) double cgm_binding_energy(double gas, float vvi
   return 0.5 * g * v * v;
 }
 
-/** @brief Initialise with growth rate 0.5, `efficiency` and CGMrecipeOn `cgm` */
-static int cgm_init(const double efficiency, const char *cgm) {
+/** @brief Initialise with growth rate 0.5 and `efficiency` */
+static int cgm_init(const double efficiency) {
   reset_config();
   setup_test_parameters(0.5, efficiency);
-  set_test_cgm_recipe_on(cgm);
   return sage26rate_quasar_mode_init();
 }
 
@@ -1018,10 +999,9 @@ static int cgm_init(const double efficiency, const char *cgm) {
  */
 int test_cgm_wind_energy_tests(void) {
   const struct {
-    const char *cgm;
     int host_regime;
     int to_cgm;
-  } runs[] = {{"1", 0, 1}, {"1", 1, 0}, {"0", 0, 0}, {"0", 1, 0}};
+  } runs[] = {{0, 1}, {1, 0}};
   const struct {
     const char *name;
     double efficiency;
@@ -1044,8 +1024,7 @@ int test_cgm_wind_energy_tests(void) {
     }
     for (int channel = 0; channel < 2; channel++) { /* 0 the instability, 1 the merger event */
       for (size_t r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
-        TEST_ASSERT(cgm_init(cases[c].efficiency, runs[r].cgm) == 0,
-                    "init must accept CGMrecipeOn 0 and 1");
+        TEST_ASSERT(cgm_init(cases[c].efficiency) == 0, "init must succeed");
         struct Halo host, central;
         struct GalaxyData host_gal, central_gal;
         setup_test_galaxy(&central, &central_gal, 0, 100.0, 300.0, 2.0, 0.0, 3.0, 0.375, 0.0);
@@ -1098,12 +1077,12 @@ int test_cgm_wind_energy_tests(void) {
                                central_gal.CGMgas == 3.0f && central_gal.MetalsCGMgas == 0.375f &&
                                central_gal.ColdGas == 2.0f && central_gal.EjectedGas == 0.0f;
         if (status != 0 || !host_ok || !central_ok) {
-          printf("\n  %s, channel %d, CGMrecipeOn %s, host Regime %d: status %d, cold %.9g, hot "
+          printf("\n  %s, channel %d, host Regime %d: status %d, cold %.9g, hot "
                  "%.9g/%.9g, CGM %.9g/%.9g, ejected %.9g/%.9g",
-                 cases[c].name, channel, runs[r].cgm, runs[r].host_regime, status,
-                 (double)host_gal.ColdGas, (double)host_gal.HotGas, (double)host_gal.MetalsHotGas,
-                 (double)host_gal.CGMgas, (double)host_gal.MetalsCGMgas,
-                 (double)host_gal.EjectedGas, (double)host_gal.MetalsEjectedGas);
+                 cases[c].name, channel, runs[r].host_regime, status, (double)host_gal.ColdGas,
+                 (double)host_gal.HotGas, (double)host_gal.MetalsHotGas, (double)host_gal.CGMgas,
+                 (double)host_gal.MetalsCGMgas, (double)host_gal.EjectedGas,
+                 (double)host_gal.MetalsEjectedGas);
           ok = 0;
         }
         sage26rate_quasar_mode_cleanup();
@@ -1116,39 +1095,32 @@ int test_cgm_wind_energy_tests(void) {
 }
 
 /**
- * @test    test_agn_recipe_channels
- * @brief   AGNrecipe 0 grows no black hole in either channel, as SAGE26's AGNrecipeOn 0 skips
- *          grow_black_hole after a merger and in the instability's gas branch; AGNrecipe 2 grows
- *          it by the exact accretion in the same setup
+ * @test    test_growth_in_both_channels
+ * @brief   The merger event and the instability's gas branch each grow the black hole by the exact
+ *          accretion in the same setup
  *
  * Hand calculation (BlackHoleGrowthRate 0.01, Vvir 300, ColdGas 10): a merger ratio of 0.3 gives
  * 0.01 * 0.3 / (1 + (280 / 300)^2) * 10 = 0.016033254156769594 and an instability trigger of 0.5
- * gives 0.02672209026128266. The AGNrecipe 2 rows are the controls that the same input grows a
- * black hole.
+ * gives 0.02672209026128266.
  *
- * Expected: AGNrecipe 0: success; BlackHoleMass, ColdGas, MetalsColdGas and
- *           QuasarModeBHaccretionMass unchanged; AGNrecipe 2: the exact accretion
- * Validates: the AGNrecipe gate of both channels
+ * Expected: the exact accretion in BlackHoleMass, ColdGas and QuasarModeBHaccretionMass
+ * Validates: the growth of both channels
  */
-int test_agn_recipe_channels(void) {
+int test_growth_in_both_channels(void) {
   const struct {
     const char *name;
-    const char *agn_recipe;
     int per_event;
     double want_accrete;
   } rows[] = {
-      {"AGNrecipe 2, merger event", "2", 1, 0.016033254156769594},
-      {"AGNrecipe 0, merger event", "0", 1, 0.0},
-      {"AGNrecipe 2, disk instability", "2", 0, 0.02672209026128266},
-      {"AGNrecipe 0, disk instability", "0", 0, 0.0},
+      {"merger event", 1, 0.016033254156769594},
+      {"disk instability", 0, 0.02672209026128266},
   };
   int ok = 1;
   init_memory_system(0);
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     reset_config();
     setup_test_parameters(0.01, 0.001);
-    set_model_parameter("AGNrecipe", rows[r].agn_recipe);
-    TEST_ASSERT(sage26rate_quasar_mode_init() == 0, "init must accept AGNrecipe 0 and 2");
+    TEST_ASSERT(sage26rate_quasar_mode_init() == 0, "init must succeed");
 
     struct Halo halo;
     struct GalaxyData gal;
@@ -1163,22 +1135,15 @@ int test_agn_recipe_channels(void) {
     }
     const double initial_bh = gal.BlackHoleMass;
     const double initial_cold = gal.ColdGas;
-    const double initial_metals = gal.MetalsColdGas;
 
     const int status = sage26rate_quasar_mode_process(&ctx, &halo, 1);
 
-    int row_ok = status == 0;
-    if (rows[r].want_accrete == 0.0) {
-      row_ok = row_ok && gal.BlackHoleMass == initial_bh && gal.ColdGas == initial_cold &&
-               gal.MetalsColdGas == initial_metals && gal.QuasarModeBHaccretionMass == 0.0f;
-    } else {
-      const double tol = 1e-13 * rows[r].want_accrete;
-      row_ok = row_ok &&
-               is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete,
-                        1e-6 * rows[r].want_accrete) &&
-               is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, tol) &&
-               is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 1e-13);
-    }
+    const double tol = 1e-13 * rows[r].want_accrete;
+    const int row_ok = status == 0 &&
+                       is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete,
+                                1e-6 * rows[r].want_accrete) &&
+                       is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, tol) &&
+                       is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 1e-13);
     if (!row_ok) {
       printf("\n  %s: status %d, BlackHoleMass growth %.9g, ColdGas %.9g, MetalsColdGas %.9g, "
              "tracker %.9g (accretion wanted %.9g)",
@@ -1190,7 +1155,7 @@ int test_agn_recipe_channels(void) {
     sage26rate_quasar_mode_cleanup();
   }
   check_memory_leaks();
-  TEST_ASSERT(ok, "AGNrecipe 0 must grow no black hole and AGNrecipe 2 must grow it exactly");
+  TEST_ASSERT(ok, "each channel must grow the black hole by the exact accretion");
   return TEST_PASS;
 }
 
@@ -1225,10 +1190,6 @@ int test_module_initialization(void) {
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "QuasarModeEfficiency");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "0.001");
   MimicConfig.NumModelParams = idx;
-  /* The module's required SFprescription */
-  add_test_sf_prescription_parameters(SAGE26RATE_TEST_KEYS_QUASAR_MODULE);
-  add_test_cgm_recipe_parameter();                          /* CGMrecipeOn: 0, required */
-  sage26rate_test_append_model_parameter("AGNrecipe", "2"); /* required: 0 or 2 */
 
   /* ===== EXECUTE ===== */
   int result = module_system_init();
@@ -1256,6 +1217,7 @@ int main(void) {
   /* Growth physics and edge cases */
   TEST_RUN(test_bh_growth_disk_instability);
   TEST_RUN(test_accretion_formula);
+  TEST_RUN(test_accretion_empties_the_cold_gas);
   TEST_RUN(test_per_event_zero_ratio_accretes_nothing);
   TEST_RUN(test_no_triggers);
   TEST_RUN(test_process_guards);
@@ -1266,13 +1228,12 @@ int main(void) {
 
   /* Hydrogen clamp */
   TEST_RUN(test_hydrogen_clamp_within_hydrogen);
-  TEST_RUN(test_hydrogen_cap_off_prescription_zero);
   TEST_RUN(test_emptying_wind_zeroes_hydrogen);
   TEST_RUN(test_hydrogen_cap_module_wiring);
 
-  /* Wind pair selection and parameter refusals */
+  /* Wind pair selection and the growth of both channels */
   TEST_RUN(test_cgm_wind_energy_tests);
-  TEST_RUN(test_agn_recipe_channels);
+  TEST_RUN(test_growth_in_both_channels);
 
   /* Module lifecycle */
   TEST_RUN(test_module_initialization);

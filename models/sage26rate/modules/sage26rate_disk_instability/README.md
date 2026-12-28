@@ -11,13 +11,13 @@ The arithmetic lives in `shared/sage_disk_instability_physics.h`, which the burs
 - The excess `diskmass - Mcrit` is split in proportion to the disk's content: `unstable_gas = (ColdGas / diskmass) * excess` and `unstable_stars` the rest.
 - Before the bulge grows, the unstable stars take their share of the disk's per-snapshot histories: the fraction `unstable_stars / (StellarMass - BulgeMass)` of every `SFHMassDisk` and `MHMetalsDisk` bin moves to `SFHMassBulge` and `MHMetalsBulge` (SAGE26's `move_disk_sfh_to_bulge`; nothing moves when the disk's stars are not positive).
 - Unstable stars move to `BulgeMass` and `InstabilityBulgeMass`, with metals at the disk's stellar metallicity added to `MetalsBulgeMass`. The transfer is not capped at the disk's stars, so one rounding of the disk mass can leave the sum above `StellarMass`; `BulgeMass` is then clamped to `StellarMass`, as in SAGE26. `MetalsBulgeMass` is not clamped, as in SAGE26, so it can end above `MetalsStellarMass` by a few roundings of order 2^-53 of the disk's gas plus stars (`ColdGas + StellarMass`).
-- With `BulgeSizeOn 3`, the instability-bulge radius follows Tonini et al. (2016) Eq. 15 (or `0.2 * DiskScaleRadius` for a first transfer) from the disk radius before the transfer, and the bulge radius is recombined from the merger and instability components (`shared/sage_bulge_size_physics.h`); with `BulgeSizeOn 0` every bulge radius keeps its value.
+- The instability-bulge radius follows Tonini et al. (2016) Eq. 15 (or `0.2 * DiskScaleRadius` for a first transfer) from the disk radius before the transfer, and the bulge radius is recombined from the merger and instability components (`shared/sage_bulge_size_physics.h`).
 - `UnstableDiskGasFraction = unstable_gas / ColdGas` where both are positive, otherwise 0.
 
 ## Processing Contract
 
 - Supported mode: `process_by_galaxy`
-- Expected phase: `galaxy_physics`, after the disk radii and `sage26rate_apply_star_formation_supernova`, and before `sage26rate_quasar_mode`, `sage26rate_starburst_feedback` and `sage26rate_apply_metal_enrichment`
+- Expected phase: `galaxy_physics`, after the disk radii and the rate phase, in which `sage26rate_star_formation` builds the disk, and before `sage26rate_quasar_mode` and `sage26rate_starburst_feedback`
 - Receives one galaxy at a time
 - A feedback-free-burst row (`FFBRegime` 1) is skipped and nothing on it is written; its `UnstableDiskGasFraction` keeps the per-snapshot reset value 0, so the quasar and burst entries do not act on it. The burst transaction's post-merger check has no FFB test and runs on any target
 - In the core's first-snapshot boundary state (stored `SnapNum` negative, `dT` not positive) the module writes nothing
@@ -34,14 +34,12 @@ The arithmetic lives in `shared/sage_disk_instability_physics.h`, which the burs
 
 ## Properties
 
-- Reads: `FFBRegime`, `SnapNum` and `dT` (the boundary state's check only), `Vmax`, `ColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `DiskScaleRadius`; with `BulgeSizeOn 3` also `MergerBulgeMass`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
-- Writes: `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `UnstableDiskGasFraction`, `SFHMassDisk`, `SFHMassBulge`, `MHMetalsDisk` and `MHMetalsBulge` (the move); with `BulgeSizeOn 3` also `BulgeRadius`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
+- Reads: `FFBRegime`, `SnapNum` and `dT` (the boundary state's check only), `Vmax`, `ColdGas`, `StellarMass`, `MetalsStellarMass`, `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `DiskScaleRadius`, `MergerBulgeMass`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
+- Writes: `BulgeMass`, `MetalsBulgeMass`, `InstabilityBulgeMass`, `UnstableDiskGasFraction`, `SFHMassDisk`, `SFHMassBulge`, `MHMetalsDisk` and `MHMetalsBulge` (the move), `BulgeRadius`, `MergerBulgeRadius`, `InstabilityBulgeRadius`
 
 ## Parameters
 
 - `StarFormingDiskFactor`: the number of disk scale radii in the critical mass; required, within [0, 10]; the run files hold 3.0.
-- `BulgeSizeOn`: required, 0 (no bulge sizes) or 3 (Tonini et al. 2016 merger and instability bulges, the run files' value); modes 1 and 2 are not supported and, like any other value or a missing key, are refused at initialisation naming the parameter. Mode 3 also reads the core's `Hubble_h`.
-- `DiskInstabilityOn`: required, 1. The package switches the disk instability off by leaving this module out of the run file together with `DiskInstabilityOn`, so a 0 is refused, naming the parameter and the value and saying so; any other value is refused too.
 
 ## Notes
 

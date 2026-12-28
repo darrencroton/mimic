@@ -1,0 +1,54 @@
+module:
+  name: sage26rate_stripping
+  description: >-
+    Rate law that moves the hot gas and CGM a Type 1 satellite holds beyond its baryon fraction to
+    the CGM (the central's Regime 0) or the hot gas of the FoF central
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order; each is a specific rate on the satellite's gas
+  rates:
+    reads_central: true   # the central's Regime selects the reservoir the gas joins
+    transfers:
+      - name: hot_to_hot  # 0 where the central's Regime is 0
+        from: HotGas
+        to: HotGas
+        to_record: central
+      - name: hot_to_cgm  # 0 where the central's Regime is not 0
+        from: HotGas
+        to: CGMgas
+        to_record: central
+      - name: cgm_to_hot  # 0 where the central's Regime is 0
+        from: CGMgas
+        to: HotGas
+        to_record: central
+      - name: cgm_to_cgm  # 0 where the central's Regime is not 0
+        from: CGMgas
+        to: CGMgas
+        to_record: central
+
+  dependencies:
+    properties:
+      - Type
+      - Mvir
+      - Rvir
+      - Vvir
+      - HaloBaryonFraction
+      - Regime          # read: the central's
+      - HotGas
+      - CGMgas
+      - ColdGas
+      - EjectedGas
+      - StellarMass
+      - BlackHoleMass
+      - ICS
+    parameters:
+      - GlobalBaryonFraction
+
+  tests:
+    unit: _tests/test_unit_sage26rate_stripping.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

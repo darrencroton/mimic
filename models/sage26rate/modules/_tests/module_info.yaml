@@ -32,12 +32,17 @@ module:
 
   # List of tests (add new tests here)
   tests:
-    unit: []
+    unit:
+      # The five events, each through its modules in run-file order, on one hand-built group
+      - test_unit_sage26rate_event_conservation.c
+      # The rate laws integrated together by the core, on one hand-built group
+      - test_unit_sage26rate_rate_phase.c
 
     integration:
       - test_integration_processing_mode_contracts.py
       - test_integration_sage26rate_run_file_consistency.py
       - test_integration_sage26rate_histories.py
+      - test_integration_sage26rate_rate_model.py
 
     scientific:
       # The package's plotting tests (models/sage26rate/plots/tests/, owned there): figure registry

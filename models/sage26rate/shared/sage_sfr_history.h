@@ -14,9 +14,9 @@
  * - mimic_sage_sfr_history(): the element (history, bin) of a galaxy;
  * - mimic_sage_sfr_step_bin(): the bin of a substep, (step * STEPS) / N capped at
  *   STEPS - 1, as evolve_galaxies maps its substeps;
- * - mimic_sage_sample_disk_sfr() and mimic_sage_sample_bulge_sfr(): SAGE26's disk
- *   (starformation_and_feedback) and burst (collisional_starburst_recipe) sampling,
- *   with SAGE26's operators and float stores;
+ * - mimic_sage_sample_disk_sfr(): a substep's sample of the disk's star formation, with SAGE26's
+ *   operators and float stores;
+ * - mimic_sage_sample_bulge_sfr(): SAGE26's burst sampling (collisional_starburst_recipe);
  * - mimic_sage_reset_sfr_histories(): the reset of every bin of a carried galaxy, which the
  *   package applies to every row at joining instead of an init_repeat reset;
  * - mimic_sage_average_sfr_histories(): the HDF5 writer's averaging of the six
@@ -27,11 +27,12 @@
  * SFHMassBulge, MHMetalsDisk and MHMetalsBulge (1e10 Msun/h, float, one bin per snapshot) are the
  * package's float_per_snapshot properties of the same names, MIMIC_SNAPSHOT_ARRAY_LENGTH bins
  * each, created zero, carried whole by inheritance and never reset. The package always computes
- * and writes them (it reads neither switch), and modules write them only through three helpers:
+ * and writes them (it reads neither switch), and modules write them only through four helpers:
  *
- * - mimic_sage_record_history_stars(): new stars, (1 - RecycleFraction) * stars and their
- *   locked metals, into the disk or bulge bin of the snapshot being evolved to, as
- *   starformation_and_feedback, starformation_ffb and collisional_starburst_recipe do;
+ * - mimic_sage_record_disk_history(): the mass and metals locked in new disk stars, into the disk
+ *   bin of the snapshot being evolved to;
+ * - mimic_sage_record_burst_history(): a burst's new stars, (1 - RecycleFraction) * stars and their
+ *   locked metals, into the bulge bin of that snapshot, as collisional_starburst_recipe does;
  * - mimic_sage_add_satellite_histories(): add_galaxies_together's addition of a satellite's
  *   disk and bulge bins into the target's bulge bins;
  * - mimic_sage_move_disk_histories_to_bulge(): move_disk_sfh_to_bulge, a fraction of every disk
@@ -153,19 +154,21 @@ static inline int mimic_sage_sfr_step_bin(const int step, const int num_substeps
 }
 
 /**
- * @brief SAGE26's disk history sampling (starformation_and_feedback)
+ * @brief Sample the disk's star formation over one substep
  *
- *   galaxies[p].SfrDisk[step] += stars / dt;
- *   galaxies[p].SfrDiskColdGas[step] += galaxies[p].ColdGas;
- *   galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
+ *   SfrDisk[bin] += stars / dt;
+ *   SfrDiskColdGas[bin] += ColdGas;
+ *   SfrDiskColdGasMetals[bin] += MetalsColdGas;
  *
- * stars is the renormalised disk star-formation mass and the cold gas is the
- * reservoir before this substep's star formation commits anything. The rate is
- * the float element plus the double quotient, rounded to float; the gas samples
- * accumulate (+=, each sum formed in double and rounded to float on the store), so
- * every substep mapped to a bin adds its cold gas and the writer's SfrDiskZ is gas-weighted over
- * them. The feedback-free burst (starformation_ffb) samples the same way.
+ * The rate is the float element plus the double quotient, rounded to float; the gas samples
+ * accumulate (+=, each sum formed in double and rounded to float on the store), so every substep
+ * mapped to a bin adds the cold gas the galaxy holds at the call, and the average SfrDiskZ is
+ * gas-weighted over them.
  *
+ * @param gal    The galaxy that formed the stars
+ * @param bin    History bin of the substep (mimic_sage_sfr_step_bin)
+ * @param stars  Mass of stars formed in the substep, before any is returned (1e10 Msun/h)
+ * @param dt     The galaxy's substep interval (internal time), positive
  * @return 0, or -1 for a NULL galaxy or an invalid bin (nothing is written)
  */
 static inline int mimic_sage_sample_disk_sfr(struct GalaxyData *gal, const int bin,
@@ -341,56 +344,63 @@ static inline void mimic_sage_average_sfr_histories(struct GalaxyData *gal,
   }
 }
 
-/** @brief The component whose per-snapshot histories a write of new stars goes to */
-enum MimicSageHistoryComponent {
-  MIMIC_SAGE_HISTORY_DISK = 0, /* SFHMassDisk and MHMetalsDisk */
-  MIMIC_SAGE_HISTORY_BULGE     /* SFHMassBulge and MHMetalsBulge */
-};
+/** @brief End the run on a snapshot column outside the arrays, naming the histories `names` */
+static inline void mimic_sage_check_history_column(const char *names, const int column) {
+  if (column < 0 || column >= MIMIC_SNAPSHOT_ARRAY_LENGTH) {
+    FATAL_ERROR("%s: snapshot column %d is outside [0, %d)", names, column,
+                MIMIC_SNAPSHOT_ARRAY_LENGTH);
+  }
+}
 
 /**
- * @brief SAGE26's per-snapshot history write for new stars
+ * @brief Add the stars formed in the disk to the per-snapshot histories SFHMassDisk and
+ *        MHMetalsDisk
  *
- *   galaxies[p].SFHMassDisk[snapnum] += (1.0 - run_params->RecycleFraction) * stars;
- *   galaxies[p].MHMetalsDisk[snapnum] +=
+ * The column is the snapshot being evolved to, ctx->snapshot_number, the same for every substep of
+ * that snapshot. A column outside [0, MIMIC_SNAPSHOT_ARRAY_LENGTH) is fatal; the run's start-up
+ * guard refuses a snapshot list longer than the length, so it never fires on a run that starts.
+ *
+ * @param gal            The galaxy that formed the stars
+ * @param column         The snapshot being evolved to (ctx->snapshot_number)
+ * @param locked_stars   Mass that stays in the stars, the recycled fraction excluded (1e10 Msun/h)
+ * @param locked_metals  Metals locked in them (1e10 Msun/h)
+ */
+static inline void mimic_sage_record_disk_history(struct GalaxyData *gal, const int column,
+                                                  const double locked_stars,
+                                                  const double locked_metals) {
+  mimic_sage_check_history_column("SFHMassDisk and MHMetalsDisk", column);
+  gal->SFHMassDisk[column] = (float)(gal->SFHMassDisk[column] + locked_stars);
+  gal->MHMetalsDisk[column] = (float)(gal->MHMetalsDisk[column] + locked_metals);
+}
+
+/**
+ * @brief SAGE26's per-snapshot history write for the stars of a burst
+ *
+ *   galaxies[p].SFHMassBulge[snapnum] += (1.0 - run_params->RecycleFraction) * stars;
+ *   galaxies[p].MHMetalsBulge[snapnum] +=
  *       metallicity * (1.0 - run_params->RecycleFraction) * stars + locked_dust;
  *
- * (and the same into SFHMassBulge and MHMetalsBulge for a burst). Called after the commit
- * (update_from_star_formation) with the stars committed and the cold-gas metallicity taken
- * before the commit. The column is the snapshot being evolved to, ctx->snapshot_number, the
- * same for every substep of that snapshot: SAGE26 indexes by SnapNum, which evolve_galaxies
- * advances to the halo's snapshot before any physics, while the package's stored SnapNum stays
- * the progenitor's during physics. A column outside [0, MIMIC_SNAPSHOT_ARRAY_LENGTH) is fatal,
- * where SAGE26 skips a write outside [0, ABSOLUTEMAXSNAPS) silently; the run's start-up guard
- * refuses a snapshot list longer than the length, so it never fires on a run that starts.
+ * Called after the commit (update_from_star_formation) with the stars committed and the cold-gas
+ * metallicity taken before the commit. The column is that of mimic_sage_record_disk_history(), with
+ * the same bound: SAGE26 indexes by SnapNum, which evolve_galaxies advances to the halo's snapshot
+ * before any physics, while the package's stored SnapNum stays the progenitor's during physics,
+ * and it skips a write outside [0, ABSOLUTEMAXSNAPS) silently.
  *
  * SAGE parity: the mass bin is one fma rounded to float; the metal bin's fma (a +0 addend) is
  * added in a second rounding
  *
- * @param gal               The galaxy forming the stars (SAGE26's p or merger_centralgal)
- * @param component         MIMIC_SAGE_HISTORY_DISK (disk and feedback-free-burst star
- *                          formation) or MIMIC_SAGE_HISTORY_BULGE (every collisional starburst)
+ * @param gal               The bursting galaxy (SAGE26's merger_centralgal)
  * @param column            The snapshot being evolved to (ctx->snapshot_number)
  * @param stars             The stars committed by update_from_star_formation
  * @param metallicity       The cold-gas metallicity before the commit
  * @param recycle_fraction  RecycleFraction
- * @return 0, or -1 for a NULL galaxy (nothing is written)
  */
-static inline int mimic_sage_record_history_stars(struct GalaxyData *gal,
-                                                  const enum MimicSageHistoryComponent component,
-                                                  const int column, const double stars,
-                                                  const double metallicity,
-                                                  const double recycle_fraction) {
-  if (gal == NULL) {
-    return -1;
-  }
-  const int bulge = (component == MIMIC_SAGE_HISTORY_BULGE);
-  if (column < 0 || column >= MIMIC_SNAPSHOT_ARRAY_LENGTH) {
-    FATAL_ERROR("%s and %s: snapshot column %d is outside [0, %d)",
-                bulge ? "SFHMassBulge" : "SFHMassDisk", bulge ? "MHMetalsBulge" : "MHMetalsDisk",
-                column, MIMIC_SNAPSHOT_ARRAY_LENGTH);
-  }
-  float *mass_bin = bulge ? &gal->SFHMassBulge[column] : &gal->SFHMassDisk[column];
-  float *metal_bin = bulge ? &gal->MHMetalsBulge[column] : &gal->MHMetalsDisk[column];
+static inline void mimic_sage_record_burst_history(struct GalaxyData *gal, const int column,
+                                                   const double stars, const double metallicity,
+                                                   const double recycle_fraction) {
+  mimic_sage_check_history_column("SFHMassBulge and MHMetalsBulge", column);
+  float *mass_bin = &gal->SFHMassBulge[column];
+  float *metal_bin = &gal->MHMetalsBulge[column];
 
   const double locked_fraction = 1.0 - recycle_fraction;
   *mass_bin = (float)fma(locked_fraction, stars, (double)*mass_bin);
@@ -400,7 +410,6 @@ static inline int mimic_sage_record_history_stars(struct GalaxyData *gal,
    * (GCC's GNU-dialect default), and no compiler folds fma(a, b, +0.0) to a * b */
   const double locked_metals = fma(metallicity * locked_fraction, stars, 0.0);
   *metal_bin = (float)((double)*metal_bin + locked_metals);
-  return 0;
 }
 
 /**

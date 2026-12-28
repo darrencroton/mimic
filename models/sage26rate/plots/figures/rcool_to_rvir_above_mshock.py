@@ -12,8 +12,8 @@ legend.
 Requires: Mvir, RcoolToRvir
 
 Fields read (units): Mvir (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and RcoolToRvir
-(rcool / Rvir, dimensionless; a negative value is the "undefined" sentinel and is excluded). Every
-galaxy row of the snapshot is read, with no Type cut.
+(rcool / Rvir of the hot gas, dimensionless; negative, and excluded, where the galaxy has none or is
+of Regime 0 with a CGM that cools). Every galaxy row of the snapshot is read, with no Type cut.
 
 Snapshots: the written snapshot nearest z = 0, 2 and 6, chosen through ``nearest_snapshot``.
 

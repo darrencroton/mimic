@@ -6,8 +6,7 @@
  * Sets each Type 0 row's Regime to CGM (0) or hot-halo (1) from a sigmoid in its Mvir about the
  * Dekel & Birnboim (2006) shock mass, realised against the galaxy's RegimeDraw. Implements
  * SAGE26's determine_and_store_regime; runs once per FoF in pre_timestep, before
- * sage26rate_prepare_infall_budget, and only with CGMrecipeOn 1 (with 0, Regime keeps its creation
- * value -1):
+ * sage26rate_prepare_infall_budget:
  *
  *   Mshock       = MShockMsun * Hubble_h / 1.0e10
  *   mass_ratio   = (double)(float)Mvir / Mshock
@@ -50,9 +49,6 @@
 // ============================================================================
 
 #define MODULE_NAME "sage26rate_determine_regime"
-
-/* SAGE26's CGMrecipeOn (0 off, 1 on), required and checked at init */
-static int CGM_RECIPE_ON;
 
 /* SAGE26's MShockMsun, the Dekel & Birnboim shock mass in physical Msun (no h), required, positive
  * and finite; SAGE26's default is 6.0e11 */
@@ -177,10 +173,6 @@ int sage26rate_determine_regime_classify(const double mvir, const double mshock,
 
 int sage26rate_determine_regime_init(void) {
   /* Required, no default: a missing key fails here */
-  LOAD_PARAM_INT("CGMrecipeOn", CGM_RECIPE_ON);
-  if (mimic_sage_validate_cgm_recipe_on(MODULE_NAME, CGM_RECIPE_ON) != 0) {
-    return -1;
-  }
   LOAD_PARAM_DOUBLE("MShockMsun", MSHOCK_MSUN);
   if (mimic_sage_validate_mshock_msun(MODULE_NAME, MSHOCK_MSUN) != 0) {
     return -1;
@@ -190,18 +182,12 @@ int sage26rate_determine_regime_init(void) {
   }
 
   VERBOSE_LOG("SAGE determine regime module initialized");
-  VERBOSE_LOG("  CGMrecipeOn = %d%s", CGM_RECIPE_ON,
-              CGM_RECIPE_ON == 0 ? " (no classification: Regime keeps its creation value)" : "");
   VERBOSE_LOG("  MShockMsun = %.6e Msun", MSHOCK_MSUN);
 
   return 0;
 }
 
 int sage26rate_determine_regime_process(struct ModuleContext *ctx, struct Halo *halos, int ngal) {
-  // The classifier runs only with CGMrecipeOn 1
-  if (CGM_RECIPE_ON == 0) {
-    return 0;
-  }
   if (halos == NULL || ngal <= 0) {
     return 0;
   }

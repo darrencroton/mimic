@@ -22,7 +22,6 @@
 #include "module_interface.h"
 #include "module_registry.h"
 #include "numeric.h"
-#include "shared/sage_physics_switches.h"
 #include "types.h"
 
 /** SAGE26's CUBE macro, expanded textually as SAGE26 expands it */
@@ -166,14 +165,6 @@ static double do_reionization(const struct ModuleContext *ctx, const double Zcur
 // ============================================================================
 
 int sage26rate_reionization_init(void) {
-  /* Required, no default: a missing key fails here */
-  int reionization_on;
-  LOAD_PARAM_INT("ReionizationOn", reionization_on);
-  if (mimic_sage_validate_module_switch("sage26rate_reionization", "ReionizationOn",
-                                        reionization_on, "reionization",
-                                        ", Reionization_z0 and Reionization_zr") != 0) {
-    return -1;
-  }
   LOAD_AND_VALIDATE_RANGE_EXCLUSIVE("GlobalBaryonFraction", GLOBAL_BARYON_FRAC, 0.0, 1.0,
                                     "cosmic baryon fraction must be physical");
 
@@ -187,7 +178,7 @@ int sage26rate_reionization_init(void) {
 
   /* Ordering: reionization writes HaloBaryonFraction, so it must run before any same-phase
      consumer. sage26rate_prepare_infall_budget is the pre_timestep consumer; later-phase consumers
-     (e.g. sage26rate_satellite_stripping) are structurally guaranteed to run after pre_timestep. */
+     (e.g. sage26rate_stripping) are structurally guaranteed to run after pre_timestep. */
   if (module_configured_in_phase("sage26rate_prepare_infall_budget", MimicConfig.pre_timestep,
                                  MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO) &&
       !module_precedes_in_phase("sage26rate_reionization", "sage26rate_prepare_infall_budget",

@@ -7,14 +7,13 @@ committed test trees, on a pipeline that supplies the gas the module acts on.
 
 A pipeline with the disk instability and the module alone gives an all-zero output (nothing creates
 gas or stars), where a finite or sign check cannot fail. Every run here therefore uses GAS_PHASES:
-the infall, cooling, star-formation and supernova chain builds the stellar disk and cold gas that
+the rate laws of infall, cooling and star formation build the stellar disk and cold gas that
 a disk instability needs, then sage26rate_disk_instability writes the trigger and
 sage26rate_quasar_mode grows the black hole from it. The merger channel (process_per_event) is
 exercised through the real merger producer in sage26rate_resolve_mergers_and_disruption/_tests/
 test_integration_sage26rate_merger_event_consumers.py.
 
-The test cases share three runs of GAS_PHASES (SFprescription 0, CGMrecipeOn 0, AGNrecipe 2),
-which differ in one parameter each:
+The test cases share three runs of GAS_PHASES, which differ in one parameter each:
   gas_mid      BlackHoleGrowthRate 0.01, QuasarModeEfficiency 0.001
   gas_growth   BlackHoleGrowthRate 0.02, QuasarModeEfficiency 0.001
   gas_wind     BlackHoleGrowthRate 0.01, QuasarModeEfficiency 0.01
@@ -22,8 +21,8 @@ which differ in one parameter each:
 Test cases:
   - test_quasar_physics_correctness: on gas_mid, the fields are finite, non-negative and
     non-trivial; the disk instability drives quasar accretion; black holes stay far below the halo
-    mass and quasar accretion never exceeds the black-hole mass; the run exits 0 and its own leak
-    report is clean
+    mass, a satellite's taken at infall where that is larger, and quasar accretion never exceeds
+    the black-hole mass; the run exits 0 and its own leak report is clean
   - test_parameter_sensitivity: a higher BlackHoleGrowthRate grows more black-hole mass and a
     higher QuasarModeEfficiency ejects more gas and leaves less black-hole mass, each against
     gas_mid
@@ -55,22 +54,21 @@ from framework import (
 
 RUNS = SharedRuns()
 
-# The gas supply and star-formation chain that build the stellar disk and cold gas a disk
-# instability needs, then the instability and the module
+# The gas supply and star formation that build the stellar disk and cold gas a disk instability
+# needs, then the instability and the module
 GAS_PHASES = {
     "pre_timestep": [
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
         ("sage26rate_reionization", "process_full_halo"),
+        ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "flows": [
+        ("sage26rate_infall", "process_rates"),
+        ("sage26rate_cooling", "process_rates"),
+        ("sage26rate_star_formation", "process_rates"),
+    ],
     "galaxy_physics": [
-        ("sage26rate_apply_infall", "process_full_halo"),
-        ("sage26rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage26rate_radio_mode_heating", "process_by_galaxy"),
-        ("sage26rate_apply_cooling", "process_by_galaxy"),
-        ("sage26rate_calculate_star_formation", "process_by_galaxy"),
-        ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
-        ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
         ("sage26rate_disk_instability", "process_by_galaxy"),
         ("sage26rate_quasar_mode", "process_by_galaxy"),
     ],
@@ -80,32 +78,22 @@ GAS_PHASES = {
 
 
 def gas_params(black_hole_growth_rate, quasar_mode_efficiency):
-    """Model parameters of GAS_PHASES with the two quasar parameters (SFprescription 0)."""
+    """Model parameters of GAS_PHASES with the two quasar parameters."""
     return {
-        "BulgeSizeOn": 0,
         "BlackHoleGrowthRate": black_hole_growth_rate,
         "QuasarModeEfficiency": quasar_mode_efficiency,
-        "SFprescription": 0,
-        "CGMrecipeOn": 0,
         "StarFormingDiskFactor": 3.0,
         "GlobalBaryonFraction": 0.17,
         "Reionization_z0": 8.0,
         "Reionization_zr": 7.0,
-        "AGNrecipe": 2,
+        "MShockMsun": 6.0e11,
         "RadioModeEfficiency": 0.08,
-        "H2RadialIntegrationOn": 1,
-        "H2RadialNBins": 25,
-        "H2RadialRMaxFactor": 5.0,
         "SfrEfficiency": 0.02,
+        "EnhancedSFEfficiency": 0.2,
         "EnergySN": 1.0e51,
         "EtaSN": 5.0e-3,
-        "ReionizationOn": 1,
-        "SupernovaRecipeOn": 1,
-        "DiskInstabilityOn": 1,
-        "DarkSAGEMode": 0,
         "FeedbackReheatingEpsilon": 3.0,
         "FeedbackEjectionEfficiency": 0.3,
-        "FIREmodeOn": 0,
         "RecycleFraction": 0.43,
     }
 
@@ -133,9 +121,11 @@ def test_quasar_physics_correctness():
       non-negative, and each is non-zero somewhere, so the checks run on real values
     - Some rows accrete in quasar mode (the instability's trigger reached the module), and every
       accreting row holds a black hole
-    - Black holes in massive halos stay below 1e-3 of the halo mass, the upper end of the
-      observed M_BH / M_halo relation; a growth rate or Vvir suppression that is off by orders of
-      magnitude exceeds it (the largest value here is about 5e-5)
+    - Black holes in massive halos stay below 3e-4 of the larger of Mvir and infallMvir. The
+      observed M_BH / M_halo relation is one of halos that have not been stripped: a satellite's
+      halo loses mass after infall and its black hole does not, so the ratio to its present Mvir has
+      no bound. infallMvir is 0 for a central. The largest value here is about 8.4e-5, and
+      3.3e-4 with ten times the growth rate
     - Quasar accretion never exceeds the black-hole mass it is part of
     - The run exits 0 and its own leak report is clean
     """
@@ -157,8 +147,9 @@ def test_quasar_physics_correctness():
 
     massive = halos["Mvir"] > 10.0
     assert np.any(bh_mass[massive] > 0.0), "massive halos should host black holes"
-    max_fraction = np.max(bh_mass[massive] / halos["Mvir"][massive])
-    assert max_fraction < 1e-3, f"M_BH / M_halo should stay below 1e-3 (largest {max_fraction:.2e})"
+    halo_mass = np.maximum(halos["Mvir"], halos["infallMvir"])
+    max_fraction = np.max(bh_mass[massive] / halo_mass[massive])
+    assert max_fraction < 3e-4, f"M_BH / M_halo should stay below 3e-4 (largest {max_fraction:.2e})"
 
     # The accretion is added to the black hole, so it cannot exceed the mass; the accretion is a
     # float store (6e-8 relative), so a relative 1e-6 bound absorbs its rounding at any mass scale

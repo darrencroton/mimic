@@ -40,7 +40,7 @@ BUDGET_ONLY_PHASES = {
     "satellite_mergers": [],
     "post_timestep": [],
 }
-BUDGET_ONLY_PARAMS = {"GlobalBaryonFraction": 0.20, "CGMrecipeOn": 0}
+BUDGET_ONLY_PARAMS = {"GlobalBaryonFraction": 0.20}
 
 
 def test_parameters_configurable():

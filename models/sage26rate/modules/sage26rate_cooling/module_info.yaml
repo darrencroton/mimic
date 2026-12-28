@@ -1,0 +1,60 @@
+module:
+  name: sage26rate_cooling
+  description: >-
+    Rate laws that cool a galaxy's hot gas and CGM onto its cold gas, the hot gas with cold streams
+    and held back by the heat its black hole releases as it accretes the same gas in the radio mode
+
+  additional_files:
+    - cooling_tables.c
+    - cooling_tables.h
+    - sage26rate_cooling.h
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order; each is a specific rate on the galaxy's own gas
+  rates:
+    transfers:
+      - name: hot_cooling
+        from: HotGas
+        to: ColdGas
+      - name: accretion      # the radio mode
+        from: HotGas
+        to: BlackHoleMass
+      - name: cgm_cooling
+        from: CGMgas
+        to: ColdGas
+
+    # sage26rate_record_rates turns the amounts moved into the outputs Cooling, Heating and
+    # RadioModeBHaccretionMass
+    observers:
+      - property: CooledGas
+        transfer: hot_cooling
+      - property: CooledGas
+        transfer: cgm_cooling
+      - property: RadioModeAccretedGas
+        transfer: accretion
+
+  dependencies:
+    properties:
+      - Mvir
+      - Rvir
+      - Vvir
+      - HotGas
+      - MetalsHotGas
+      - CGMgas
+      - MetalsCGMgas
+      - ColdGas
+      - BlackHoleMass
+      - CooledGas
+      - RadioModeAccretedGas
+    parameters:
+      - MShockMsun
+      - RadioModeEfficiency
+
+  tests:
+    unit: _tests/test_unit_sage26rate_cooling.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md
