@@ -72,7 +72,7 @@ static inline double mimic_sage_ionized_gas_fraction(const double coldgas_code,
 }
 
 /**
- * @brief The locals of one neutral_atomic_hydrogen evaluation, for tests
+ * @brief The locals of one neutral_atomic_hydrogen evaluation, reported to the caller
  */
 struct MimicSageNeutralHydrogenLocals {
   double atomic_remainder; /**< ColdGas * HYDROGEN_MASS_FRAC - H2gas, before its floor */

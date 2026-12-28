@@ -7,12 +7,12 @@ test trees: it writes nothing with EnhancedStarFormationOn 0 and writes only its
 EnhancedStarFormationOn 1. The placement and cross-module refusals are in the module's C tests.
 
 Every configuration sets every key its modules read, explicitly. The keys come from each configured
-module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code,
-with the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml), except
+module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
+the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml), except
 CGMrecipeOn, set to 0 because no CGM module is configured, so the star-formation modules take the
 classic hot-gas routing. Runs use Mimic's fixed scheme at 10 substeps per interval, the value of
-SubSteps in the vertical run file, whose dynamic scheme they do not use, and write snapshots
-63 and 16 (the FFB snapshot).
+SubSteps in the vertical run file, whose dynamic scheme they do not use, and write snapshots 63 and
+16 (the FFB snapshot).
 
 Minimal pipeline (Off, On; EnhancedStarFormationOn 1 for On), in the run file's order:
   pre_timestep:   sage26rate_determine_ffb_regime
@@ -23,8 +23,8 @@ Minimal pipeline (Off, On; EnhancedStarFormationOn 1 for On), in the run file's 
   - sage26rate_ffb_star_formation: at EnhancedStarFormationOn 1 the module's guard requires it in a
     substep phase, by galaxy.
   - sage26rate_calculate_star_formation: the transaction's guard requires it immediately after.
-  - sage26rate_apply_star_formation_supernova: sage26rate_calculate_star_formation refuses to run without
-    it (sage26rate_calculate_star_formation.c, its init's dependency check).
+  - sage26rate_apply_star_formation_supernova: sage26rate_calculate_star_formation refuses to run
+    without it (sage26rate_calculate_star_formation.c, its init's dependency check).
 
 Off is a no-op: with EnhancedStarFormationOn 0, the minimal pipeline with the module and the same
 pipeline without it give byte-identical output in every field of every row of both snapshots.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Integration test of sage26rate's per-snapshot history arrays: their width, their sums and their reach.
+Integration test of sage26rate's per-snapshot history arrays: their width, sums and reach.
 
 SFHMassDisk, SFHMassBulge, MHMetalsDisk and MHMetalsBulge hold one element per snapshot, binned
 by the snapshot a galaxy was evolved to. The test reads them from the written HDF5 table, not

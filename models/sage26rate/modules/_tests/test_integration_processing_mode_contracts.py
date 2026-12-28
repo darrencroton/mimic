@@ -4,8 +4,8 @@ Shared integration test for the processing-mode contract of the sage26rate modul
 
 Startup must reject a processing mode a module does not support, naming the modes it does. The
 core owns that mechanism and tests it with fixture modules (tests/integration/test_processing_modes.py);
-this file runs it once on a sage26rate module that declares two modes, so the ``Supported modes:`` text
-the package's own ``module_info.yaml`` produces for a multi-mode module is checked.
+this file runs it once on a sage26rate module that declares two modes, so the ``Supported modes:``
+text the package's own ``module_info.yaml`` produces for a multi-mode module is checked.
 
 Test cases:
     - test_dual_mode_module_rejects_process_full_halo: sage26rate_quasar_mode, which supports

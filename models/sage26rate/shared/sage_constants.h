@@ -3,8 +3,8 @@
  * @brief Shared SAGE model constants used across multiple physics modules
  *
  * Only literals that appear in more than one file belong here — single-site
- * constants stay at their point of use. Values must not be changed without
- * regenerating and verifying the byte-identical physics baseline.
+ * constants stay at their point of use. The values are SAGE26's: changing one changes what every
+ * module that reads it computes.
  */
 
 #ifndef MIMIC_SHARED_SAGE_CONSTANTS_H

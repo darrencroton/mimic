@@ -3,7 +3,7 @@
  * @brief   Test observer of sage26rate_ffb_star_formation: the transaction's carried values
  *
  * SAGE26's starformation_ffb keeps every value it carries between its steps in locals, and so
- * does the package's transaction. Tests read them through this observer, which the module calls
+ * does the package's transaction. This observer exposes them; the module calls it
  * once per call that reaches the transaction, after the call's last write. It is inactive in a
  * run (no observer is set) and never changes what the module computes.
  */

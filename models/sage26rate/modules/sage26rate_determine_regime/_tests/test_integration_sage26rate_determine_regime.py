@@ -7,9 +7,9 @@ CGMrecipeOn 1 it writes only its domain, Regime, and both regimes occur at the f
 
 Every configuration sets every key its modules read, explicitly. The keys come from each configured
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
-the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml). The run uses
-Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run file,
-whose dynamic scheme it does not use, and writes snapshots 63 and 16.
+the vertical run file's values (models/sage26rate/input/sage26rate_mini-millennium.yaml). The run
+uses Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run
+file, whose dynamic scheme it does not use, and writes snapshots 63 and 16.
 
 Minimal pipeline (CGMrecipeOn 1):
   pre_timestep: sage26rate_determine_regime
@@ -30,8 +30,8 @@ On writes its domain (the observable list):
   - Witness: at least one row with Regime 1 and at least one with Regime 0 at snapshot 63.
   - Exceptions: none. Regime is the only output property the module writes.
 
-The CGMrecipeOn 0 writes-nothing contract, the required-parameter refusals and the placement
-refusals are asserted by the module's C unit tests, which reach each branch directly.
+The CGMrecipeOn 0 writes-nothing contract is asserted by the module's C unit tests, which reach
+that branch directly.
 
 Run (from the repository root, after `make MODEL=sage26rate SIMULATION=mini-millennium`):
   MODEL=sage26rate SIMULATION=mini-millennium python3 \\

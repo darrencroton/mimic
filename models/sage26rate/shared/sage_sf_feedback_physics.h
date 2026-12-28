@@ -160,7 +160,7 @@ static inline int mimic_sage_validate_feedback_ejection_efficiency(const char *m
 }
 
 /**
- * @brief The locals of one hydrogen cap, for tests that inspect the intermediate values
+ * @brief The locals of one hydrogen cap, for a caller to inspect
  *
  * One record per cap site: update_from_star_formation's, update_from_feedback's,
  * grow_black_hole's (sage_agn_physics.h) and add_galaxies_together's (sage_merger_physics.h), each
@@ -248,7 +248,7 @@ static inline void mimic_sage_update_from_star_formation(struct GalaxyData *gal,
 }
 
 /**
- * @brief The locals of one update_from_feedback call, for tests that inspect intermediate values
+ * @brief The locals of one update_from_feedback call, for a caller to inspect
  *
  * The selected pair is the FoF central's CGM pair (CGMgas, MetalsCGMgas) with CGMrecipeOn 1 and
  * the central's Regime 0, its hot pair (HotGas, MetalsHotGas) otherwise.

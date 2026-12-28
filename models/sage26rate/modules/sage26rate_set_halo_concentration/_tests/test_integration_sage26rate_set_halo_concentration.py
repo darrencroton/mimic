@@ -33,8 +33,7 @@ On writes its domain (the observable list):
   - Witness: at least one Type 0 row with Concentration > 0 at snapshot 63.
   - Exceptions: none. Concentration is the only property the module writes.
 
-The module's placement refusals are asserted, with their diagnostics, by the unit tests; each
-configuration above runs once.
+Each configuration above runs once.
 
 Run (from the repository root, after `make MODEL=sage26rate SIMULATION=mini-millennium`):
   MODEL=sage26rate SIMULATION=mini-millennium python3 models/sage26rate/modules/\\

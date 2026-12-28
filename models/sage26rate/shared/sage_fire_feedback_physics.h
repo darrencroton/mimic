@@ -107,7 +107,7 @@ static inline int mimic_sage_fire_snapshot_redshift(const struct MimicConfig *pa
 }
 
 /**
- * @brief The locals of one FIRE feedback budget, for tests that inspect intermediate values
+ * @brief The locals of one FIRE feedback budget, for a caller to inspect
  *
  * Each helper fills its own part. A double is NAN, and a flag -1, where its helper did not run or
  * its path does not form it.

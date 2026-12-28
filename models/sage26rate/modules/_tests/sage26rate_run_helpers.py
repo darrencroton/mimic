@@ -1,12 +1,12 @@
 """
 Shared helpers of the sage26rate module integration tests that drive real mimic runs.
 
-The integration tests of sage26rate_determine_ffb_regime, sage26rate_determine_regime,
-sage26rate_ffb_star_formation, sage26rate_regime_aware_cooling and sage26rate_set_halo_concentration each
-configure minimal pipelines from the modules' module_info.yaml `parameters` lists, run mimic on
-the committed test trees of the simulation package the tier is built for, and compare the
-written snapshots or assert a refusal. This module holds the machinery they share; each test
-keeps its own pipelines, parameter values and output snapshots and binds them with `PackageRuns`:
+The integration tests of sage26rate_determine_ffb_regime, sage26rate_determine_regime and
+sage26rate_set_halo_concentration each configure minimal pipelines from the modules'
+module_info.yaml `parameters` lists, run mimic on the committed test trees of the simulation
+package the tier is built for, and compare the written snapshots or assert a refusal. This module
+holds the machinery they share; each test keeps its own pipelines, parameter values and output
+snapshots and binds them with `PackageRuns`:
 
     RUNS = PackageRuns(MODULE, PARAMETER_VALUES, OUTPUT_FILES, SUBSTEPS)
 

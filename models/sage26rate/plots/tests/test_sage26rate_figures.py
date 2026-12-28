@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-sage26rate registered figures, rendered from a synthetic catalogue (models/sage26rate/plots/figures/).
+sage26rate registered figures, rendered from a synthetic catalogue
+(models/sage26rate/plots/figures/).
 
 Validates: the generic cases of tests/framework/plot_checks.py for every registered figure: it
            renders a non-empty PNG and returns no skip message; at least one artist tagged

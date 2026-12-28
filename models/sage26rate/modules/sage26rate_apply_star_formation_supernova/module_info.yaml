@@ -3,8 +3,9 @@ module:
   description: >-
     Infrastructure apply step: commits NewStellarMass and SN transport fields to galaxy reservoirs
     with recycling, metallicity refresh, and gas-phase transfers. Not a swappable prescription; must
-    follow sage26rate_calculate_star_formation and/or sage26rate_calculate_supernova_feedback in the same phase.
-    The disk-SF metal yield is applied later by sage26rate_apply_metal_enrichment, as SAGE26 orders it.
+    follow sage26rate_calculate_star_formation and/or sage26rate_calculate_supernova_feedback in
+    the same phase. The disk-SF metal yield is applied later by sage26rate_apply_metal_enrichment,
+    as SAGE26 orders it.
 
   supported_processing_modes: [process_by_galaxy]
 

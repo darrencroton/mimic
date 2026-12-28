@@ -92,7 +92,7 @@ static inline int mimic_sage_validate_bulge_size_on(const char *module_name, con
 }
 
 /**
- * @brief The locals of one get_bulge_radius call, for tests that compare them
+ * @brief The locals of one get_bulge_radius call, for a caller to inspect
  *
  * Each double is SAGE26's local of the same name, NAN where the
  * call does not form it; each flag is -1 where the call does not evaluate it.
@@ -117,7 +117,7 @@ struct MimicSageBulgeRadiusLocals {
 };
 
 /**
- * @brief The locals of one update_instability_bulge_radius call, for tests that compare them
+ * @brief The locals of one update_instability_bulge_radius call, for a caller to inspect
  *
  * Each double is SAGE26's local of the same name, NAN where the
  * call does not form it; each flag is -1 where the call does not evaluate it.

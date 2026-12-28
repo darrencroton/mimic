@@ -36,7 +36,7 @@
 #include "shared/sage_sfr_history.h"
 
 /**
- * @brief The locals of SAGE26's check_disk_instability, reported for tests
+ * @brief The locals of SAGE26's check_disk_instability, reported to the caller
  *
  * Each value is SAGE26's double local of the same name. A value the path does not
  * form (the routine returns before it, or its branch is not taken) is left as NaN.

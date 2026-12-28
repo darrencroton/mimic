@@ -110,7 +110,7 @@ struct MimicStarburstParams {
 };
 
 /**
- * @brief The FIRE budget one burst received, for tests
+ * @brief The FIRE budget one burst received, reported to the caller
  *
  * fire_mode is the bundle's FIREmodeOn (-1 where the burst did not run). With FIREmodeOn 1,
  * snapnum and vvir are the snapshot being evolved to and the host's float Vvir widened to double,

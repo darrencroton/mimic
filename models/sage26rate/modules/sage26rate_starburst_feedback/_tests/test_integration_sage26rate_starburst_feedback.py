@@ -116,14 +116,15 @@ def test_full_pipeline_burst():
 
     Every written reservoir is held to 0 except MetalsEjectedGas, which may be negative only on a
     row with EjectedGas at most EJECTED_RESIDUE_CEILING and down to
-    METALS_EJECTED_RESIDUE_FLOOR. sage26rate_reincorporation subtracts Z * reincorporated after clamping
-    reincorporated to EjectedGas, which leaves float-cancellation residue in MetalsEjectedGas
-    (a SAGE-parity behaviour). Measured on the parent sage26 on micro-Uchuu: 10 of 309,156 rows, minimum -8.5e-19;
-    mini-Millennium is too small to show it.
+    METALS_EJECTED_RESIDUE_FLOOR. sage26rate_reincorporation subtracts Z * reincorporated after
+    clamping reincorporated to EjectedGas, which leaves float-cancellation residue in
+    MetalsEjectedGas (a SAGE-parity behaviour). Measured on the parent sage26 on micro-Uchuu: 10 of
+    309,156 rows, minimum -8.5e-19; mini-Millennium is too small to show it.
 
-    The outflow check skips a StarFormationRate below the smallest normal float: measured on the parent
-    sage26 on micro-Uchuu, 3 orphans of 309,156 carry about 1e-44 with ColdGas 0 and an outflow rate of exactly 0
-    (underflow). The stars, bulge and instability-channel checks still cover them.
+    The outflow check skips a StarFormationRate below the smallest normal float: measured on the
+    parent sage26 on micro-Uchuu, 3 orphans of 309,156 carry about 1e-44 with ColdGas 0 and an
+    outflow rate of exactly 0 (underflow). The stars, bulge and instability-channel checks still
+    cover them.
 
     BulgeMass <= StellarMass holds exactly. The pipeline has no disk star formation, no mergers
     and no stellar stripping, so a galaxy's StellarMass and BulgeMass change only through its own

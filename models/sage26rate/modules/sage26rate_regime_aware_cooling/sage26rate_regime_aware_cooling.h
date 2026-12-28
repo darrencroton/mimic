@@ -1,19 +1,19 @@
 /**
  * @file    sage26rate_regime_aware_cooling.h
- * @brief   SAGE26's regime-aware cooling transaction, exported for the module's tests
+ * @brief   SAGE26's regime-aware cooling transaction, exported
  *
  * sage26rate_regime_aware_cooling implements SAGE26's cooling_recipe_regime_aware whole, as one
- * by-galaxy transaction. This header declares what its tests need beyond the module's lifecycle
+ * by-galaxy transaction. This header declares what it exports beyond the module's lifecycle
  * entries:
  *
  * - struct Sage26rateRegimeAwareCoolingConfig, the run quantities the transaction reads
  *   (CGMrecipeOn, MShockMsun and the hot recipe's AGN configuration);
  * - struct Sage26rateRegimeAwareCoolingTrace, SAGE26's wrapper locals and the locals of each nested
- *   call, for the behavioural tests;
+ *   call;
  * - sage26rate_regime_aware_cooling_run(), the transaction on one galaxy with an explicit dt, which
  *   process() calls once per galaxy with CGMrecipeOn 1.
  *
- * Test-facing: the module's process() is the only production caller.
+ * The module's process() is the only production caller.
  */
 
 #ifndef SAGE26RATE_REGIME_AWARE_COOLING_H

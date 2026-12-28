@@ -7,9 +7,7 @@
  * the hot recipe's radio-mode AGN heating. Every expectation is derived independently of the helper
  * under test: a literal chosen so the result is exact, or SAGE26's expression written inline with
  * its operand order. The cooling function comes from the module's cooling tables, which each case
- * loads and releases; its value at the temperature and metallicity the chains below evaluate (Vvir
- * 200, Z 0.01) is pinned by test_cooling_function_interpolation in
- * modules/sage26rate_calculate_cooling_budget/_tests/test_unit_sage26rate_calculate_cooling_budget.c.
+ * loads and releases; the chains below take its value as those tables give it.
  *
  * - test_clustering_table_grid_points: every grid point returns SAGE26's literal entry, both tables
  * - test_clustering_table_between_and_clamps: the fused interpolation, the z clamps and the iz

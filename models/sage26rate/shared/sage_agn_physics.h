@@ -77,7 +77,7 @@ static inline double mimic_sage_substep_event_time(const double time, const doub
 }
 
 /**
- * @brief The locals of one quasar_mode_wind call, for tests that inspect the intermediate values
+ * @brief The locals of one quasar_mode_wind call, for a caller to inspect
  *
  * A value the call does not form is left as NaN, a flag it does not evaluate as -1.
  */

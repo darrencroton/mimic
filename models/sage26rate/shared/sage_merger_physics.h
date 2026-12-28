@@ -49,7 +49,7 @@
 #define MIMIC_SAGE_COVINGTON11_C_RAD 2.75
 
 /**
- * @brief The locals of one merger remnant-radius calculation, for tests that compare them
+ * @brief The locals of one merger remnant-radius calculation, for a caller to inspect
  *
  * Each double is SAGE26's local of the same name in calculate_merger_remnant_radius, NAN
  * where the call does not form it; each flag is -1 where the call does not evaluate it.
@@ -145,7 +145,7 @@ struct MimicSageMergerLocals {
 };
 
 /**
- * @brief The values and branch flags of one add_galaxies_together call, for tests
+ * @brief The values and branch flags of one add_galaxies_together call, reported to the caller
  *
  * A double is NAN and a flag -1 where the path does not form it.
  */
@@ -466,7 +466,7 @@ static inline void mimic_sage_make_bulge_from_burst(struct GalaxyData *gal) {
 }
 
 /**
- * @brief The values and branch flags of one disrupt_satellite_to_ICS call, for tests
+ * @brief The values and branch flags of one disrupt_satellite_to_ICS call, reported to the caller
  */
 struct MimicSageDisruptLocals {
   double total_gas;           /**< float ColdGas + HotGas + CGMgas, widened */

@@ -8,9 +8,9 @@ committed test trees, on a pipeline that supplies the gas the module acts on.
 A pipeline with the disk instability and the module alone gives an all-zero output (nothing creates
 gas or stars), where a finite or sign check cannot fail. Every run here therefore uses GAS_PHASES:
 the infall, cooling, star-formation and supernova chain builds the stellar disk and cold gas that
-a disk instability needs, then sage26rate_disk_instability writes the trigger and sage26rate_quasar_mode
-grows the black hole from it. The merger channel (process_per_event) is exercised through the real
-merger producer in sage26rate_resolve_mergers_and_disruption/_tests/
+a disk instability needs, then sage26rate_disk_instability writes the trigger and
+sage26rate_quasar_mode grows the black hole from it. The merger channel (process_per_event) is
+exercised through the real merger producer in sage26rate_resolve_mergers_and_disruption/_tests/
 test_integration_sage26rate_merger_event_consumers.py.
 
 The test cases share three runs of GAS_PHASES (SFprescription 0, CGMrecipeOn 0, AGNrecipe 2),

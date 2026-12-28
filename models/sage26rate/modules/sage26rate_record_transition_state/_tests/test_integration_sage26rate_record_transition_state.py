@@ -3,8 +3,7 @@
 sage26rate_record_transition_state - Integration Test
 
 Validates: on a real run over consecutive snapshots, the progenitor-joining transitions the
-module hands to sage26rate_initialise_merger_clock and the infall outputs it writes. Its
-placement refusals are asserted, with their diagnostics, by the unit tests.
+module hands to sage26rate_initialise_merger_clock and the infall outputs it writes.
 
 SAGE26 decides a galaxy's infall values from its Type before progenitor joining: a Type 0
 that becomes a Type 1 or a Type 2 records its previous Mvir, Vvir and Vmax, its StellarMass

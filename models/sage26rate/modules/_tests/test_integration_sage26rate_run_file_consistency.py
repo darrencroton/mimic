@@ -342,8 +342,8 @@ def test_known_bad_parameter_value_is_caught():
 
 
 def test_known_bad_module_removed_is_caught():
-    """A copy of the horizontal mini-Millennium run file with sage26rate_disk_instability removed from
-    galaxy_physics fails, naming the phase."""
+    """A copy of the horizontal mini-Millennium run file with sage26rate_disk_instability removed
+    from galaxy_physics fails, naming the phase."""
     copy = known_bad_copy(
         "module",
         INPUT_DIR / "sage26rate_mini-millennium-horizontal.yaml",

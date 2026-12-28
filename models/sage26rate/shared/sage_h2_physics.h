@@ -138,7 +138,7 @@ static inline int mimic_sage_validate_starburst_cold_gas_on(const char *module_n
 }
 
 /**
- * @brief The locals of one BR06 molecular-fraction call, for tests that compare them
+ * @brief The locals of one BR06 molecular-fraction call, for a caller to inspect
  *
  * Each value is SAGE26's local of the same name, NAN where
  * the call does not form it; each flag is -1 where the call does not evaluate it.
@@ -294,7 +294,7 @@ static inline float mimic_sage_br06_molecular_fraction(const float gas_surface_d
       gas_surface_density_msun_pc2, stellar_surface_density_msun_pc2, h_star_pc, locals);
 }
 
-/** @brief One annulus of the radial integration, for tests that compare it */
+/** @brief One annulus of the radial integration, for a caller to inspect */
 struct MimicSageH2RadialBin {
   float r;                 /**< the bin centre, (i + 0.5f) * dr */
   float exp_factor;        /**< expf(-r / rs_pc) */
@@ -308,7 +308,7 @@ struct MimicSageH2RadialBin {
 };
 
 /**
- * @brief The locals of one radial-integration call, for tests that compare them
+ * @brief The locals of one radial-integration call, for a caller to inspect
  *
  * Each value is SAGE26's local of the same name, NAN where
  * the call does not form it; each flag is -1 where the call does not evaluate it.

@@ -249,7 +249,7 @@ static inline int mimic_sage_sfr_metallicity_divisor(const int substeps_used) {
   return (n < MIMIC_SAGE_SFR_STEPS) ? n : MIMIC_SAGE_SFR_STEPS;
 }
 
-/** @brief The writer's locals, reported for tests (may be ignored) */
+/** @brief The writer's locals, reported to the caller (may be ignored) */
 struct MimicSageSfrAverageLocals {
   int sfr_rate_divisor;        /* sfr_norm */
   int sfr_metallicity_divisor; /* met_norm */
