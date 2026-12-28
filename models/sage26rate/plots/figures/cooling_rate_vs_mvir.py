@@ -11,8 +11,8 @@ allresults-local.py.
 
 Requires: CoolingRate, Mvir, Rvir, Regime, Vvir, Type
 
-Fields read (units): CoolingRate (the mass the galaxy cooled onto its cold gas over its last
-substep, per unit time, in Msun/Gyr with no factor of h, as models/sage26rate/model_properties.yaml
+Fields read (units): CoolingRate (the rate at which the galaxy's hot gas and CGM cool onto its cold
+gas at the end of the snapshot interval, in Msun/Gyr with no factor of h, as models/sage26rate/model_properties.yaml
 describes it; the figure draws the stored value), Mvir (1e10 Msun/h, converted to Msun: x 1e10 /
 hubble_h), Rvir (Mpc/h, only to select), Type (0 central; only centrals are drawn), Regime (0
 circumgalactic medium, 1 hot) and Vvir (km/s; the virial temperature is 35.9 Vvir^2 K). Regime is

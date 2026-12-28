@@ -37,7 +37,7 @@
  * @brief Refuse a non-positive or non-finite MShockMsun
  *
  * MShockMsun, the Dekel & Birnboim (2006) shock mass in physical Msun, is a required package
- * parameter of the CGM regime classifier and the regime-aware cooling; each loads it with the
+ * parameter of the CGM regime classifier and the cooling law; each loads it with the
  * required-parameter path and passes it here.
  *
  * @param module_name  The calling module, for the error message

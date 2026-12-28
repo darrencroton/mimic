@@ -75,10 +75,10 @@ FLOWS_PHASE = [
     ("sage26rate_infall", "process_rates"),
     ("sage26rate_reincorporation", "process_rates"),
     ("sage26rate_stripping", "process_rates"),
+    ("sage26rate_cooling", "process_rates"),
 ]
 
 GALAXY_PHYSICS_MODULES = [
-    ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
     ("sage26rate_calculate_star_formation", "process_by_galaxy"),
     ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
     ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -106,6 +106,9 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True, galaxy_phy
 
 
 RUNS = SharedRuns()
+
+# How long ago, in Myr, a recent merger happened at most: about the last snapshot interval
+RECENT_MERGER_MYR = 300.0
 
 
 def merger_run(name, phase_config, model_params=MERGER_MODEL_PARAMS):
@@ -291,11 +294,11 @@ def test_quasar_consumer_receives_merger_events():
     bh_delta = float(np.sum(base_bh - no_quasar_bh))
     accretion_delta = float(np.sum(base_accretion - no_quasar_accretion))
 
-    # About 0.43 (1e10 Msun/h) of total BH mass is added across merger remnants in the test snapshot
+    # About 0.39 (1e10 Msun/h) of total BH mass is added across merger remnants in the test snapshot
     assert (
         bh_delta > 0.05
     ), "satellite_mergers quasar consumer should increase remnant BH mass via merger events"
-    # About 0.013 (1e10 Msun/h) of total accretion is recorded across merger remnants
+    # About 0.0056 (1e10 Msun/h) of total accretion is recorded across merger remnants
     assert (
         accretion_delta > 0.002
     ), "satellite_mergers quasar consumer should record merger-driven BH accretion"
@@ -304,9 +307,9 @@ def test_quasar_consumer_receives_merger_events():
 def test_starburst_consumer_receives_merger_events():
     """Disabling the satellite_mergers starburst consumer must remove merger-driven bulge growth.
 
-    In SAGE26's deal_with_galaxy_merger the quasar wind (grow_black_hole -> quasar_mode_wind)
-    ejects cold gas before the burst, so the net cold-gas reduction attributable to the burst is
-    small (about 4.8 in 1e10 Msun/h here).
+    The burst also consumes cold gas, which shows in the remnants of recent mergers only: the
+    others have cooled gas again since, and the difference between the two runs then has either
+    sign.
     """
     base = merger_run("merger_event_base", BASE_PHASES)
     no_starburst = merger_run("merger_event_no_starburst", NO_STARBURST_PHASES)
@@ -324,24 +327,36 @@ def test_starburst_consumer_receives_merger_events():
     _, base_cold_gas, no_starburst_cold_gas = common_merger_field_values(
         base_halos, no_starburst_halos, "ColdGas"
     )
+    _, base_minor, _ = common_merger_field_values(
+        base_halos, no_starburst_halos, "TimeOfLastMinorMerger"
+    )
+    _, base_major, _ = common_merger_field_values(
+        base_halos, no_starburst_halos, "TimeOfLastMajorMerger"
+    )
+    recent = ((base_minor > 0.0) & (base_minor <= RECENT_MERGER_MYR)) | (
+        (base_major > 0.0) & (base_major <= RECENT_MERGER_MYR)
+    )
 
     bulge_delta = float(np.sum(base_bulge - no_starburst_bulge))
     stellar_delta = float(np.sum(base_stellar - no_starburst_stellar))
-    cold_gas_delta = float(np.sum(base_cold_gas - no_starburst_cold_gas))
+    recent_cold_gas = float(np.sum(base_cold_gas[recent], dtype=np.float64))
+    recent_cold_gas_unburnt = float(np.sum(no_starburst_cold_gas[recent], dtype=np.float64))
 
-    # About 40 (1e10 Msun/h) of total bulge mass is added across merger remnants in the test snapshot
+    # About 17 (1e10 Msun/h) of total bulge mass is added across merger remnants in the test snapshot
     assert (
         bulge_delta > 5.0
     ), "satellite_mergers starburst consumer should increase merger-remnant bulge mass"
-    # About 42 (1e10 Msun/h) of net stellar mass comes from burst star formation
+    # About 31 (1e10 Msun/h) of net stellar mass comes from burst star formation
     assert (
         stellar_delta > 5.0
     ), "satellite_mergers starburst consumer should form additional stars in merger remnants"
-    # The burst net-consumes about 4.8 (1e10 Msun/h) of cold gas.
-    # The merger quasar wind fires before the starburst and ejects some cold gas first.
-    assert (
-        cold_gas_delta < -3.0
-    ), "satellite_mergers starburst consumer should net-consume cold gas in merger remnants"
+    # The 42 recent remnants hold 10.8 (1e10 Msun/h) of cold gas with bursts and 13.1 without,
+    # 17% less
+    assert np.count_nonzero(recent) >= 20, "Test dataset should produce recent mergers"
+    assert recent_cold_gas < 0.9 * recent_cold_gas_unburnt, (
+        "satellite_mergers starburst consumer should consume cold gas in recent merger remnants: "
+        f"{recent_cold_gas} with it, {recent_cold_gas_unburnt} without"
+    )
 
 
 def test_merger_bulge_bound():

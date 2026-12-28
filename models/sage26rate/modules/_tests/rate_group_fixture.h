@@ -85,6 +85,14 @@ static inline void rate_group_create(struct RateGroup *group, const int rows, co
   group->ctx.params = &MimicConfig;
 }
 
+/** Reset the snapshot's accumulators, as inheritance does, and run the pipeline once */
+static inline void rate_group_run_snapshot(struct RateGroup *group) {
+  for (int i = 0; i < group->ws.count; i++) {
+    reset_galaxy_snapshot_accumulators(group->ws.halos[i].galaxy);
+  }
+  execute_module_pipeline(&group->ctx, &group->ws);
+}
+
 /** Free the group and shut the module system down */
 static inline void rate_group_destroy(struct RateGroup *group) {
   module_system_cleanup();

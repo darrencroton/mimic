@@ -7,7 +7,7 @@ Averages a snapshot's per-substep star-formation histories into four outputs, on
 - Supported mode: `process_full_halo`
 - Required phase: `post_timestep` only, after every substep and merger phase; in a substep phase it would average histories still being sampled
 - Receives the full FoF workspace; every galaxy row is averaged, including galaxies merged or disrupted this snapshot, and rows without a galaxy are skipped
-- Independent of `sage26rate_finalize_cooling_heating` (neither reads what the other writes); the run files place this module after it
+- Independent of `sage26rate_record_rates`: neither reads what the other writes
 
 ## Ordering
 

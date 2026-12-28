@@ -63,9 +63,8 @@ GAS_PHASES = {
         ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
-    "flows": [("sage26rate_infall", "process_rates")],
+    "flows": [("sage26rate_infall", "process_rates"), ("sage26rate_cooling", "process_rates")],
     "galaxy_physics": [
-        ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         ("sage26rate_calculate_star_formation", "process_by_galaxy"),
         ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
         ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -123,8 +122,8 @@ def test_quasar_physics_correctness():
     - Black holes in massive halos stay below 3e-4 of the larger of Mvir and infallMvir. The
       observed M_BH / M_halo relation is one of halos that have not been stripped: a satellite's
       halo loses mass after infall and its black hole does not, so the ratio to its present Mvir has
-      no bound. infallMvir is 0 for a central. The largest value here is about 7.9e-5, and
-      4.3e-4 with ten times the growth rate
+      no bound. infallMvir is 0 for a central. The largest value here is about 6.2e-5, and
+      5.5e-4 with ten times the growth rate
     - Quasar accretion never exceeds the black-hole mass it is part of
     - The run exits 0 and its own leak report is clean
     """

@@ -44,13 +44,12 @@ modules:
       - sage26rate_infall:                  process_rates
       - sage26rate_reincorporation:         process_rates
       - sage26rate_stripping:               process_rates
+      # Hot gas (with its radio mode) and CGM, onto the cold gas
+      - sage26rate_cooling:                 process_rates
 
     galaxy_physics:
       # Ram-pressure stripping of satellites' cold gas, the first event after the rate phase
       - sage26rate_ram_pressure_stripping:  process_by_galaxy
-
-      # Cooling from the hot gas and the CGM, with the hot regime's radio-mode AGN heating
-      - sage26rate_regime_aware_cooling:    process_by_galaxy
 
       # Star formation and supernova feedback. The feedback-free burst runs first and must sit
       # immediately before sage26rate_calculate_star_formation; a galaxy in the burst regime skips
@@ -76,10 +75,12 @@ modules:
       - sage26rate_starburst_feedback:      process_per_event   # merger event consumer
 
   post_timestep:
-    # Once per FoF after the last substep: normalise the accumulated Cooling and Heating
-    # energies, average the per-substep SFR histories into the written rates, then record
-    # each galaxy's final Type and infall values for the next snapshot (the recorder last)
-    - sage26rate_finalize_cooling_heating: process_full_halo
+    # Once per snapshot after the last substep: write each galaxy's output rates of cooling,
+    # radio-mode heating and supernova outflow, average the per-substep SFR histories into the
+    # written rates, and record each galaxy's final Type and infall values for the next snapshot
+    # (the recorder is listed last). The first shares nothing with the other two; being galaxy by
+    # galaxy, it runs after them.
+    - sage26rate_record_rates:             process_by_galaxy
     - sage26rate_finalize_sfr_histories:   process_full_halo
     - sage26rate_record_transition_state:  process_full_halo
 

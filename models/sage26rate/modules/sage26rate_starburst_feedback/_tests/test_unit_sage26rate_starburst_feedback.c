@@ -751,7 +751,7 @@ static void run_rate_burst(const int merger, const double host_dt, const int num
  *          independent of the merger event's substep dt (value1)
  *
  * The outflow is SAGE26's undivided OutflowRate += reheated mass (normalised once per halo by
- * sage26rate_finalize_cooling_heating), so it involves no interval at all: it is bit-identical
+ * sage26rate_record_rates), so it involves no interval at all: it is bit-identical
  * between two runs that differ only in their intervals.
  *
  * Rows: the instability burst (stars 2.5, reheated 7.5 after the renormalisation) at dT 0.2 with

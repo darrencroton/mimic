@@ -53,14 +53,13 @@ FULL_PIPELINE_PHASES = {
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
         ("sage26rate_set_disk_scale_radius", "process_full_halo"),
     ],
-    # Gas accretion
+    # Gas accretion and cooling
     "flows": [
         ("sage26rate_infall", "process_rates"),
         ("sage26rate_reincorporation", "process_rates"),
+        ("sage26rate_cooling", "process_rates"),
     ],
     "galaxy_physics": [
-        # Cooling
-        ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
         # Disk instability sets UnstableDiskGasFraction; the burst consumes it
         ("sage26rate_disk_instability", "process_by_galaxy"),
         ("sage26rate_starburst_feedback", "process_by_galaxy"),

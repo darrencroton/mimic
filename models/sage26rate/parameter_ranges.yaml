@@ -198,7 +198,7 @@ parameters:
       the factor-5 bound, so that a best point near that bound lies inside the search box, not on
       its face. The Bondi rate carries a factor 1/h beside this parameter, so its
       normalisation is `RadioModeEfficiency` / h, and the range is set about the run file's
-      0.0584, not SAGE26's code default 0.08. The modules enforce [0, 1]. This is a design choice
+      0.0584, not SAGE26's code default 0.08. The module enforces [0, 10]. This is a design choice
       about the shipped value, not a literature bound.
 
   - name: BlackHoleGrowthRate

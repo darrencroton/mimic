@@ -1,6 +1,6 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage three of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage four of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
 
 ## The Rate Phase
 
@@ -9,17 +9,20 @@ The run files put these modules in the rate phase `flows`, which runs first in e
 - [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas
 - [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
 - [`sage26rate_stripping`](modules/sage26rate_stripping/README.md): the excess diffuse gas of a Type 1 satellite to the central's
+- [`sage26rate_cooling`](modules/sage26rate_cooling/README.md): a galaxy's hot gas and CGM to its cold gas, and a little of the hot gas to its black hole, whose heat offsets part of the cooling
 
 A central's diffuse gas is its CGM where its `Regime` is 0 and its hot gas otherwise. The README of each module gives its law and how it differs from `sage26`.
 
-The other modules of the substep are discrete and run after the rate phase, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`, and the core stops a run in which any other module changes that sum.
+The other modules of the substep are discrete and run after the rate phase, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`. The core stops a run in which a total changes undeclared. It judges a whole pass at once, all the galaxy-by-galaxy modules of a phase or one full-halo module with the consumers of its events, and lets the change through when any module of the pass declares the total, so it does not guard each module.
+
+After the last substep [`sage26rate_record_rates`](modules/sage26rate_record_rates/README.md) turns the masses the cooling law moved, and the gas the supernovae reheated, into the output rates.
 
 ## Corrections to the Metals
 
 These keep the metals of a gas reservoir from exceeding its gas. `sage26` can leave metals in a CGM that holds no gas.
 
 - **New metals need a carrier.** The yield of disk star formation, of the feedback-free burst and of a starburst goes to the reservoirs `sage26` names only as far as their metal-free gas can carry it, then to the central's ejected gas under the same limit, and what finds no carrier is not made.
-- **Gas that leaves entirely takes all of its metals.** Every module that takes part of a reservoir's gas does so through one function, `mimic_remove_gas` in [`shared/metallicity.h`](shared/metallicity.h), which leaves no metals without gas and nothing below zero.
+- **Gas that leaves entirely takes all of its metals.** Every discrete module that takes part of a reservoir's gas does so through one function, `mimic_remove_gas` in [`shared/metallicity.h`](shared/metallicity.h), which leaves no metals without gas and nothing below zero. In the rate phase the core moves the metals with the gas, at the same specific rate.
 
 The README of each module that a correction changes says what `sage26` does there.
 
@@ -49,7 +52,7 @@ It ships run files for mini-Millennium (vertical and horizontal) and Millennium 
 | `DarkSAGEMode` | 0 | Disks that are not radially resolved |
 | `DustySAGEMode` | 0 | No dust |
 
-`sage26`'s optional `KarpovModeOn` and `H2DepletionMode`, which accept only 0 and which its run files leave out, are not here either. Nor are its modules `sage26_calculate_cooling_budget`, `sage26_radio_mode_heating` and `sage26_apply_cooling`, which cool only with `CGMrecipeOn` 0: `sage26rate_regime_aware_cooling` owns all the cooling, and the cooling tables with it. A process is switched off by removing its module and the parameters only that module reads from the run file, where the other modules' start-up checks allow it.
+`sage26`'s optional `KarpovModeOn` and `H2DepletionMode`, which accept only 0 and which its run files leave out, are not here either. Nor are its modules `sage26_calculate_cooling_budget`, `sage26_radio_mode_heating` and `sage26_apply_cooling`, which cool only with `CGMrecipeOn` 0: `sage26rate_cooling` owns all the cooling, and the cooling tables with it. A process is switched off by removing its module and the parameters only that module reads from the run file, where the other modules' start-up checks allow it.
 
 ## Licence and Attribution
 

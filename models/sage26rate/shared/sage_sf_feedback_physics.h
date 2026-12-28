@@ -270,8 +270,8 @@ struct MimicSageFeedbackLocals {
  *   with its share of the metals, all of them when it takes all the gas, for the central's ejected
  *   pair; the unselected pair is not touched;
  * - OutflowRate += reheated mass accumulates the undivided mass into the float property;
- *   sage26rate_finalize_cooling_heating multiplies it by 1/deltaT once per halo, as SAGE26 does
- *   after its last substep.
+ *   sage26rate_record_rates divides it by the galaxy's own dT once per snapshot, after the last
+ *   substep.
  *
  * SAGE26's assertions on the reheated mass abort the run; they guard states SAGE26 does not
  * produce and are not mirrored.

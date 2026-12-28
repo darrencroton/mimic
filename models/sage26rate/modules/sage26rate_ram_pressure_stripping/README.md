@@ -37,7 +37,7 @@ Every Type 0 row's `RamPressureRadius` is reset to -1 at its turn: a central's d
 
 - Placed first in the first phase after the rate phase, once per substep, as in the shipped run files. The gas a satellite loses here joins its own hot gas or CGM, from which the law of `sage26rate_stripping` passes the baryon excess to the central in the next substep, and from which the satellite cools in this one.
 - In the by-galaxy pass the rows run in workspace order, so a satellite's strip reads the central's hot and CGM gas after the rate phase and after the by-galaxy modules of every row ahead of it, normally the central's own among them. An orphan or a satellite ahead of it can have reheated gas into the central by then. A full-halo placement is refused at start-up, since the module supports only `process_by_galaxy`.
-- A run without `sage26rate_determine_regime` is not refused here (`sage26rate_regime_aware_cooling` refuses it): every `Regime` keeps its creation value -1, so the gas goes to the hot gas.
+- A run without `sage26rate_determine_regime` is not refused: every `Regime` keeps its creation value -1, so the gas goes to the hot gas.
 
 ## Properties
 

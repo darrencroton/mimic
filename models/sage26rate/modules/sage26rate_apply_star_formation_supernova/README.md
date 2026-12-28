@@ -9,7 +9,7 @@ Before any reservoir changes, the module samples the disk history in the substep
 - `(1 - RecycleFraction) * NewStellarMass` moves from the cold gas to the stellar mass with its share of the metals; `H2gas` is then capped at the hydrogen of the cold gas left, 0.74 of it, and `H1gas` at what is left of that hydrogen after `H2gas`, so that together they fit within it.
 - The reheated mass, clamped to the cold gas left, moves from the galaxy's cold gas to the FoF central's hot reservoir (`H2gas` and `H1gas` are fitted into the hydrogen of the cold gas left in the same way), or with a central in `Regime` 0 to its CGM reservoir; the central's regime selects the reservoir, whatever the forming galaxy's own. Its share of the metals moves with it.
 - The ejected mass, capped at that reservoir's gas after reheating, moves from it to the central's `EjectedGas` with its share of the metals; the reservoir not selected is untouched.
-- `SupernovaOutflowRate` accumulates the reheated mass, which `sage26rate_finalize_cooling_heating` turns into a rate; `StarFormationRate` accumulates `NewStellarMass / dT`, a snapshot-averaged diagnostic.
+- `SupernovaOutflowRate` accumulates the reheated mass, which `sage26rate_record_rates` turns into a rate; `StarFormationRate` accumulates `NewStellarMass / dT`, a snapshot-averaged diagnostic.
 
 Gas that leaves a reservoir entirely takes all of its metals, leaving both at exactly 0 (`mimic_remove_gas`, `shared/metallicity.h`).
 

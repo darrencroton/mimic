@@ -111,6 +111,8 @@ extern int sage26rate_ram_pressure_stripping_cleanup(void);
 #define TEST_PROGENITOR_SNAPSHOT 62
 #define TEST_DESCENDANT_SNAPSHOT 64
 #define TEST_RELATIVE_TOLERANCE 1e-6
+/* For what follows from gas the core integrated: the relative tolerance it integrates to */
+#define TEST_INTEGRATED_TOLERANCE RATE_DEFAULT_RELATIVE_TOLERANCE
 
 /** @brief The galaxy fields the module writes, as a case expects them after the call */
 struct expected {
@@ -226,8 +228,9 @@ static int close_to(const double value, const double expected) {
   return fabs(value - expected) <= TEST_RELATIVE_TOLERANCE * fabs(expected);
 }
 
-/** @brief Assert every written field of `gal` against `e`, naming the case and the field */
-static int check_fields(const struct GalaxyData *gal, const struct expected *e, const char *what) {
+/** @brief Assert every written field of `gal` against `e` to `tolerance`, naming case and field */
+static int check_fields_to(const struct GalaxyData *gal, const struct expected *e, const char *what,
+                           const double tolerance) {
   const struct {
     const char *name;
     double value;
@@ -247,9 +250,15 @@ static int check_fields(const struct GalaxyData *gal, const struct expected *e, 
     char message[200];
     snprintf(message, sizeof(message), "%s: %s is %.9g, expected %.9g", what, fields[i].name,
              fields[i].value, fields[i].expected);
-    TEST_ASSERT(close_to(fields[i].value, fields[i].expected), message);
+    TEST_ASSERT(fabs(fields[i].value - fields[i].expected) <= tolerance * fabs(fields[i].expected),
+                message);
   }
   return TEST_PASS;
+}
+
+/** @brief The same, to TEST_RELATIVE_TOLERANCE */
+static int check_fields(const struct GalaxyData *gal, const struct expected *e, const char *what) {
+  return check_fields_to(gal, e, what, TEST_RELATIVE_TOLERANCE);
 }
 
 /**
@@ -858,6 +867,9 @@ static int test_central_reset_and_orphan_untouched(void) {
  * P_ram = 2.8402546e7, x_s = 3.9729773 and 0.0935781 is stripped to B's CGM. Against the central's
  * gas at the start of the substep B would lose the reference 0.0818364. The central's
  * RamPressureRadius is reset to -1 at its own turn.
+ *
+ * The core integrates the central's gas to a relative tolerance of 1e-4 (rate_integrator.h), so it
+ * and the strip that follows from it are held to that, not to the 1e-6 of the other tests.
  */
 static int test_strip_reads_central_after_the_rate_phase(void) {
   static const struct {
@@ -952,13 +964,16 @@ static int test_strip_reads_central_after_the_rate_phase(void) {
 
     snprintf(message, sizeof(message), "%s: the central's hot gas is %.9g and CGM %.9g",
              rows[k].what, (double)galaxies[0].HotGas, (double)galaxies[0].CGMgas);
-    TEST_ASSERT(close_to(galaxies[0].HotGas, rows[k].central_hot) &&
-                    close_to(galaxies[0].CGMgas, rows[k].central_cgm),
+    TEST_ASSERT(fabs(galaxies[0].HotGas - rows[k].central_hot) <=
+                        TEST_INTEGRATED_TOLERANCE * rows[k].central_hot &&
+                    fabs(galaxies[0].CGMgas - rows[k].central_cgm) <=
+                        TEST_INTEGRATED_TOLERANCE * rows[k].central_cgm,
                 message);
     snprintf(message, sizeof(message), "%s: the central's RamPressureRadius should be reset",
              rows[k].what);
     TEST_ASSERT(galaxies[0].RamPressureRadius == -1.0f, message);
-    if (check_fields(&galaxies[2], &rows[k].e, rows[k].what) != TEST_PASS) {
+    if (check_fields_to(&galaxies[2], &rows[k].e, rows[k].what, TEST_INTEGRATED_TOLERANCE) !=
+        TEST_PASS) {
       return TEST_FAIL;
     }
     snprintf(message, sizeof(message), "%s: the strip should differ from the reference's",

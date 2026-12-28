@@ -21,7 +21,7 @@ The shock mass is `Mshock = MShockMsun * Hubble_h / 1e10` in 1e10 Msun/h. A gala
 1. Exactly one entry, in `pre_timestep`, and none in `post_timestep` or a substep phase.
 2. When `sage26rate_prepare_infall_budget` is configured in `pre_timestep`, this module must precede it — the infall routing reads the central's regime.
 
-**Not refused here:** the module's absence. `sage26rate_regime_aware_cooling` refuses a run without this module in `pre_timestep`: every reader of `Regime` would see its creation value -1, which takes the hot path.
+**Not refused:** the module's absence, by this module or by any reader of `Regime`. Every galaxy then keeps the creation value -1, and its diffuse gas is its hot gas.
 
 ## Properties
 

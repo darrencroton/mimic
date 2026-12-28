@@ -1,0 +1,42 @@
+module:
+  name: sage26rate_record_rates
+  description: >-
+    Writes a galaxy's output rates once per snapshot: cooling, radio-mode heating and accretion from
+    the masses the cooling law moved, the supernova outflow from the mass reheated, and the cooling
+    rate, times and radius from the cooling law at the end of the interval
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      - Mvir
+      - Rvir
+      - Vvir
+      - dT
+      - Regime                    # read: selects the reservoir tcool, tff and RcoolToRvir describe
+      - HotGas
+      - MetalsHotGas
+      - CGMgas
+      - MetalsCGMgas
+      - BlackHoleMass
+      - CooledGas
+      - RadioModeAccretedGas
+      - Cooling
+      - Heating
+      - RadioModeBHaccretionMass
+      - SupernovaOutflowRate      # read as the mass reheated, written as a rate
+      - CoolingRate
+      - mdot_cool
+      - mdot_stream
+      - tcool
+      - tff
+      - RcoolToRvir
+    parameters: []
+
+  tests:
+    unit: _tests/test_unit_sage26rate_record_rates.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

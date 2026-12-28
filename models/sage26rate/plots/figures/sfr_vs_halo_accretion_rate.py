@@ -5,16 +5,14 @@ SAGE26 Star Formation Rate Against Gas Supply Rate Plot
 
 The star formation rate against the gas supply rate of central galaxies with both positive,
 coloured by stellar mass, with the line of star formation rate equal to supply rate. The supply rate
-is the quasi-static cooling rate plus the cold-stream rate of the last substep, as the hot recipe
-applied them after its reservoir cap and AGN suppression (the transfer that follows caps the hot
-mass again, to the hot gas the AGN left). A halo whose cooling is fully suppressed has no supply
-and is not drawn.
+is the rate at which the hot gas cools onto the disc at the end of the snapshot interval, from inside
+the cooling radius and in cold streams together, less what the radio mode offsets. A halo whose
+cooling is fully offset has no supply and is not drawn.
 
 Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass, Type
 
 Fields read (units): SfrDisk and SfrBulge (Msun/yr; the rate is their sum), mdot_cool and
-mdot_stream (Msun/yr, each the applied rate of the hot regime's cold-stream recipe; 0 in the CGM
-regime), StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and Type (0 central;
+mdot_stream (Msun/yr, the two parts of the hot gas's cooling rate; 0 without hot gas), StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and Type (0 central;
 only centrals are drawn). The redshift in the title is metadata["redshift"].
 
 Sampling: at most DILUTE centrals are drawn, a seeded random sample (figures._sampling) taken with

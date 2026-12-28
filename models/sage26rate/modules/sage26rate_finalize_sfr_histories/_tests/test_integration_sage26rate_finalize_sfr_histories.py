@@ -48,8 +48,7 @@ SFR_OUTPUTS = ("SfrDisk", "SfrBulge", "SfrDiskZ", "SfrBulgeZ")
 
 # The merger clock zeroes the histories of every carried row at joining: the histories are
 # inherited, so without it they would accumulate over the snapshots. The disk scale radius sets
-# the star-forming disk (reff = 3 r_s): without it no stars form. The cooling requires the regime
-# classifier
+# the star-forming disk (reff = 3 r_s): without it no stars form
 PRE_TIMESTEP = [
     ("sage26rate_initialise_merger_clock", "process_full_halo"),
     ("sage26rate_set_disk_scale_radius", "process_full_halo"),
@@ -58,9 +57,8 @@ PRE_TIMESTEP = [
     ("sage26rate_prepare_infall_budget", "process_full_halo"),
 ]
 
-# Cooling feeds the cold disk; the SF chain samples the disk history. No burst module.
+# Cooling, in the rate phase, feeds the cold disk; the SF chain samples the disk history. No burst module.
 GALAXY_PHYSICS = [
-    ("sage26rate_regime_aware_cooling", "process_by_galaxy"),
     ("sage26rate_calculate_star_formation", "process_by_galaxy"),
     ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),
     ("sage26rate_apply_star_formation_supernova", "process_by_galaxy"),
@@ -70,7 +68,7 @@ GALAXY_PHYSICS = [
 # The pipeline with the finaliser, and the same without it
 WITH_FINALISER = {
     "pre_timestep": PRE_TIMESTEP,
-    "flows": [("sage26rate_infall", "process_rates")],
+    "flows": [("sage26rate_infall", "process_rates"), ("sage26rate_cooling", "process_rates")],
     "galaxy_physics": GALAXY_PHYSICS,
     "satellite_mergers": [],
     "post_timestep": [("sage26rate_finalize_sfr_histories", "process_full_halo")],

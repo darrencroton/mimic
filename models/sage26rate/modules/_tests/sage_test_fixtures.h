@@ -45,6 +45,22 @@ static int failed = 0;
 static inline void reset_config(void) { memset(&MimicConfig, 0, sizeof(MimicConfig)); }
 #endif
 
+/* Test fixture: Mimic's units (1e10 Msun/h, Mpc/h, km/s) and Millennium's Omega, for a chosen
+ * Hubble parameter */
+static inline void set_test_units(const double hubble_h) {
+  const double mass = 1.989e43, length = 3.08568e24, velocity = 1.0e5;
+  MimicConfig.UnitMass_in_g = mass;
+  MimicConfig.UnitLength_in_cm = length;
+  MimicConfig.UnitVelocity_in_cm_per_s = velocity;
+  MimicConfig.UnitTime_in_s = length / velocity;
+  MimicConfig.UnitDensity_in_cgs = mass / (length * length * length);
+  MimicConfig.UnitEnergy_in_cgs = mass * velocity * velocity;
+  MimicConfig.G = 6.672e-8 * mass / (length * velocity * velocity);
+  MimicConfig.Hubble_h = hubble_h;
+  MimicConfig.Omega = 0.25;
+  MimicConfig.OmegaLambda = 0.75;
+}
+
 /* Test fixture: ensure modules are registered (only once) */
 static inline void ensure_modules_registered(void) {
   static int modules_registered = 0;

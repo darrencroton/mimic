@@ -49,8 +49,12 @@
  * i.e. T = mu * m_p * Vvir^2 / (2 k_B) with mu = 0.59 for ionized gas. */
 #define SAGE_TVIR_K_PER_SQKMS 35.9
 
-/* SAGE26's SEC_PER_GIGAYEAR, 3.155e16 seconds per gigayear. Used by the cooling diagnostics'
- * conversion. */
+/* sqrt(2 * 0.1) times the speed of light [km/s]: the radio mode releases a tenth of the rest-mass
+ * energy of the gas it accretes, so a unit of accreted mass releases half this velocity squared. */
+#define SAGE_RADIO_MODE_VELOCITY 1.34e5
+
+/* SAGE26's SEC_PER_GIGAYEAR, 3.155e16 seconds per gigayear. Used to write the cooling rate and
+ * the cooling times. */
 #define SAGE_SEC_PER_GIGAYEAR 3.155e16
 
 #endif /* MIMIC_SHARED_SAGE_CONSTANTS_H */

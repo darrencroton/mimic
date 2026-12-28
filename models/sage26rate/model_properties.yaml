@@ -54,6 +54,19 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (generous upper bound)
     sentinels: [0.0]  # Legitimate to have no cold gas
 
+  - name: CooledGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Hot gas and CGM that cooled onto the cold gas since the previous snapshot
+    notes: Gathered by the rate phase from the transfers hot_cooling and cgm_cooling of sage26rate_cooling; read by sage26rate_record_rates
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when nothing has cooled
+
   - name: HotGas
     type: double
     reservoir: {kind: reservoir, total: baryons}
@@ -250,8 +263,8 @@ galaxy_properties:
   - name: RadioModeBHaccretionMass
     type: float
     units: 1e10 Msun/h
-    description: Black hole mass accreted in radio mode from the hot gas since the previous snapshot, after the cap that limits the heating to the cooling
-    notes: Accumulated by the hot recipe's radio-mode AGN call (shared/sage_cooling_physics.h, mimic_sage_do_agn_heating_hot), through sage26rate_regime_aware_cooling; the CGM recipe has no radio mode. The same mass BlackHoleMass gains. An output diagnostic no recipe reads. Reset for every inherited galaxy each snapshot (init_repeat).
+    description: Black hole mass accreted in radio mode from the hot gas since the previous snapshot
+    notes: Set by sage26rate_record_rates from RadioModeAccretedGas, the same mass BlackHoleMass gained; the CGM has no radio mode. An output diagnostic no law reads. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -260,18 +273,18 @@ galaxy_properties:
     range: [0.0, 1.0]  # Typically << galaxy mass
     sentinels: [0.0]  # Zero if no radio-mode accretion
 
-  - name: RadioModeBHaccretionMassUncapped
-    type: float
+  - name: RadioModeAccretedGas
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Radio-mode black hole accretion since the previous snapshot before the cap that limits the heating to the cooling; the Bondi rate times RadioModeEfficiency, Eddington-limited, times each substep, capped to the hot gas
-    notes: Accumulated beside RadioModeBHaccretionMass by the same call; at least as large as it, larger wherever the heating cap binds. A diagnostic no recipe reads; the black hole grows by RadioModeBHaccretionMass only. Reset for every inherited galaxy each snapshot (init_repeat).
-    output: true
+    description: Hot gas the black hole accreted in the radio mode since the previous snapshot
+    notes: Gathered by the rate phase from the transfer accretion of sage26rate_cooling; read by sage26rate_record_rates
+    output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
-    output_source: galaxy_property
-    range: [0.0, 1.0]  # Typically << galaxy mass
-    sentinels: [0.0]  # Zero if no radio-mode accretion
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero without a black hole or cooling hot gas
 
   # =============================================================================
   # ENERGY & FEEDBACK
@@ -302,9 +315,10 @@ galaxy_properties:
     sentinels: [0.0]  # Zero when no feedback occurring
 
   - name: Cooling
-    type: double  # Note: double precision for energy accumulation over time
+    type: double
     units: log10(erg/s)
-    description: Cooling luminosity in log10(erg/s) - the energy 0.5 * m * Vvir^2 of the gas cooled over the snapshot's substeps, which sage26rate_finalize_cooling_heating divides by the galaxy's own snapshot interval (0 without a positive interval)
+    description: Cooling luminosity in log10(erg/s) - the energy 0.5 * Vvir^2 per unit mass of the gas that cooled since the previous snapshot, over the galaxy's own snapshot interval (0 without a positive interval)
+    notes: Set by sage26rate_record_rates from CooledGas, once per snapshot. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -312,13 +326,14 @@ galaxy_properties:
     output_source: galaxy_property
     output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
     output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
-    range: [0.0, 1000000.0]  # Energy can accumulate to very large values
+    range: [0.0, 1000000.0]  # log10 of a power in erg/s; the bound is generous
     sentinels: [0.0]  # Can be zero if no cooling has occurred
 
   - name: Heating
-    type: double  # Note: double precision for energy accumulation over time
+    type: double
     units: log10(erg/s)
-    description: Radio-mode heating luminosity in log10(erg/s) - the energy 0.5 * m * Vvir^2 of the gas heated over the snapshot's substeps, which sage26rate_finalize_cooling_heating divides by the galaxy's own interval (0 without a positive interval)
+    description: Radio-mode heating luminosity in log10(erg/s) - the energy 0.5 * (1.34e5 km/s)^2 per unit mass of the hot gas the black hole accreted since the previous snapshot, over the galaxy's own snapshot interval (0 without a positive interval)
+    notes: Set by sage26rate_record_rates from RadioModeAccretedGas, once per snapshot. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -326,25 +341,14 @@ galaxy_properties:
     output_source: galaxy_property
     output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
     output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
-    range: [0.0, 1000000.0]  # Energy can accumulate to very large values
-    sentinels: [0.0]  # Can be zero if no AGN heating has occurred
-
-  - name: Rheat
-    type: float
-    units: Mpc/h
-    description: Radio-mode AGN heating radius, a ratchet used in the hot regime only (cooling is suppressed inside it); it only grows, and is not capped at Rvir, so it can exceed Rvir, up to the cooling radius
-    notes: Set by the hot recipe's radio-mode AGN call (the ratchet to (heating / cooling) * rcool, at most rcool); the CGM recipe neither reads nor writes it, so a CGM-regime galaxy keeps the value it has.
-    output: true
-    init_source: default
-    init_value: 0.0
-    range: [0.0, 10.0]  # Up to the cooling radius, which can exceed Rvir
+    range: [0.0, 1000000.0]  # log10 of a power in erg/s; the bound is generous
     sentinels: [0.0]  # Can be zero if no AGN heating has occurred
 
   - name: SupernovaOutflowRate
     type: float
     units: Msun/yr
     description: Supernova-reheated gas outflow rate, SAGE26's OutflowRate
-    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26rate_finalize_cooling_heating divides each unmerged galaxy's sum by that galaxy's own dT, once per snapshot; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
+    notes: The shared feedback commit (shared/sage_sf_feedback_physics.h, SAGE26's update_from_feedback) adds the reheated mass on every disk star-formation and burst event, and sage26rate_record_rates divides each unmerged galaxy's sum by that galaxy's own dT, once per snapshot; the output converts code mass per code time to Msun/yr. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -558,7 +562,7 @@ galaxy_properties:
     reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos
-    notes: The central's migration in sage26rate_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26rate_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26rate_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise
+    notes: The central's migration in sage26rate_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26rate_cooling cools it whatever the Regime, with no radio-mode accretion from it. A merger in sage26rate_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise
     output: true
     init_source: default
     init_value: 0.0
@@ -582,8 +586,8 @@ galaxy_properties:
   - name: tcool
     type: float
     units: Gyr/h
-    description: Cooling-time diagnostic in Gyr/h - the hot recipe's halo dynamical time float(Rvir/Vvir), or the CGM recipe's cooling time 1.5 mu x / rho_eff / Hubble_h; 0 after the CGM reset; -1 until first set
-    notes: Both recipes store h times the time in Gyr, as the label says - each converts the code time with float(t * UnitTime_in_s/SEC_PER_GIGAYEAR), the code time unit carrying a 1/h, and the CGM cooling time is divided by Hubble_h to bring it to code time units. sage26rate_regime_aware_cooling runs SAGE26's regime-aware recipe - a Regime 0 galaxy takes the CGM value when its CGM gas passes the Vvir, Mvir, Rvir and lambda guards, keeps its earlier value when that gas fails any of them (as an orphan's always does, its Mvir being 0) and is reset to 0 when it has none; any other Regime takes the hot value, falling back to the CGM value or the reset only when the hot diagnostics are invalid
+    description: Cooling time of one diffuse reservoir in Gyr/h - the hot gas's dynamical time Rvir/Vvir, or the CGM's cooling time 0.885 x / (Hubble_h rho_eff); 0 where neither law runs; -1 until first set
+    notes: It describes the reservoir the galaxy's Regime names (0 the CGM, any other value the hot gas) if its cooling law runs there, otherwise the other, as tff and RcoolToRvir do. Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. It is h times the time in Gyr, as the label says - the code time unit carries a 1/h
     output: true
     init_source: default
     init_value: -1.0
@@ -592,8 +596,8 @@ galaxy_properties:
   - name: tff
     type: float
     units: Gyr/h
-    description: Free-fall diagnostic in Gyr/h - the hot recipe's sqrt(2) float(Rvir/Vvir) * UnitTime_in_s/SEC_PER_GIGAYEAR, or the CGM recipe's free-fall time with the same conversion, or -1 (reset, restored hot); -1 until first set
-    notes: Both recipes store h times the free-fall time in Gyr, as the label says and as tcool does. sage26rate_regime_aware_cooling writes the hot or CGM value, sets -1 where it resets the CGM diagnostics and ends a hot-regime galaxy whose hot call left Vvir > 0 and tcool > 0 at -1, even after CGM cooling; CGM gas that fails any CGM guard (Vvir, Mvir, Rvir or lambda; an orphan's always fails) leaves it stale
+    description: Free-fall time of the CGM from Rvir in Gyr/h, sqrt(2 Rvir^3 / (G Mvir)); -1 where tcool describes the hot gas, where neither law runs and until first set
+    notes: It describes the reservoir the galaxy's Regime names (0 the CGM, any other value the hot gas) if its cooling law runs there, otherwise the other, as tcool does. Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. It is h times the time in Gyr, as the label says
     output: true
     init_source: default
     init_value: -1.0
@@ -602,8 +606,8 @@ galaxy_properties:
   - name: RcoolToRvir
     type: float
     units: dimensionless
-    description: Cooling radius over the float virial radius at the last cooling call (uncapped, can exceed 1); -1 when that call formed no cooling radius (an early return of the hot recipe, no hot gas, or CGM cooling only) or before the first call
-    notes: Every cooling call sets it to -1 first, and the hot cooling recipe then writes rcool / Rvir once it forms a cooling radius (rcool is uncapped, so the ratio can exceed 1); CGM cooling never writes it. sage26rate_regime_aware_cooling sets -1 at the start of every call, so a Regime 0 galaxy and a hot-regime galaxy without hot gas or whose hot recipe returned early end at -1
+    description: Cooling radius of the hot gas over the virial radius, without a limit (it can exceed 1); -1 where tcool describes the CGM, where neither law runs and until first set
+    notes: It describes the reservoir the galaxy's Regime names (0 the CGM, any other value the hot gas) if its cooling law runs there, otherwise the other, as tcool does. Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law.
     output: true
     init_source: default
     init_value: -1.0
@@ -612,8 +616,8 @@ galaxy_properties:
   - name: CoolingRate
     type: float
     units: Msun/Gyr
-    description: Cooling rate in Msun/Gyr, with no factor of h - the cooled mass over the substep times 1e10 * SEC_PER_GIGAYEAR/UnitTime_in_s, with the cooled mass the applied CGM plus hot mass
-    notes: Written by cooling on every call, so the last call wins. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr. sage26rate_regime_aware_cooling's tail always overwrites it with the total CGM plus hot mass applied after both reservoir caps. SAGE26 gives it no creation value; the package's 0 stays until the first cooling call
+    description: Rate at which the hot gas and the CGM cool onto the cold gas at the end of the interval, radio-mode heating included, in Msun/Gyr with no factor of h
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The code mass unit is 1e10 Msun/h and the code time unit UnitTime_in_s/h, so the factors of h cancel and the value is the true rate in Msun/Gyr. A value at one moment, not the mean over the interval, which Cooling gives as a luminosity. 0 where neither law runs
     output: true
     init_source: default
     init_value: 0.0
@@ -621,8 +625,8 @@ galaxy_properties:
   - name: mdot_cool
     type: float
     units: Msun/yr
-    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr
-    notes: sage26rate_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average
+    description: The hot gas's part of CoolingRate, heating included, that comes from inside the cooling radius at the end of the interval, in Msun/yr
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The hot gas's flux is split between the two terms of its rate without heating, cold streams and the gas inside the cooling radius, in the proportion they have there; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared
     output: true
     init_source: default
     init_value: 0.0
@@ -630,27 +634,9 @@ galaxy_properties:
   - name: mdot_stream
     type: float
     units: Msun/yr
-    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr
-    notes: sage26rate_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average
+    description: The hot gas's part of CoolingRate, heating included, that comes from the cold streams at the end of the interval, in Msun/yr
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The hot gas's flux is split between the two terms of its rate without heating, cold streams and the gas inside the cooling radius, in the proportion they have there; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared
     output: true
-    init_source: default
-    init_value: 0.0
-
-  - name: mdot_cool_raw
-    type: float
-    units: Internal
-    description: SAGE26's raw float mdot_cool, the hot_halo_cooling / dt of the cold-stream recipe multiplied by the applied over the pre-cap cooling mass (after the reservoir cap and AGN), in double and narrowed to float when stored
-    notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26rate_regime_aware_cooling - 0 at the start of every regime-aware call, then the applied hot_halo_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26rate_finalize_cooling_heating converts it to mdot_cool. Never written to output
-    output: false
-    init_source: default
-    init_value: 0.0
-
-  - name: mdot_stream_raw
-    type: float
-    units: Internal
-    description: SAGE26's raw float mdot_stream, the cold_stream_cooling / dt of the cold-stream recipe multiplied by the applied over the pre-cap cooling mass (after the reservoir cap and AGN), in double and narrowed to float when stored
-    notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26rate_regime_aware_cooling - 0 at the start of every regime-aware call, then the applied cold_stream_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26rate_finalize_cooling_heating converts it to mdot_stream. Never written to output
-    output: false
     init_source: default
     init_value: 0.0
 

@@ -10,6 +10,7 @@
  * Test cases:
  *   - test_gain_return_and_stripping: infall, reincorporation and stripping together
  *   - test_loss: a negative budget, from the central's diffuse and ejected gas
+ *   - test_cooling: cooling of both reservoirs with the radio mode, for a central and a satellite
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -28,8 +29,8 @@
 #include "modules/_tests/sage_test_fixtures.h"
 #include "modules/_tests/rate_group_fixture.h"
 
-/** The integrator's error over an interval, well above what its default tolerance leaves */
-#define SOLUTION_TOLERANCE 1e-3
+/** For the error over an interval: ten times the relative tolerance of an integrator's step */
+#define SOLUTION_TOLERANCE (10.0 * RATE_DEFAULT_RELATIVE_TOLERANCE)
 
 /** Start the three laws. ReIncorporationFactor 0.5 makes Vcrit 177.265 km/s. */
 static int start_laws(void) {
@@ -66,8 +67,8 @@ static int near(const double value, const double expected) {
  *   - Reincorporation: Vvir is twice Vcrit and t_dyn 1, so k = 1 and the ejected gas falls to
  *     2 exp(-1) over the central's dT of 1.
  *   - Stripping: 0.1 * 90 = 9 is the satellite's stars, so its excess is its diffuse gas D and
- *     k = 1 / (2 t_dyn) = 1 with t_dyn = 0.5. D falls to 4 exp(-0.5) over the satellite's dT of
- * 0.5.
+ *     k = 1 / (2 t_dyn) = 1 with t_dyn = 0.5. Over the satellite's dT of 0.5, D falls to
+ *     4 exp(-0.5).
  */
 int test_gain_return_and_stripping(void) {
   for (int regime = 0; regime <= 1; regime++) {
@@ -166,6 +167,75 @@ int test_loss(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_cooling
+ * @brief   Hot gas and CGM cool, and the black hole accretes, along their exact solutions
+ *
+ * Both galaxies have Vvir = 170 and Rvir = 0.17, so t_dyn = 0.001, and Mvir = 100 at z = 1, where
+ * there are no cold streams. The hot gas is of solar metallicity and stays above 31.4, so it cools
+ * at c = 1 / t_dyn = 1000. The black hole B accretes at the Bondi rate, r B with
+ *     r = 0.08 * 2.5 pi G * 0.225 * 0.104597003 / 0.73 = 0.871161557
+ * so B = B0 exp(r t). Each unit accreted keeps b = (1.34e5 / 170)^2 = 621314.8789 from cooling, so
+ * dHot/dt = -c Hot + (b - 1) r B and
+ *     Hot = exp(-c t) (H0 + (b - 1) r B0 (exp((c + r) t) - 1) / (c + r))
+ * The metal-free CGM C cools as dC/dt = -C / (q / C + t_ff) with q = 0.0369243685 and
+ * t_ff = 0.00151153571, so q (1 / C - 1 / C0) + t_ff ln(C0 / C) = t. The black hole takes its
+ * metals out of the group. The satellite holds half the gas for half the time.
+ */
+int test_cooling(void) {
+  static const double c = 1000.0, r = 0.87116155699484, b = 621314.87889273;
+  static const double q = 0.036924368523162, t_ff = 0.0015115357117295;
+  rate_pipeline_reset();
+  set_test_units(0.73);
+  sage26rate_test_append_model_parameter("MShockMsun", "6.0e11");
+  sage26rate_test_append_model_parameter("RadioModeEfficiency", "0.08");
+  test_phase_add("flows", "sage26rate_cooling", PROCESSING_MODE_RATES);
+  TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
+  struct RateGroup group;
+  rate_group_create(&group, 2, 2);
+  group.ctx.redshift = 1.0;
+  struct Halo *halos = group.ws.halos;
+  static const double hot[] = {100.0, 70.0}, cgm[] = {10.0, 5.0};
+  static const double interval[] = {0.001, 0.0005}, black_hole = 1.0e-3;
+  for (int i = 0; i < 2; i++) {
+    halos[i].dT = interval[i];
+    halos[i].Mvir = 100.0;
+    halos[i].Rvir = 0.17;
+    halos[i].Vvir = 170.0;
+    set_diffuse(halos[i].galaxy, hot[i], 0.02 * hot[i], cgm[i], 0.0);
+    halos[i].galaxy->BlackHoleMass = black_hole;
+  }
+  const double baryons = group_baryons(halos, 2);
+  const double metals = group_metals(halos, 2);
+  execute_module_pipeline(&group.ctx, &group.ws);
+
+  double accreted = 0.0;
+  for (int i = 0; i < 2; i++) {
+    const char *name = i == 0 ? "the central" : "the satellite";
+    const struct GalaxyData *g = halos[i].galaxy;
+    const double t = interval[i];
+    const double heated = (b - 1.0) * r * black_hole * (exp((c + r) * t) - 1.0) / (c + r);
+    const double gained = g->BlackHoleMass - black_hole;
+    accreted += gained;
+    CASE_ASSERT(near(g->HotGas, exp(-c * t) * (hot[i] + heated)), name, "the hot gas cools");
+    CASE_ASSERT(near(gained, black_hole * (exp(r * t) - 1.0)), name, "the black hole grows");
+    CASE_ASSERT(near(q * (1.0 / g->CGMgas - 1.0 / cgm[i]) + t_ff * log(cgm[i] / g->CGMgas), t),
+                name, "the CGM cools");
+    CASE_ASSERT(conserved(g->ColdGas, hot[i] + cgm[i] - g->HotGas - g->CGMgas - gained), name,
+                "what cools joins its own cold gas");
+    CASE_ASSERT(conserved(g->MetalsHotGas, 0.02 * g->HotGas), name,
+                "the hot gas keeps its metallicity");
+    CASE_ASSERT(conserved(g->MetalsColdGas, 0.02 * (hot[i] - g->HotGas - gained)), name,
+                "cooled gas brings its metals");
+  }
+  TEST_ASSERT(conserved(group_baryons(halos, 2), baryons), "no gas is lost");
+  TEST_ASSERT(conserved(group_metals(halos, 2), metals - 0.02 * accreted),
+              "the black holes take the metals of what they accrete");
+  rate_group_destroy(&group);
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
   printf("============================================================\n");
@@ -174,6 +244,7 @@ int main(void) {
 
   TEST_RUN(test_gain_return_and_stripping);
   TEST_RUN(test_loss);
+  TEST_RUN(test_cooling);
 
   TEST_SUMMARY();
 
