@@ -36,6 +36,7 @@ module:
 
     integration:
       - test_integration_processing_mode_contracts.py
+      - test_integration_sage16rate_rate_model.py
     scientific:
       # The package's plotting tests (models/sage16rate/plots/tests/, owned there): figure registry
       # and every registered figure on a seeded synthetic catalogue, no Mimic run; registered
