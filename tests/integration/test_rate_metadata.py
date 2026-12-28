@@ -27,9 +27,10 @@ Validates:
   - test_tables_name_reservoirs_by_symbol: every transfer end and observer property
     in the emitted tables is a generated index symbol (RESERVOIR_INDEX_<Property>)
     or RATE_TRANSFER_EXTERNAL, never an integer
-  - test_production_generation_has_no_rate_table: generation without
-    MIMIC_TEST_BUILD (a dry run, writing nothing) registers no fixture and emits
-    no rate table, and its rate header declares a count of zero
+  - test_production_generation_has_no_rate_fixture: generation without
+    MIMIC_TEST_BUILD (a dry run, writing nothing) registers no fixture, and emits
+    exactly the transfers the selected model package declares: no rate table and a
+    count of zero when it declares none
   - test_rate_module_linkage_follows_the_build: a rate module's struct Module has
     external linkage only when generating a test build
   - test_validator_resolves_master_for_one_module_path: validating one module path
@@ -62,7 +63,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 import validate_modules  # noqa: E402  (path set up above)
-from discovery import model_property_files, rel  # noqa: E402
+from discovery import live_model_roots, model_property_files, rel  # noqa: E402
 from framework import run_test_suite  # noqa: E402
 from generate_module_registry import (  # noqa: E402
     event_name_to_enum_constant,
@@ -1009,8 +1010,13 @@ def test_tables_name_reservoirs_by_symbol():
     print(f"  ✓ {len(ends)} emitted ends and observer properties are index symbols")
 
 
-def test_production_generation_has_no_rate_table():
-    """A production dry run registers no fixture and emits no rate table."""
+def test_production_generation_has_no_rate_fixture():
+    """A production dry run registers no fixture and emits only the model package's transfers."""
+    declared = 0
+    for root in live_model_roots():
+        for path in sorted((root / "modules").glob("*/module_info.yaml")):
+            module = yaml.safe_load(path.read_text(encoding="utf-8"))["module"]
+            declared += len((module.get("rates") or {}).get("transfers", []))
     env = dict(os.environ)
     env.pop("MIMIC_TEST_BUILD", None)
     proc = subprocess.run(
@@ -1025,11 +1031,14 @@ def test_production_generation_has_no_rate_table():
     init_c = proc.stdout.split("=== module_init.c (DRY RUN) ===", 1)[1].split("\n=== ", 1)[0]
     header = proc.stdout.split("=== rate_contracts.h (DRY RUN) ===", 1)[1].split("\n=== ", 1)[0]
 
-    for forbidden in ("test_rate_", "struct RateTransfer", "RATE TRANSFER TABLES", ".rate_"):
-        assert forbidden not in init_c, f"production module_init.c contains {forbidden!r}"
-    assert "#define MIMIC_RATE_TRANSFER_COUNT 0" in header, header
-    assert "enum " not in header, f"production rate_contracts.h declares an enum:\n{header}"
-    print("  ✓ production generation: no fixture, no rate table, rate count 0")
+    for text in (init_c, header):
+        assert "test_rate_" not in text.lower(), "production generation contains a rate fixture"
+    assert f"#define MIMIC_RATE_TRANSFER_COUNT {declared}\n" in header, header
+    if declared == 0:
+        for forbidden in ("struct RateTransfer", "RATE TRANSFER TABLES", ".rate_"):
+            assert forbidden not in init_c, f"production module_init.c contains {forbidden!r}"
+        assert "enum " not in header, f"production rate_contracts.h declares an enum:\n{header}"
+    print(f"  ✓ production generation: no fixture, {declared} transfer(s) of the model package")
 
 
 def test_validator_resolves_master_for_one_module_path():
@@ -1361,7 +1370,7 @@ def main():
             test_record_defaults_and_central_sink,
             test_removed_property_fails_generation,
             test_tables_name_reservoirs_by_symbol,
-            test_production_generation_has_no_rate_table,
+            test_production_generation_has_no_rate_fixture,
             test_validator_resolves_master_for_one_module_path,
             test_single_module_validation_reports_cycle_from_both_sides,
             test_single_module_validation_of_an_unnamed_module,
