@@ -2159,6 +2159,19 @@ static int count_missing(const char *text, const char *const *wanted, size_t cou
 }
 
 /**
+ * @brief A reservoir table entry's row slot: the non-observer entries before it in the table
+ *
+ * A package may declare reservoirs of its own, which precede the fixtures' in the table.
+ */
+static int row_slot(int entry) {
+  int slot = 0;
+  for (int e = 0; e < entry; e++) {
+    slot += mimic_reservoir_table()[e].kind != RESERVOIR_KIND_OBSERVER;
+  }
+  return slot;
+}
+
+/**
  * @test    test_failure_file_holds_the_segment
  * @brief   A failed segment writes rate_failure_task0.txt before the run ends
  *
@@ -2174,7 +2187,12 @@ int test_failure_file_holds_the_segment(void) {
   const int ok = expect_fatal(NULL, failure_file_body, "module 'nan_probe', transfer 'poison'",
                               "failure file: ");
   char *text = take_failure_file();
-  static const char *const wanted[] = {
+  char cold_line[64], hot_line[64];
+  snprintf(cold_line, sizeof(cold_line), "state 0 %d RateFixtureCold 0x1p+0\n",
+           row_slot(RESERVOIR_INDEX_RateFixtureCold));
+  snprintf(hot_line, sizeof(hot_line), "state 0 %d RateFixtureHot 0x0p+0\n",
+           row_slot(RESERVOIR_INDEX_RateFixtureHot));
+  const char *const wanted[] = {
       "mimic_version: ",
       "git_commit: ",
       "base_time: 0x1p+0\n",
@@ -2186,8 +2204,8 @@ int test_failure_file_holds_the_segment(void) {
       "check_purity: false\n",
       "rows: 1\n",
       "row 0 workspace_row 0 unique_galaxy_id 1000 type 0 dT 0x1p-1 delta 0x1p-1\n",
-      "state 0 1 RateFixtureCold 0x1p+0\n",
-      "state 0 0 RateFixtureHot 0x0p+0\n",
+      cold_line,
+      hot_line,
       "coefficient 0 nan_probe.poison nan bits=0x7ff8000000000000\n"};
   const int missing = count_missing(text, wanted, sizeof(wanted) / sizeof(wanted[0]));
   const bool found = text != NULL;
