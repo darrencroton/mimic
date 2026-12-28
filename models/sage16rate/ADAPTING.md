@@ -216,7 +216,7 @@ make MODEL=sage16rate SIMULATION=mini-millennium
 ./mimic models/sage16rate/input/sage16rate_mini-millennium.yaml
 ```
 
-9. **Run the checks below** in the order they are printed, and again from the first one whenever you change a law: the later ones compare with the run that the first one makes. They pass whether or not your law does anything, so also compare the galaxies with those of a run made before you added it (keep a copy of that run's output, because the next run overwrites it).
+9. **Run the checks below** in the order they are printed, and again from the first one whenever you change a law: the later ones compare with the run that the first one makes. They use copies of the shipped run file, so after a change to that file run `make_runs.py` again as well. They pass whether or not your law does anything, so also compare the galaxies with those of a run made before you added it (keep a copy of that run's output, because the next run overwrites it).
 10. **Add a unit test** that compares the coefficient with values worked out by hand; `models/sage16rate/modules/sage16rate_reincorporation/_tests/` holds one to copy. Name it under `tests:` in `module_info.yaml`, as that module does. The test of the whole model, `models/sage16rate/modules/_tests/test_integration_sage16rate_rate_model.py`, expects six rate modules, so change that number too.
 
 For a package of your own rather than a change to this one, see [Creating Physics Modules](../../docs/DEVELOPER-GUIDE.md#creating-physics-modules). The full rules for a law are in the [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract).
@@ -262,15 +262,25 @@ EOF
 python output/checks/make_runs.py
 ```
 
-This one compares the runs you name. For each it prints whether its galaxies are the same as the first run's to the last bit, in every property and output snapshot, and the summed mass of three reservoirs at the last snapshot with the change from the line above.
+This one compares the runs you name. For each it prints whether its galaxies are the same as the first run's to the last bit, in every property and output snapshot, and the summed mass of three reservoirs at the last snapshot with the change from the line above. It refuses a run that did not finish, or whose output is older than its run file or than `./mimic`, so that a run you have to repeat cannot be compared by mistake.
 
 ```bash
 cat > output/checks/compare.py <<'EOF'
+import os
 import sys
 
 import h5py
 
 FIELDS = ("StellarMass", "ColdGas", "BlackHoleMass")
+for name in sys.argv[1:]:
+    run = f"output/checks/{name}"
+    last_written = f"{run}/model.hdf5"
+    before = (f"{run}.yaml", "mimic", f"{run}/model_000.hdf5")
+    if not os.path.exists(last_written) or any(
+        os.path.getmtime(p) > os.path.getmtime(last_written) for p in before
+    ):
+        sys.exit(f"{name}: no finished output newer than its run file and ./mimic; run it again")
+
 first = above = None
 for name in sys.argv[1:]:
     with h5py.File(f"output/checks/{name}/model_000.hdf5") as f:
@@ -290,9 +300,9 @@ EOF
 
 ### Conservation
 
-The core keeps a **ledger**. In every rate phase each conserved total must change by what came in from outside less what went out, to rounding, or the run stops. The core also sums the totals around the events, and stops if a total changed that no module there declares. A run that finishes has passed both checks.
+The core keeps a **ledger**. In the rate phase each conserved total must change by what came in from outside less what went out, to rounding, or the run stops. The core also sums the totals around the events, and stops if a total changed that no module there declares. A run that finishes has passed both checks.
 
-The second check does not look at each module alone. It works in **units**: one `process_full_halo` module with the event modules it triggers, or all the `process_by_galaxy` modules of a phase together. A declaration by one module covers its whole unit. In `disk_instability`, for example, the quasar mode and the starburst declare `metals`, so metals lost by the instability itself would pass unseen. To check one module, give it a unit test that sums the totals before and after.
+The second check does not look at each module alone. It works in **units**. The run file lists a module that is not a rate module in one of three ways: `process_full_halo` hands it the whole group at once, `process_by_galaxy` one galaxy at a time, and `process_per_event` calls it when a full-halo module of the same phase emits an event, such as a merger. One unit is a full-halo module with every per-event module set up to listen to it; another is all the by-galaxy modules of a phase together. A declaration by one module covers its whole unit, even when no event is emitted. The three modules of `disk_instability` are all `process_by_galaxy`, and the quasar mode and the starburst declare `metals`, so metals lost by the instability itself would pass unseen. To check one module, give it a unit test that sums the totals before and after.
 
 Run it, and read what was recorded:
 
@@ -318,14 +328,14 @@ The ledger checks the bookkeeping, not the physics: a law that is wrong by a fac
 
 ### Purity
 
-With `check_purity: true` the core evaluates every law a second time in each substep, in the opposite order, and stops if an answer changed or a law wrote to the galaxy it was given.
+With `check_purity: true` the core repeats the first evaluation of the laws in each substep, with the same values and in the opposite order, and stops if an answer changed or a law wrote to the galaxy it was given.
 
 ```bash
 ./mimic output/checks/purity.yaml > output/checks/purity.log && echo passed &&
 python output/checks/compare.py reference purity
 ```
 
-A pass prints `passed`, and `identical` on the line of `purity`. A failure ends the run with `Rate law is impure`, naming the module and the transfer. The probe finds a law that remembers its last call or that writes. It cannot find every law that reads something it was not given.
+A pass prints `passed`, and `identical` on the line of `purity`. A failure ends the run with `Rate law is impure`, naming the module and the transfer. The probe is there to catch a law that remembers its last call or that writes. It does not repeat the later evaluations of a substep, at the trial values, so a pass cannot show that a law is pure there. Nor can it find every law that reads something it was not given.
 
 ### Order
 
@@ -354,7 +364,7 @@ Two settings limit how closely a run follows the equations, and you look at them
 )
 ```
 
-If a run fails, the block stops there and prints no table. Otherwise read each column downwards. The change from line to line should shrink. Find the line of the tolerance you use: the change on the line after it is about the integration error of that sum. If it is far smaller than the differences you want to study, the tolerance is tight enough. A change that stops shrinking can come from an event that a tiny difference sets off or holds back, since an event happens or does not.
+If a run fails, the block stops there and prints no table. Otherwise read each column downwards. The change from line to line should shrink. Find the line of the tolerance you use: the change on the line after it estimates how sensitive that sum is to the tolerance. It is not a bound on the error that remains. If it is far smaller than the differences you want to study, that speaks for the tolerance you use. A change that stops shrinking can come from an event that a tiny difference sets off or holds back, since an event happens or does not.
 
 **`SubSteps`** sets how often events are looked for. The laws do not contain it, but an event acts only at the end of a substep, on what the flows have made by then.
 
@@ -368,4 +378,4 @@ If a run fails, the block stops there and prints no table. Otherwise read each c
 )
 ```
 
-Read it in the same way, beside the first table. A change no larger than the one from the tolerance says nothing about `SubSteps`. If the changes are larger and shrink with each doubling, the sum approaches a limit, and the last change tells you about how far off it still is. If they do not shrink, the sum still depends on how often events are looked for, and no number of substeps you have tried can be called enough. Look at the quantity you will use, not only at these sums: a total can settle while the galaxies in it do not.
+Read it in the same way, beside the first table. A change no larger than the one from the tolerance says nothing about `SubSteps`. If the changes are larger and shrink with each doubling, the runs are consistent with convergence over the range you tried. A few runs do not establish a limit, and here too the last change is an estimate of the sensitivity, not a bound on the error that remains. If the changes do not shrink, the runs show no sign of convergence over that range. Look at the quantity you will use, not only at these sums: a total can settle while the galaxies in it do not.

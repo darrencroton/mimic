@@ -18,7 +18,7 @@ The package follows the same reservoirs as the parent (hot, cold and ejected gas
 
 What goes on through the interval is a rate law. What happens at a moment, an instability or a merger, is an event, as in the parent. The comment at the top of each rate module's source file states its law as an equation, with every symbol and its unit.
 
-The core checks conservation as the model runs. The six baryon reservoirs form the conserved total `baryons`, and their metals the total `metals`. A black hole keeps no record of metals, so those that fall into one leave the total, in the radio mode as in the quasar mode. In the rate phase each total must change by what comes in from outside or leaves it, to rounding, or the run stops. The core also sums the totals around the events, and stops if one changes undeclared. None declares a change to `baryons`. The quasar mode and the starbursts, which make new metals, declare one to `metals`. The check covers events in units, not one by one; [`ADAPTING.md`](ADAPTING.md#conservation) says what that leaves open.
+The core checks conservation as the model runs. The six baryon reservoirs form the conserved total `baryons`, and their metals the total `metals`. A black hole keeps no record of metals, so those that fall into one leave the total, in the radio mode as in the quasar mode. In the rate phase each total must change by what comes in from outside or leaves it, to rounding, or the run stops. The core also sums the totals around the events, and stops if one changes undeclared. None of the events declares a change to `baryons`. Two declare one to `metals`: the quasar mode, because metals fall into the black hole, and the starbursts, because they make new ones. The check covers events in units, not one by one; [`ADAPTING.md`](ADAPTING.md#conservation) says what that leaves open.
 
 ## Build, Run and Plot
 
@@ -95,6 +95,6 @@ The scientific scope, the parameters and the papers to cite are those of the par
 
 ## What It Does Not Claim
 
-- The model has not been calibrated or compared with observations. The parent's parameter values give different masses here.
+- The model is not calibrated, and nothing is claimed about its agreement with observations. The parent's parameter values give different masses here.
 - That a run conserves mass says that the bookkeeping is right, not that the physics is.
 - How the results depend on `SubSteps` and how long a run takes are not stated here. `ADAPTING.md` shows how to look at the first for the quantity you care about.
