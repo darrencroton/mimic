@@ -1,3 +1,4 @@
+// clang-format off: the table of symbols below keeps its columns
 /**
  * @file    sage26rate_cooling.c
  * @brief   Rate laws of cooling and the radio mode: hot gas and CGM cool, a black hole resists
@@ -13,9 +14,13 @@
  *
  * CGM. It cools on its cooling time, and then has to fall:
  *
- *     k      = 1 / (t_cool + t_ff)
- *     t_cool = 0.885 x / (h * rho_eff)
- *     t_ff   = sqrt(2 Rvir / g)                      with  g = G Mvir / Rvir^2
+ *     k       = 1 / (t_cool + t_ff)
+ *     t_cool  = 0.885 x / (h * rho_eff)
+ *     t_ff    = sqrt(2 Rvir / g)                     with  g = G Mvir / Rvir^2
+ *     rho_eff = rho_c * I_cool / I_M                 profile rho(r) = rho_c * (r / r_c)^-1.4
+ *     rho_c   = CGM / (4 pi r_c^3 I_M)               from r_c = 0.1 Rvir to Rvir
+ *     I_M     = (10^1.6 - 1) / 1.6                   integral of (r / r_c)^(2 - 1.4)
+ *     I_cool  = (10^0.2 - 1) / 0.2                   integral of (r / r_c)^(2 - 2.8)
  *
  * Hot gas without heating. A fraction f_s streams in on a dynamical time. The rest cools within
  * that time inside the cooling radius rcool, at a rate that rises with rcool up to rcool = 2 Rvir:
@@ -54,8 +59,12 @@
  *     t_ff            free-fall time from Rvir [(Mpc/h) / (km/s)]
  *     g               gravitational acceleration at Rvir [(km/s)^2 / (Mpc/h)]
  *     t_dyn           dynamical time of the halo [(Mpc/h) / (km/s)]
- *     rho_eff         mean density of the CGM, weighted by mass, for a profile r^-1.4 from 0.1 Rvir
- *                     to Rvir (shared/sage_cooling_physics.h) [1e10 Msun/h per (Mpc/h)^3]
+ *     rho_eff         mean density of the CGM weighted by mass, the integral of rho^2 over that of
+ *                     rho (shared/sage_cooling_physics.h) [1e10 Msun/h per (Mpc/h)^3]
+ *     rho_c, r_c      density [1e10 Msun/h per (Mpc/h)^3] and radius [Mpc/h] where the CGM's
+ *                     profile starts
+ *     I_M, I_cool     integrals over r / r_c, from 1 to 10, that give the mass and the integral of
+ *                     rho^2 [dimensionless]
  *     rho0            normalisation of the hot gas profile [1e10 Msun/h per Mpc/h]
  *     rho_cool        density at which gas cools within t_dyn [1e10 Msun/h per (Mpc/h)^3]
  *     rcool           radius inside which the hot gas cools within t_dyn [Mpc/h]
@@ -71,15 +80,18 @@
  *                     hole, at an efficiency of 0.1 [1e10 Msun/h per time]
  *     RadioModeEfficiency   scales the Bondi rate [dimensionless, from 0 to 10]
  *     G               gravitational constant [(km/s)^2 Mpc/h per 1e10 Msun/h]
- *     h               Hubble parameter. The factors 1 / h turn a density times a time in physical
- *                     units into internal ones: masses and lengths carry h, the unit system does
- * not 9e10 (km/s)^2   speed of light squared 1.34e5 km/s     sqrt(2 * 0.1) times the speed of
- * light: accretion releases a tenth of the rest-mass energy, and 0.5 Vvir^2 per unit mass keeps the
- * gas hot T, Z            virial temperature [K] and metal fraction of the gas Lambda cooling
- * function of Sutherland & Dopita (1993) [erg cm^3 / s] m_p, k_B        proton mass [g] and
- * Boltzmann constant [erg / K] x               density times the time it takes to cool, but for a
- * factor of order 1 [s g / cm^3, then internal density times internal time] 0.885           3/2 of
- * the mean molecular weight 0.59 of ionised gas
+ *     h               Hubble parameter [dimensionless]. The factors 1 / h turn a density times a
+ *                     time in physical units into internal ones: masses and lengths carry h, the
+ *                     unit system does not
+ *     9e10 (km/s)^2   speed of light squared
+ *     1.34e5 km/s     sqrt(2 * 0.1) times the speed of light: accretion releases a tenth of the
+ *                     rest-mass energy, and 0.5 Vvir^2 per unit mass keeps the gas hot
+ *     T, Z            virial temperature [K] and metal fraction of the gas [dimensionless]
+ *     Lambda          cooling function of Sutherland & Dopita (1993) [erg cm^3 / s]
+ *     m_p, k_B        proton mass [g] and Boltzmann constant [erg / K]
+ *     x               density times the time it takes to cool, but for a factor of order 1
+ *                     [s g / cm^3, then internal density times internal time]
+ *     0.885           3/2 of the mean molecular weight 0.59 of ionised gas [dimensionless]
  *
  * Both reservoirs cool wherever they hold gas, whatever the galaxy's Regime. The gas that cools
  * takes its metals with it. A black hole has no metal tracer, so the metals it accretes leave the
@@ -91,6 +103,7 @@
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
  */
+// clang-format on
 
 #include <math.h>
 
@@ -177,9 +190,15 @@ double sage26rate_cooling_radius(const struct Halo *halo, double x,
   return sqrt(rho0 / rho_cool);
 }
 
-double sage26rate_cooling_stream_fraction(const struct Halo *halo, double redshift,
-                                          const struct MimicConfig *config) {
-  return mimic_sage_cold_stream_fraction(halo->Mvir, redshift, MSHOCK_MSUN, config);
+double sage26rate_cooling_unheated_rate(const struct Halo *halo, double rcool, double redshift,
+                                        const struct MimicConfig *config, double *stream_share) {
+  const double t_dyn = halo->Rvir / halo->Vvir;
+  const double f_s = mimic_sage_cold_stream_fraction(halo->Mvir, redshift, MSHOCK_MSUN, config);
+  const double c_t_dyn = f_s + (1.0 - f_s) * fmin(1.0, rcool / (2.0 * halo->Rvir));
+  if (stream_share != NULL) {
+    *stream_share = c_t_dyn > 0.0 ? f_s / c_t_dyn : 0.0;
+  }
+  return c_t_dyn / t_dyn;
 }
 
 double sage26rate_cooling_cgm_time(const struct Halo *halo, const struct MimicConfig *config) {
@@ -210,15 +229,12 @@ int sage26rate_cooling_rates(const struct RateContext *ctx, const struct Halo *h
   }
   const double hot = halo->galaxy->HotGas;
   const double black_hole = halo->galaxy->BlackHoleMass;
-  const double Rvir = halo->Rvir;
   const double Vvir = halo->Vvir;
 
   /* Cooling without heating */
-  const double t_dyn = Rvir / Vvir;
   const double x = sage26rate_cooling_x(hot, halo->galaxy->MetalsHotGas, Vvir, config);
   const double rcool = sage26rate_cooling_radius(halo, x, config);
-  const double f_s = sage26rate_cooling_stream_fraction(halo, ctx->redshift, config);
-  const double c = (f_s + (1.0 - f_s) * fmin(1.0, rcool / (2.0 * Rvir))) / t_dyn;
+  const double c = sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, NULL);
 
   /* Accretion, and the cooling it offsets */
   const double b = (SAGE_RADIO_MODE_VELOCITY / Vvir) * (SAGE_RADIO_MODE_VELOCITY / Vvir);
@@ -229,13 +245,18 @@ int sage26rate_cooling_rates(const struct RateContext *ctx, const struct Halo *h
   const double eddington = EDDINGTON_LUMINOSITY * black_hole_msun / unit_luminosity /
                            (RADIATIVE_EFFICIENCY * LIGHT_SPEED_SQUARED);
 
-  /* A / Hot. The third limit is compared as a mass rate and never divided by the hot gas, so the
-   * coefficient is at most c / b however little of the gas is left. */
+  /* A / Hot, and the cooling left. The third limit is compared as a mass rate and never divided by
+   * the hot gas, so the coefficient is at most c / b however little of the gas is left. Where it
+   * binds, c - b * a is 0 and is set so: computed, it would leave a rounding error of either sign.
+   */
   const double accretion_limit = fmin(bondi, eddington);
-  const double a = accretion_limit < c * hot / b ? accretion_limit / hot : c / b;
-
-  /* At the third limit c - b * a is 0, which rounding can put just below. */
-  coefficients[SAGE26RATE_COOLING_TRANSFER_HOT_COOLING] = fmax(0.0, c - b * a);
+  double a = c / b;
+  double cooling = 0.0;
+  if (accretion_limit < c * hot / b) {
+    a = accretion_limit / hot;
+    cooling = fmax(0.0, c - b * a);
+  }
+  coefficients[SAGE26RATE_COOLING_TRANSFER_HOT_COOLING] = cooling;
   coefficients[SAGE26RATE_COOLING_TRANSFER_ACCRETION] = a;
   return 0;
 }

@@ -7,10 +7,10 @@ a central that has hot or CGM gas. So the module runs in a small pipeline that s
 sage26rate_determine_regime, sage26rate_reionization, sage26rate_prepare_infall_budget and
 sage26rate_set_disk_scale_radius in pre_timestep, then sage26rate_infall and sage26rate_cooling in
 the rate phase flows, and the module in galaxy_physics. A central's hot-phase gas cools into its
-disc, and a central that becomes a satellite keeps its disc and its scale radius. The pipeline is run on the trees of the simulation package the tier is built for (mini-Millennium has
-the bound below) twice, without the module and with it, and the z = 0 outputs are compared. The
-stripping arithmetic, its early returns, the ratchet and the destinations are asserted by the unit
-tests.
+disc, and a central that becomes a satellite keeps its disc and its scale radius. The pipeline is
+run on the trees of the simulation package the tier is built for (mini-Millennium has the bound
+below) twice, without the module and with it, and the z = 0 outputs are compared. The stripping
+arithmetic, its early returns, the ratchet and the destinations are asserted by the unit tests.
 
 Test cases:
   - test_stripping_moves_satellites_cold_gas_to_their_hot_gas: the two runs complete with no memory

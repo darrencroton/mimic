@@ -98,8 +98,9 @@ MASS_FIELDS = ("StellarMass", "BulgeMass", "MetalsStellarMass")
 
 # Per-row tolerance of the identities. The histories are float32 and the masses double, accumulated
 # by different routes, so they agree to rounding, not exactly: the sums close to 2.2e-7 relative on
-# mini-Millennium's rows; 1e-5 is well above that and far below any error a missed update leaves. The floor (1e10 Msun/h, so 1e-10 Msun/h) matters only on rows whose
-# mass is zero, and is far below any stellar mass
+# mini-Millennium's rows; 1e-5 is well above that and far below any error a missed update leaves. The
+# floor (1e10 Msun/h, so 1e-10 Msun/h) matters only on rows whose mass is zero, and is far below any
+# stellar mass
 CLOSURE_RTOL = 1e-5
 CLOSURE_ATOL = 1e-20
 

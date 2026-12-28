@@ -5,15 +5,16 @@ SAGE26 Star Formation Rate Against Gas Supply Rate Plot
 
 The star formation rate against the gas supply rate of central galaxies with both positive,
 coloured by stellar mass, with the line of star formation rate equal to supply rate. The supply rate
-is the rate at which the hot gas cools onto the disc at the end of the snapshot interval, from inside
-the cooling radius and in cold streams together, less what the radio mode offsets. A halo whose
-cooling is fully offset has no supply and is not drawn.
+is the rate at which the hot gas cools onto the disc at the end of the snapshot interval, from
+inside the cooling radius and in cold streams together, less what the radio mode offsets. A halo
+whose cooling is fully offset has no supply and is not drawn.
 
 Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass, Type
 
 Fields read (units): SfrDisk and SfrBulge (Msun/yr; the rate is their sum), mdot_cool and
-mdot_stream (Msun/yr, the two parts of the hot gas's cooling rate; 0 without hot gas), StellarMass (1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and Type (0 central;
-only centrals are drawn). The redshift in the title is metadata["redshift"].
+mdot_stream (Msun/yr, the two parts of the hot gas's cooling rate; 0 without hot gas), StellarMass
+(1e10 Msun/h, converted to Msun: x 1e10 / hubble_h) and Type (0 central; only centrals are drawn).
+The redshift in the title is metadata["redshift"].
 
 Sampling: at most DILUTE centrals are drawn, a seeded random sample (figures._sampling) taken with
 the figure's own random.Random(2222).
@@ -39,8 +40,8 @@ DILUTE = 100000
 
 def gas_supply_rate(mdot_cool, mdot_stream):
     """
-    Return the gas supply rate of each galaxy, the cooling rate plus the cold-stream rate, both as
-    applied after the reservoir cap and the AGN suppression.
+    Return the gas supply rate of each galaxy, the rate from inside the cooling radius plus the
+    cold-stream rate, both less what the radio mode offsets.
     """
     return mdot_cool + mdot_stream
 
@@ -125,7 +126,7 @@ def plot(
 
     ax.set_xlabel(
         "$\\log_{10}$ cooling + cold-stream supply rate\n"
-        r"(after the cap and AGN suppression) $(M_{\odot}\ \mathrm{yr}^{-1})$",
+        r"(less what the radio mode offsets) $(M_{\odot}\ \mathrm{yr}^{-1})$",
         fontsize=AXIS_LABEL_SIZE,
     )
     ax.set_ylabel(

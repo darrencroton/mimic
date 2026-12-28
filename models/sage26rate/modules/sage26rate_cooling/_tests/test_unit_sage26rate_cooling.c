@@ -27,8 +27,8 @@
  *     a central, a satellite and an orphan
  *   - test_factors_of_h: the cooling density, the Bondi rate and the CGM's cooling time each carry
  *     1 / h, at two values of h
- *   - test_complete_suppression: where the cooling itself limits the accretion, the hot gas that
- *     cools is 0 to rounding and never negative
+ *   - test_complete_suppression: where the cooling itself limits the accretion, exactly no hot gas
+ *     cools
  *   - test_cooling_is_continuous: no jump at rcool = 2 Rvir, with and without cold streams
  *   - test_regime_is_not_read: both reservoirs cool alike whatever the galaxy's Regime
  *   - test_coefficients_are_finite: every kind of degenerate row gives finite coefficients of at
@@ -48,7 +48,6 @@
 #include "util/error.h"
 #include "util/memory.h"
 
-#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -118,8 +117,8 @@ static void evaluate_hot(double hot, double z, double black_hole, double redshif
 }
 
 static int near(const double value, const double expected) {
-  /* A value of 0 is held to the rounding of the difference that gives it */
-  return fabs(value - expected) <= (expected > 0.0 ? HAND_TOLERANCE * expected : 1e-12);
+  /* An expected 0 is exact */
+  return fabs(value - expected) <= HAND_TOLERANCE * expected;
 }
 
 int test_law_values(void) {
@@ -246,7 +245,7 @@ int test_factors_of_h(void) {
 }
 
 /* A black hole of 1 could accrete far more than it takes to stop the cooling at every content here,
- * so the cooling is a difference of two equal numbers, each rounded. */
+ * so no hot gas cools: exactly 0, not the rounding error of a difference of two equal numbers. */
 int test_complete_suppression(void) {
   TEST_ASSERT(start("0.08") == 0, "init should succeed");
   for (int i = 0; i < 4000; i++) {
@@ -255,9 +254,7 @@ int test_complete_suppression(void) {
     double with[NUM_TRANSFERS], without[NUM_TRANSFERS];
     evaluate_hot(hot, 0.01, 1.0, redshift, with);
     evaluate_hot(hot, 0.01, 0.0, redshift, without);
-    TEST_ASSERT(with[HOT_COOLING] >= 0.0, "the cooling must not be negative");
-    TEST_ASSERT(with[HOT_COOLING] <= 8.0 * DBL_EPSILON * without[HOT_COOLING],
-                "the cooling must be 0 to rounding");
+    TEST_ASSERT(with[HOT_COOLING] == 0.0, "the cooling must be exactly 0");
     TEST_ASSERT(with[ACCRETION] > 0.0 && with[ACCRETION] < without[HOT_COOLING],
                 "the black hole takes less gas than would have cooled");
   }

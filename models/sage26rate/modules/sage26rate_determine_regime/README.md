@@ -1,6 +1,6 @@
 # `sage26rate_determine_regime`
 
-Classifies every central (Type 0) galaxy of the FoF group, once per snapshot before the infall budget, as CGM regime (`Regime` 0, gas held in the `CGMgas` reservoir) or hot-halo regime (`Regime` 1, gas held in `HotGas`) from its virial mass against the Dekel & Birnboim (2006) shock mass. The regime selects the reservoir that infall, cooling, feedback and metal deposits use.
+Classifies every central (Type 0) galaxy of the FoF group, once per snapshot before the infall budget, as CGM regime (`Regime` 0, gas held in the `CGMgas` reservoir) or hot-halo regime (`Regime` 1, gas held in `HotGas`) from its virial mass against the Dekel & Birnboim (2006) shock mass. The regime selects the reservoir that infall, feedback and metal deposits use. Cooling does not read it: gas cools from every reservoir that holds some.
 
 ## Physics
 

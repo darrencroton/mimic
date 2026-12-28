@@ -162,11 +162,11 @@ static inline double mimic_sage_cold_stream_fraction(const double mvir, const do
   if (mvir <= 0.0) {
     return 0.0;
   }
-  const double msun_to_code = params->Hubble_h / 1.0e10;
-  const double M_shock = mshock_msun * msun_to_code;
-  const double M_star =
-      mimic_sage_exp10(mimic_sage_interpolate_clustering_mass(redshift, params->Omega, NULL)) *
-      msun_to_code;
+  /* Each mass times h and then over 1e10, in the order sage26rate_determine_regime forms the shock
+   * mass: another order can differ in the last digit, and a halo at the shock mass change side */
+  const double M_shock = mshock_msun * params->Hubble_h / 1.0e10;
+  const double log_M_star = mimic_sage_interpolate_clustering_mass(redshift, params->Omega, NULL);
+  const double M_star = mimic_sage_exp10(log_M_star) * params->Hubble_h / 1.0e10;
   const double stream_mass = MIMIC_SAGE_DB06_STREAM_MASS_FACTOR * M_star;
 
   if (stream_mass >= M_shock && mvir > M_shock) {

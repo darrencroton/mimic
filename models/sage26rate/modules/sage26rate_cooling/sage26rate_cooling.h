@@ -40,9 +40,17 @@ double sage26rate_cooling_x(double gas, double metals, double Vvir,
 double sage26rate_cooling_radius(const struct Halo *halo, double x,
                                  const struct MimicConfig *config);
 
-/** @brief f_s, the fraction of the hot gas that falls in as cold streams at this redshift */
-double sage26rate_cooling_stream_fraction(const struct Halo *halo, double redshift,
-                                          const struct MimicConfig *config);
+/**
+ * @brief c, the specific rate at which the hot gas would cool without heating
+ * @param halo          The galaxy's halo; the law of the hot gas must run
+ * @param rcool         Cooling radius of the hot gas (Mpc/h)
+ * @param redshift      Redshift of the snapshot
+ * @param config        Run configuration
+ * @param stream_share  Output: the part of c that is the cold streams', from 0 to 1 (may be NULL)
+ * @return              c (1 / internal time)
+ */
+double sage26rate_cooling_unheated_rate(const struct Halo *halo, double rcool, double redshift,
+                                        const struct MimicConfig *config, double *stream_share);
 
 /** @brief t_cool, the cooling time of the CGM (internal time); needs the CGM's law to run */
 double sage26rate_cooling_cgm_time(const struct Halo *halo, const struct MimicConfig *config);

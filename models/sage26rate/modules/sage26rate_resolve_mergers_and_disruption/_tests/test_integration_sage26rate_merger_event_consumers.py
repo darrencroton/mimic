@@ -107,8 +107,9 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True, galaxy_phy
 
 RUNS = SharedRuns()
 
-# How long ago, in Myr, a recent merger happened at most: about the last snapshot interval
-RECENT_MERGER_MYR = 300.0
+# How long ago, in Myr/h as the timestamps are written, a recent merger happened at most: within the
+# last two snapshot intervals of mini-Millennium, which are 192 and 201 Myr/h long
+RECENT_MERGER_MYR_PER_H = 300.0
 
 
 def merger_run(name, phase_config, model_params=MERGER_MODEL_PARAMS):
@@ -333,8 +334,8 @@ def test_starburst_consumer_receives_merger_events():
     _, base_major, _ = common_merger_field_values(
         base_halos, no_starburst_halos, "TimeOfLastMajorMerger"
     )
-    recent = ((base_minor > 0.0) & (base_minor <= RECENT_MERGER_MYR)) | (
-        (base_major > 0.0) & (base_major <= RECENT_MERGER_MYR)
+    recent = ((base_minor > 0.0) & (base_minor <= RECENT_MERGER_MYR_PER_H)) | (
+        (base_major > 0.0) & (base_major <= RECENT_MERGER_MYR_PER_H)
     )
 
     bulge_delta = float(np.sum(base_bulge - no_starburst_bulge))
@@ -342,7 +343,7 @@ def test_starburst_consumer_receives_merger_events():
     recent_cold_gas = float(np.sum(base_cold_gas[recent], dtype=np.float64))
     recent_cold_gas_unburnt = float(np.sum(no_starburst_cold_gas[recent], dtype=np.float64))
 
-    # About 17 (1e10 Msun/h) of total bulge mass is added across merger remnants in the test snapshot
+    # About 17 (1e10 Msun/h) of total bulge mass is added across merger remnants
     assert (
         bulge_delta > 5.0
     ), "satellite_mergers starburst consumer should increase merger-remnant bulge mass"

@@ -8,8 +8,10 @@
  *   - test_rates_of_an_integrated_snapshot: through the pipeline, with several substeps and in two
  *     snapshots, the first three equal the formulas applied to the observers' amounts, once per
  *     snapshot, and the observers hold the mass that moved
- *   - test_state_at_the_end: the six values that describe cooling at the end of the interval
- * against values worked out by hand, in the units they are written in
+ *   - test_state_at_the_end: the six values that describe the end of the interval against values
+ *     worked out by hand, in the units they are written in
+ *   - test_state_at_full_suppression: where the radio mode stops the cooling of the hot gas, its
+ *     rates are exactly 0, and a CGM beside it cools as if alone
  *   - test_state_without_the_cooling_law: without sage26rate_cooling, nothing cools
  *   - test_outflow_is_divided_once: SupernovaOutflowRate is the reheated mass over dT for the
  *     star formation of the disc, for bursts and for both
@@ -245,6 +247,40 @@ int test_state_at_the_end(void) {
   return TEST_PASS;
 }
 
+/* A black hole of 1 could accrete far more than it takes to stop the cooling at every content here.
+ * The rates are compared with 0 and with those of the CGM alone, exactly. */
+int test_state_at_full_suppression(void) {
+  configure_with_cooling();
+  TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
+
+  for (int i = 0; i < 400; i++) {
+    const double hot = 1.0e-3 * pow(10.0, i * 0.0125); /* 1e-3 to 1e2 */
+    /* At z = 1.5 the halo has cold streams, at z = 1 none */
+    struct ModuleContext ctx = {.redshift = i % 2 == 0 ? 1.0 : 1.5, .params = &MimicConfig};
+    struct GalaxyData galaxies[3] = {{0}};
+    galaxies[0].HotGas = galaxies[1].HotGas = hot;
+    galaxies[1].CGMgas = galaxies[2].CGMgas = 3.0;
+    for (int k = 0; k < 3; k++) {
+      struct GalaxyData *galaxy = &galaxies[k];
+      galaxy->MetalsHotGas = 0.01 * galaxy->HotGas;
+      galaxy->BlackHoleMass = 1.0;
+      galaxy->CoolingRate = galaxy->mdot_cool = galaxy->mdot_stream = 77.0f;
+      struct Halo halo = {
+          .Mvir = 100.0, .Rvir = 0.17, .Vvir = 170.0, .dT = 0.001, .galaxy = galaxy};
+      TEST_ASSERT(sage26rate_record_rates_process(&ctx, &halo, 1) == 0, "process should succeed");
+      TEST_ASSERT(galaxy->mdot_cool == 0.0f && galaxy->mdot_stream == 0.0f,
+                  "no hot gas cools, in streams or otherwise");
+    }
+    TEST_ASSERT(galaxies[0].CoolingRate == 0.0f, "hot gas alone: nothing cools");
+    TEST_ASSERT(galaxies[2].CoolingRate > 0.0f, "the CGM cools");
+    TEST_ASSERT(galaxies[1].CoolingRate == galaxies[2].CoolingRate,
+                "hot gas and CGM: only the CGM cools");
+  }
+  module_system_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int test_state_without_the_cooling_law(void) {
   configure();
   TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
@@ -384,6 +420,7 @@ int main(void) {
   TEST_RUN(test_formulas);
   TEST_RUN(test_rates_of_an_integrated_snapshot);
   TEST_RUN(test_state_at_the_end);
+  TEST_RUN(test_state_at_full_suppression);
   TEST_RUN(test_state_without_the_cooling_law);
   TEST_RUN(test_outflow_is_divided_once);
   TEST_RUN(test_placement);

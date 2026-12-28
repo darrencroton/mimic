@@ -57,7 +57,8 @@ PRE_TIMESTEP = [
     ("sage26rate_prepare_infall_budget", "process_full_halo"),
 ]
 
-# Cooling, in the rate phase, feeds the cold disk; the SF chain samples the disk history. No burst module.
+# Cooling, in the rate phase, feeds the cold disk; the SF chain samples the disk history. No burst
+# module.
 GALAXY_PHYSICS = [
     ("sage26rate_calculate_star_formation", "process_by_galaxy"),
     ("sage26rate_calculate_supernova_feedback", "process_by_galaxy"),

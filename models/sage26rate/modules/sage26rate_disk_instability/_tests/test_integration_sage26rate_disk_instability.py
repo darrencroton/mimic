@@ -6,8 +6,8 @@ Validates the disk instability module through one real Mimic run on the committe
 pipeline that supplies the disks an instability needs.
 
 The supply pipeline: infall supplies the gas to each central's hot or CGM reservoir by its regime,
-the regime-aware cooling the cold gas, and the star-formation chain the stellar disk; sage26rate_disk_instability then moves the
-stars of unstable disks to the bulge. Disk instability alone would act on empty galaxies and write
+cooling the cold gas, and the star-formation chain the stellar disk; sage26rate_disk_instability
+then moves the stars of unstable disks to the bulge. Disk instability alone would act on empty galaxies and write
 zeros, so no case runs it that way. The run is configured once and shared by the cases.
 
 Test cases:

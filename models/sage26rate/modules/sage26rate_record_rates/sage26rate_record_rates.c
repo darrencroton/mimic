@@ -14,14 +14,15 @@
  *     SupernovaOutflowRate     = reheated mass / dT
  *
  * Values at the end of the interval, from the law of sage26rate_cooling at that state. k, c, a, b,
- * f_s, rcool, t_dyn, t_cool and t_ff are the symbols of that module's file comment:
+ * rcool, t_dyn, t_cool and t_ff are the symbols of that module's file comment:
  *
  *     CoolingRate = F + k * CGM                      with  F = (c - b * a) * Hot
- *     mdot_stream = F * s                            with  s = f_s / (c * t_dyn)
+ *     mdot_stream = F * s
  *     mdot_cool   = F * (1 - s)
  *
- * s is the share of the cold streams in c, the rate without heating. The next three describe one
- * reservoir: the one the galaxy's Regime names if the law runs there, otherwise the other.
+ * s is the share of the cold streams in c, the rate without heating, which the law's own function
+ * gives with c. The next three describe one reservoir: the one the galaxy's Regime names if the law
+ * runs there, otherwise the other.
  *
  *                      hot gas        CGM      neither law runs
  *     tcool            t_dyn          t_cool   0
@@ -63,8 +64,7 @@
 /** Whether the run has the cooling law. Without it neither reservoir cools. */
 static int COOLING_CONFIGURED;
 
-/** Set the six values that describe cooling at the end of the interval; non-zero if the law fails
- */
+/** Set the six values that describe the end of the interval; non-zero if the law fails */
 static int record_cooling_state(const struct ModuleContext *ctx, const struct Halo *halo) {
   struct GalaxyData *galaxy = halo->galaxy;
   const struct MimicConfig *config = ctx->params;
@@ -88,10 +88,9 @@ static int record_cooling_state(const struct ModuleContext *ctx, const struct Ha
   double stream_share = 0.0;
   if (hot_runs) {
     const double x = sage26rate_cooling_x(galaxy->HotGas, galaxy->MetalsHotGas, halo->Vvir, config);
-    rcool_to_rvir = sage26rate_cooling_radius(halo, x, config) / halo->Rvir;
-    const double f_s = sage26rate_cooling_stream_fraction(halo, ctx->redshift, config);
-    const double c_t_dyn = f_s + (1.0 - f_s) * fmin(1.0, rcool_to_rvir / 2.0);
-    stream_share = c_t_dyn > 0.0 ? f_s / c_t_dyn : 0.0;
+    const double rcool = sage26rate_cooling_radius(halo, x, config);
+    rcool_to_rvir = rcool / halo->Rvir;
+    (void)sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, &stream_share);
   }
 
   /* From 1e10 Msun/h per internal time; h is in the mass and in the time, and cancels */

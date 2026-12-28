@@ -14,6 +14,8 @@
  * - test_stream_fraction_values: the fraction at hand-worked masses and redshifts, for both tables
  * - test_stream_fraction_cutoff: the streams stop above the shock mass where three clustering
  *   masses reach it, and neither condition alone stops them
+ * - test_stream_fraction_cutoff_equalities: a halo at the shock mass has streams, and three
+ *   clustering masses equal to the shock mass stop them, to the neighbouring doubles
  * - test_stream_fraction_extremes: from 0 to 1 and finite at every extreme, 0 without a halo
  * - test_cgm_gas_density_profile_and_zeros: the CGM density inside r0, on the power law up to
  *   Rvir, and 0 beyond Rvir or with CGMgas or Rvir not positive
@@ -213,6 +215,42 @@ int test_stream_fraction_cutoff(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_stream_fraction_cutoff_equalities
+ * @brief   Mvir > M_shock is false at equality and 3 M_star >= M_shock is true, to one double
+ *
+ * Masses are formed as mass * h / 1e10. The shock mass 6.25e11 Msun at h = 0.73 is then exactly
+ * 45.625, and mass * (h / 1e10) would give the double below it. At z = 15 the clustering mass is
+ * 10 Msun, so at h = 0.7 three of them equal the shock mass one double below 30 Msun, and not that
+ * of 30 Msun, where the other order would find them equal.
+ */
+int test_stream_fraction_cutoff_equalities(void) {
+  static const double h = 0.73, shock = 45.625;
+  TEST_ASSERT(6.25e11 * h / 1.0e10 == shock, "the shock mass is 45.625");
+  TEST_ASSERT(6.25e11 * (h / 1.0e10) < shock, "the other order gives less");
+  TEST_ASSERT(stream_fraction(nextafter(shock, 0.0), 1.0, 6.25e11, 0.25, h) > 0.01,
+              "one double below the shock mass there are streams");
+  TEST_ASSERT(stream_fraction(shock, 1.0, 6.25e11, 0.25, h) > 0.01, "at the shock mass too");
+  TEST_ASSERT(stream_fraction(nextafter(shock, 100.0), 1.0, 6.25e11, 0.25, h) == 0.0,
+              "one double above it there are none");
+
+  static const double low_h = 0.7;
+  const double three_clustering = 3.0 * (10.0 * low_h / 1.0e10);
+  const double equal = nextafter(30.0, 0.0);
+  TEST_ASSERT(equal * low_h / 1.0e10 == three_clustering, "three clustering masses equal this one");
+  TEST_ASSERT(30.0 * low_h / 1.0e10 == nextafter(three_clustering, 1.0), "and 30 Msun is next");
+  TEST_ASSERT(nextafter(equal, 0.0) * low_h / 1.0e10 < three_clustering, "the next below is less");
+
+  /* A halo one or two doubles above each shock mass, where the fraction would be 1/2 */
+  const double halo = nextafter(nextafter(three_clustering, 1.0), 1.0);
+  TEST_ASSERT(stream_fraction(halo, 15.0, nextafter(equal, 0.0), 0.25, low_h) == 0.0,
+              "three clustering masses above the shock mass stop the streams");
+  TEST_ASSERT(stream_fraction(halo, 15.0, equal, 0.25, low_h) == 0.0, "so do they at equality");
+  TEST_ASSERT(fabs(stream_fraction(halo, 15.0, 30.0, 0.25, low_h) - 0.5) < 1e-12,
+              "one double below it they do not");
+  return TEST_PASS;
+}
+
 /** @test A fraction from 0 to 1 at every extreme of halo mass, shock mass and redshift */
 int test_stream_fraction_extremes(void) {
   static const double masses[] = {1e-30, 1e-3, 1.0, 1e6};
@@ -316,6 +354,7 @@ int main(void) {
   TEST_RUN(test_clustering_omega_tabulated);
   TEST_RUN(test_stream_fraction_values);
   TEST_RUN(test_stream_fraction_cutoff);
+  TEST_RUN(test_stream_fraction_cutoff_equalities);
   TEST_RUN(test_stream_fraction_extremes);
   TEST_RUN(test_cgm_gas_density_profile_and_zeros);
   TEST_RUN(test_cgm_effective_density);
