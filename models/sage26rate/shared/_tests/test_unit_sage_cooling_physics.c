@@ -246,8 +246,8 @@ static void setup_stream_galaxy(struct Halo *halo, struct GalaxyData *gal, const
  *
  * Expected: every local and the cooling mass equal SAGE26's expressions with the redshift of the
  * snapshot being evolved to, ZZ[41] = 3, where the galaxy's stored SnapNum 40 has z = 9 (a stored
- * reading gives z = 9 and a different stream fraction, failing this test), the mdot stores floats
- * of the components before the cap.
+ * reading gives z = 9 and a different stream fraction, failing this test), the returned mdot rates
+ * those of the components before the cap.
  */
 int test_streams_sigmoid_from_current_snapshot(void) {
   struct Halo halo;

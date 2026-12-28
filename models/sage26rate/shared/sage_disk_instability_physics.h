@@ -129,8 +129,8 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
         mimic_sage_move_disk_histories_to_bulge(gal, unstable_stars / disk_stars);
       }
 
-      /* SAGE parity: no cap on the transfer, so MetalsBulgeMass can end one rounding above
-       * MetalsStellarMass */
+      /* SAGE parity: no cap on the transfer, so MetalsBulgeMass can end above MetalsStellarMass
+       * by a few roundings of ColdGas + StellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
       /* unstable_stars is at most the disk's stars, so the bulge exceeds StellarMass only by

@@ -17,7 +17,7 @@ out to six decimals: ``log10(2.4e10) = 10.380211``.
 
 from framework.plot_derivations import Derivation
 
-# Fields that hold integers; every other field of a hand-built record is a float32, as in the output
+# Fields that hold integers; every other field of a hand-built record is built as float32
 INTEGER_FIELDS = frozenset(
     {"Type", "Regime", "FFBRegime", "Len", "SnapNum", "UniqueGalaxyID", "UniqueCentralGalaxyID"}
 )

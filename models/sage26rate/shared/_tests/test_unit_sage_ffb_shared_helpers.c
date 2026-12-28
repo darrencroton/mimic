@@ -253,7 +253,7 @@ static int test_ffb_feedback_stars_capped(void) {
               "stars above the cold gas: outputs equal SAGE26's expressions bit for bit");
   TEST_ASSERT(l.stars_cap_binds == 1 && same_f64(got.stars, (double)0.7f) &&
                   same_f64(l.stars_in, 1.0),
-              "the stars are capped at the float cold gas");
+              "the stars are capped at the cold gas");
   TEST_ASSERT(same_f64(got.reheated, l.fire.eta * 1.0),
               "the reheated mass is eta times the stars as passed, before the cap");
   /* E_FB = coupling * 0.5 * 0.7 * (2 * 1e5) and E_lift = 0.5 * reheated * 100^2, written out */

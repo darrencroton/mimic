@@ -1917,7 +1917,7 @@ static void recheck_growth_burst(const int sf_prescription, struct GalaxyData *g
  *
  * The cap is end-state invariant here (the recheck's own burst re-caps and refreshes the
  * hydrogen), so its locals are the evidence: with SFprescription 1 the growth's guard holds and
- * the refreshed H1gas binds its cap at a positive float bound; with SFprescription 0 the guard
+ * the refreshed H1gas binds its cap at a positive bound; with SFprescription 0 the guard
  * fails and nothing is capped. Dropping the recheck's sf_prescription argument fails this test.
  */
 int test_hydrogen_cap_recheck_growth(void) {
@@ -2552,7 +2552,7 @@ int test_recheck_reaches_history_bins(void) {
 //   escaping; the central's selected pair 2 / 0.25 -> 2.25 / 0.375.
 //   merger (mode 0, ratio 0.5, a major merger: no recheck, and all the yield escapes):
 //   eburst = 0.56 * pow(0.5, 0.7), formed at run time below, stars = eburst * 1,
-//   reheated = stars; the selected pair -> 2 + stars / 0.25 + 0.5 * stars.
+//   reheated = stars; the selected pair ends with gas 2 + stars and metals 0.25 + 0.5 * stars.
 
 /** @brief SAGE26's merger burst stars from ColdGas 1 */
 static __attribute__((noinline)) double cgm_merger_burst_stars(double mass_ratio) {

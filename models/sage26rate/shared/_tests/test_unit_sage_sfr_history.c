@@ -29,7 +29,7 @@
  *     naming the pair's properties and the column
  *   - test_add_satellite_histories: every target bulge bin gains the satellite's disk plus bulge
  *     bin, summed in float first; the target's disk bins and the satellite are unchanged
- *   - test_move_disk_histories: a fraction f of every disk bin, (float)(f * bin), moves to the
+ *   - test_move_disk_histories: a fraction f of every disk bin, f * bin in double, moves to the
  *     bulge bin, for mass and metals; f above 1 moves everything, f not above 0 nothing
  */
 

@@ -468,7 +468,12 @@ int test_full_disk_transfer_bits(void) {
   };
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
     const struct full_transfer_case *c = &rows[k];
-    ROW_ASSERT((c->bulge_sum > c->stellar_mass) == c->bulge_above_stellar, c,
+    /* No cold gas: every disk star is unstable; form the sum from the row's inputs */
+    const double unstable_stars = 0.0 + (c->stellar_mass - c->bulge_mass);
+    const double bulge_sum = c->bulge_mass + unstable_stars;
+    ROW_ASSERT(f64_bits(bulge_sum) == f64_bits(c->bulge_sum), c,
+               "The unclamped sum must equal the row's literal bit for bit");
+    ROW_ASSERT((bulge_sum > c->stellar_mass) == c->bulge_above_stellar, c,
                "The row's sum lies above StellarMass exactly when it says so");
     if (c->metals_above_stellar_metals) {
       ROW_ASSERT(c->expected_metals_bulge_mass > c->metals_stellar_mass, c,
