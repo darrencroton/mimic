@@ -53,6 +53,7 @@
     "archive/**",
     "output/**",
     "obsidian-inbox/**",
+    "campaigns/**",
     "sage-code/**",
     ".orchestrator/**",
     ".ai-orchestrator/**",

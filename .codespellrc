@@ -5,7 +5,7 @@
 
 # `skip` filters directory traversal only, not an explicit file list, so
 # vendored typos also need ignore-words-list entries below.
-skip = ./mimic_venv,./sage-code,./output,./archive,./build,./benchmarks,./.git,./node_modules,./obsidian-inbox,./.orchestrator,./.ai-orchestrator,./.pm,./src/include/third_party,./src/io/vertical/ctrees,*.h5,*.hdf5,*.dat,*.a_list
+skip = ./mimic_venv,./sage-code,./output,./archive,./build,./benchmarks,./.git,./node_modules,./obsidian-inbox,./campaigns,./.orchestrator,./.ai-orchestrator,./.pm,./src/include/third_party,./src/io/vertical/ctrees,*.h5,*.hdf5,*.dat,*.a_list
 
 # Lowercase; matching is case-insensitive.
 #   fof           FoF = friends-of-friends, core Mimic vocabulary (~334 hits)

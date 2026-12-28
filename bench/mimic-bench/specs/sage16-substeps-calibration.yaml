@@ -1,7 +1,7 @@
 # Calibration spec: sage16 on Millennium tree files 0-7 with SubSteps an input over 1 to 200,
 # against six statistics. It is specs/sage16-calibration.yaml, which holds SubSteps at 10, with the
-# step count varied, a larger design and a larger held-out set, and no default store; the two say
-# the same in everything else. specs/sage16-fit-core.yaml, specs/sage16-fit-driver.yaml and
+# step count varied, a larger design and a larger held-out set; the two say the same in
+# everything else. specs/sage16-fit-core.yaml, specs/sage16-fit-driver.yaml and
 # specs/sage16-check-heldback.yaml load against it unchanged, with the identities they have against
 # that spec: the first two fit the z = 0 stellar mass function against Baldry et al. (2008) (smf_z0)
 # and Driver et al. (2022) (smf_z0_driver), and the black hole-bulge mass relation, the cosmic star

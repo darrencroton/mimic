@@ -984,7 +984,8 @@ class TestStoreOverride(LoaderCase):
                 declared = yaml.safe_load(data)["store"]
                 self.assertEqual(overridden.store, target)
                 self.assertNotEqual(own.declared_store, target)
-                self.assertEqual(own.declared_store, None if declared is None else Path(declared))
+                self.assertIsNone(declared)
+                self.assertIsNone(own.declared_store)
                 self.assertEqual(overridden.source, path)
                 self.assertEqual(path.read_bytes(), data)
 
@@ -1188,10 +1189,10 @@ class TestSage16SubstepsSpec(unittest.TestCase):
         )
         self.assertEqual(self.spec.substeps, Substeps(None, (1, 200), "log"))
 
-    def test_only_substeps_sets_and_store_differ_from_the_held_spec(self):
+    def test_only_substeps_and_sets_differ_from_the_held_spec(self):
         """Everything else loads alike: every other field of the loaded spec, the design's seed
         included, and every other entry of the YAML. Comments are not loaded."""
-        different = {"source", "substeps", "design", "declared_store"}
+        different = {"source", "substeps", "design"}
         for field in dataclasses.fields(self.spec):
             if field.compare and field.name not in different:
                 with self.subTest(field=field.name):
@@ -1199,7 +1200,7 @@ class TestSage16SubstepsSpec(unittest.TestCase):
         self.assertEqual(self.spec.design.seed, self.held.design.seed)
         mappings = [yaml.safe_load(path.read_text()) for path in (SUBSTEPS_SPEC, REAL_SPEC)]
         for mapping in mappings:
-            del mapping["substeps"], mapping["design"]["sets"], mapping["store"]
+            del mapping["substeps"], mapping["design"]["sets"]
         self.assertEqual(*mappings)
 
     def test_the_store_is_null(self):

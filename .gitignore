@@ -15,6 +15,7 @@ benchmarks
 # Archive and scratch space
 archive
 obsidian-inbox
+/campaigns
 sage-code
 .obsidian
 

@@ -9,7 +9,7 @@
 | [2. The module ladder](#result-2-the-module-ladder) | Ready | A complete set from 2026-12-24, made before v1.8 and not yet read into the paper |
 | [3. Recalibration](#result-3-recalibration-when-the-numerics-change) | The core changes and the definitions are in; the campaign's first milestone makes the instrument precise enough | The `sage16` baseline at 10 substeps only |
 
-*Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `/Users/dcroton/Local/campaigns/phase-g` on the Mac Studio.
+*Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `campaigns/phase-g` on the Mac Studio.
 
 Result 3 runs first, on v1.8. Results 2 and 1 follow, in that order, on *the final version*: v1.8, or the release that closes Result 3 if it changed Mimic ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md#phase-5-the-three-results) says why). Each ends as data on disk that one command can remake, so a figure can change without new runs.
 
@@ -116,7 +116,7 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 
 ### The baseline it starts from
 
-- **Parameters:** `bench/calibrations/sage16-millennium-ss10-r2.yaml`, `sage16` at 10 substeps on Millennium tree files 0 to 7. It agrees with Baldry et al. (2008) by the standard recorded before its runs, with a validation limit loosened after the result was seen.
+- **Parameters:** `bench/calibrations/sage16-millennium-ss10-r3.yaml`, `sage16` at 10 substeps on Millennium tree files 0 to 7. It agrees with Baldry et al. (2008) by the standard recorded before its runs, with a validation limit loosened after the result was seen.
 - **Frozen definitions:** the fits, check and ranges in `bench/mimic-bench/specs/` and the packages' `parameter_ranges.yaml`. The campaign never changes its own target.
 - **Floors (`sigma_disc`), in dex, for `sage16` and `sage26`:** `smf_z0` 0.032638 and 0.032282, `smf_z0_driver` 0.032657 and 0.032316, `smf_z1p25` 0.060957 and 0.060836, `smf_z2p25` 0.128389 and 0.065393, `sfrd` 0.039639 and 0.039231, `bhbm_z0` 0 for both. At z = 2.25 `sage26`'s partial-box offset is lost in counting noise and entered as 0, while `sage16`'s rests on one point with 6 galaxies, so compare the two models there in dex and never by pass or fail. The floors leave out the substep residual, because that is what this result measures.
 - **`sage26` has no baseline calibration yet;** Milestone 3 makes it at 10 substeps. Its range spec, fits, check and plant rule are the `specs/sage26-millennium-*` files. The owner signed the two fits, the check and the plant rule on 2026-12-27, with `sage16-substeps-plant-rule.yaml`. The measurements behind the floors, the identifiable parameters and the prices below are in `archive/dev-plans/BENCH-DEFINITION-MEASUREMENTS.md`.
@@ -144,7 +144,7 @@ The evidence behind this list and the reading rules is phase G's post-campaign r
 - **Give `sage26` a larger `--timeout-s`** than the default 900 s, which it passes at roughly 115 to 125 substeps.
 - **Expect `plant run` to stop when a posterior does not converge.** All three planted posteriors kept from phase G stopped short by the bench's own rule, one after 1,000,000 steps, and the control passed by comparing independent posteriors (`plant score --independent-region`). Plan for that route at both points.
 - A benchmark is about 1,750 runs, and a posterior takes hours (4.9 measured). Phase G's exit test, one calibration from signed definitions to parameters, took about four and a half days.
-- Put the run store on the internal SSD, or on LaCieBig when space matters, never on Scratch (`--store` or `MIMIC_BENCH_STORE`). Eight `sage16` runs at once on Millennium files 0 to 7 at 10 substeps took 143 to 159 s each on Scratch in phase G, 26 s on LaCieBig and 19 to 23 s on the SSD (2026-12-26; Mimic's own time, without the bench's reduction).
+- Put the run store on the internal SSD, or on the external campaign drive when space matters, never on Scratch (`--store` or `MIMIC_BENCH_STORE`). Eight `sage16` runs at once on Millennium files 0 to 7 at 10 substeps took 143 to 159 s each on Scratch in phase G, 26 s on the campaign drive and 19 to 23 s on the SSD (2026-12-26; Mimic's own time, without the bench's reduction).
 - Literature access is allowed, through ai-agent-science's `literature`, `frame` and `readers` skills, to re-derive the fork's laws for example. The frozen targets are not reopened.
 
 **Done when** every milestone has banked its result or been refused with its reasons, the findings are signed off, and they are read into the paper's claims.

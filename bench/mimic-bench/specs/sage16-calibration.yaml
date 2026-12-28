@@ -282,5 +282,5 @@ design:
     - {name: design2, size: 1280}
     - {name: validation2, size: 256}
 
-# Declared here; populated by the run command.
-store: /Volumes/Scratch/phase-g-campaign/workspace/exit-test/store
+# No default store: name one with --store or MIMIC_BENCH_STORE.
+store: ~

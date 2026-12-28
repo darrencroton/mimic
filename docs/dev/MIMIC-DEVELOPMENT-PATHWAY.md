@@ -53,7 +53,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 They run one after the other, each starting from a checkout of a release tag and not from `main`, which moves on. **The final version** is v1.8 if Result 3 changes nothing in Mimic, and otherwise the release that closes it (v1.8.1), tagged before Results 2 and 1 start; the paper describes and cites that version. If the core changes while Result 3 runs, the identity gates show that its earlier milestones still stand. The benchmark is last because those gates compare galaxies, not time or memory, so only a run on the final version gives timings the paper can cite. The owner may start the ladder earlier, on a tag made once the fork is built and the core has settled, but never beside Result 3's timed runs; the identity gates must then show that the final version gives the same galaxies.
 
-**Result 3 opens with its brief and one small rehearsal.** The dossier goes under `/Users/dcroton/Local/campaigns/` on the Mac Studio, outside this repository, with a brief, a launcher and an owner's page, pinned to the release commit and to `campaign-policy.json`. [What a campaign brief carries](MIMIC-PAPER-RESULTS-PLAN.md#what-a-campaign-brief-carries) lists the rules earlier campaigns paid for. The rehearsal takes the calibration over a range of substeps, the one part that has never run from end to end, through on mini-Millennium with small sets, from launch to a table in the form the paper reads. The campaign starts when the dossier passes `campaign-preflight --owner`, the external panel has reviewed it, the rehearsal has passed and the owner says so. A campaign's own seats read their dossier and never this directory.
+**Result 3 opens with its brief and one small rehearsal.** The dossier goes under `campaigns/` on the Mac Studio (a link that git ignores: the dossiers are outside this repository), with a brief, a launcher and an owner's page, pinned to the release commit and to `campaign-policy.json`. [What a campaign brief carries](MIMIC-PAPER-RESULTS-PLAN.md#what-a-campaign-brief-carries) lists the rules earlier campaigns paid for. The rehearsal takes the calibration over a range of substeps, the one part that has never run from end to end, through on mini-Millennium with small sets, from launch to a table in the form the paper reads. The campaign starts when the dossier passes `campaign-preflight --owner`, the external panel has reviewed it, the rehearsal has passed and the owner says so. A campaign's own seats read their dossier and never this directory.
 
 ### Phase 6: The paper
 
@@ -88,7 +88,7 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 | Term | Meaning |
 |---|---|
 | Campaign, dossier, brief, launcher | A long, mostly unattended run by a Campaign Manager; its record, a git repository of its own; the contract the owner approves; the text that starts it. A *seat* is one agent's role in it, and *preflight* is the check that it is ready to start |
-| Toolkits | **ai-agent-coder** runs plans and campaigns; **ai-agent-science** holds the paper, literature and reader skills. Developed in `/Users/dcroton/Local/git-repos/`, and used from the iCloud copies in `/Users/dcroton/Documents/AI/repos/` |
+| Toolkits | **ai-agent-coder** runs plans and campaigns; **ai-agent-science** holds the paper, literature and reader skills. Developed in checkouts beside this one, and used from their iCloud copies |
 | External panel | Two independent reviewers on different model families, repeated until neither has a serious finding |
 | Fork | A new model package, such as `sage16rate`, made from a published one, which stays as it is |
 | Bench | The calibration tool, `bench/mimic-bench/`. Its *signed* or *frozen* definitions are the targets and tolerances the owner approved; they do not change |
@@ -129,7 +129,8 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 
 ## Where the Data Are
 
-- **Mac Studio.** Trees: `/Volumes/Internal/data/millennium/` and `/Volumes/Internal/data/uchuu/{micro-uchuu,mini-uchuu}/`; Shin-Uchuu on `/Volumes/LaCie/data/uchuu/shin-uchuu/`. Results: `/Volumes/Internal/results/mimic/`. Campaign results and workspaces: `/Volumes/LaCieBig/campaigns/<name>/`, also reached as `~/Local/campaigns/results/`. Scratch is for cold storage only. Keep the ladder's raw output, about 1.2 TB in `/Volumes/LaCieBig/campaigns/phase-g/workspace/N4`, until the paper's figures are final.
+- **Paths here are the checkout's own.** `simulations/<name>/snapshots`, `output/` and `campaigns/` are links that git ignores, and each machine points them at its own disks.
+- **Mac Studio.** Trees: `simulations/<name>/snapshots`; Shin-Uchuu's are on the LaCie drive, and its vertical package has no link in the checkout. Results: `output/`. Campaign dossiers: `campaigns/<name>/`; their results and workspaces: `campaigns/results/<name>/`, on the external campaign drive. The Scratch drive is for cold storage only. Keep the ladder's raw output, about 1.2 TB in `campaigns/results/phase-g/workspace/N4`, until the paper's figures are final.
 - **MacBook Pro.** Result 1 needs the Millennium (74 GB) and mini-Uchuu (151 GB) trees there.
-- **NT.** `/fred/oz214/dcroton/data/`, in the Mac's layout. The reissued mini-Uchuu and micro-Uchuu sets are the owner's to copy there.
+- **NT.** The owner's project data directory, in the Mac's layout. The reissued mini-Uchuu and micro-Uchuu sets are the owner's to copy there.
 - Each family's `conversion-provenance/` folder records how its data were made. The full Uchuu trees exist only on NT.

@@ -31,6 +31,7 @@ SKIP_DIRS = {
     ".pm",
     "archive",
     "build",
+    "campaigns",
     "mimic_venv",
     "output",
     "sage-code",
