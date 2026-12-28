@@ -1,8 +1,8 @@
 module:
   name: sage16rate_radio_mode_heating
   description: >-
-    Implements AGN radio-mode feedback suppressing cooling via black hole accretion; supports
-    empirical, Bondi-Hoyle, and cold-cloud accretion modes
+    Implements AGN radio-mode feedback suppressing cooling via Bondi-Hoyle accretion of hot gas
+    onto the black hole
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -12,9 +12,7 @@ module:
       - HaloNr
       - SnapNum
       - dT
-      - Mvir
       - Vvir
-      - Rvir
       - CoolingGas
       - BlackHoleMass
       - HotGas
@@ -25,7 +23,6 @@ module:
       - Heating
     parameters:
       - RadioModeEfficiency
-      - AGNrecipe
 
   tests:
     unit: null

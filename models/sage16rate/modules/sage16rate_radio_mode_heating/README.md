@@ -1,6 +1,6 @@
 # `sage16rate_radio_mode_heating`
 
-Suppresses cooling through AGN radio-mode heating. The selected accretion/heating prescription is controlled by `AGNrecipe`.
+Suppresses cooling through AGN radio-mode heating. The black hole accretes hot gas at the Bondi-Hoyle rate, limited by the Eddington rate. The parent `sage16` offers this as one of three accretion recipes; it is the one its run files select.
 
 ## Processing Contract
 
@@ -10,13 +10,12 @@ Suppresses cooling through AGN radio-mode heating. The selected accretion/heatin
 
 ## Properties
 
-- Reads: `Type`, `HaloNr`, `SnapNum`, `dT`, `Mvir`, `Vvir`, `Rvir`, `CoolingGas`, `BlackHoleMass`, `HotGas`, `MetalsHotGas`, `CoolingLambda`, `Rheat`, `Rcool`
+- Reads: `Type`, `HaloNr`, `SnapNum`, `dT`, `Vvir`, `CoolingGas`, `BlackHoleMass`, `HotGas`, `MetalsHotGas`, `CoolingLambda`, `Rheat`, `Rcool`
 - Writes: `CoolingGas`, `BlackHoleMass`, `HotGas`, `MetalsHotGas`, `Rheat`, `Heating`
 
 ## Parameters
 
 - `RadioModeEfficiency`
-- `AGNrecipe`
 
 ## Ordering
 

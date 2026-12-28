@@ -5,7 +5,7 @@
  * Reproduces SAGE's immediate in-loop merger handling:
  *   - decrement MergTime inside one satellite pass
  *   - decide disruption vs merger from live substep state
- *   - resolve the current execution target with one-hop redirect
+ *   - resolve the live target: the FoF central when an orphan's own target has been consumed
  *   - mutate target state immediately before advancing to the next satellite
  *   - emit per-merger events immediately for downstream consumers
  */

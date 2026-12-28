@@ -3,7 +3,7 @@
  * @brief   SAGE radio-mode AGN heating module
  *
  * Implements AGN radio-mode feedback that suppresses cooling via black hole
- * accretion and heating. Three accretion modes: empirical, Bondi-Hoyle, cold cloud.
+ * accretion and heating. The black hole accretes hot gas at the Bondi-Hoyle rate.
  *
  * Reference: Croton et al. (2006, 2016)
  */
@@ -28,40 +28,13 @@
 // ============================================================================
 
 static double RADIO_MODE_EFFICIENCY;
-static int AGN_RECIPE_ON;
 
 // ============================================================================
-// AGN ACCRETION MODE FUNCTIONS
+// ACCRETION RATE
 // ============================================================================
 
 /**
- * @brief AGN Mode 1: Empirical accretion recipe (default)
- *
- * Scales with black hole mass, virial velocity, and hot gas fraction.
- * Normalized to typical massive galaxy: M_BH = 10^8 M_sun, V_vir = 200 km/s, f_hot = 0.1
- */
-static double calculate_agn_rate_empirical(const double black_hole_mass, const double mvir,
-                                           const double vvir, const double hot_gas,
-                                           const struct MimicConfig *run_params) {
-  const double unit_conv =
-      run_params->UnitMass_in_g / run_params->UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS;
-
-  double AGNrate;
-  if (mvir > 0.0) {
-    AGNrate = RADIO_MODE_EFFICIENCY / unit_conv *
-              (black_hole_mass / 0.01) *                         // Normalized to M_BH = 10^8 M_sun
-              (vvir / 200.0) * (vvir / 200.0) * (vvir / 200.0) * // Normalized to V_vir = 200 km/s
-              ((hot_gas / mvir) / 0.1);                          // Normalized to f_hot = 0.1
-  } else {
-    AGNrate = RADIO_MODE_EFFICIENCY / unit_conv * (black_hole_mass / 0.01) * (vvir / 200.0) *
-              (vvir / 200.0) * (vvir / 200.0);
-  }
-
-  return AGNrate;
-}
-
-/**
- * @brief AGN Mode 2: Bondi-Hoyle accretion recipe
+ * @brief Bondi-Hoyle accretion rate, scaled by RadioModeEfficiency
  *
  * Based on spherical accretion: M_dot = 4π G² M_BH² ρ / c_s³
  */
@@ -78,22 +51,6 @@ static double calculate_agn_rate_bondi(const double black_hole_mass, const doubl
   return AGNrate;
 }
 
-/**
- * @brief AGN Mode 3: Cold cloud accretion recipe
- *
- * Triggered when BH mass exceeds threshold: M_BH > 10^-4 * M_vir * (R_cool/R_vir)^3
- * Accretion rate = 0.01% of cooling rate when triggered.
- */
-static double calculate_agn_rate_cold_cloud(const double black_hole_mass, const double mvir,
-                                            const double rcool, const double rvir,
-                                            const double coolingGas, const double dt) {
-  if (black_hole_mass > 0.0001 * mvir * (rcool / rvir) * (rcool / rvir) * (rcool / rvir)) {
-    return 0.0001 * coolingGas / dt;
-  } else {
-    return 0.0;
-  }
-}
-
 // ============================================================================
 // HELPER FUNCTIONS
 // ============================================================================
@@ -101,8 +58,8 @@ static double calculate_agn_rate_cold_cloud(const double black_hole_mass, const 
 /**
  * @brief Implements AGN heating and black hole accretion
  *
- * Reduces CoolingGas based on AGN feedback. Accretion mode selected by AGN_RECIPE_ON,
- * all limited by Eddington rate. Updates BlackHoleMass, HotGas, MetalsHotGas, Rheat, Heating.
+ * Reduces CoolingGas based on AGN feedback. The Bondi-Hoyle accretion rate is limited by the
+ * Eddington rate. Updates BlackHoleMass, HotGas, MetalsHotGas, Rheat, Heating.
  */
 static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const double dt) {
   double AGNrate, EDDrate, AGNaccreted, AGNcoeff, AGNheating, metallicity;
@@ -113,9 +70,7 @@ static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const d
   const double black_hole_mass = halo->galaxy->BlackHoleMass;
   const double lambda = halo->galaxy->CoolingLambda;
   const double rheat = halo->galaxy->Rheat;
-  const double mvir = halo->Mvir;
   const double vvir = halo->Vvir;
-  const double rvir = halo->Rvir;
 
   double coolingGas = (double)halo->galaxy->CoolingGas;
   const double rcool = halo->galaxy->Rcool;
@@ -133,17 +88,7 @@ static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const d
 
   // Now calculate the new heating rate from black hole accretion
   if (hot_gas > 0.0) {
-    // Select AGN accretion mode
-    if (AGN_RECIPE_ON == 2) {
-      // Bondi-Hoyle accretion recipe
-      AGNrate = calculate_agn_rate_bondi(black_hole_mass, vvir, lambda, ctx->params);
-    } else if (AGN_RECIPE_ON == 3) {
-      // Cold cloud accretion recipe
-      AGNrate = calculate_agn_rate_cold_cloud(black_hole_mass, mvir, rcool, rvir, coolingGas, dt);
-    } else {
-      // Empirical (default) accretion recipe
-      AGNrate = calculate_agn_rate_empirical(black_hole_mass, mvir, vvir, hot_gas, ctx->params);
-    }
+    AGNrate = calculate_agn_rate_bondi(black_hole_mass, vvir, lambda, ctx->params);
 
     // Eddington limit: L_edd = 1.3e38 * M_BH erg/s
     EDDrate = (1.3e38 * black_hole_mass * 1e10 / ctx->params->Hubble_h) /
@@ -206,8 +151,6 @@ static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const d
 int sage16rate_radio_mode_heating_init(void) {
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0, 1.0,
                                     "AGN radio mode heating efficiency");
-  LOAD_AND_VALIDATE_OPTION("AGNrecipe", AGN_RECIPE_ON, 3,
-                           "0=off, 1=empirical, 2=Bondi, 3=cold cloud");
 
   /* Placement, checked in every substep phase that holds this module when the partner is
    * configured: the budget, whose cooling values this module reads, before it, and the apply
@@ -245,7 +188,6 @@ int sage16rate_radio_mode_heating_init(void) {
 
   VERBOSE_LOG("SAGE radio-mode AGN heating module initialized");
   VERBOSE_LOG("  RadioModeEfficiency = %.4f", RADIO_MODE_EFFICIENCY);
-  VERBOSE_LOG("  AGNrecipe = %d (0=off, 1=empirical, 2=Bondi, 3=cold cloud)", AGN_RECIPE_ON);
   return 0;
 }
 
@@ -267,9 +209,9 @@ int sage16rate_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo
     return 0;
   }
 
-  // Only apply AGN heating if cooling is occurring and AGN is enabled
+  // Only apply AGN heating if cooling is occurring
   // (SAGE parity: cooling_recipe gates do_AGN_heating on coolingGas > 0.0)
-  if (halo->galaxy->CoolingGas > 0.0 && AGN_RECIPE_ON > 0) {
+  if (halo->galaxy->CoolingGas > 0.0) {
     dt_status = mimic_object_substep_dt(halo, ctx, &dt_obj);
     if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
       return 0;

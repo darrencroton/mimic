@@ -60,7 +60,6 @@ static inline void set_test_model_parameters(void) {
       {"GlobalBaryonFraction", "0.17"},
       /* Cooling & AGN feedback */
       {"RadioModeEfficiency", "0.01"},
-      {"AGNrecipe", "1"},
       /* Star formation */
       {"SfrEfficiency", "0.02"},
       /* Stellar feedback */
@@ -96,6 +95,51 @@ static inline const char *read_captured_log(FILE *fp) {
   const size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
   buf[n] = '\0';
   return buf;
+}
+
+/* State predicate: no reservoir, tracer or bulge part is negative (a NaN is refused too) */
+static inline int nothing_negative(const struct GalaxyData *g) {
+  return g->HotGas >= 0.0 && g->ColdGas >= 0.0 && g->EjectedGas >= 0.0 && g->StellarMass >= 0.0 &&
+         g->BlackHoleMass >= 0.0 && g->ICS >= 0.0 && g->MetalsHotGas >= 0.0 &&
+         g->MetalsColdGas >= 0.0 && g->MetalsEjectedGas >= 0.0 && g->MetalsStellarMass >= 0.0 &&
+         g->MetalsICS >= 0.0 && g->BulgeMass >= 0.0 && g->MetalsBulgeMass >= 0.0;
+}
+
+/* State predicate: every metal tracer is at most the reservoir that carries it */
+static inline int tracers_within_parents(const struct GalaxyData *g) {
+  return g->MetalsHotGas <= g->HotGas && g->MetalsColdGas <= g->ColdGas &&
+         g->MetalsEjectedGas <= g->EjectedGas && g->MetalsStellarMass <= g->StellarMass &&
+         g->MetalsICS <= g->ICS;
+}
+
+/* State predicate: the bulge is part of the stars, in mass and in metals */
+static inline int bulge_within_stars(const struct GalaxyData *g) {
+  return g->BulgeMass <= g->StellarMass && g->MetalsBulgeMass <= g->MetalsStellarMass;
+}
+
+/* The six baryon reservoirs of a group's live rows (Type 3 rows are consumed), summed */
+static inline double live_baryons(const struct Halo *halos, int ngal) {
+  double sum = 0.0;
+  for (int i = 0; i < ngal; i++) {
+    const struct GalaxyData *g = halos[i].galaxy;
+    if (halos[i].Type != 3) {
+      sum += g->HotGas + g->ColdGas + g->EjectedGas + g->StellarMass + g->BlackHoleMass + g->ICS;
+    }
+  }
+  return sum;
+}
+
+/* The five metal tracers of a group's live rows, summed */
+static inline double live_metals(const struct Halo *halos, int ngal) {
+  double sum = 0.0;
+  for (int i = 0; i < ngal; i++) {
+    const struct GalaxyData *g = halos[i].galaxy;
+    if (halos[i].Type != 3) {
+      sum += g->MetalsHotGas + g->MetalsColdGas + g->MetalsEjectedGas + g->MetalsStellarMass +
+             g->MetalsICS;
+    }
+  }
+  return sum;
 }
 
 /* Test fixture: free the galaxy attached to a locally-built test halo */

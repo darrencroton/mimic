@@ -48,7 +48,6 @@ static double THRESHOLD_MAJOR_MERGER;
 static double POST_MERGER_STAR_FORMING_DISK_FACTOR;
 static double POST_MERGER_BLACK_HOLE_GROWTH_RATE;
 static double POST_MERGER_QUASAR_MODE_EFFICIENCY;
-static int AGN_RECIPE_ON;
 
 // ============================================================================
 // MODULE-LOCAL CONSTANTS (converted from physical constants)
@@ -166,20 +165,13 @@ int sage16rate_starburst_feedback_init(void) {
                                       0.0, 1.0, "BH growth rate");
     LOAD_AND_VALIDATE_RANGE_INCLUSIVE("QuasarModeEfficiency", POST_MERGER_QUASAR_MODE_EFFICIENCY,
                                       0.0, 1.0, "quasar mode efficiency");
-    /* Same accepted values as sage16rate_quasar_mode and sage16rate_radio_mode_heating: all three
-     * read one run-file key and must agree. */
-    LOAD_AND_VALIDATE_OPTION("AGNrecipe", AGN_RECIPE_ON, 3,
-                             "0=off, 1=empirical, 2=Bondi, 3=cold cloud");
   } else if (POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED) {
     VERBOSE_LOG("  (BlackHoleGrowthRate, QuasarModeEfficiency not loaded:"
                 " sage16rate_quasar_mode not present as process_per_event)");
   }
 
-  /* SAGE parity: AGNrecipe 0 skips grow_black_hole() in the disk-instability check that follows a
-   * minor merger (sage-model/src/model_disk_instability.c:67-68), so the follow-up grows no black
-   * hole. A deliberate AGNrecipe 0 run with the quasar module present gets no warning. */
   POST_MERGER_QUASAR_FOLLOWUP_ENABLED =
-      POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present && AGN_RECIPE_ON > 0;
+      POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present;
 
   // Convert physical constants to code units (same as sage16rate_calculate_supernova_feedback)
   energy_sn_code = ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
@@ -318,7 +310,6 @@ int sage16rate_starburst_feedback_cleanup(void) {
   POST_MERGER_STAR_FORMING_DISK_FACTOR = 0.0;
   POST_MERGER_BLACK_HOLE_GROWTH_RATE = 0.0;
   POST_MERGER_QUASAR_MODE_EFFICIENCY = 0.0;
-  AGN_RECIPE_ON = 0;
   VERBOSE_LOG("SAGE starburst feedback module cleaned up");
   return 0;
 }

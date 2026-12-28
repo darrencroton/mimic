@@ -27,3 +27,10 @@ Single-pass SAGE merger/disruption handler: decrements `MergTime`, evaluates dis
 ## Notes
 
 Processing-mode validation is enforced through `module_info.yaml`. End-to-end event-chain coverage lives in `_tests/test_integration_sage16rate_merger_event_consumers.py`.
+
+## Differences from the Parent
+
+- **A disrupted satellite's black hole goes to its target**, the galaxy that receives the rest of it: the gas joins the target's hot gas and the stars its `ICS`. The parent moves everything but the black hole, whose mass vanishes.
+- **An orphan whose target has been consumed goes to the FoF central.** An orphan merges into the galaxy its `CentralHalo` names, the Type 1 of its own subhalo. That galaxy may itself have been consumed, earlier in the same pass or in an earlier substep, and the FoF central, which is never consumed, then receives the orphan. The parent follows the consumed galaxy's own `CentralHalo` instead, which names that same galaxy, so the orphan's mass is added to a galaxy that no longer exists and is lost.
+
+With these, a merger or a disruption conserves the sums of the six baryon reservoirs and of the five metal tracers over the live galaxies of the group.

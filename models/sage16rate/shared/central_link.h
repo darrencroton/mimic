@@ -6,9 +6,8 @@
  * indices within a FoF workspace. Multiple modules use these to locate the central
  * galaxy without duplicating the Type == 0 scan or the CentralHalo traversal.
  *
- * @note SAGE parity: CentralHalo traversal rules follow the merge-target logic in
- *       SAGE's make_merger_galaxy() and the Type 2 orphan handling in
- *       sage16rate_resolve_mergers_and_disruption.
+ * @note CentralHalo is the workspace index of the Type 0 or Type 1 galaxy of a row's own subhalo,
+ *       so a Type 1 satellite's CentralHalo names itself.
  */
 
 #ifndef MIMIC_SHARED_CENTRAL_LINK_H
@@ -74,48 +73,33 @@ static inline int mimic_resolve_type2_target_index(const struct Halo *halos, int
 }
 
 /**
- * @brief Resolve the immediate merge target used by SAGE's in-loop merger handler.
+ * @brief Resolve the live galaxy that receives a merging or disrupted satellite.
  *
- * Selects the live target (Type 1 → FoF central; Type 2 → CentralHalo when valid).
- * If that target has already been consumed (Type 3) in the same pass, one redirect
- * hop through the consumed target's CentralHalo is applied. Does not recurse and
- * does not fall back to the FoF central on a failed redirect.
+ * A Type 1 goes to the FoF central, a Type 2 orphan to the galaxy its CentralHalo names. When
+ * that galaxy has itself been consumed (Type 3), in this pass or in an earlier substep, the
+ * orphan goes to the FoF central, which is never consumed.
  *
- * @param halos            FoF workspace halo array
- * @param ngal             Number of halos in the workspace
- * @param satellite_index  Index of the satellite being merged
- * @param fallback_index   Index to use for Type 1 satellites (normally FoF Type 0)
- * @return Resolved immediate target index, or -1 if resolution fails
+ * @param halos              FoF workspace halo array
+ * @param ngal               Number of halos in the workspace
+ * @param satellite_index    Index of the satellite being consumed
+ * @param fof_central_index  Index of the FoF Type 0 central
+ * @return Index of the receiving galaxy, or -1 on invalid input
  */
 static inline int mimic_resolve_immediate_target_index(const struct Halo *halos, int ngal,
-                                                       int satellite_index, int fallback_index) {
-  int target_idx = fallback_index;
-
-  if (halos == NULL || satellite_index < 0 || satellite_index >= ngal) {
+                                                       int satellite_index, int fof_central_index) {
+  if (halos == NULL || satellite_index < 0 || satellite_index >= ngal || fof_central_index < 0 ||
+      fof_central_index >= ngal || fof_central_index == satellite_index) {
     return -1;
   }
 
   if (halos[satellite_index].Type == 2) {
-    const int candidate = halos[satellite_index].CentralHalo;
-    if (candidate >= 0 && candidate < ngal && candidate != satellite_index) {
-      target_idx = candidate;
+    const int host = halos[satellite_index].CentralHalo;
+    if (host >= 0 && host < ngal && host != satellite_index && halos[host].Type != 3) {
+      return host;
     }
   }
 
-  if (target_idx < 0 || target_idx >= ngal || target_idx == satellite_index) {
-    return -1;
-  }
-
-  if (halos[target_idx].Type != 3) {
-    return target_idx;
-  }
-
-  const int redirect_idx = halos[target_idx].CentralHalo;
-  if (redirect_idx < 0 || redirect_idx >= ngal || redirect_idx == satellite_index) {
-    return -1;
-  }
-
-  return redirect_idx;
+  return fof_central_index;
 }
 
 #endif /* MIMIC_SHARED_CENTRAL_LINK_H */

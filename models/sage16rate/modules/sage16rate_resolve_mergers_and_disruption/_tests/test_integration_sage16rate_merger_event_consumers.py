@@ -40,7 +40,6 @@ MERGER_MODEL_PARAMS = {
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "ReIncorporationFactor": 0.15,
-    "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "BlackHoleGrowthRate": 0.015,
     "QuasarModeEfficiency": 0.005,
