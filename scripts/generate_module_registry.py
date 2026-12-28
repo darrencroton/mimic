@@ -984,9 +984,10 @@ def generate_changes_totals_definitions(modules: List[Dict[str, Any]]) -> List[s
     """Generate the changes_totals table of every module that declares one.
 
     Returns no lines when no module declares changes_totals, as in a production
-    build of any shipped package but sage16rate. Totals are named by string: the core resolves each name
-    against the generated reservoir table at startup, when a rate phase is
-    configured, so a table left stale by a removed total cannot run.
+    build of any shipped package but sage16rate. Totals are named by string: the
+    core resolves each name against the generated reservoir table at startup, when
+    a rate phase is configured, so a table left stale by a removed total cannot
+    run.
     """
     declaring = sorted((m for m in modules if changes_totals(m)), key=lambda m: m["name"])
     if not declaring:

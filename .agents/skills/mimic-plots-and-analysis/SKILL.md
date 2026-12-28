@@ -121,7 +121,7 @@ Verified against the live repo 2026-07-04; registry counts and the clustering he
 
 ```bash
 grep -n '"--' plot/mimic-plot/mimic-plot.py | head -20                    # CLI flags
-# repeat for sage26, hod, sham, halos-only
+# repeat for sage16rate, sage26, hod, sham, halos-only
 grep -n "SNAPSHOT_PLOTS\s*=\|EVOLUTION_PLOTS\s*=" models/sage16/plots/figures/__init__.py
 grep -n "^def periodic_pair_counts\|^def correlation_function" plot/mimic-plot/output_utils.py
 sed -n '305,352p' plot/mimic-plot/mimic-plot.py                            # profile stack order

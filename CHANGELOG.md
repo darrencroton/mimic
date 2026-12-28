@@ -17,7 +17,7 @@ This section records what has been added since v1.8 by the `sage16rate` model pa
 ### Claims and limits
 
 - **`sage16rate` is an example, not a published or calibrated model.** Its parameter values are those of `sage16`, chosen for the parent's equations, its galaxies differ from the parent's, and it has not been compared with observations.
-- **What has been shown for it is what its tests assert.** On one mini-Millennium tree file under the vertical driver and the explicit scheme: rate module order and the purity probe change no bit, summed stellar and cold mass settle as the tolerance tightens, reservoirs and tracers stay in bounds and baryons are conserved. Nothing is claimed about identity across drivers, MPI task or chunk counts, about convergence with `SubSteps` or about run time.
+- **What has been shown for it is what its tests assert.** On one mini-Millennium tree file under the vertical driver and the explicit scheme: rate module order and the purity probe change no bit of any galaxy field, the summed stellar and cold mass at the last output snapshot settle as the tolerance tightens, reservoirs and tracers stay in bounds and baryons are conserved. Nothing is claimed about identity across drivers, MPI task or chunk counts, about convergence with `SubSteps` or about run time.
 
 ### Developer-facing changes
 
