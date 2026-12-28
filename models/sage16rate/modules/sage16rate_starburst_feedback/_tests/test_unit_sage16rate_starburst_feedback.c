@@ -317,7 +317,7 @@ static int run_minor_merger(const struct minor_merger *cfg, struct GalaxyData *t
     setup_post_merger_recheck_parameters(cfg->quasar);
   }
   if (cfg->disk_instability) {
-    test_phase_add("galaxy_physics", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
+    test_phase_add("disk_instability", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
   }
   if (cfg->quasar) {
     test_phase_add("satellite_mergers", "sage16rate_quasar_mode", PROCESSING_MODE_PER_EVENT);
@@ -1097,7 +1097,7 @@ int test_module_initialization(void) {
   MimicConfig.OmegaLambda = 0.75;
   MimicConfig.Hubble_h = 0.73;
 
-  test_phase_add("galaxy_physics", "sage16rate_starburst_feedback", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add("disk_instability", "sage16rate_starburst_feedback", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   /* Set required parameters */

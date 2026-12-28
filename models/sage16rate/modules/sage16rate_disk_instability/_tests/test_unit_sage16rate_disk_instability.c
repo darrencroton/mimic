@@ -71,8 +71,8 @@ static void setup_module_for_physics_test(double disk_factor) {
   MimicConfig.Hubble_h = 0.73;
   MimicConfig.G = 43007.1; /* G in code units: (km/s)² Mpc / (1e10 Msun/h) */
 
-  /* Configure sage16rate_disk_instability module in galaxy_physics */
-  test_phase_add("galaxy_physics", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
+  /* Configure sage16rate_disk_instability module in disk_instability */
+  test_phase_add("disk_instability", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   /* Set test parameters */
@@ -130,7 +130,7 @@ int test_module_initialization(void) {
   MimicConfig.G = 43007.1;
 
   /* Configure sage16rate_disk_instability module */
-  test_phase_add("galaxy_physics", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add("disk_instability", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   setup_test_parameters(3.0);

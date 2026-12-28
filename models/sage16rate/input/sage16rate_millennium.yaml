@@ -38,23 +38,17 @@ modules:
       - sage16rate_reincorporation:           process_rates
       - sage16rate_stripping:                 process_rates
       - sage16rate_cooling:                   process_rates   # with the radio mode
+      - sage16rate_star_formation:            process_rates   # with supernova feedback
+      - sage16rate_metal_yield:               process_rates
 
-    galaxy_physics:
-      # Star formation and supernova feedback
-      - sage16rate_calculate_star_formation:          process_by_galaxy
-      - sage16rate_calculate_supernova_feedback:      process_by_galaxy
-      - sage16rate_apply_star_formation_supernova:    process_by_galaxy
-
-      # Disk instability
+    disk_instability:
+      # The instability, then the black hole growth and the starburst it triggers
       - sage16rate_disk_instability:          process_by_galaxy
       - sage16rate_quasar_mode:               process_by_galaxy
       - sage16rate_starburst_feedback:        process_by_galaxy
 
-      # Disk-SF metal yield — must follow the disk-instability chain (SAGE ordering)
-      - sage16rate_apply_metal_enrichment:    process_by_galaxy
-
     satellite_mergers:
-      # Mergers and disruption — runs after all galaxy physics for the current substep
+      # Mergers and disruption — runs after the laws and the disk instability of the current substep
       # sage16rate_resolve_mergers_and_disruption emits its merger event for downstream consumers
       - sage16rate_resolve_mergers_and_disruption: process_full_halo
       - sage16rate_quasar_mode:               process_per_event   # merger event consumer

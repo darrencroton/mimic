@@ -29,11 +29,11 @@
 #define SAGE_MERGTIME_CEILING 998.0
 #define SAGE_MERGTIME_IMMEDIATE -1.0
 
-/* SAGE parity: collisional_starburst_recipe and the disk-SF yield both gate
- * metal production on this cold-gas floor (1e10 Msun/h code units). */
+/* SAGE parity: collisional_starburst_recipe shares its metal yield with the cold gas
+ * only above this cold-gas floor (1e10 Msun/h code units). */
 #define SAGE_COLD_GAS_YIELD_THRESHOLD 1.0e-8
 
-/* Krumholz & Dekel (2011) metal-ejection halo-mass scale, in 1e10 Msun/h:
+/* Krumholz & Dekel (2012) metal-ejection halo-mass scale, in 1e10 Msun/h:
  * FracZleaveDisk is attenuated by exp(-central Mvir / this scale). */
 #define SAGE_METAL_EJECTION_MVIR_SCALE 30.0
 

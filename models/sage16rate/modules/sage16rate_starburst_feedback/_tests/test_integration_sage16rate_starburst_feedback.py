@@ -53,7 +53,7 @@ FULL_PIPELINE_PHASES = {
         ("sage16rate_reincorporation", "process_rates"),
         ("sage16rate_cooling", "process_rates"),
     ],
-    "galaxy_physics": [
+    "disk_instability": [
         # Disk instability sets UnstableDiskGasFraction; the burst consumes it
         ("sage16rate_disk_instability", "process_by_galaxy"),
         ("sage16rate_starburst_feedback", "process_by_galaxy"),

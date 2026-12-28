@@ -623,7 +623,7 @@ int test_module_initialization(void) {
   MimicConfig.OmegaLambda = 0.75;
   MimicConfig.Hubble_h = 0.73;
 
-  test_phase_add("galaxy_physics", "sage16rate_quasar_mode", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add("disk_instability", "sage16rate_quasar_mode", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   /* Set required parameters */

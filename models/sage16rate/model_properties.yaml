@@ -132,17 +132,18 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
     sentinels: [0.0]  # Zero if no satellites have been disrupted
 
-  - name: NewStellarMass
-    type: double  # SAGE parity: stars is a double local in SAGE
+  - name: DiscStarsFormed
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: New stars formed this timestep
-    notes: Transport scratch buffer written by sage16rate_calculate_star_formation; read by sage16rate_calculate_supernova_feedback and sage16rate_apply_star_formation_supernova
+    description: Mass that disc star formation added to the stars this snapshot, after recycling
+    notes: Gathered by the rate phase from the transfer stars of sage16rate_star_formation; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no star formation occurring
+    sentinels: [0.0]  # Zero when no stars have formed
 
   - name: StarFormationRate
     type: float
@@ -264,29 +265,18 @@ galaxy_properties:
   # ENERGY & FEEDBACK
   # =============================================================================
 
-  - name: SupernovaReheatedMass
-    type: double  # SAGE parity: reheated_mass is a double local in SAGE
+  - name: ReheatedGas
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Gas mass to be reheated by supernova feedback this timestep
-    notes: Transport scratch buffer written by sage16rate_calculate_supernova_feedback; consumed by sage16rate_apply_star_formation_supernova
+    description: Cold gas that the supernovae of disc star formation reheated this snapshot
+    notes: Gathered by the rate phase from the transfer reheating of sage16rate_star_formation; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no feedback occurring
-
-  - name: SupernovaEjectedMass
-    type: double  # SAGE parity: ejected_mass is a double local in SAGE
-    units: 1e10 Msun/h
-    description: Gas mass to be ejected by supernova feedback this timestep
-    notes: Transport scratch buffer written by sage16rate_calculate_supernova_feedback; consumed by sage16rate_apply_star_formation_supernova
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true  # Reset each snapshot
-    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no feedback occurring
+    sentinels: [0.0]  # Zero when no stars have formed
 
   - name: Cooling
     type: double  # A power, held in code units

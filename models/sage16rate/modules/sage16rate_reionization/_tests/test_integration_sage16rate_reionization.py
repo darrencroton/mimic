@@ -45,7 +45,7 @@ RUNS = SharedRuns()
 # The module alone in pre_timestep
 PIPELINE = {
     "pre_timestep": [("sage16rate_reionization", "process_full_halo")],
-    "galaxy_physics": [],
+    "disk_instability": [],
     "satellite_mergers": [],
     "post_timestep": [],
 }

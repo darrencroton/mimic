@@ -1,8 +1,8 @@
 module:
   name: sage16rate_record_rates
   description: >-
-    Adds the masses that the rate laws moved in a snapshot to the output rates of cooling and
-    radio-mode heating
+    Adds the masses that the rate laws moved in a snapshot to the output rates of star formation,
+    supernova outflow, cooling and radio-mode heating
 
   supported_processing_modes: [process_by_galaxy]
 
@@ -10,11 +10,16 @@ module:
     properties:
       - Vvir
       - dT
+      - DiscStarsFormed
+      - ReheatedGas
       - CooledGas
       - RadioModeAccretedGas
+      - StarFormationRate
+      - SupernovaOutflowRate
       - Cooling
       - Heating
-    parameters: []
+    parameters:
+      - RecycleFraction
 
   tests:
     unit: _tests/test_unit_sage16rate_record_rates.c

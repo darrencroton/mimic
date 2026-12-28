@@ -6,7 +6,7 @@
  * energy-driven gas ejection.
  *
  * Trigger channels:
- * - process_by_galaxy: disk instability trigger (galaxy_physics)
+ * - process_by_galaxy: disk instability trigger (disk_instability)
  * - process_per_event: merger event trigger (satellite_mergers)
  *
  * References:

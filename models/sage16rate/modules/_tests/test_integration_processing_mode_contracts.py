@@ -32,7 +32,7 @@ def test_dual_mode_module_rejects_process_full_halo():
         "mode_contract_dual_rejects_full_halo",
         phase_config={
             "pre_timestep": [],
-            "galaxy_physics": [("sage16rate_quasar_mode", "process_full_halo")],
+            "disk_instability": [("sage16rate_quasar_mode", "process_full_halo")],
             "satellite_mergers": [],
             "post_timestep": [],
         },

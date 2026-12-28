@@ -173,7 +173,7 @@ int sage16rate_starburst_feedback_init(void) {
   POST_MERGER_QUASAR_FOLLOWUP_ENABLED =
       POST_MERGER_DISK_INSTABILITY_RECHECK_ENABLED && quasar_present;
 
-  // Convert physical constants to code units (same as sage16rate_calculate_supernova_feedback)
+  // Convert physical constants to code units
   energy_sn_code = ENERGY_SN / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
   eta_sn_code = ETA_SN * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
 

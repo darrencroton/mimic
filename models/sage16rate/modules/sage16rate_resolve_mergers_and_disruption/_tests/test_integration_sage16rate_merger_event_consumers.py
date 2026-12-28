@@ -62,12 +62,10 @@ FLOWS_MODULES = [
     ("sage16rate_reincorporation", "process_rates"),
     ("sage16rate_stripping", "process_rates"),
     ("sage16rate_cooling", "process_rates"),
+    ("sage16rate_star_formation", "process_rates"),
 ]
 
-GALAXY_PHYSICS_MODULES = [
-    ("sage16rate_calculate_star_formation", "process_by_galaxy"),
-    ("sage16rate_calculate_supernova_feedback", "process_by_galaxy"),
-    ("sage16rate_apply_star_formation_supernova", "process_by_galaxy"),
+DISK_INSTABILITY_MODULES = [
     ("sage16rate_disk_instability", "process_by_galaxy"),
     ("sage16rate_quasar_mode", "process_by_galaxy"),
     ("sage16rate_starburst_feedback", "process_by_galaxy"),
@@ -85,7 +83,7 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True):
     return {
         "pre_timestep": PRE_TIMESTEP_PHASE,
         "flows": FLOWS_MODULES,
-        "galaxy_physics": GALAXY_PHYSICS_MODULES,
+        "disk_instability": DISK_INSTABILITY_MODULES,
         "satellite_mergers": satellite_mergers,
         "post_timestep": [],
     }

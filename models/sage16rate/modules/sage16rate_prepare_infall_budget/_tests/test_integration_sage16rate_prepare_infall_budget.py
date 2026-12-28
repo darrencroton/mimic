@@ -37,7 +37,7 @@ RUNS = SharedRuns()
 # module falls back to GlobalBaryonFraction. 0.20 differs from the 0.17 the other tests use.
 BUDGET_ONLY_PHASES = {
     "pre_timestep": [("sage16rate_prepare_infall_budget", "process_full_halo")],
-    "galaxy_physics": [],
+    "disk_instability": [],
     "satellite_mergers": [],
     "post_timestep": [],
 }
