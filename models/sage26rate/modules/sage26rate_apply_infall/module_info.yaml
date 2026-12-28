@@ -26,7 +26,7 @@ module:
     parameters: []
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage26rate_apply_infall.c
     integration: null
     scientific: []
 

@@ -238,8 +238,7 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
   t->hot_returned = hot_cooling;
   t->cgm_returned = cgm_cooling;
 
-  // A transfer that empties its reservoir moves all of the reservoir's metals, leaving no rounding
-  // residue; otherwise metallicity * mass moves
+  // The cooled gas takes its share of the metals, all of them when it empties its reservoir
   if (cgm_cooling > 0.0) {
     t->cgm_apply = SAGE26RATE_RAC_APPLY_UNCAPPED;
     t->cgm_reservoir = galaxy->CGMgas;
@@ -247,14 +246,10 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
       cgm_cooling = galaxy->CGMgas;
       t->cgm_apply = SAGE26RATE_RAC_APPLY_CAPPED;
     }
-    const double metallicity = mimic_get_metallicity(galaxy->CGMgas, galaxy->MetalsCGMgas);
-    const double cgm_metals =
-        (cgm_cooling >= galaxy->CGMgas) ? galaxy->MetalsCGMgas : metallicity * cgm_cooling;
+    t->cgm_metallicity = mimic_get_metallicity(galaxy->CGMgas, galaxy->MetalsCGMgas);
+    const double cgm_metals = mimic_remove_gas(&galaxy->CGMgas, &galaxy->MetalsCGMgas, cgm_cooling);
     galaxy->ColdGas += cgm_cooling;
     galaxy->MetalsColdGas += cgm_metals;
-    galaxy->CGMgas -= cgm_cooling;
-    galaxy->MetalsCGMgas -= cgm_metals;
-    t->cgm_metallicity = metallicity;
   }
 
   if (hot_cooling > 0.0) {
@@ -264,14 +259,10 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
       hot_cooling = galaxy->HotGas;
       t->hot_apply = SAGE26RATE_RAC_APPLY_CAPPED;
     }
-    const double metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
-    const double hot_metals =
-        (hot_cooling >= galaxy->HotGas) ? galaxy->MetalsHotGas : metallicity * hot_cooling;
+    t->hot_metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
+    const double hot_metals = mimic_remove_gas(&galaxy->HotGas, &galaxy->MetalsHotGas, hot_cooling);
     galaxy->ColdGas += hot_cooling;
     galaxy->MetalsColdGas += hot_metals;
-    galaxy->HotGas -= hot_cooling;
-    galaxy->MetalsHotGas -= hot_metals;
-    t->hot_metallicity = metallicity;
   }
   t->cgm_applied = cgm_cooling;
   t->hot_applied = hot_cooling;

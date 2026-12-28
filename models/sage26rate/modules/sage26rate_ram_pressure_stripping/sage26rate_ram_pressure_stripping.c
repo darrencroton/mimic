@@ -186,26 +186,10 @@ int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct 
   if (stripped > sat->ColdGas)
     stripped = sat->ColdGas;
   sat->RamPressureRadius = (float)x_s;
-  double metals = (stripped >= sat->ColdGas)
-                      ? sat->MetalsColdGas
-                      : mimic_get_metallicity(sat->ColdGas, sat->MetalsColdGas) * stripped;
-  if (metals > sat->MetalsColdGas)
-    metals = sat->MetalsColdGas;
 
   // The gas and its metals join the satellite's own hot-phase reservoir
-  const int to_cgm = mimic_sage_cgm_reservoir_selected(sat->Regime);
-  double *const hot_gas = to_cgm ? &sat->CGMgas : &sat->HotGas;
-  double *const hot_metals = to_cgm ? &sat->MetalsCGMgas : &sat->MetalsHotGas;
-  if (stripped >= sat->ColdGas) {
-    sat->ColdGas = sat->MetalsColdGas = 0.0;
-  } else {
-    sat->ColdGas -= stripped;
-    sat->MetalsColdGas -= metals;
-    if (sat->MetalsColdGas < 0.0)
-      sat->MetalsColdGas = 0.0;
-  }
-  *hot_gas += stripped;
-  *hot_metals += metals;
+  const double metals = mimic_remove_gas(&sat->ColdGas, &sat->MetalsColdGas, stripped);
+  mimic_sage_add_gas_to_hot_reservoir(sat, stripped, metals);
 
   // H2gas and H1gas fitted into the hydrogen of the cold gas left
   mimic_sage_clamp_phases_to_hydrogen(sat, NULL);

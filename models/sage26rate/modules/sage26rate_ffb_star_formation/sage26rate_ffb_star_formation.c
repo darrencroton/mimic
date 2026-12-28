@@ -15,12 +15,11 @@
  *   the disk history sampled from these stars and the cold gas
  *   compute_sn_feedback_ffb against the cold gas before the commit: the reheated
  *           mass from the stars, the stars capped at that cold gas, the ejection
- *   metallicity = Z(cold gas); update_from_star_formation(stars, metallicity)
+ *   metallicity = Z(cold gas); update_from_star_formation(stars)
  *   the per-snapshot disk histories from the stars committed and that metallicity
- *   metallicity = Z(cold gas left by the commit)
  *   the reheated mass clamped to the remaining cold gas
- *   update_from_feedback(reheated, ejected, that metallicity)
- *   the yield from the stars committed
+ *   update_from_feedback(reheated, ejected)
+ *   the yield from the stars committed, as far as the gas can carry it
  *
  * init() requires this module immediately before sage26rate_calculate_star_formation (by galaxy,
  * same substep phase) and sage26rate_determine_ffb_regime in pre_timestep. No transport property is
@@ -267,8 +266,6 @@ static void trace_init(struct Sage26rateFfbStarFormationTrace *t) {
   t->metallicity = NAN;
   t->sf_caps = (struct MimicSageHydrogenCapLocals){NAN, -1, -1};
 
-  t->feedback_metallicity = NAN;
-
   /* compute_sn_feedback_ffb's locals */
   mimic_sage_fire_locals_init(&t->feedback.fire);
   t->feedback.stars_in = NAN;
@@ -287,18 +284,13 @@ static void trace_init(struct Sage26rateFfbStarFormationTrace *t) {
 
   /* update_from_feedback's locals */
   t->commit.reheated_mass_clamped = NAN;
-  t->commit.reheated_metallicity = NAN;
+  t->commit.reheated_metals = NAN;
   t->commit.ejected_mass_capped = NAN;
-  t->commit.metallicity_selected = NAN;
-  t->commit.metals_to_eject = NAN;
-  t->commit.metals_to_eject_capped = NAN;
+  t->commit.ejected_metals = NAN;
   t->commit.selected_gas_at_cap = NAN;
-  t->commit.selected_metals_at_cap = NAN;
   t->commit.reservoir_cgm = -1;
   t->commit.reheat_clamp_binds = -1;
-  t->commit.reheat_empties = -1;
   t->commit.ejected_cap_binds = -1;
-  t->commit.metals_cap_binds = -1;
   t->commit.hydrogen_caps = (struct MimicSageHydrogenCapLocals){NAN, -1, -1};
 
   t->yield = (struct MimicSageDiskYieldLocals){-1, NAN, NAN, -1};
@@ -490,7 +482,7 @@ int sage26rate_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo
 
   const double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   t.metallicity = metallicity;
-  mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, &t.sf_caps);
+  mimic_sage_update_from_star_formation(gal, stars, RECYCLE_FRACTION, &t.sf_caps);
 
   /* The per-snapshot DISK histories take the burst's stars, after the commit and with the
    * metallicity from before it, in the bin of the snapshot being evolved to */
@@ -508,11 +500,8 @@ int sage26rate_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo
   }
 
   // ========================================================================
-  // 9. The feedback's metallicity and the reheated mass, from the cold gas the commit left
+  // 9. The reheated mass, from the cold gas the commit left
   // ========================================================================
-
-  const double feedback_metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  t.feedback_metallicity = feedback_metallicity;
 
   // Clamped here and again inside update_from_feedback
   t.reheat_clamp_binds = reheated_mass > gal->ColdGas;
@@ -527,8 +516,7 @@ int sage26rate_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo
   // ========================================================================
 
   /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair */
-  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass,
-                                  feedback_metallicity, &t.commit);
+  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, &t.commit);
 
   // ========================================================================
   // 11. The yield from the stars committed

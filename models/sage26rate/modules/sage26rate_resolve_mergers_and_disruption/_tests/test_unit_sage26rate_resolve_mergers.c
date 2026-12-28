@@ -1,7 +1,7 @@
 /**
  * @file    test_unit_sage26rate_resolve_mergers.c
  * @brief   End-state tests of sage26rate_resolve_mergers_and_disruption's pass and merger
- * transaction
+ *          transaction
  *
  * One scenario builder places a FoF central (row 0, Type 0) and one Type 1 satellite (row 1)
  * from named reservoir fixtures, runs the pass for one substep and checks the end state exactly.

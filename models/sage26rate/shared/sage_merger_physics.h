@@ -465,8 +465,8 @@ struct MimicSageDisruptLocals {
  * bins and the per-snapshot SFHMass and MHMetals bins) are not, and no history goes to the target.
  * The caller marks the satellite merged (SAGE26's mergeType 4).
  *
- * @param target     SAGE26's centralgal (the pass's merger_centralgal), whose Regime selects the
- * pair
+ * @param target     SAGE26's centralgal (the pass's merger_centralgal), whose Regime selects
+ *                   the pair
  * @param satellite  SAGE26's gal
  * @param time       The event time, a lookback time in code units
  * @param locals     Optional: receives the gas sums, the selection and the two flags

@@ -1,6 +1,15 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage it is a stepped copy of that package, with its modules renamed to `sage26rate_*`: the physics of `sage26`'s shipped run files, with their timestep scheme and parameter values. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities, so its galaxies differ from `sage26`'s. The change of precision propagates through the recipes, so individual galaxies can differ by more than rounding: on mini-Millennium at z = 0 the two packages give the same galaxies, types and regimes, the median relative difference in each of those fifteen properties is below 1e-6 and their summed values agree to better than 1e-6, while the largest difference among them is 0.9% (one `MetalsColdGas`) and `CoolingRate` differs by 2.5% in one galaxy. These figures are for that run only.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage it is a stepped copy of that package, with its modules renamed to `sage26rate_*`: the physics of `sage26`'s shipped run files, with their timestep scheme and parameter values. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities, so its galaxies differ from `sage26`'s. Two corrections of its metal bookkeeping, below, change them too. These differences propagate through the recipes, so an individual galaxy can differ by much more than rounding. On mini-Millennium at z = 0 the two packages give the same galaxies, types and regimes. The summed gas, stellar, bulge, black-hole and ICS masses agree within 0.06% and the summed metals of each reservoir within 0.6%; of the galaxies that hold any of a given mass, at least 98% agree within 1% in it, and at least 93% in each metal mass. These figures are for that run only.
+
+## Corrections to the Metals
+
+These keep the metals of a gas reservoir from exceeding its gas. `sage26` can leave metals in a CGM that holds no gas.
+
+- **New metals need a carrier.** The yield of disk star formation, of the feedback-free burst and of a starburst goes to the reservoirs `sage26` names only as far as their metal-free gas can carry it, then to the central's ejected gas under the same limit, and what finds no carrier is not made.
+- **Gas that leaves entirely takes all of its metals.** Every module that takes part of a reservoir's gas does so through one function, `mimic_remove_gas` in [`shared/metallicity.h`](shared/metallicity.h), which leaves no metals without gas and nothing below zero.
+
+The README of each module that a correction changes says what `sage26` does there.
 
 It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from the switches below.
 

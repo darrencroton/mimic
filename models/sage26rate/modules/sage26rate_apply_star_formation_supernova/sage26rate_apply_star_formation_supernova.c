@@ -201,8 +201,8 @@ int sage26rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
   // STAR FORMATION: Update gas and stars with recycling
   // ========================================================================
 
-  double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  mimic_sage_update_from_star_formation(gal, stars, metallicity, RECYCLE_FRACTION, NULL);
+  const double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
+  mimic_sage_update_from_star_formation(gal, stars, RECYCLE_FRACTION, NULL);
 
   /* The disk histories take the committed stars, with the pre-commit metallicity, in the bin of
    * the snapshot being evolved to */
@@ -219,9 +219,6 @@ int sage26rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
   // SUPERNOVA FEEDBACK: cold -> central's selected pair -> central ejected
   // ========================================================================
 
-  // Recompute the metallicity of the cold phase after star formation
-  metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-
   /* The reheated mass is clamped to the cold gas left after star formation before
    * update_from_feedback, which clamps it again */
   if (reheated_mass > gal->ColdGas) {
@@ -229,7 +226,7 @@ int sage26rate_apply_star_formation_supernova_process(struct ModuleContext *ctx,
   }
 
   /* The FoF central (SAGE26's centralgal) receives the feedback, and ITS Regime selects the pair */
-  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity, NULL);
+  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, NULL);
 
   // ========================================================================
   // CLEANUP: Zero out consumed SN transport properties

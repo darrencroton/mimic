@@ -4,8 +4,8 @@
  *
  * Implements SAGE26's reincorporate_gas: a central whose Vvir exceeds
  * Vcrit = 354.53 * ReIncorporationFactor recaptures previously ejected gas at the rate
- * (Vvir/Vcrit - 1) * EjectedGas / (Rvir/Vvir), with the ejected metallicity. The gas goes to the
- * central's CGM pair for its Regime 0, its hot pair otherwise, through SAGE26's regime-aware
+ * (Vvir/Vcrit - 1) * EjectedGas / (Rvir/Vvir), with its share of the ejected metals. The gas goes
+ * to the central's CGM pair for its Regime 0, its hot pair otherwise, through SAGE26's regime-aware
  * add_gas_to_hot_reservoir (shared/sage_cgm_routing.h).
  *
  * Reference: Croton et al. (2006, 2016)
@@ -131,14 +131,12 @@ int sage26rate_reincorporation_process(struct ModuleContext *ctx, struct Halo *h
     reincorporated = gal->EjectedGas;
   }
 
-  const double metallicity = mimic_get_metallicity(gal->EjectedGas, gal->MetalsEjectedGas);
-
   // Remove from the ejected reservoir, the same for every regime
-  gal->EjectedGas -= reincorporated;
-  gal->MetalsEjectedGas -= metallicity * reincorporated;
+  const double reincorporated_metals =
+      mimic_remove_gas(&gal->EjectedGas, &gal->MetalsEjectedGas, reincorporated);
 
   /* Add to the central's regime-selected reservoir (SAGE26's add_gas_to_hot_reservoir) */
-  mimic_sage_add_gas_to_hot_reservoir(gal, reincorporated, metallicity * reincorporated);
+  mimic_sage_add_gas_to_hot_reservoir(gal, reincorporated, reincorporated_metals);
 
   return 0;
 }

@@ -17,6 +17,8 @@
  * models/sage26rate/LICENSE-SAGE26.
  */
 
+#include <math.h>
+
 #include "constants.h"
 #include "error.h"
 #include "globals.h"
@@ -86,46 +88,22 @@ int sage26rate_apply_infall_process(struct ModuleContext *ctx, struct Halo *halo
     return -1;
   }
 
-  // Mass loss removes from the ejected gas first, then from the selected (CGM or hot) reservoir.
-  // When the ejected gas runs out, the residual passed on is the negative EjectedGas.
-  if (infallingGas < 0.0 && galaxy->EjectedGas > 0.0) {
-    const double metallicity = mimic_get_metallicity(galaxy->EjectedGas, galaxy->MetalsEjectedGas);
-    galaxy->MetalsEjectedGas += infallingGas * metallicity;
-    if (galaxy->MetalsEjectedGas < 0.0) {
-      galaxy->MetalsEjectedGas = 0.0;
-    }
-
-    galaxy->EjectedGas += infallingGas;
-    if (galaxy->EjectedGas < 0.0) {
-      infallingGas = galaxy->EjectedGas;
-      galaxy->EjectedGas = 0.0;
-      galaxy->MetalsEjectedGas = 0.0;
-    } else {
-      infallingGas = 0.0;
-    }
-  }
-
-  // The central's CGM pair for Regime 0, else its hot pair. Both share one
-  // arithmetic: the selected metals are debited only while positive and floored at zero, the
-  // signed gas added, and both selected fields cleared if the gas becomes negative.
+  // The central's CGM pair for Regime 0, else its hot pair
   const int to_cgm = mimic_sage_cgm_reservoir_selected(galaxy->Regime);
   double *const gas = to_cgm ? &galaxy->CGMgas : &galaxy->HotGas;
   double *const metals = to_cgm ? &galaxy->MetalsCGMgas : &galaxy->MetalsHotGas;
 
-  // If the halo has lost mass, debit the selected metals first
-  if (infallingGas < 0.0 && *metals > 0.0) {
-    const double metallicity = mimic_get_metallicity(*gas, *metals);
-    *metals += infallingGas * metallicity;
-    if (*metals < 0.0) {
-      *metals = 0.0;
-    }
-  }
-
-  // Add (subtract) the infalling gas; a negative result clears both
-  *gas += infallingGas;
-  if (*gas < 0.0) {
-    *gas = 0.0;
-    *metals = 0.0;
+  if (infallingGas < 0.0) {
+    // Mass loss takes the ejected gas first, then the selected reservoir, each with its share of
+    // the metals; a loss beyond both is dropped
+    const double lost_gas = -infallingGas;
+    const double from_ejected = fmin(lost_gas, galaxy->EjectedGas);
+    (void)mimic_remove_gas(&galaxy->EjectedGas, &galaxy->MetalsEjectedGas, from_ejected);
+    const double from_selected = fmin(lost_gas - from_ejected, *gas);
+    (void)mimic_remove_gas(gas, metals, from_selected);
+  } else {
+    // Infalling gas is pristine
+    *gas += infallingGas;
   }
 
   DEBUG_LOG("AddInfall: Mvir=%.3e, gas to reservoir=%.3e, %s=%.3e, substep=%d/%d", central->Mvir,

@@ -49,6 +49,9 @@
  *     keeps RamPressureRadius; twice it strips the gas between the new radius and the old
  *   - test_fully_stripped_satellite_is_never_stripped_again: P_ram above P0 strips the whole disc
  *     and stores 0; the same satellite given new cold gas is not stripped again
+ *   - test_full_strip_leaves_no_metals: a disc stripped whole leaves no metals behind and hands on
+ *     all of them, though they are chosen so that removing them at the cold gas's metallicity
+ *     rounds above zero
  *   - test_radius_kept_from_one_snapshot_to_the_next: the core's inheritance
  *     (inherit_descendant_halos) joins a satellite stripped at the earlier snapshot into its
  *     descendant with RamPressureRadius bit for bit, and at the descendant's snapshot a pressure
@@ -66,8 +69,8 @@
  *     Type 2 row with cold gas inside Rvir is left untouched
  *   - test_strip_reads_central_after_its_update: through the core's by-galaxy pass, an earlier
  *     satellite's sage26rate_satellite_stripping credits the central's hot gas (10 to 14) or its
- * CGM (2 to 6) before the reference satellite's turn, and the satellite's strip follows the updated
- * gas
+ *     CGM (2 to 6) before the reference satellite's turn, and the satellite's strip follows the
+ *     updated gas
  *   - test_central_rvir_narrowed_to_float: with the central's Rvir 0.1 in double (0.10000000149 as
  *     a float) and the satellite at r = 0.10000000125, between the two, the satellite is stripped,
  *     as SAGE26's comparison with its float Rvir gives
@@ -94,6 +97,7 @@
 #include "util/error.h"
 
 /* Shared sage26rate test fixture boilerplate (counters, config reset, log capture) */
+#include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
 
 extern int sage26rate_ram_pressure_stripping_init(void);
@@ -467,6 +471,39 @@ static int test_ratchet(void) {
   TEST_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &satellite, 1) == 0,
               "the third strip should succeed");
   return check_fields(&sat_gal, &TWICE, "a stronger pressure");
+}
+
+/**
+ * @test    test_full_strip_leaves_no_metals
+ * @brief   The whole disc, of either Regime, goes to the satellite's hot-phase gas with its metals
+ *
+ * At a relative speed of 1e6 km/s in one component P_ram is far above P0 for any disc here.
+ */
+static int test_full_strip_leaves_no_metals(void) {
+  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+  TEST_ASSERT(init_module() == 0, "init should succeed");
+  for (int regime = 0; regime < 2; regime++) {
+    const char *name = regime == 0 ? "satellite Regime 0" : "satellite Regime 1";
+    struct GalaxyData cen_gal = central_galaxy();
+    struct Halo central = central_halo(&cen_gal);
+    struct GalaxyData sat_gal = satellite_galaxy();
+    sat_gal.Regime = regime;
+    sat_gal.ColdGas = RESIDUE_GAS;
+    sat_gal.MetalsColdGas = RESIDUE_METALS;
+    sat_gal.HotGas = sat_gal.MetalsHotGas = 0.0;
+    sat_gal.CGMgas = sat_gal.MetalsCGMgas = 0.0;
+    struct Halo satellite = satellite_halo(&sat_gal);
+    satellite.Vel[0] = 1.0e6f;
+    struct ModuleContext ctx = context_for(&central);
+    CASE_ASSERT(sage26rate_ram_pressure_stripping_process(&ctx, &satellite, 1) == 0, name,
+                "process should succeed");
+    CASE_ASSERT(sat_gal.ColdGas == 0.0 && sat_gal.MetalsColdGas == 0.0, name,
+                "the emptied cold gas should hold no metals");
+    CASE_ASSERT((regime == 0 ? sat_gal.CGMgas : sat_gal.HotGas) == RESIDUE_GAS &&
+                    (regime == 0 ? sat_gal.MetalsCGMgas : sat_gal.MetalsHotGas) == RESIDUE_METALS,
+                name, "all of the gas and metals should arrive");
+  }
+  return TEST_PASS;
 }
 
 /**
@@ -1020,6 +1057,7 @@ int main(void) {
   TEST_RUN(test_strip_against_cgm_or_hot_gas_alone);
   TEST_RUN(test_early_returns);
   TEST_RUN(test_ratchet);
+  TEST_RUN(test_full_strip_leaves_no_metals);
   TEST_RUN(test_fully_stripped_satellite_is_never_stripped_again);
   TEST_RUN(test_radius_kept_from_one_snapshot_to_the_next);
   TEST_RUN(test_destination);

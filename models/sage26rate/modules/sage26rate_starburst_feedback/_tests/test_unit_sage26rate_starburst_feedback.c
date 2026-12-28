@@ -34,6 +34,11 @@
  *   - test_merger_burst_yield_at_threshold: a merger burst at a ratio equal to
  *     ThresholdMajorMerger keeps its yield share in the cold gas; one double above it sends the
  *     whole yield to the central
+ *   - test_burst_yield_carriers: the yield goes to the reservoirs the recipe names, then to the
+ *     central's ejected gas, each only as far as its metal-free gas can carry it: with room for
+ *     all, for part, in hot-phase gas the same burst has ejected, and with no carrier anywhere
+ *   - test_burst_empties_reservoirs: a burst that locks up or reheats all the cold gas, or ejects
+ *     all of the central's hot-phase gas, leaves no metals without gas and loses none
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
  *   - test_process_guards: process() on bad state (ngal != 1, a NULL host galaxy, a NULL central
@@ -136,6 +141,7 @@
 
 /* Shared sage26rate test fixture boilerplate (counters, config reset, module registration) */
 #define SAGE_TEST_LOCAL_RESET_CONFIG /* this file keeps a custom reset_config() */
+#include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
 
 /* Module functions (extern declarations for direct testing) */
@@ -541,8 +547,7 @@ static int run_minor_merger(const struct MinorMerger *cfg, struct GalaxyData *ta
  * branch, (mode == 1 || mass_ratio <= ThreshMajorMerger) with more than 1e-8 of cold gas left,
  * whatever the unstable fraction: FracZleaveDisk * exp(-Mvir / 30) = 0.0178370 of it escapes to
  * the hot gas and the rest enriches the cold gas (0.0736622 of metals for 2.5 of stars). A SAGE26
- * energy product
- * EtaSN * EnergySN of 251382.604 (in the test's units) makes the ejection
+ * energy product EtaSN * EnergySN of 251382.604 (in the test's units) makes the ejection
  * (0.5 * 251382.6 / Vvir^2 - 3) * stars, negative and so floored to 0 at Vvir 300.
  * Rows:
  *   - Vvir 300, trigger 0.5 (above ThresholdMajorMerger): renormalised, no ejection, the yield
@@ -903,6 +908,172 @@ int test_merger_burst_yield_at_threshold(void) {
         1.0 + 0.02 * stars + (rows[k].retained ? 0.03 * f * stars : 0.03 * stars);
     ROW_ASSERT(close_to(gal.MetalsColdGas, want_cold_metals), name, "MetalsColdGas");
     ROW_ASSERT(close_to(gal.MetalsHotGas, want_hot_metals), name, "MetalsHotGas");
+    sage26rate_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_burst_yield_carriers
+ * @brief   New metals go only where there is metal-free gas to carry them
+ *
+ * A satellite with ColdGas 1 bursts beside a central of either Regime and of no mass, so that the
+ * share leaving the disk is FracZleaveDisk itself. RecycleFraction, Yield and FracZleaveDisk are
+ * 0.5 and nothing is reheated. Two bursts:
+ *   instability, unstable fraction 0.5: stars 0.5, of which 0.25 are locked, so 0.75 of cold gas is
+ *     left at its first metallicity; of the 0.25 of new metals half go to it and half to the
+ *     central's selected gas
+ *   merger, ratio 1 (major): stars 0.56, 0.28 of them locked, 0.72 of cold gas left; all of the
+ *     0.28 of new metals go to the central's selected gas. In the case that ejects, an efficiency
+ *     of 0.3 at Vvir 60 and redshift 0 ejects 0.3 * 0.56 * 251382.6 / 3600 = 11.7, more than the
+ *     selected gas holds
+ */
+int test_burst_yield_carriers(void) {
+  const struct {
+    const char *name;
+    int merger;
+    double ejection;                                                              /* efficiency */
+    double metals_cold, gas, metals, ejected, metals_ejected;                     /* before */
+    double metals_cold_out, gas_out, metals_out, ejected_out, metals_ejected_out; /* expected */
+    double made;
+  } rows[] = {
+      {"instability, room for all", 0, 0.0, 0.2, 2.0, 0.5, 1.0, 0.25, 0.275, 2.0, 0.625, 1.0, 0.25,
+       0.25},
+      {"instability, cold gas with room for part", 0, 0.0, 0.9, 2.0, 0.5, 1.0, 0.25, 0.75, 2.0,
+       0.625, 1.0, 0.3, 0.25},
+      {"instability, both with room for part", 0, 0.0, 0.9, 2.0, 1.9, 1.0, 0.25, 0.75, 2.0, 2.0,
+       1.0, 0.325, 0.25},
+      {"instability, no selected gas", 0, 0.0, 0.2, 0.0, 0.0, 1.0, 0.25, 0.275, 0.0, 0.0, 1.0,
+       0.375, 0.25},
+      {"instability, no carrier", 0, 0.0, 1.0, 2.0, 2.0, 0.0, 0.0, 0.75, 2.0, 2.0, 0.0, 0.0, 0.0},
+      {"merger, room for all", 1, 0.0, 0.2, 2.0, 0.5, 1.0, 0.25, 0.144, 2.0, 0.78, 1.0, 0.25, 0.28},
+      {"merger, selected gas with room for part", 1, 0.0, 0.2, 2.0, 1.9, 1.0, 0.25, 0.144, 2.0, 2.0,
+       1.0, 0.43, 0.28},
+      {"merger, ejected gas with room for part too", 1, 0.0, 0.2, 2.0, 1.9, 1.0, 0.95, 0.144, 2.0,
+       2.0, 1.0, 1.0, 0.15},
+      {"merger, selected gas emptied by the burst", 1, 0.3, 0.2, 2.0, 0.5, 1.0, 0.25, 0.144, 0.0,
+       0.0, 3.0, 1.03, 0.28},
+      {"merger, selected gas emptied by the burst, room for part", 1, 0.3, 0.2, 2.0, 1.9, 1.0, 0.95,
+       0.144, 0.0, 0.0, 3.0, 3.0, 0.15},
+      {"merger, no gas at the central", 1, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.144, 0.0, 0.0, 0.0, 0.0,
+       0.0},
+      {"merger, the central's gas is all metals", 1, 0.0, 0.2, 2.0, 2.0, 1.0, 1.0, 0.144, 2.0, 2.0,
+       1.0, 1.0, 0.0},
+  };
+
+  init_memory_system(0);
+  for (size_t run = 0; run < 2 * sizeof(rows) / sizeof(rows[0]); run++) {
+    const size_t k = run / 2;
+    const int regime = (int)(run % 2);
+    char name[112];
+    snprintf(name, sizeof(name), "%s, central Regime %d", rows[k].name, regime);
+    reset_config();
+    setup_test_parameters(0.0, rows[k].ejection, 0.5, 0.5, 0.5, 0.3);
+    ROW_ASSERT(sage26rate_starburst_feedback_init() == 0, name, "init succeeds");
+
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    setup_test_galaxy(&halos[0], &gal[0], 0, 0.0, 200.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    setup_test_galaxy(&halos[1], &gal[1], 1, 10.0, 60.0, 1.0, rows[k].metals_cold, 0.0, 0.0, 0.0,
+                      0.0);
+    gal[0].Regime = regime;
+    gal[1].Regime = 1 - regime;
+    *(regime == 0 ? &gal[0].CGMgas : &gal[0].HotGas) = rows[k].gas;
+    *(regime == 0 ? &gal[0].MetalsCGMgas : &gal[0].MetalsHotGas) = rows[k].metals;
+    gal[0].EjectedGas = rows[k].ejected;
+    gal[0].MetalsEjectedGas = rows[k].metals_ejected;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halos[0]);
+    const struct ModuleEvent event = merger_event(1.0, 0.1);
+    if (rows[k].merger) {
+      ctx.active_event = &event;
+    } else {
+      gal[1].UnstableDiskGasFraction = 0.5;
+    }
+    const double baryons_before = group_baryons(halos, 2);
+    const double metals_before = group_metals(halos, 2);
+
+    ROW_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halos[1], 1) == 0, name,
+               "the burst succeeds");
+    const double gas_out = regime == 0 ? gal[0].CGMgas : gal[0].HotGas;
+    const double metals_out = regime == 0 ? gal[0].MetalsCGMgas : gal[0].MetalsHotGas;
+    ROW_ASSERT(conserved(gal[1].StellarMass, rows[k].merger ? 0.28 : 0.25), name,
+               "the stars locked");
+    ROW_ASSERT(conserved(gal[1].MetalsColdGas, rows[k].metals_cold_out), name, "MetalsColdGas");
+    ROW_ASSERT(gas_out == rows[k].gas_out && conserved(metals_out, rows[k].metals_out), name,
+               "the central's selected gas and metals");
+    ROW_ASSERT(gal[0].EjectedGas == rows[k].ejected_out &&
+                   conserved(gal[0].MetalsEjectedGas, rows[k].metals_ejected_out),
+               name, "the central's ejected gas and metals");
+    ROW_ASSERT(conserved(group_baryons(halos, 2), baryons_before), name,
+               "the baryons are conserved");
+    /* To 1e-12 of the metals made, or to the rounding of the sums where none are */
+    ROW_ASSERT(fabs(group_metals(halos, 2) - metals_before - rows[k].made) <=
+                   fmax(1e-12 * rows[k].made, 1e-15 * metals_before),
+               name, "the metals made are those that found a carrier");
+    ROW_ASSERT(tracers_within_parents(&gal[0]) && tracers_within_parents(&gal[1]), name,
+               "no tracer is above its parent");
+    sage26rate_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_burst_empties_reservoirs
+ * @brief   Gas that leaves entirely takes all of its metals, whichever step of the burst takes it
+ *
+ * The metals are chosen so that removing them at the gas's metallicity rounds above zero. The whole
+ * disk bursts (an unstable fraction of 1) at Vvir 60 and redshift 0, with no yield:
+ *   nothing recycled or reheated: the stars lock up all the cold gas, and an efficiency of 0.3
+ *     ejects 0.3 * 2.7 * 251382.6 / 3600 = 57, more than the central's selected gas
+ *   nothing recycled, a loading of 2.9: the stars and the reheating share the cold gas between
+ *     them, so what the second leaves is at most a rounding of it
+ */
+int test_burst_empties_reservoirs(void) {
+  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+  init_memory_system(0);
+  for (int run = 0; run < 4; run++) {
+    const int reheats = run / 2, regime = run % 2;
+    char name[96];
+    snprintf(name, sizeof(name), "%s, central Regime %d", reheats ? "reheating" : "stars, ejection",
+             regime);
+    reset_config();
+    setup_test_parameters(reheats ? 2.9 : 0.0, reheats ? 0.0 : 0.3, 0.0, 0.0, 0.0, 0.3);
+    ROW_ASSERT(sage26rate_starburst_feedback_init() == 0, name, "init succeeds");
+    struct Halo halos[2];
+    struct GalaxyData gal[2];
+    setup_test_galaxy(&halos[0], &gal[0], 0, 100.0, 200.0, 0.0, 0.0, 0.0, 0.0, RESIDUE_GAS,
+                      RESIDUE_METALS);
+    setup_test_galaxy(&halos[1], &gal[1], 1, 10.0, 60.0, RESIDUE_GAS, RESIDUE_METALS, 0.0, 0.0, 0.0,
+                      0.0);
+    gal[0].CGMgas = RESIDUE_GAS;
+    gal[0].MetalsCGMgas = RESIDUE_METALS;
+    gal[0].Regime = regime;
+    gal[1].UnstableDiskGasFraction = 1.0;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halos[0]);
+    const double baryons_before = group_baryons(halos, 2);
+    const double metals_before = group_metals(halos, 2);
+
+    ROW_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halos[1], 1) == 0, name,
+               "the burst succeeds");
+    const double gas_out = regime == 0 ? gal[0].CGMgas : gal[0].HotGas;
+    const double metals_out = regime == 0 ? gal[0].MetalsCGMgas : gal[0].MetalsHotGas;
+    if (reheats) {
+      ROW_ASSERT(gal[1].ColdGas <= 1e-15 && gal[1].MetalsColdGas <= gal[1].ColdGas, name,
+                 "no metals stay beyond the cold gas left");
+    } else {
+      ROW_ASSERT(gal[1].ColdGas == 0.0 && gal[1].MetalsColdGas == 0.0, name,
+                 "the emptied cold gas holds no metals");
+      ROW_ASSERT(gas_out == 0.0 && metals_out == 0.0, name,
+                 "the emptied selected gas holds no metals");
+    }
+    ROW_ASSERT(conserved(group_baryons(halos, 2), baryons_before), name, "no baryons are lost");
+    ROW_ASSERT(conserved(group_metals(halos, 2), metals_before), name, "no metals are lost");
+    ROW_ASSERT(tracers_within_parents(&gal[0]) && tracers_within_parents(&gal[1]), name,
+               "no tracer is above its parent");
     sage26rate_starburst_feedback_cleanup();
   }
   check_memory_leaks();
@@ -2441,14 +2612,14 @@ int test_recheck_reaches_history_bins(void) {
 // CGM ROUTING TESTS
 // ============================================================================
 //
-// SAGE26's burst commits its feedback through update_from_feedback to the FoF CENTRAL, whose CGM
-// pair it uses with the central's Regime 0 and whose hot pair otherwise, and sends its escaping
-// yield through add_metals_to_hot_reservoir to the same central's selected metals. The burst host
-// is given the other Regime throughout. The parameters make the instability burst exact: a host
-// Vvir of 60 at redshift 0 (a FIRE scaling of exactly 1), FeedbackReheatingEpsilon 1,
-// FeedbackEjectionEfficiency 0 (the ejection (0 - 1) * stars is floored to 0), RecycleFraction 0.5,
-// Yield 0.5, FracZleaveDisk 1 with the central's Mvir 0 (FracZleaveDiskVal = 1 * exp(-0 / 30) = 1),
-// ThresholdMajorMerger 0.3, a host with ColdGas 1 and no cold metals:
+// The burst commits its feedback to the FoF CENTRAL, whose CGM pair it uses with the central's
+// Regime 0 and whose hot pair otherwise, and sends its escaping yield to the same central's
+// selected metals, which here always have the gas to carry it. The burst host is given the other
+// Regime throughout. The parameters make the instability burst exact: a host Vvir of 60 at redshift
+// 0 (a FIRE scaling of exactly 1), FeedbackReheatingEpsilon 1, FeedbackEjectionEfficiency 0 (the
+// ejection (0 - 1) * stars is floored to 0), RecycleFraction 0.5, Yield 0.5, FracZleaveDisk 1 with
+// the central's Mvir 0 (FracZleaveDiskVal = 1 * exp(-0 / 30) = 1), ThresholdMajorMerger 0.3, a host
+// with ColdGas 1 and no cold metals:
 //   instability (mode 1, fraction 0.25): eburst 0.25, stars 0.25, reheated 0.25,
 //   no renormalisation (0.5 <= 1); the host keeps 1 - 0.125 - 0.25 = 0.625 of cold gas, so the
 //   yield takes the retained branch with nothing retained and 0.5 * 1 * 0.25 = 0.125
@@ -2715,6 +2886,8 @@ int main(void) {
   TEST_RUN(test_burst_rates_use_full_interval);
   TEST_RUN(test_merger_burst_bulge_channel);
   TEST_RUN(test_merger_burst_yield_at_threshold);
+  TEST_RUN(test_burst_yield_carriers);
+  TEST_RUN(test_burst_empties_reservoirs);
 
   /* The post-minor-merger recheck */
   TEST_RUN(test_per_event_recheck_black_hole_gating);

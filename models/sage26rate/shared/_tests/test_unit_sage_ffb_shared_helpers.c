@@ -39,8 +39,9 @@
  *   argument (NewStellarMass not read or written)
  * - test_yield_below_floor: ColdGas at or below 1e-8: all of Yield * stars to the central's
  * selected metals, the cold metals untouched
- * - test_yield_fused_retained: the retained metals are one fused multiply-add, on an input (a
- *   cancelling negative metal reservoir) where the unfused form differs
+ * - test_yield_carriers: each reservoir takes new metals only as far as its metal-free gas can
+ *   carry them, the central's ejected gas takes the rest under the same limit, and what finds no
+ *   carrier is not made
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -467,24 +468,41 @@ static int test_yield_below_floor(void) {
   return TEST_PASS;
 }
 
-static int test_yield_fused_retained(void) {
-  /* Yield 0.025, FracZleaveDisk 0, so the retained coefficient is 0.025. MetalsColdGas is minus
-   * the rounded product (a constructed edge state: a negative metal reservoir), so the sum cancels
-   * to the product's rounding, which the fused form keeps and the unfused form loses */
-  const double yield = 0.025;
-  const double stars = 1.0 / 3.0;
-  const double metals = -(yield * stars);
-  const double retained = yield * (1.0 - 0.0);
-  const double fused = fma(retained, stars, metals);
-  const double product = retained * stars;
-  const double unfused = metals + product;
-  TEST_ASSERT(!same_f64(fused, unfused), "the input separates the fused and unfused forms");
-  struct GalaxyData gal = yield_galaxy(1.0f, 0);
-  gal.MetalsColdGas = metals;
-  struct GalaxyData central = yield_galaxy(1.0f, 0);
-  mimic_sage_apply_disk_yield(&gal, &central, 0.0f, stars, yield, 0.0, NULL);
-  TEST_ASSERT(same_f64(gal.MetalsColdGas, fused),
-              "SAGE parity: the retained metals are one fused multiply-add");
+static int test_yield_carriers(void) {
+  /* The yield of the first test (0.1875 retained, 0.0625 escaping) offered to a cold gas of 1 and
+   * a central of either Regime whose hot-phase gas is 2; the metals that find no room go to its
+   * ejected gas of 1, and those that find none there are not made */
+  static const struct {
+    const char *name;
+    double metals_cold, metals, metals_ejected;             /* before */
+    double metals_cold_out, metals_out, metals_ejected_out; /* expected */
+  } cases[] = {
+      {"room for all", 0.5, 0.25, 0.125, 0.6875, 0.3125, 0.125},
+      {"cold gas with room for part", 0.9375, 0.25, 0.125, 1.0, 0.3125, 0.25},
+      {"both with room for part", 0.9375, 1.96875, 0.125, 1.0, 2.0, 0.28125},
+      {"ejected gas with room for part", 1.0, 2.0, 0.875, 1.0, 2.0, 1.0},
+      {"no carrier", 1.0, 2.0, 1.0, 1.0, 2.0, 1.0},
+  };
+  for (size_t run = 0; run < 2 * sizeof(cases) / sizeof(cases[0]); run++) {
+    const size_t k = run / 2;
+    const int regime = (int)(run % 2);
+    char msg[160];
+    snprintf(msg, sizeof(msg), "%s, central Regime %d", cases[k].name, regime);
+    struct GalaxyData gal = yield_galaxy(1.0, 1 - regime);
+    gal.MetalsColdGas = cases[k].metals_cold;
+    struct GalaxyData central = yield_galaxy(1.0, regime);
+    central.HotGas = central.CGMgas = 2.0;
+    central.MetalsHotGas = central.MetalsCGMgas = cases[k].metals;
+    central.EjectedGas = 1.0;
+    central.MetalsEjectedGas = cases[k].metals_ejected;
+    mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 1.0, 0.25, 0.25, NULL);
+    const double selected = regime == 0 ? central.MetalsCGMgas : central.MetalsHotGas;
+    const double other = regime == 0 ? central.MetalsHotGas : central.MetalsCGMgas;
+    TEST_ASSERT(gal.MetalsColdGas == cases[k].metals_cold_out && selected == cases[k].metals_out &&
+                    other == cases[k].metals &&
+                    central.MetalsEjectedGas == cases[k].metals_ejected_out,
+                msg);
+  }
   return TEST_PASS;
 }
 
@@ -505,7 +523,7 @@ int main(void) {
   TEST_RUN(test_hi_paths);
   TEST_RUN(test_yield_above_floor_routing);
   TEST_RUN(test_yield_below_floor);
-  TEST_RUN(test_yield_fused_retained);
+  TEST_RUN(test_yield_carriers);
 
   TEST_SUMMARY();
   return TEST_RESULT();

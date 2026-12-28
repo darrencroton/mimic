@@ -8,7 +8,7 @@ This implements SAGE26's `add_infall_to_hot`.
 
 The module reads the FoF central's interval, its `dT` (`shared/time_parity.h`). When it is positive, each substep adds the share `InfallingGas / num_substeps`. At the core's first-snapshot boundary state (stored `SnapNum` below 0 with `dT` not positive) the whole `InfallingGas` is added once, on the first substep, and the later substeps add nothing, as SAGE26 adds the whole infall once to a group with no interval to evolve over. Any other non-positive `dT` makes `process()` fail with an error naming the halo, its `SnapNum` and its `dT`.
 
-A negative share is taken first from `EjectedGas`, with metals at the ejected gas's metallicity; whatever remains (including the negative `EjectedGas` left when the ejected gas runs out) is applied to the selected reservoir. There a negative amount removes metals at the reservoir's metallicity while they are positive, flooring them at zero, and if the gas becomes negative both gas and metals are cleared. A positive share adds pristine gas and no metals. The reservoir not selected is untouched.
+A negative share is taken first from `EjectedGas`, and what the ejected gas cannot supply from the selected reservoir; what neither can supply is dropped. Gas leaves a reservoir with its share of the metals, all of them when it leaves entirely (`mimic_remove_gas`, `shared/metallicity.h`). A positive share adds pristine gas and no metals. The reservoir not selected is untouched.
 
 ## Processing Contract
 
@@ -37,6 +37,10 @@ None.
 
 `InfallingGas` is a snapshot-scoped transport property prepared before the substeps. Keep this module before cooling so the new hot gas can cool in the same substep.
 
+## Differences from the Parent
+
+- **An emptied reservoir keeps no metals.** `sage26` removes metals at the reservoir's metallicity, so a loss equal to a reservoir's gas can leave what the subtraction rounds to, metals with no gas. Here gas that leaves entirely takes all of its metals, and a subtraction that rounds below zero leaves zero.
+
 ## Tests
 
-This package holds no unit or integration test of this module.
+- `_tests/test_unit_sage26rate_apply_infall.c`: a gain and losses smaller than, equal to and larger than the ejected gas and both reservoirs, for a central of either `Regime`, with metals a plain subtraction would leave behind.

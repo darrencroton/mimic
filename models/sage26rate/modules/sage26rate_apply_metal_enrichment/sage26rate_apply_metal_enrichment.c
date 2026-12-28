@@ -14,7 +14,9 @@
  *     selected metals (central) += Yield * stars
  *
  * The arithmetic is shared/sage_metal_yield_physics.h. The escaping metals go to the FoF
- * central's MetalsCGMgas with the central's Regime 0, its MetalsHotGas otherwise.
+ * central's MetalsCGMgas with the central's Regime 0, its MetalsHotGas otherwise. Each reservoir
+ * takes new metals only as far as its metal-free gas can carry them; the rest goes to the central's
+ * ejected gas, under the same limit, and what still finds no carrier is not made.
  *
  * SAGE parity: the yield follows the disk-instability chain, so the instability burst sees the
  * metallicity before this substep's disk-SF yield
@@ -124,13 +126,10 @@ int sage26rate_apply_metal_enrichment_process(struct ModuleContext *ctx, struct 
   const double stars = gal->NewStellarMass;
   gal->NewStellarMass = 0.0;
 
-  /* SAGE parity: the yield runs on every ordinary (non-FFB) call, zero stars included, and a +0.0
-   * yield turns a -0.0 metal reservoir into +0.0 */
-
   // Formation of new metals - instantaneous recycling approximation - only SNII: the retained
   // metals into the cold gas above the 1e-8 floor, the escaping metals to the FoF central's
-  // selected metals by its Regime. The Krumholz & Dekel (2011) scale reads the FoF central's float
-  // Mvir.
+  // selected metals by its Regime, and what they cannot carry to its ejected gas. The Krumholz &
+  // Dekel (2011) scale reads the FoF central's float Mvir.
   mimic_sage_apply_disk_yield(gal, central_gal, (float)ctx->central_galaxy->Mvir, stars, YIELD,
                               FRAC_Z_LEAVE_DISK, NULL);
 

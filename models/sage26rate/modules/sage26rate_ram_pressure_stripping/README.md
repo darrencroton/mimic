@@ -10,7 +10,7 @@ The satellite's cold gas and disc stars are exponential discs with the common sc
 
 `RamPressureRadius` holds the truncation `x_t` as a ratchet (-1 for a disc never truncated). The gas left inside `x_t` fills the truncated disc, so its central surface density is `ColdGas / (2 pi r_d^2 m(x_t))`, with `m(x) = 1 - (1 + x) exp(-x)` the disc mass inside `x`, and only the gas between `x_s` and `x_t`, `ColdGas (1 - m(x_s) / m(x_t))`, is removed, when `x_s < x_t`. In exact arithmetic a second call at fixed pressure removes nothing, so the stripping does not depend on the substep count. When gas is removed `RamPressureRadius` becomes `x_s`, narrowed to float (the property is a float), so in the module a second call at fixed pressure can remove an amount of the size of that rounding.
 
-The metals go with the gas at the cold gas's metallicity (all of them when all the gas goes), capped at `MetalsColdGas`. With the satellite's `Regime` 0 the gas and metals join the satellite's `CGMgas` and `MetalsCGMgas`; otherwise its `HotGas` and `MetalsHotGas`. Then `H2gas` and `H1gas` are fitted into the hydrogen `0.74 ColdGas` of the cold gas left (`mimic_sage_clamp_phases_to_hydrogen`).
+The metals go with the gas at the cold gas's metallicity, all of them when all the gas goes (`mimic_remove_gas`, `shared/metallicity.h`). With the satellite's `Regime` 0 the gas and metals join the satellite's `CGMgas` and `MetalsCGMgas`; otherwise its `HotGas` and `MetalsHotGas`. Then `H2gas` and `H1gas` are fitted into the hydrogen `0.74 ColdGas` of the cold gas left (`mimic_sage_clamp_phases_to_hydrogen`).
 
 SAGE26 returns without stripping when the satellite has no cold gas, the central has no hot plus CGM gas, the central's `Rvir` is not positive, `r` is not in `(0, Rvir]`, `P_ram` is not positive, `DiskScaleRadius` is not positive, `m(x_t)` is not positive, `x_s >= x_t` for a truncated disc, or the gas to strip is not positive; the module returns at each of them.
 
@@ -55,6 +55,7 @@ None.
 
 - `_tests/test_unit_sage26rate_ram_pressure_stripping.c`, each case on one reference configuration worked by hand:
   - `test_reference_strip`: the reference strip at a stated distance, velocity, central hot and CGM gas and disc, with its gas, metals, destination, hydrogen and `RamPressureRadius`, the central unchanged.
+  - `test_full_strip_leaves_no_metals`: a disc stripped whole hands on all of its metals, though a plain subtraction would leave some behind.
   - `test_strip_against_cgm_or_hot_gas_alone`: each reservoir of the central alone sets the pressure.
   - `test_early_returns`: every early return leaves both galaxies unchanged.
   - `test_ratchet`: half the velocity difference strips nothing and keeps `RamPressureRadius`; twice it strips the gas between the new radius and the old.

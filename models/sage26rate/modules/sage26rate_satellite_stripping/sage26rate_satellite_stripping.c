@@ -8,8 +8,7 @@
  * dynamical time (the whole excess when Rvir or Vvir is not positive). The excess is recomputed
  * every substep, so while stripping alone changes it over the interval and no gas cap binds, the
  * fractions compose to 1 - exp(-dT / t_strip) whatever the substep count; anything else that
- * changes the excess between substeps, or a binding gas cap, breaks that. A binding metal cap
- * leaves the gas composing and lowers only the metals moved. HaloBaryonFraction is the
+ * changes the excess between substeps, or a binding gas cap, breaks that. HaloBaryonFraction is the
  * satellite's own reionization_modifier * BaryonFrac, carried from sage26rate_reionization. The
  * gas is taken from the satellite's CGM pair if the satellite is in the CGM regime (its own Regime
  * 0) and given to the central's CGM pair if the central is (the central's Regime 0), each
@@ -125,36 +124,18 @@ int sage26rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
   double stripped_gas = excess * strip_fraction;
 
   if (stripped_gas > 0.0) {
-    /* The source pair follows the satellite's regime and the destination pair the central's,
-     * chosen independently */
+    // The source pair follows the satellite's regime, the destination pair below the central's
     const int take_from_cgm = mimic_sage_cgm_reservoir_selected(sat_gal->Regime);
-    const int give_to_cgm = mimic_sage_cgm_reservoir_selected(cen_gal->Regime);
 
     double *const sat_gas = take_from_cgm ? &sat_gal->CGMgas : &sat_gal->HotGas;
     double *const sat_metals = take_from_cgm ? &sat_gal->MetalsCGMgas : &sat_gal->MetalsHotGas;
 
-    // The double metallicity of the source pair, and the metals of the uncapped gas, formed
-    // before the gas cap
-    const double metallicity = mimic_get_metallicity(*sat_gas, *sat_metals);
-    double stripped_gas_metals = stripped_gas * metallicity;
-
-    // The gas and the source metal debit are capped independently
     if (stripped_gas > *sat_gas)
       stripped_gas = *sat_gas;
-    if (stripped_gas_metals > *sat_metals)
-      stripped_gas_metals = *sat_metals;
-
-    *sat_gas -= stripped_gas;
-    *sat_metals -= stripped_gas_metals;
+    const double stripped_metals = mimic_remove_gas(sat_gas, sat_metals, stripped_gas);
 
     // The central is credited exactly the metals the satellite is debited
-    if (give_to_cgm) {
-      cen_gal->CGMgas += stripped_gas;
-      cen_gal->MetalsCGMgas += stripped_gas_metals;
-    } else {
-      cen_gal->HotGas += stripped_gas;
-      cen_gal->MetalsHotGas += stripped_gas_metals;
-    }
+    mimic_sage_add_gas_to_hot_reservoir(cen_gal, stripped_gas, stripped_metals);
   }
 
   return 0;

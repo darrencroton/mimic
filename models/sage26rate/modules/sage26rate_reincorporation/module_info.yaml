@@ -24,7 +24,7 @@ module:
       - ReIncorporationFactor
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage26rate_reincorporation.c
     integration: null
     scientific: []
 

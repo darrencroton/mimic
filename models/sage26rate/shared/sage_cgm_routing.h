@@ -7,7 +7,8 @@
  * the CGM regime (Regime 0), and to its hot pair (HotGas, MetalsHotGas) otherwise. Also validates
  * the required MShockMsun parameter.
  *
- * Each helper adds an already completed double to the selected double field. The caller chooses
+ * New metals are added only as far as the selected reservoir's metal-free gas can carry them, and
+ * the rest is returned; gas is added whole, with the metals it brings. The caller chooses
  * which galaxy's regime routes the deposit (the FoF central for infall and reincorporation, the
  * passed recipient for disruption). A merger's addition routes the satellite's hot and CGM gas by
  * the target's regime through mimic_sage_cgm_reservoir_selected() (sage_merger_physics.h).
@@ -26,6 +27,7 @@
 
 #include "error.h"
 #include "types.h"
+#include "shared/metallicity.h"
 
 /** SAGE26's CGM regime value (Regime 0; Regime 1 is the hot-halo regime) */
 #define MIMIC_SAGE_REGIME_CGM 0
@@ -62,18 +64,21 @@ static inline int mimic_sage_cgm_reservoir_selected(const int regime) {
 }
 
 /**
- * @brief SAGE26's add_metals_to_hot_reservoir
+ * @brief Add new metals to the selected reservoir, as far as its metal-free gas can carry them
+ *
+ * SAGE26's add_metals_to_hot_reservoir selects the reservoir the same way and adds the metals
+ * without looking at its gas.
  *
  * @param galaxy  The galaxy whose regime routes the deposit and which receives it
- * @param metals  The completed double metal mass, added to the selected field
+ * @param metals  The metal mass to add
+ * @return        The metal mass that found no carrier there
  */
-static inline void mimic_sage_add_metals_to_hot_reservoir(struct GalaxyData *galaxy,
-                                                          const double metals) {
+static inline double mimic_sage_add_metals_to_hot_reservoir(struct GalaxyData *galaxy,
+                                                            const double metals) {
   if (mimic_sage_cgm_reservoir_selected(galaxy->Regime)) {
-    galaxy->MetalsCGMgas += metals;
-  } else {
-    galaxy->MetalsHotGas += metals;
+    return mimic_add_carried_metals(galaxy->CGMgas, &galaxy->MetalsCGMgas, metals);
   }
+  return mimic_add_carried_metals(galaxy->HotGas, &galaxy->MetalsHotGas, metals);
 }
 
 /**

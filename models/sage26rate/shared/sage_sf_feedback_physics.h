@@ -18,8 +18,9 @@
  * (sage26rate_ram_pressure_stripping), the black-hole accretion (sage_agn_physics.h) and the
  * merger's addition of the two galaxies' phases (sage_merger_physics.h).
  *
- * The reservoirs, masses and metallicities are double precision; the explicit fma calls are kept
- * from the multiply-adds SAGE26's build contracts, though SAGE26 holds its reservoirs as floats.
+ * Gas leaves a reservoir with its share of the metals, and with all of them when it leaves
+ * entirely (mimic_remove_gas, shared/metallicity.h). The reservoirs and masses are double
+ * precision, though SAGE26 holds its reservoirs as floats.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -203,30 +204,31 @@ static inline void mimic_sage_clamp_phases_to_hydrogen(struct GalaxyData *gal,
 /**
  * @brief Commit one star-formation event: SAGE26's update_from_star_formation
  *
- * Locks (1 - RecycleFraction) * stars of cold gas into stars, with the cold gas's
- * metallicity. The recycled fraction stays in the cold gas. Then H2gas and H1gas are fitted into
+ * Locks (1 - RecycleFraction) * stars of cold gas into stars, with its share of the cold
+ * metals. The recycled fraction stays in the cold gas. Then H2gas and H1gas are fitted into
  * the hydrogen of the remaining cold gas (mimic_sage_clamp_phases_to_hydrogen).
  *
  * @param gal               Galaxy forming the stars
  * @param stars             Stellar mass formed, 1e10 Msun/h (double, as SAGE26's argument)
- * @param metallicity       Cold-gas metallicity at the call (get_metallicity of the cold gas)
  * @param recycle_fraction  RecycleFraction
  * @param caps              Optional, may be NULL: receives the cap's locals
+ * @return                  The metal mass locked into the stars
  */
-static inline void mimic_sage_update_from_star_formation(struct GalaxyData *gal, const double stars,
-                                                         const double metallicity,
-                                                         const double recycle_fraction,
-                                                         struct MimicSageHydrogenCapLocals *caps) {
+static inline double
+mimic_sage_update_from_star_formation(struct GalaxyData *gal, const double stars,
+                                      const double recycle_fraction,
+                                      struct MimicSageHydrogenCapLocals *caps) {
   const double locked_fraction = 1.0 - recycle_fraction;
-  const double metals_fraction = metallicity * locked_fraction;
 
-  gal->ColdGas = fma(-locked_fraction, stars, gal->ColdGas);
+  const double locked_metals =
+      mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, locked_fraction * stars);
+  // SAGE parity: the stellar mass is one fma, as SAGE26's build contracts the update
   gal->StellarMass = fma(locked_fraction, stars, gal->StellarMass);
-  gal->MetalsColdGas = fma(-metals_fraction, stars, gal->MetalsColdGas);
-  gal->MetalsStellarMass = fma(metals_fraction, stars, gal->MetalsStellarMass);
+  gal->MetalsStellarMass += locked_metals;
 
   /* H2gas and H1gas predate the depletion: fit them into the hydrogen of the cold gas left */
   mimic_sage_clamp_phases_to_hydrogen(gal, caps);
+  return locked_metals;
 }
 
 /**
@@ -234,26 +236,18 @@ static inline void mimic_sage_update_from_star_formation(struct GalaxyData *gal,
  *
  * The selected pair is the FoF central's CGM pair (CGMgas, MetalsCGMgas) with the central's Regime
  * 0, its hot pair (HotGas, MetalsHotGas) otherwise.
- * `selected_gas_at_cap` and `selected_metals_at_cap` are that pair after the reheated gas is added
- * and before the ejection debit: the reservoirs the two ejection caps compare against.
+ * `selected_gas_at_cap` is that pair's gas after the reheated gas is added and before the ejection
+ * debit: the gas the ejection cap compares against.
  */
 struct MimicSageFeedbackLocals {
-  double reheated_mass_clamped;  /**< reheated mass after the clamp to ColdGas */
-  double reheated_metallicity;   /**< metallicity the reheated gas carries to the selected pair:
-                                      the call's metallicity, or MetalsColdGas / reheated mass
-                                      when the reheating empties the cold gas */
-  double ejected_mass_capped;    /**< ejected mass after the cap to the selected gas */
-  double metallicity_selected;   /**< the selected pair's metallicity after the reheating
-                                      (SAGE26's metallicityCGM or metallicityHot) */
-  double metals_to_eject;        /**< metallicity_selected * ejected mass, before its cap */
-  double metals_to_eject_capped; /**< after the cap to the selected metals */
-  double selected_gas_at_cap;    /**< the selected gas the gas cap compares against */
-  double selected_metals_at_cap; /**< the selected metals the metal cap compares against */
-  int reservoir_cgm;             /**< 1 if the CGM pair was selected (Regime 0) */
-  int reheat_clamp_binds;        /**< 1 if reheated mass > ColdGas */
-  int reheat_empties;            /**< 1 if reheated mass > 0 and >= ColdGas after the clamp */
-  int ejected_cap_binds;         /**< 1 if ejected mass > the selected gas */
-  int metals_cap_binds;          /**< 1 if the metal transfer > the selected metals */
+  double reheated_mass_clamped; /**< reheated mass after the clamp to ColdGas */
+  double reheated_metals;       /**< metals the reheated gas carries to the selected pair */
+  double ejected_mass_capped;   /**< ejected mass after the cap to the selected gas */
+  double ejected_metals;        /**< metals the ejected gas carries to the ejected pair */
+  double selected_gas_at_cap;   /**< the selected gas the gas cap compares against */
+  int reservoir_cgm;            /**< 1 if the CGM pair was selected (Regime 0) */
+  int reheat_clamp_binds;       /**< 1 if reheated mass > ColdGas */
+  int ejected_cap_binds;        /**< 1 if ejected mass > the selected gas */
   struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the post-reheating cap */
 };
 
@@ -267,19 +261,14 @@ struct MimicSageFeedbackLocals {
  * read. In order:
  *
  * - the reheated mass is clamped to the forming galaxy's ColdGas;
- * - the forming galaxy's cold gas and metals are debited: a positive reheated mass that takes all
- *   the cold gas (reheated mass >= ColdGas) sets ColdGas and MetalsColdGas to 0, and the reheated
- *   gas carries the metallicity MetalsColdGas / reheated mass, so all the cold metals move;
- *   otherwise ColdGas loses the reheated mass and MetalsColdGas metallicity * reheated mass, and
- *   the reheated gas carries `metallicity`;
+ * - the reheated gas leaves the forming galaxy's cold gas with its share of the metals, all of them
+ *   when it takes all the cold gas;
  * - its H2gas and H1gas are fitted into the hydrogen of its remaining cold gas
  *   (mimic_sage_clamp_phases_to_hydrogen), before the reheated gas reaches the central;
- * - the selected pair is credited with the reheated gas and the reheated metallicity times it;
- * - the ejected mass is capped to the selected gas AFTER the reheating, the selected pair's new
- *   double metallicity formed, and the metal transfer metallicity * ejected mass capped
- *   separately to the selected metals, so metals above gas cannot drive them negative;
- * - the selected pair is debited and the central's ejected pair credited; the unselected pair is
- *   not touched;
+ * - the selected pair is credited with the reheated gas and its metals;
+ * - the ejected mass is capped to the selected gas AFTER the reheating and leaves the selected pair
+ *   with its share of the metals, all of them when it takes all the gas, for the central's ejected
+ *   pair; the unselected pair is not touched;
  * - OutflowRate += reheated mass accumulates the undivided mass into the float property;
  *   sage26rate_finalize_cooling_heating multiplies it by 1/deltaT once per halo, as SAGE26 does
  *   after its last substep.
@@ -292,13 +281,11 @@ struct MimicSageFeedbackLocals {
  *                       (SAGE26's centralgal), whose Regime selects the pair; may be gal itself
  * @param reheated_mass  Reheated mass, 1e10 Msun/h (double)
  * @param ejected_mass   Ejected mass, 1e10 Msun/h (double)
- * @param metallicity    Cold-gas metallicity of gal at the call (get_metallicity)
  * @param locals         Optional, may be NULL: receives the call's locals
  */
 static inline void mimic_sage_update_from_feedback(struct GalaxyData *gal,
                                                    struct GalaxyData *central_gal,
                                                    double reheated_mass, double ejected_mass,
-                                                   const double metallicity,
                                                    struct MimicSageFeedbackLocals *locals) {
   // The clamp to the remaining cold gas, for floating-point overshoot
   const int reheat_clamp_binds = reheated_mass > gal->ColdGas;
@@ -306,18 +293,8 @@ static inline void mimic_sage_update_from_feedback(struct GalaxyData *gal,
     reheated_mass = gal->ColdGas;
   }
 
-  /* Remove reheated mass from cold gas; a reheating that takes all of it takes all its metals,
-   * and the reheated gas carries their metallicity */
-  double reheated_metallicity = metallicity;
-  const int reheat_empties = reheated_mass > 0.0 && reheated_mass >= gal->ColdGas;
-  if (reheat_empties) {
-    reheated_metallicity = gal->MetalsColdGas / reheated_mass;
-    gal->ColdGas = 0.0;
-    gal->MetalsColdGas = 0.0;
-  } else {
-    gal->ColdGas -= reheated_mass;
-    gal->MetalsColdGas = fma(-metallicity, reheated_mass, gal->MetalsColdGas);
-  }
+  const double reheated_metals =
+      mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, reheated_mass);
 
   /* Before the central's credit, H2gas and H1gas are fitted into the hydrogen of the cold gas
    * left */
@@ -333,7 +310,7 @@ static inline void mimic_sage_update_from_feedback(struct GalaxyData *gal,
 
   // Add reheated gas to the selected pair
   *selected_gas += reheated_mass;
-  *selected_metals = fma(reheated_metallicity, reheated_mass, *selected_metals);
+  *selected_metals += reheated_metals;
 
   // The ejection is capped to the selected gas AFTER the reheating
   const double selected_gas_at_cap = *selected_gas;
@@ -341,22 +318,11 @@ static inline void mimic_sage_update_from_feedback(struct GalaxyData *gal,
   if (ejected_cap_binds) {
     ejected_mass = *selected_gas;
   }
-  const double metallicity_selected = mimic_get_metallicity(*selected_gas, *selected_metals);
-
-  // The metal transfer is capped on its own to the selected metals
-  const double metals_to_eject = metallicity_selected * ejected_mass;
-  double metals_to_eject_capped = metals_to_eject;
-  const double selected_metals_at_cap = *selected_metals;
-  const int metals_cap_binds = metals_to_eject_capped > *selected_metals;
-  if (metals_cap_binds) {
-    metals_to_eject_capped = *selected_metals;
-  }
 
   // Eject from the selected pair to the central's EjectedMass
-  *selected_gas -= ejected_mass;
-  *selected_metals -= metals_to_eject_capped;
+  const double ejected_metals = mimic_remove_gas(selected_gas, selected_metals, ejected_mass);
   central_gal->EjectedGas += ejected_mass;
-  central_gal->MetalsEjectedGas += metals_to_eject_capped;
+  central_gal->MetalsEjectedGas += ejected_metals;
 
   /* OutflowRate accumulates the undivided reheated mass; it becomes a rate only at the
    * end-of-halo normalisation */
@@ -364,18 +330,13 @@ static inline void mimic_sage_update_from_feedback(struct GalaxyData *gal,
 
   if (locals != NULL) {
     locals->reheated_mass_clamped = reheated_mass;
-    locals->reheated_metallicity = reheated_metallicity;
+    locals->reheated_metals = reheated_metals;
     locals->ejected_mass_capped = ejected_mass;
-    locals->metallicity_selected = metallicity_selected;
-    locals->metals_to_eject = metals_to_eject;
-    locals->metals_to_eject_capped = metals_to_eject_capped;
+    locals->ejected_metals = ejected_metals;
     locals->selected_gas_at_cap = selected_gas_at_cap;
-    locals->selected_metals_at_cap = selected_metals_at_cap;
     locals->reservoir_cgm = reservoir_cgm;
     locals->reheat_clamp_binds = reheat_clamp_binds;
-    locals->reheat_empties = reheat_empties;
     locals->ejected_cap_binds = ejected_cap_binds;
-    locals->metals_cap_binds = metals_cap_binds;
     locals->hydrogen_caps = hydrogen_caps;
   }
 }

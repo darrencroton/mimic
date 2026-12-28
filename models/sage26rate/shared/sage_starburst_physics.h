@@ -27,11 +27,14 @@
  *  8. for a minor merger burst (ratio at most ThresholdMajorMerger, the complement of the major
  *     test) in a run that configures sage26rate_disk_instability (the bundle's
  *     instability_recheck), the post-merger check_disk_instability on the host, whose stellar
- * transfer moves its share of the disk histories to the bulge (sage_disk_instability_physics.h) and
- * whose gas branch grows the black hole, at the merger's event time, and bursts again in mode 1;
+ *     transfer moves its share of the disk histories to the bulge
+ *     (sage_disk_instability_physics.h) and whose gas branch grows the black hole, at the merger's
+ *     event time, and bursts again in mode 1;
  *  9. only then the burst's metal yield: partly retained in the host's cold gas for an instability
  *     burst or a minor merger burst whose host keeps more than 1e-8 of cold gas, otherwise all
- *     escaping to the FoF central's selected metals.
+ *     escaping to the FoF central's selected metals. Each reservoir takes new metals only as far as
+ *     its metal-free gas can carry them; what they cannot carry goes to the central's ejected gas,
+ *     where the burst has just sent the selected gas, and what still finds no carrier is not made.
  *
  * A burst always runs to its end: a zero-star burst still samples the history and runs its
  * feedback and yield with zero mass, as SAGE26 does. A current snapshot outside
@@ -140,9 +143,8 @@ struct MimicSageStarburstLocals {
   double ejected_mass;             /**< the ejection after its floor */
   double metallicity_sf;           /**< cold metallicity of the star formation */
   double recycled_stars;           /**< (1 - RecycleFraction) * stars */
-  double metallicity_fb;           /**< cold metallicity of the feedback */
   double frac_z_leave_disk_val;    /**< FracZleaveDisk * exp(-Mvir / 30), minor yield */
-  double yield_metals_to_hot;      /**< metals_leaving_disk or all_metals, added to the
+  double yield_metals_to_hot;      /**< metals_leaving_disk or all_metals, offered to the
                                         central's selected metals */
   int gas_floored;                 /**< 1 if the burst gas was negative */
   int stars_floored;               /**< 1 if the stars were negative */
@@ -189,7 +191,6 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   locals->ejected_mass = NAN;
   locals->metallicity_sf = NAN;
   locals->recycled_stars = NAN;
-  locals->metallicity_fb = NAN;
   locals->frac_z_leave_disk_val = NAN;
   locals->yield_metals_to_hot = NAN;
   locals->gas_floored = -1;
@@ -214,18 +215,13 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
   mimic_sage_burst_fire_record_reset(&locals->fire);
   mimic_sage_burst_fire_record_reset(&locals->recheck_fire);
   locals->feedback.reheated_mass_clamped = NAN;
-  locals->feedback.reheated_metallicity = NAN;
+  locals->feedback.reheated_metals = NAN;
   locals->feedback.ejected_mass_capped = NAN;
-  locals->feedback.metallicity_selected = NAN;
-  locals->feedback.metals_to_eject = NAN;
-  locals->feedback.metals_to_eject_capped = NAN;
+  locals->feedback.ejected_metals = NAN;
   locals->feedback.selected_gas_at_cap = NAN;
-  locals->feedback.selected_metals_at_cap = NAN;
   locals->feedback.reservoir_cgm = -1;
   locals->feedback.reheat_clamp_binds = -1;
-  locals->feedback.reheat_empties = -1;
   locals->feedback.ejected_cap_binds = -1;
-  locals->feedback.metals_cap_binds = -1;
   locals->feedback.hydrogen_caps.max_h = NAN;
   locals->feedback.hydrogen_caps.h2_cap_binds = -1;
   locals->feedback.hydrogen_caps.h1_cap_binds = -1;
@@ -244,7 +240,8 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *                              float Vvir sets the ejection, the FIRE scaling and the loading cap,
  *                              its Vmax the recheck
  * @param central_halo          Halo of the FoF central (SAGE26's centralgal), which receives the
- *                              reheated and ejected gas and the escaping metals; its float Mvir
+ *                              reheated and ejected gas and the escaping or uncarried metals; its
+ *                              float Mvir
  *                              sets the fraction of metals leaving the disk; may be host_halo
  * @param mode                  1 = disk instability, 0 = merger
  * @param burst_to_merger_bulge 1 credits the locked stars to MergerBulgeMass, 0 to
@@ -273,8 +270,6 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *         current snapshot; this burst then writes nothing (the recheck's refusal comes after this
  *         burst's commits)
  *
- * SAGE parity: each explicit fma but the bulge-metal update's is a multiply-add SAGE26's build
- * contracts into one rounding.
  */
 static inline int mimic_apply_collisional_starburst(
     const double mass_ratio, struct Halo *host_halo, struct Halo *central_halo, const int mode,
@@ -379,8 +374,8 @@ static inline int mimic_apply_collisional_starburst(
   }
 
   const double metallicity_sf = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  mimic_sage_update_from_star_formation(gal, stars, metallicity_sf, p->recycle_fraction,
-                                        locals != NULL ? &locals->sf_caps : NULL);
+  const double locked_metals = mimic_sage_update_from_star_formation(
+      gal, stars, p->recycle_fraction, locals != NULL ? &locals->sf_caps : NULL);
 
   /* The bursting galaxy's bulge histories take the burst's stars after the commit, with the
    * pre-commit metallicity, in the bin of the snapshot being evolved to */
@@ -397,9 +392,6 @@ static inline int mimic_apply_collisional_starburst(
   if (bulge_clamp_binds) {
     gal->BulgeMass = gal->StellarMass;
   }
-  /* SAGE parity: SAGE26's metallicity * recycled_stars + locked_dust is one fma with a +0 addend,
-   * then added to the bulge metals in a second rounding (as mimic_sage_record_history_stars) */
-  const double locked_metals = fma(metallicity_sf, recycled_stars, 0.0);
   gal->MetalsBulgeMass += locked_metals;
   if (burst_to_merger_bulge) {
     gal->MergerBulgeMass += recycled_stars;
@@ -413,9 +405,7 @@ static inline int mimic_apply_collisional_starburst(
     gal->StarFormationRate += stars / rate_dt;
   }
 
-  /* Recompute the cold metallicity and commit the feedback */
-  const double metallicity_fb = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass, metallicity_fb,
+  mimic_sage_update_from_feedback(gal, central_gal, reheated_mass, ejected_mass,
                                   locals != NULL ? &locals->feedback : NULL);
 
   /* The hydrogen refresh: H2gas capped at the hydrogen of the cold gas left, and H1gas the
@@ -486,19 +476,24 @@ static inline int mimic_apply_collisional_starburst(
    * more than 1e-8 of cold gas is left */
   double frac_z_leave_disk_val = NAN;
   double yield_metals_to_hot;
+  double uncarried_metals = 0.0;
   const int disk_survives = mode == 1 || mass_ratio <= p->threshold_major_merger;
   const int yield_minor_branch = gal->ColdGas > SAGE_COLD_GAS_YIELD_THRESHOLD && disk_survives;
   if (yield_minor_branch) {
     const float central_mvir = (float)central_halo->Mvir;
     frac_z_leave_disk_val =
         p->frac_z_leave_disk * exp(-1.0 * central_mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
-    gal->MetalsColdGas = fma(p->yield * (1.0 - frac_z_leave_disk_val), stars, gal->MetalsColdGas);
+    uncarried_metals = mimic_add_carried_metals(gal->ColdGas, &gal->MetalsColdGas,
+                                                p->yield * (1.0 - frac_z_leave_disk_val) * stars);
     yield_metals_to_hot = p->yield * frac_z_leave_disk_val * stars;
   } else {
     yield_metals_to_hot = p->yield * stars;
   }
   const int yield_reservoir_cgm = mimic_sage_cgm_reservoir_selected(central_gal->Regime);
-  mimic_sage_add_metals_to_hot_reservoir(central_gal, yield_metals_to_hot);
+  uncarried_metals += mimic_sage_add_metals_to_hot_reservoir(central_gal, yield_metals_to_hot);
+  /* The ejected gas is the last carrier: metals beyond it are not made */
+  (void)mimic_add_carried_metals(central_gal->EjectedGas, &central_gal->MetalsEjectedGas,
+                                 uncarried_metals);
 
   if (locals != NULL) {
     locals->eburst = eburst;
@@ -512,7 +507,6 @@ static inline int mimic_apply_collisional_starburst(
     locals->ejected_mass = ejected_mass;
     locals->metallicity_sf = metallicity_sf;
     locals->recycled_stars = recycled_stars;
-    locals->metallicity_fb = metallicity_fb;
     locals->frac_z_leave_disk_val = frac_z_leave_disk_val;
     locals->yield_metals_to_hot = yield_metals_to_hot;
     locals->gas_floored = gas_floored;

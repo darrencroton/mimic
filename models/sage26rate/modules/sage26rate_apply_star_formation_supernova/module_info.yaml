@@ -2,7 +2,7 @@ module:
   name: sage26rate_apply_star_formation_supernova
   description: >-
     Infrastructure apply step: commits NewStellarMass and SN transport fields to galaxy reservoirs
-    with recycling, metallicity refresh, and gas-phase transfers. Not a swappable prescription; must
+    with recycling and gas-phase transfers. Not a swappable prescription; must
     follow sage26rate_calculate_star_formation and/or sage26rate_calculate_supernova_feedback in
     the same phase. The disk-SF metal yield is applied later by sage26rate_apply_metal_enrichment,
     as SAGE26 orders it.
@@ -70,7 +70,7 @@ module:
       - RecycleFraction
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage26rate_apply_star_formation_supernova.c
     integration: null
     scientific: []
 

@@ -14,8 +14,8 @@
  * - mimic_sage_h2_radial_integration(): calculate_molecular_fraction_radial_integration as
  *   SAGE26's sfr_br06 calls it (no SFR output, so H2DepletionTime_Gyr is left as it was). The H2
  *   mass of an exponential gas disk is the sum, in increasing radius, of 25 annuli out to
- *   5 r_s, each its BR06 molecular fraction times 0.74 of the annulus gas; bins below 1e-3
- * Msun/pc^2 are skipped and the truncated disk is not renormalised.
+ *   5 r_s, each its BR06 molecular fraction times 0.74 of the annulus gas; bins below
+ *   1e-3 Msun/pc^2 are skipped and the truncated disk is not renormalised.
  *
  * The whole chain is double precision, from the reservoirs to the H2 mass that the float H2gas
  * stores; SAGE26 computes these fits in single precision, so the results differ from SAGE26's.

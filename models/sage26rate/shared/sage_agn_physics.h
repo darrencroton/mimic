@@ -12,7 +12,7 @@
  *     BHaccrete = BlackHoleGrowthRate * mass_ratio / (1 + (280 / Vvir)^2) * ColdGas
  *     BHaccrete = min(BHaccrete, ColdGas)
  *     BlackHoleMass += BHaccrete; ColdGas -= BHaccrete;
- *     MetalsColdGas -= Z_cold * BHaccrete, floored at 0
+ *     MetalsColdGas -= Z_cold * BHaccrete, or all of it when the accretion takes all the gas
  *     H2gas, then H1gas, fitted into the hydrogen of the remaining cold gas
  *         (mimic_sage_clamp_phases_to_hydrogen)
  *     quasar_mode_wind(BHaccrete)
@@ -28,6 +28,8 @@
  * quasar_mode_wind ejects the host's cold gas, and then its CGM or hot pair, when the wind
  * energy exceeds their binding energies (see mimic_apply_quasar_mode_wind). The host is the
  * galaxy that grew the black hole, never the FoF central as such.
+ *
+ * The black hole has no metal tracer: the metals that fall in with the gas leave the galaxy.
  *
  * SAGE parity: Vvir is SAGE26's float. The reservoirs are double precision; the explicit fma calls
  * are kept from the multiply-adds SAGE26's build contracts.
@@ -102,7 +104,6 @@ struct MimicSageBlackHoleLocals {
   double bh_metallicity;     /**< cold-gas metallicity after the cap, before the debit */
   int coldgas_positive;      /**< 1 if ColdGas > 0.0 */
   int accretion_cap_binds;   /**< 1 if BHaccrete > ColdGas */
-  int metals_floor_binds;    /**< 1 if MetalsColdGas < 0.0 after the debit */
   struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the accretion's hydrogen clamp */
   struct MimicSageQuasarWindLocals wind;           /**< the wind the growth calls */
 };
@@ -241,7 +242,6 @@ static inline double mimic_apply_black_hole_growth(struct Halo *halo, const doub
     locals->bh_metallicity = NAN;
     locals->coldgas_positive = -1;
     locals->accretion_cap_binds = -1;
-    locals->metals_floor_binds = -1;
     locals->hydrogen_caps.max_h = NAN;
     locals->hydrogen_caps.h2_cap_binds = -1;
     locals->hydrogen_caps.h1_cap_binds = -1;
@@ -277,13 +277,7 @@ static inline double mimic_apply_black_hole_growth(struct Halo *halo, const doub
 
   const double metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
   gal->BlackHoleMass += bh_accrete;
-  gal->ColdGas -= bh_accrete;
-  // The metal debit; a negative result is floored at zero
-  gal->MetalsColdGas = fma(-metallicity, bh_accrete, gal->MetalsColdGas);
-  const int metals_floor_binds = gal->MetalsColdGas < 0.0;
-  if (metals_floor_binds) {
-    gal->MetalsColdGas = 0.0;
-  }
+  (void)mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, bh_accrete);
   /* Before the wind, H2gas and then H1gas are fitted into the hydrogen of the remaining cold gas */
   struct MimicSageHydrogenCapLocals hydrogen_caps;
   mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
@@ -302,7 +296,6 @@ static inline double mimic_apply_black_hole_growth(struct Halo *halo, const doub
     locals->bh_accrete = bh_accrete;
     locals->bh_metallicity = metallicity;
     locals->accretion_cap_binds = accretion_cap_binds;
-    locals->metals_floor_binds = metals_floor_binds;
     locals->hydrogen_caps = hydrogen_caps;
   }
   return bh_accrete;

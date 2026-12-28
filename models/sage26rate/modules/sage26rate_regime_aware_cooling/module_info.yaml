@@ -43,7 +43,7 @@ module:
       - RadioModeEfficiency # the radio-mode efficiency of the hot recipe
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage26rate_regime_aware_cooling.c
     integration: null
     scientific: []
 

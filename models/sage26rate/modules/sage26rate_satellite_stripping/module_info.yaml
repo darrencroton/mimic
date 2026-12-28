@@ -32,7 +32,7 @@ module:
       - GlobalBaryonFraction
 
   tests:
-    unit: null
+    unit: _tests/test_unit_sage26rate_satellite_stripping.c
     integration: null
     scientific: []
 

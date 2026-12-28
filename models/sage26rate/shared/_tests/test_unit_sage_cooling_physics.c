@@ -10,8 +10,8 @@
  * loads and releases; the chains below take its value as those tables give it.
  *
  * - test_clustering_table_grid_points: every grid point returns SAGE26's literal entry, both tables
- * - test_clustering_table_between_and_clamps: the fused interpolation, the z clamps and the iz
- * clamp
+ * - test_clustering_table_between_and_clamps: the fused interpolation, the z clamps and the
+ *   iz clamp
  * - test_clustering_table_cosmology_boundary: the Uchuu table window edges, one double either side
  * - test_clustering_omega_tabulated: the predicate is true near 0.25 or 0.3089 and false otherwise
  * - test_streams_sigmoid_from_current_snapshot: the cold streams at z = 3, read from the redshift
@@ -36,6 +36,7 @@
  * - test_cooling_rate_in_msun_per_gyr: CoolingRate carries no factor of h
  * - test_bondi_rate_carries_one_h: the Bondi rate divides x by Hubble_h inside the product
  * - test_hot_agn_rheat_ratchets_past_rvir: with rcool > Rvir the ratchet raises Rheat above Rvir
+ * - test_hot_agn_empties_the_hot_gas: an accretion of all the hot gas leaves no metals behind
  * - test_hot_agn_radio_accretion_outputs: the accretion after and before the heating cap
  * - test_hot_recipe_stream_rates_applied: capped, AGN-suppressed cold streams return the applied
  *   mdot rates
@@ -50,6 +51,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "modules/_tests/conservation_fixture.h"
 #include "shared/sage_constants.h"
 #include "shared/sage_cooling_physics.h"
 
@@ -629,8 +631,8 @@ int test_hot_budget_rcool_ratio_reset_on_early_returns(void) {
 
 /**
  * @test    test_hot_budget_density_carries_one_h
- * @brief   rho_rcool carries SAGE26's factor 1/h, and the cooling radius and hot-halo cooling
- * follow
+ * @brief   rho_rcool carries SAGE26's factor 1/h, and the cooling radius and hot-halo
+ *          cooling follow
  *
  * Expected, at Hubble_h 0.73 and 0.6774: rho_rcool = x / tcool * (1.5 * 0.59) /
  * Hubble_h, rcool = sqrt((HotGas / (4 pi Rvir)) / rho_rcool), RcoolToRvir = float(rcool / Rvir)
@@ -1128,6 +1130,30 @@ int test_hot_agn_rheat_ratchets_past_rvir(void) {
 }
 
 /**
+ * @test    test_hot_agn_empties_the_hot_gas
+ * @brief   An accretion that takes all of the hot gas takes all of its metals with it
+ *
+ * Without a virial velocity nothing heats, so nothing caps the accretion but the gas itself. The
+ * metals are chosen so that removing them at the gas's metallicity rounds above zero.
+ */
+int test_hot_agn_empties_the_hot_gas(void) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct MimicSageAgnLocals al;
+  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+  setup_agn_galaxy(&halo, &gal);
+  halo.Vvir = 0.0;
+  gal.HotGas = RESIDUE_GAS;
+  gal.MetalsHotGas = RESIDUE_METALS;
+  const double black_hole = gal.BlackHoleMass;
+  (void)mimic_sage_do_agn_heating_hot(&halo, &MimicConfig, 0.08, 1.0e6, 0.5, 1.0, 0.5, &al);
+  TEST_ASSERT(al.accreted == RESIDUE_GAS && gal.BlackHoleMass == black_hole + RESIDUE_GAS,
+              "the black hole takes all of the gas");
+  TEST_ASSERT(gal.HotGas == 0.0 && gal.MetalsHotGas == 0.0, "the emptied hot gas holds no metals");
+  return TEST_PASS;
+}
+
+/**
  * @test    test_hot_agn_radio_accretion_outputs
  * @brief   RadioModeBHaccretionMass gains the accretion after the heating cap, and
  *          RadioModeBHaccretionMassUncapped the accretion before it
@@ -1269,6 +1295,7 @@ int main(void) {
   TEST_RUN(test_cooling_rate_in_msun_per_gyr);
   TEST_RUN(test_bondi_rate_carries_one_h);
   TEST_RUN(test_hot_agn_rheat_ratchets_past_rvir);
+  TEST_RUN(test_hot_agn_empties_the_hot_gas);
   TEST_RUN(test_hot_agn_radio_accretion_outputs);
   TEST_RUN(test_hot_recipe_stream_rates_applied);
 

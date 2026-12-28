@@ -47,14 +47,12 @@ struct Sage26rateFfbStarFormationTrace {
   struct MimicSageFfbFeedbackLocals feedback; /**< compute_sn_feedback_ffb's locals */
   double metallicity; /**< the cold-gas metallicity before the star-formation commit */
   struct MimicSageHydrogenCapLocals sf_caps; /**< the star-formation commit's caps */
-  double feedback_metallicity; /**< the cold-gas metallicity after the star-formation commit,
-                                    used by the feedback commit */
-  double reheated_from_budget; /**< the budget's reheated mass */
-  int reheat_clamp_binds;      /**< reheated > ColdGas at the second clamp */
-  double reheated_to_commit;   /**< the reheated mass passed to the commit */
-  double ejected_to_commit;    /**< the ejected mass passed to the commit */
-  struct MimicSageFeedbackLocals commit; /**< update_from_feedback's locals */
-  struct MimicSageDiskYieldLocals yield; /**< the yield's locals */
+  double reheated_from_budget;               /**< the budget's reheated mass */
+  int reheat_clamp_binds;                    /**< reheated > ColdGas at the second clamp */
+  double reheated_to_commit;                 /**< the reheated mass passed to the commit */
+  double ejected_to_commit;                  /**< the ejected mass passed to the commit */
+  struct MimicSageFeedbackLocals commit;     /**< update_from_feedback's locals */
+  struct MimicSageDiskYieldLocals yield;     /**< the yield's locals */
 };
 
 /** @brief Called once per call that reaches the transaction (never on a row whose FFBRegime is not

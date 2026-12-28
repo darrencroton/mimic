@@ -747,13 +747,11 @@ mimic_sage_do_agn_heating_hot(struct Halo *halo, const struct MimicConfig *param
     l->heating = AGNheating;
     l->uncapped = AGNuncapped;
 
-    // Metallicity of the hot gas before the accretion is drawn from it
-    const double metallicity = mimic_get_metallicity(galaxy->HotGas, galaxy->MetalsHotGas);
     galaxy->BlackHoleMass += AGNaccreted;
     galaxy->RadioModeBHaccretionMass += AGNaccreted;
     galaxy->RadioModeBHaccretionMassUncapped += AGNuncapped;
-    galaxy->HotGas -= AGNaccreted;
-    galaxy->MetalsHotGas -= metallicity * AGNaccreted;
+    // The metals that fall in with the gas leave the galaxy: the black hole has no metal tracer
+    (void)mimic_remove_gas(&galaxy->HotGas, &galaxy->MetalsHotGas, AGNaccreted);
 
     // The heating radius ratchet: it only grows
     if (galaxy->Rheat < rcool && coolingGas > 0.0) {

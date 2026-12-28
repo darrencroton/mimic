@@ -17,6 +17,9 @@
  *   - test_accretion_formula: rows over Vvir (below, at and above 280 km/s), growth rate, the cap
  *     at ColdGas (accretion above the cold gas) and a negative cold-metal reservoir floored at 0
  *     after a real accretion, at QuasarModeEfficiency 0 so the wind leaves the rows alone
+ *   - test_accretion_empties_the_cold_gas: an accretion of all the cold gas, by either channel,
+ *     leaves no metals behind, though they are chosen so that removing them at the cold gas's
+ *     metallicity rounds above zero
  *   - test_per_event_zero_ratio_accretes_nothing: a zero-ratio merger runs grow_black_hole, which
  *     still floors a negative MetalsColdGas
  *   - test_no_triggers: a zero instability trigger does not run grow_black_hole (it leaves a
@@ -70,6 +73,7 @@
 #include <math.h>
 
 /* Shared sage26rate test fixture boilerplate (counters, config reset, module registration) */
+#include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
 #include "shared/sage_agn_physics.h"
 
@@ -339,6 +343,42 @@ int test_accretion_formula(void) {
   }
   check_memory_leaks();
   TEST_ASSERT(ok, "each row's accretion, cold gas and cold metals must match its hand calculation");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_accretion_empties_the_cold_gas
+ * @brief   The black hole that takes all of the cold gas takes all of its metals
+ *
+ * A trigger of 1e4 asks for more than the cold gas, and QuasarModeEfficiency 0 leaves no wind.
+ */
+int test_accretion_empties_the_cold_gas(void) {
+  TEST_ASSERT(residue_rounds_above_zero(), "the metals must be ones a plain removal leaves behind");
+  init_memory_system(0);
+  for (int channel = 0; channel < 2; channel++) { /* 0 the instability, 1 the merger event */
+    const char *name = channel == 0 ? "instability" : "merger event";
+    reset_config();
+    setup_test_parameters(0.01, 0.0);
+    CASE_ASSERT(sage26rate_quasar_mode_init() == 0, name, "init succeeds");
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, RESIDUE_GAS, RESIDUE_METALS, 0.0, 0.0, 0.0);
+    struct ModuleContext ctx;
+    setup_test_context(&ctx);
+    const struct ModuleEvent event = merger_event(1.0e4);
+    if (channel == 0) {
+      gal.UnstableDiskGasFraction = 1.0e4;
+    } else {
+      ctx.active_event = &event;
+    }
+    CASE_ASSERT(sage26rate_quasar_mode_process(&ctx, &halo, 1) == 0, name, "the module runs");
+    CASE_ASSERT(gal.BlackHoleMass == RESIDUE_GAS, name, "the black hole takes all of the gas");
+    CASE_ASSERT(gal.ColdGas == 0.0 && gal.MetalsColdGas == 0.0, name,
+                "the emptied cold gas holds no metals");
+    CASE_ASSERT(gal.EjectedGas == 0.0 && gal.MetalsEjectedGas == 0.0, name, "no wind blows");
+    sage26rate_quasar_mode_cleanup();
+  }
+  check_memory_leaks();
   return TEST_PASS;
 }
 
@@ -1177,6 +1217,7 @@ int main(void) {
   /* Growth physics and edge cases */
   TEST_RUN(test_bh_growth_disk_instability);
   TEST_RUN(test_accretion_formula);
+  TEST_RUN(test_accretion_empties_the_cold_gas);
   TEST_RUN(test_per_event_zero_ratio_accretes_nothing);
   TEST_RUN(test_no_triggers);
   TEST_RUN(test_process_guards);

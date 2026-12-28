@@ -7,7 +7,7 @@ Implements SAGE26's black-hole growth and quasar-mode wind, `grow_black_hole` an
 Black holes grow by cold-gas accretion triggered by mergers and disk instabilities (Kauffmann & Haehnelt 2000), driving an energy-limited quasar wind (Croton et al. 2016).
 
 - Nothing happens unless the galaxy has `ColdGas > 0`. The trigger is the merger's mass ratio (a ratio of 0 included) or the instability's `UnstableDiskGasFraction`, which the instability channel acts on only when positive; a zero merger ratio accretes nothing but still runs the wind.
-- `BHaccrete = BlackHoleGrowthRate * trigger / (1 + (280 / Vvir)^2) * ColdGas`, capped at `ColdGas`. The black hole gains it; the cold gas and its metals (at the cold-gas metallicity, floored at zero) lose it, and it is added to `QuasarModeBHaccretionMass`.
+- `BHaccrete = BlackHoleGrowthRate * trigger / (1 + (280 / Vvir)^2) * ColdGas`, capped at `ColdGas`. The black hole gains it; the cold gas loses it with its share of the metals, which leave the galaxy since the black hole has no metal tracer, and it is added to `QuasarModeBHaccretionMass`.
 - After the accretion and before the wind, `H2gas` is capped at 0.74 of the remaining cold gas and `H1gas` at what `H2gas` leaves of it, so the two fit within that hydrogen.
 - A positive `BHaccrete` sets `TimeOfLastQuasarBurst` to the lookback time of the growth's substep (written multiplied by `UnitTime_in_Megayears`, -1 times that factor for a galaxy that never had one): for the instability, the middle of the substep from the galaxy's own `dT`; for a merger, the merger's event time, which `sage26rate_resolve_mergers_and_disruption` forms from the satellite's `dT` and carries on the target in `MergerEventTime`. A zero accretion leaves it as it was.
 - The wind energy is `QuasarModeEfficiency * 0.1 * BHaccrete * c^2`. If it exceeds the cold gas's binding energy `0.5 * ColdGas * Vvir^2`, all the cold gas and its metals are ejected into the galaxy's `EjectedGas`. If it also exceeds the cold binding energy plus the binding energy of a second reservoir, that reservoir is ejected too: with the host galaxy's `Regime` 0 (the CGM regime), its CGM; otherwise its hot gas. A wind that ejects the cold gas also sets the host's `H2gas` and `H1gas` to 0. The host is the galaxy growing the black hole (the unstable galaxy or the merger target), not the FoF central.
@@ -39,7 +39,11 @@ On a feedback-free-burst row the instability trigger keeps its per-snapshot rese
 
 Every parameter is required with no default; a missing key or a value outside its range fails initialisation naming the parameter.
 
+## Differences from the Parent
+
+- **Emptied cold gas keeps no metals.** `sage26` removes the metals of the accreted gas at the cold gas's metallicity, so an accretion of all of it can leave what the subtraction rounds to, metals with no gas. Here gas that leaves entirely takes all of its metals, and a subtraction that rounds below zero leaves zero (`mimic_remove_gas`, `shared/metallicity.h`). The wind already moves whole reservoirs with all of their metals.
+
 ## Tests
 
-- `_tests/test_unit_sage26rate_quasar_mode.c`: the growth and wind arithmetic, the hydrogen clamp, the emptying wind's zeroing of `H2gas` and `H1gas`, `TimeOfLastQuasarBurst` in both channels (bit for bit), the refusal of an invalid `MergerEventTime`, and the CGM-or-hot wind selection.
+- `_tests/test_unit_sage26rate_quasar_mode.c`: the growth and wind arithmetic, an accretion that empties the cold gas in either channel, the hydrogen clamp, the emptying wind's zeroing of `H2gas` and `H1gas`, `TimeOfLastQuasarBurst` in both channels (bit for bit), the refusal of an invalid `MergerEventTime`, and the CGM-or-hot wind selection.
 - `_tests/test_integration_sage26rate_quasar_mode.py`: the module as `process_by_galaxy` in a full run, with physical-range and parameter-monotonicity checks on the output.

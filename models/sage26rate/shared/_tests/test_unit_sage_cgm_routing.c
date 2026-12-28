@@ -8,6 +8,7 @@
  *
  * - test_metals_helper_selected_field: mimic_sage_add_metals_to_hot_reservoir adds to exactly
  *   MetalsCGMgas at Regime 0 and to exactly MetalsHotGas at Regime 1; every other field unchanged;
+ *   it stops at the gas of that reservoir and returns the metals that found no carrier;
  * - test_gas_helper_selected_pair: mimic_sage_add_gas_to_hot_reservoir adds gas and metals to
  *   exactly the CGM pair at Regime 0 and to the hot pair at Regime 1; every other field unchanged;
  * - test_selection: mimic_sage_cgm_reservoir_selected selects the CGM pair at Regime 0 only.
@@ -56,17 +57,25 @@ static const struct {
 
 /**
  * @test    test_metals_helper_selected_field
- * @brief   The metals deposit 0.0625 reaches exactly the selected metals field
+ * @brief   The metals deposit 0.0625 reaches exactly the selected metals field; a deposit of 4
+ * fills the selected gas and the rest, 4 less its metal-free gas, comes back
  */
 int test_metals_helper_selected_field(void) {
   for (int k = 0; k < NUM_RUNS; k++) {
     struct GalaxyData g = make_galaxy(RUNS[k].regime);
-    mimic_sage_add_metals_to_hot_reservoir(&g, 0.0625);
+    const double returned = mimic_sage_add_metals_to_hot_reservoir(&g, 0.0625);
     const int ok = RUNS[k].selects_cgm ? holds(&g, 2.0f, 0.25f, 1.5f, 0.1875f)
                                        : holds(&g, 2.0f, 0.3125f, 1.5f, 0.125f);
     printf("\n  Regime %d: hot %g / %g, CGM %g / %g", RUNS[k].regime, (double)g.HotGas,
            (double)g.MetalsHotGas, (double)g.CGMgas, (double)g.MetalsCGMgas);
-    TEST_ASSERT(ok, "the metals must reach exactly the selected field, every other unchanged");
+    TEST_ASSERT(ok && returned == 0.0,
+                "the metals must reach exactly the selected field, every other unchanged");
+
+    g = make_galaxy(RUNS[k].regime);
+    const double uncarried = mimic_sage_add_metals_to_hot_reservoir(&g, 4.0);
+    const int filled = RUNS[k].selects_cgm ? holds(&g, 2.0, 0.25, 1.5, 1.5) && uncarried == 2.625
+                                           : holds(&g, 2.0, 2.0, 1.5, 0.125) && uncarried == 2.25;
+    TEST_ASSERT(filled, "the metals must stop at the selected gas and the rest be returned");
   }
   return TEST_PASS;
 }
