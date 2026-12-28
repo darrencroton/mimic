@@ -184,17 +184,18 @@ int test_update_instability_bulge_radius_mode3(void) {
 
 /** One progenitor of the remnant-radius calculation */
 struct Progenitor {
-  float stellar, cold, bulge, disk_radius, bulge_radius;
+  double stellar, cold, bulge;
+  float disk_radius, bulge_radius;
 };
 
 /** The disk-and-bulge mass-weighted half-mass radius, 0 without stars or cold gas */
 static double half_mass_radius(const struct Progenitor *p) {
-  const double mass = (double)p->stellar + p->cold;
+  const double mass = p->stellar + p->cold;
   if (mass <= 0.0) {
     return 0.0;
   }
-  const double disk = (double)p->cold + p->stellar - p->bulge;
-  return (disk * 1.68 * p->disk_radius + (double)p->bulge * p->bulge_radius) / mass;
+  const double disk = p->cold + p->stellar - p->bulge;
+  return (disk * 1.68 * p->disk_radius + p->bulge * p->bulge_radius) / mass;
 }
 
 /**
@@ -203,8 +204,8 @@ static double half_mass_radius(const struct Progenitor *p) {
  * energy gives the mass-weighted average radius
  */
 static double expected_remnant_radius(const struct Progenitor *g1, const struct Progenitor *g2) {
-  const double m1 = (double)g1->stellar + g1->cold;
-  const double m2 = (double)g2->stellar + g2->cold;
+  const double m1 = g1->stellar + g1->cold;
+  const double m2 = g2->stellar + g2->cold;
   const double m_tot = m1 + m2;
   if (m_tot <= 0.0) {
     return 0.0;
@@ -222,7 +223,7 @@ static double expected_remnant_radius(const struct Progenitor *g1, const struct 
   }
   const double e_init = m1 * m1 / r1 + m2 * m2 / r2;
   const double e_orb = m1 * m2 / (r1 + r2);
-  const double e_rad = 2.75 * e_init * ((double)g1->cold + g2->cold) / m_tot;
+  const double e_rad = 2.75 * e_init * (g1->cold + g2->cold) / m_tot;
   const double e_final = e_init + e_orb + e_rad;
   return e_final > 0.0 ? m_tot * m_tot / e_final : (m1 * r1 + m2 * r2) / m_tot;
 }

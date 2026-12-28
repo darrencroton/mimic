@@ -133,7 +133,7 @@ static int test_records_final_type(void) {
 
 /** @brief One previous-snapshot galaxy row */
 static void make_source(struct Halo *halo, struct GalaxyData *galaxy, const int type,
-                        const float mergtime, const float stellar_mass, const float infall_sm,
+                        const float mergtime, const double stellar_mass, const float infall_sm,
                         const float infall_time) {
   memset(halo, 0, sizeof(*halo));
   init_galaxy_defaults(galaxy);
@@ -147,7 +147,7 @@ static void make_source(struct Halo *halo, struct GalaxyData *galaxy, const int 
   halo->Vmax = 130.0f;
   galaxy->MergTime = mergtime;
   galaxy->StellarMass = stellar_mass;
-  galaxy->ColdGas = 0.5f * stellar_mass;
+  galaxy->ColdGas = 0.5 * stellar_mass;
   galaxy->infallStellarMassState = infall_sm;
   galaxy->TimeOfInfallState = infall_time;
 }

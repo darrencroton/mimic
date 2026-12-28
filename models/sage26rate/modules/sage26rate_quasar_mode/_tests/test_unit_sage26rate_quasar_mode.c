@@ -495,7 +495,7 @@ int test_process_guards(void) {
   const struct {
     const char *name;
     int per_event, ngal, null_galaxy;
-    float cold_gas;
+    double cold_gas;
     int want_error;
   } rows[] = {
       {"by-galaxy, NULL galaxy", 0, 1, 1, 10.0f, 0},
@@ -1025,11 +1025,11 @@ int test_cgm_wind_energy_tests(void) {
   const struct {
     const char *name;
     double efficiency;
-    float pair_gas, pair_metals;
+    double pair_gas, pair_metals;
     int ejects_cold, ejects_pair;
-  } cases[] = {{"eject both", 1.0e-3, 1.0f, 0.125f, 1, 1},
-               {"cold only", 1.0e-3, 28.2f, 0.25f, 1, 0},
-               {"neither", 1.0e-5, 1.0f, 0.125f, 0, 0}};
+  } cases[] = {{"eject both", 1.0e-3, 1.0, 0.125, 1, 1},
+               {"cold only", 1.0e-3, 28.2, 0.25, 1, 0},
+               {"neither", 1.0e-5, 1.0, 0.125, 0, 0}};
   int ok = 1;
   init_memory_system(0);
   for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {

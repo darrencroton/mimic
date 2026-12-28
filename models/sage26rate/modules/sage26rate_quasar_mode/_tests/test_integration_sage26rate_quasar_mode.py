@@ -160,8 +160,8 @@ def test_quasar_physics_correctness():
     max_fraction = np.max(bh_mass[massive] / halos["Mvir"][massive])
     assert max_fraction < 1e-3, f"M_BH / M_halo should stay below 1e-3 (largest {max_fraction:.2e})"
 
-    # The accretion is added to the black hole, so it cannot exceed the mass; both are float stores
-    # (1.2e-7 relative), so a relative 1e-6 bound absorbs the stores' rounding at any mass scale
+    # The accretion is added to the black hole, so it cannot exceed the mass; the accretion is a
+    # float store (6e-8 relative), so a relative 1e-6 bound absorbs its rounding at any mass scale
     assert np.all(
         quasar_accretion <= bh_mass * (1.0 + 1e-6)
     ), "Quasar accretion should not exceed the black-hole mass"

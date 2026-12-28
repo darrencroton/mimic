@@ -305,7 +305,8 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *         current snapshot; this burst then writes nothing (the recheck's refusal comes after this
  *         burst's commits)
  *
- * SAGE parity: each explicit fma is a multiply-add SAGE26's build contracts into one rounding.
+ * SAGE parity: each explicit fma but the bulge-metal update's is a multiply-add SAGE26's build
+ * contracts into one rounding.
  */
 static inline int mimic_apply_collisional_starburst(
     const double mass_ratio, struct Halo *host_halo, struct Halo *central_halo, const int mode,
@@ -448,7 +449,10 @@ static inline int mimic_apply_collisional_starburst(
   if (bulge_clamp_binds) {
     gal->BulgeMass = gal->StellarMass;
   }
-  gal->MetalsBulgeMass += metallicity_sf * recycled_stars;
+  /* SAGE parity: SAGE26's metallicity * recycled_stars + locked_dust is one fma with a +0 addend,
+   * then added to the bulge metals in a second rounding (as mimic_sage_record_history_stars) */
+  const double locked_metals = fma(metallicity_sf, recycled_stars, 0.0);
+  gal->MetalsBulgeMass += locked_metals;
   if (burst_to_merger_bulge) {
     gal->MergerBulgeMass += recycled_stars;
   } else {

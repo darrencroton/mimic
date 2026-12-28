@@ -85,8 +85,8 @@ struct MimicSageNeutralHydrogenLocals {
  *
  * The atomic remainder of the cold hydrogen, ColdGas * HYDROGEN_MASS_FRAC - H2gas floored at 0,
  * less the ionised fraction of the outer disk (ionized_gas_fraction at SIGMA_HI_CRIT): the cut
- * applies to the atomic remainder only. Reads the galaxy's float ColdGas, H2gas and
- * DiskScaleRadius as they stand; writes nothing.
+ * applies to the atomic remainder only. Reads the galaxy's ColdGas (double), H2gas and
+ * DiskScaleRadius (both float) as they stand; writes nothing.
  *
  * @param gal       The galaxy
  * @param hubble_h  The run's Hubble_h
@@ -115,7 +115,7 @@ mimic_sage_neutral_atomic_hydrogen(const struct GalaxyData *gal, const double hu
 /**
  * @brief SAGE26's H I block: writes H1gas as starformation_and_feedback and starformation_ffb do
  *
- * H1gas is the neutral_atomic_hydrogen expression of the galaxy's float ColdGas, H2gas and
+ * H1gas is the neutral_atomic_hydrogen expression of the galaxy's ColdGas, H2gas and
  * DiskScaleRadius as they stand at the call: on the ordinary path after the star-formation law,
  * which writes H2gas under SFprescription 1 and leaves it as it was under SFprescription 0, and on
  * the FFB path after H2gas has been set to 0. Writes only H1gas.

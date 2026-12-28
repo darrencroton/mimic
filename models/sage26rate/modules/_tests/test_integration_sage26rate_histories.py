@@ -96,7 +96,7 @@ IDENTITIES = (
 )
 MASS_FIELDS = ("StellarMass", "BulgeMass", "MetalsStellarMass")
 
-# Per-row tolerance of the identities. The histories and the masses are float32 values accumulated
+# Per-row tolerance of the identities. The histories are float32 and the masses double, accumulated
 # by different routes, so they agree to rounding, not exactly: the sums close to 3e-6 relative on
 # mini-Millennium's rows; 1e-5 is a few times that and far below any
 # error a missed update leaves. The floor (1e10 Msun/h, so 1e-10 Msun/h) matters only on rows whose

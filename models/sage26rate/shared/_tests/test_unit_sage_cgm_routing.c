@@ -44,8 +44,8 @@ static struct GalaxyData make_galaxy(const int regime) {
 }
 
 /** @brief Whether the four pairs' fields and the two bystanders hold exactly these values */
-static int holds(const struct GalaxyData *g, const float hot, const float metals_hot,
-                 const float cgm, const float metals_cgm) {
+static int holds(const struct GalaxyData *g, const double hot, const double metals_hot,
+                 const double cgm, const double metals_cgm) {
   return g->HotGas == hot && g->MetalsHotGas == metals_hot && g->CGMgas == cgm &&
          g->MetalsCGMgas == metals_cgm && g->ColdGas == 0.75f && g->EjectedGas == 0.5f;
 }

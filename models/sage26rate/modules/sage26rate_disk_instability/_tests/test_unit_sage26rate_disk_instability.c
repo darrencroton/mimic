@@ -96,8 +96,8 @@ static void setup_module_for_physics_test(double disk_factor) {
 }
 
 /* Test fixture: Create test halo with specified properties */
-static struct Halo create_test_halo(float vmax, float cold_gas, float stellar_mass,
-                                    float bulge_mass, float disk_radius) {
+static struct Halo create_test_halo(float vmax, double cold_gas, double stellar_mass,
+                                    double bulge_mass, float disk_radius) {
   struct Halo halo;
   memset(&halo, 0, sizeof(halo));
 
@@ -221,9 +221,9 @@ struct disk_row {
   const char *name;
   double disk_factor; /**< StarFormingDiskFactor */
   float vmax;
-  float cold_gas;
-  float stellar_mass;
-  float bulge_mass;
+  double cold_gas;
+  double stellar_mass;
+  double bulge_mass;
   float disk_radius;
   double stars;        /**< expected stars moved to the bulge */
   double gas_fraction; /**< expected UnstableDiskGasFraction */

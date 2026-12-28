@@ -260,14 +260,14 @@ def merger_bulge_bound_holds(stellar, bulge):
 
     - disk star formation, StellarMass += (1 - RecycleFraction) * stars and its metals
       += Z * (1 - RecycleFraction) * stars, with stars >= 0 and Z >= 0 (get_metallicity):
-      a non-negative addend, and rounding is monotone, so the float result is never below
-      the old float value, and the bulge is untouched;
+      a non-negative addend, and rounding is monotone, so the double result is never below
+      the old value, and the bulge is untouched;
     - add_galaxies_together, StellarMass += p.StellarMass and BulgeMass += p.StellarMass,
-      and the same for the metals: the same float addend on both sides, and float addition
+      and the same for the metals: the same double addend on both sides, and double addition
       is monotone (x <= y implies fl(x + s) <= fl(y + s) for any s), so bulge <= stellar
       survives;
     - make_bulge_from_burst, BulgeMass = StellarMass and MetalsBulgeMass =
-      MetalsStellarMass: exact float copies, equality.
+      MetalsStellarMass: exact copies, equality.
 
     Nothing else writes these four fields here (no burst, no disk instability, and a
     satellite's own bulge excess never reaches its target, which adds the satellite's
@@ -278,8 +278,8 @@ def merger_bulge_bound_holds(stellar, bulge):
     StellarMass, not the bulge metals); the number of merger bursts a galaxy receives has no
     limit the run's configuration fixes, so this test isolates the merger writes.
     """
-    stellar = np.asarray(stellar, dtype=np.float32)
-    bulge = np.asarray(bulge, dtype=np.float32)
+    stellar = np.asarray(stellar, dtype=np.float64)
+    bulge = np.asarray(bulge, dtype=np.float64)
     return bulge <= stellar
 
 

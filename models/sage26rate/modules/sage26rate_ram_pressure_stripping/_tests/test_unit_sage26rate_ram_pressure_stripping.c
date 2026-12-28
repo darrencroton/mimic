@@ -299,8 +299,8 @@ static int test_reference_strip(void) {
  */
 static int test_strip_against_cgm_or_hot_gas_alone(void) {
   static const struct {
-    float cen_hot;
-    float cen_cgm;
+    double cen_hot;
+    double cen_cgm;
     struct expected e;
     const char *what;
   } rows[] = {

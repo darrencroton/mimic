@@ -1,6 +1,6 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage it is a stepped copy of that package, with its modules renamed to `sage26rate_*`: the same physics, numerics, timestep scheme and default parameter values.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage it is a stepped copy of that package, with its modules renamed to `sage26rate_*`: the same physics, timestep scheme and default parameter values. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities, so its galaxies differ from `sage26`'s at the level of rounding.
 
 It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md).
 

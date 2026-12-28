@@ -297,10 +297,10 @@ int test_multiple_satellites(void) {
 
   for (int i = 1; i < 4; i++) {
     struct GalaxyData *s = halos[i].galaxy;
-    s->EjectedGas = (float)i; /* 1.0, 2.0, 3.0 */
-    s->MetalsEjectedGas = 0.125f * (float)i;
-    s->ICS = 0.5f * (float)i; /* 0.5, 1.0, 1.5 */
-    s->MetalsICS = 0.0625f * (float)i;
+    s->EjectedGas = i; /* 1.0, 2.0, 3.0 */
+    s->MetalsEjectedGas = 0.125 * i;
+    s->ICS = 0.5 * i; /* 0.5, 1.0, 1.5 */
+    s->MetalsICS = 0.0625 * i;
     s->ICS_sum_mt = 4.0f * (float)i;
     s->ICS_accrete = 1.0f;
     s->ICS_disrupt = 0.5f;
@@ -353,8 +353,8 @@ int test_multiple_satellites(void) {
  */
 int test_central_consolidation_clamps(void) {
   static const struct {
-    float mass, metals;
-    float mass_out, metals_out;
+    double mass, metals;
+    double mass_out, metals_out;
   } rows[] = {
       {2.0f, 0.25f, 2.0f, 0.25f}, /* within bounds: unchanged */
       {1.0f, 2.0f, 1.0f, 1.0f},   /* metals above mass: capped */
@@ -379,15 +379,12 @@ int test_central_consolidation_clamps(void) {
 
     TEST_ASSERT(run_process(&halo, 1) == 0, "process must succeed");
 
-    snprintf(msg, sizeof(msg), "ejected pair of row %zu (%g, %g)", i, (double)rows[i].mass,
-             (double)rows[i].metals);
+    snprintf(msg, sizeof(msg), "ejected pair of row %zu (%g, %g)", i, rows[i].mass, rows[i].metals);
     TEST_ASSERT(gal.EjectedGas == rows[i].mass_out && gal.MetalsEjectedGas == rows[i].metals_out,
                 msg);
-    snprintf(msg, sizeof(msg), "CGM pair of row %zu (%g, %g)", i, (double)rows[i].mass,
-             (double)rows[i].metals);
+    snprintf(msg, sizeof(msg), "CGM pair of row %zu (%g, %g)", i, rows[i].mass, rows[i].metals);
     TEST_ASSERT(gal.CGMgas == rows[i].mass_out && gal.MetalsCGMgas == rows[i].metals_out, msg);
-    snprintf(msg, sizeof(msg), "ICS pair of row %zu (%g, %g)", i, (double)rows[i].mass,
-             (double)rows[i].metals);
+    snprintf(msg, sizeof(msg), "ICS pair of row %zu (%g, %g)", i, rows[i].mass, rows[i].metals);
     TEST_ASSERT(gal.ICS == rows[i].mass_out && gal.MetalsICS == rows[i].metals_out, msg);
   }
 
@@ -420,7 +417,7 @@ int test_null_central_galaxy_is_an_error(void) {
 // SAGE26's infall_recipe with CGMrecipeOn 1 keeps the satellites' CGM, adds none of it to the
 // central and migrates only the central's own gas by its Regime; with CGMrecipeOn 0 it zeroes the
 // satellites' CGM and adds the group's CGM totals to the central's hot gas. Every input below is a
-// short binary fraction, so each float-plus-float migration, each double sum and the budget are
+// short binary fraction, so each migration, each sum and the budget are
 // exact, and each expectation is written as its literal value.
 
 struct cgm_group {

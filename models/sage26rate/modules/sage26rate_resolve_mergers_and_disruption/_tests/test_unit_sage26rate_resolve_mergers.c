@@ -81,10 +81,16 @@ extern int sage26rate_quasar_mode_cleanup(void);
 
 /** One galaxy's reservoirs and bulge size; a field a fixture does not name is zero */
 struct Body {
-  float stellar, hot, bulge, merger_bulge, ics, ics_sum_mt, bh;
+  double stellar, hot, bulge;
+  float merger_bulge;
+  double ics;
+  float ics_sum_mt;
+  double bh;
   float disk_radius, bulge_radius;
   float merger_radius; /**< MergerBulgeRadius; 0 takes bulge_radius */
-  float cold, h2, h1, cgm, metals_hot, metals_cgm;
+  double cold;
+  float h2, h1;
+  double cgm, metals_hot, metals_cgm;
   int regime;
 };
 
@@ -245,8 +251,8 @@ static int run_scenario(const struct Scenario *s, struct Halo halos[2],
   return status;
 }
 
-/** Equal floats, or both NaN */
-static int same(float actual, float expected) {
+/** Equal values, or both NaN */
+static int same(double actual, double expected) {
   return (isnan(actual) && isnan(expected)) || actual == expected;
 }
 
@@ -268,7 +274,9 @@ int test_pass_selection(void) {
     struct Body central, satellite;
     int rc, sat_type, events;
     double ratio;
-    float merg_time_after, stellar, ics, ics_sum_mt;
+    float merg_time_after;
+    double stellar, ics;
+    float ics_sum_mt;
   } rows[] = {
       {"halo above ThresholdSatDisruption times its baryons: stays", 1.5, 0.25f, CENTRAL(1.0f),
        DISK_SAT(1.0f, 0.25f), 0, 1, 0, NAN, -0.25f, 4.0f, 0.5f, 2.0f},
@@ -419,9 +427,9 @@ int test_merger_split_and_transfer(void) {
 /**
  * @brief SAGE26's calculate_merger_remnant_radius written out in the test from its code
  *
- * Each progenitor's mass is its float StellarMass + ColdGas, widened; its radius the mass-weighted
+ * Each progenitor's mass is its StellarMass + ColdGas; its radius the mass-weighted
  * half-mass radius of its disk (1.68 DiskScaleRadius) and bulge (the stored BulgeRadius) when that
- * float sum is positive; a non-positive radius takes the other's; the self-binding, orbital and
+ * sum is positive; a non-positive radius takes the other's; the self-binding, orbital and
  * Covington et al. (2011) radiative energies (C_rad 2.75) give m_tot^2 / e_final, or the
  * mass-weighted radius for a non-positive e_final.
  */
@@ -579,7 +587,10 @@ int test_merger_hydrogen_phases(void) {
   const struct {
     const char *name;
     int sf_prescription;
-    float t_cold, t_h2, t_h1, s_cold, s_h2, s_h1;
+    double t_cold;
+    float t_h2, t_h1;
+    double s_cold;
+    float s_h2, s_h1;
   } rows[] = {
       {"both sums fit: added exactly", 1, 4.0f, 1.0f, 1.5f, 2.0f, 0.5f, 0.5f},
       {"H1gas trimmed to what H2gas leaves", 1, 1.0f, 0.5f, 0.25f, 1.0f, 0.5f, 0.5f},
@@ -600,7 +611,7 @@ int test_merger_hydrogen_phases(void) {
     s.satellite.cold = rows[r].s_cold;
     s.satellite.h2 = rows[r].s_h2;
     s.satellite.h1 = rows[r].s_h1;
-    const double cold = (double)rows[r].t_cold + rows[r].s_cold;
+    const double cold = rows[r].t_cold + rows[r].s_cold;
     const double bound = cold * 0.74;
     float want_h2 = rows[r].t_h2 + rows[r].s_h2;
     float want_h1 = rows[r].t_h1 + rows[r].s_h1;
@@ -639,14 +650,14 @@ int test_merger_hydrogen_phases(void) {
  *          0 hot goes to hot and CGM to CGM whatever the Regime
  *
  * The target holds hot 1 / 0.125 and CGM 0.25 / 0.03125, the satellite hot 0.5 / 0.0625 and
- * CGM 0.125 / 0.015625, all exact in float, so its hot-phase gas sums to 0.625 / 0.078125. Hot to
+ * CGM 0.125 / 0.015625, all exact, so its hot-phase gas sums to 0.625 / 0.078125. Hot to
  * hot routing fails the Regime 0 row with CGMrecipeOn 1.
  */
 int test_merger_hot_gas_routing(void) {
   const struct {
     const char *name;
     int cgm_recipe_on, regime;
-    float hot, metals_hot, cgm, metals_cgm;
+    double hot, metals_hot, cgm, metals_cgm;
   } rows[] = {
       {"CGMrecipeOn 1, target Regime 0: all to its CGM", 1, 0, 1.0f, 0.125f, 0.875f, 0.109375f},
       {"CGMrecipeOn 1, target Regime 1: all to its hot gas", 1, 1, 1.625f, 0.203125f, 0.25f,
@@ -820,7 +831,7 @@ int test_merger_event_time_quasar_chain(void) {
   memset(&events, 0, sizeof(events));
   events.event_time = NAN;
   struct MimicSagePassRecord records[2];
-  const float bh_before = gal[0].BlackHoleMass;
+  const double bh_before = gal[0].BlackHoleMass;
   const int rc =
       sage26rate_resolve_mergers_and_disruption_pass(&ctx, halos, 2, dispatch_to_quasar, records);
 
@@ -896,7 +907,7 @@ int test_merger_history_transfer_and_move(void) {
   init_memory_system(0);
   const struct {
     int bulge_size_on;
-    float sat_stars;
+    double sat_stars;
     int major;
   } rows[] = {{0, 4.0f, 1}, {3, 4.0f, 1}, {0, 1.0f, 0}, {3, 1.0f, 0}};
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {

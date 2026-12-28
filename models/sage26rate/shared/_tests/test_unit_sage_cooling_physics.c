@@ -758,7 +758,7 @@ int test_cgm_cooling_profile_and_times(void) {
   struct MimicSageCgmCoolingLocals l;
   const double cooling = mimic_sage_cgm_cooling_budget(&halo, &MimicConfig, dt, &l);
 
-  const float cgm = 5.0f;
+  const double cgm = 5.0;
   const struct ExpectedCgmChain c = expected_cgm_chain(dt, 0.73);
   const double lambda = c.lambda, x = c.x, rho0 = c.rho0, rho_eff = c.rho_eff;
   const double tcool = c.tcool, g_accel = c.g_accel, tff = c.tff, mass = c.mass;
@@ -951,7 +951,7 @@ int test_cgm_recipe_composition_tail(void) {
  * @test    test_cgm_gas_density_profile_and_zeros
  * @brief   mimic_sage_cgm_gas_density: SAGE26's Carr et al. profile and its zero returns
  *
- * Expected, worked by hand at 34 digits for Rvir 0.5 and CGMgas 2.5 (both exact floats), so
+ * Expected, worked by hand at 34 digits for Rvir 0.5 and CGMgas 2.5 (both exact in binary), so
  * r0 = 0.05: I_M = (10^1.6 - 1) / 1.6 = 24.2566981595935781731 and
  * rho0 = 2.5 / (4 pi 0.05^3 I_M) = 65.6127812799406918176. The density is rho0 at r = 0, 0.03 and
  * r0; rho0 4^-1.4 = 9.42116174038101571726 at r = 0.2; rho0 10^-1.4 = 2.61209187075026606412 at
@@ -963,7 +963,8 @@ int test_cgm_gas_density_profile_and_zeros(void) {
   const double rho0 = 65.6127812799406918176;
   const struct {
     double r;
-    float rvir, cgm_gas;
+    float rvir;
+    double cgm_gas;
     double by_hand;
   } rows[] = {
       {0.0, 0.5f, 2.5f, rho0},

@@ -348,7 +348,7 @@ int test_removed_host_orphan_to_fof_central(void) {
     const int state_ok = status == 0 && halos[1].Type == 3 && halos[2].Type == 3 &&
                          fabs(galaxies[0].StellarMass - rows[r].stellar) <= 1e-6 &&
                          fabs(galaxies[0].BulgeMass - rows[r].bulge) <= 1e-6 &&
-                         galaxies[1].StellarMass == (float)rows[r].host_stellar &&
+                         galaxies[1].StellarMass == rows[r].host_stellar &&
                          galaxies[1].TimeOfLastMinorMerger == -1.0f;
     if (!(trace_ok && record_ok && state_ok)) {
       trace_matches_contract(rows[r].name, &expected_trace, &actual_trace);
@@ -417,8 +417,8 @@ int test_mode3_merge_refuses_missing_core_parameters(void) {
 // ============================================================================
 //
 // SAGE26's disrupt_satellite_to_ICS sums the satellite's ColdGas + HotGas + CGMgas, and their
-// metals, in float, widens each sum and deposits it through add_gas_to_hot_reservoir on the
-// PASSED recipient: its CGM pair with CGMrecipeOn 1 and the recipient's Regime 0, its hot pair
+// metals (the module sums them in double), and deposits each through add_gas_to_hot_reservoir on
+// the PASSED recipient: its CGM pair with CGMrecipeOn 1 and the recipient's Regime 0, its hot pair
 // otherwise. The pass passes merger_centralgal, which for a Type 2 orphan is its subhalo's
 // central, here a Type 1 that is not the FoF central; the FoF central holds the other Regime.
 // The orphan (Mvir 0, so the gate passes, with a clock of 5 that stays positive after the 0.1
@@ -479,10 +479,10 @@ int test_cgm_disruption_to_passed_recipient(void) {
     const int status = sage26rate_resolve_mergers_and_disruption_process(&ctx, halos, 3);
 
     const struct GalaxyData *rec = &galaxies[1];
-    const float sel_gas = runs[r].to_cgm ? rec->CGMgas : rec->HotGas;
-    const float sel_metals = runs[r].to_cgm ? rec->MetalsCGMgas : rec->MetalsHotGas;
-    const float oth_gas = runs[r].to_cgm ? rec->HotGas : rec->CGMgas;
-    const float oth_metals = runs[r].to_cgm ? rec->MetalsHotGas : rec->MetalsCGMgas;
+    const double sel_gas = runs[r].to_cgm ? rec->CGMgas : rec->HotGas;
+    const double sel_metals = runs[r].to_cgm ? rec->MetalsCGMgas : rec->MetalsHotGas;
+    const double oth_gas = runs[r].to_cgm ? rec->HotGas : rec->CGMgas;
+    const double oth_metals = runs[r].to_cgm ? rec->MetalsHotGas : rec->MetalsCGMgas;
     const int recipient_ok =
         sel_gas == 1.875f && sel_metals == 0.234375f && oth_gas == 1.0f && oth_metals == 0.125f;
     const int fof_ok = galaxies[0].HotGas == 1.0f && galaxies[0].MetalsHotGas == 0.125f &&

@@ -83,9 +83,10 @@ struct ffb_expected {
   float mass_loading;
 };
 
-static struct ffb_expected expected_ffb_with(const float vvir, const double z, const float cold_gas,
-                                             const double stars_in, const float mass_loading_in,
-                                             const double energy_sn, const int balance) {
+static struct ffb_expected expected_ffb_with(const float vvir, const double z,
+                                             const double cold_gas, const double stars_in,
+                                             const float mass_loading_in, const double energy_sn,
+                                             const int balance) {
   struct ffb_expected e = {stars_in, 0.0, 0.0, mass_loading_in};
   double fire_scaling = 0.0;
   int valid = 0;
@@ -136,14 +137,14 @@ static struct ffb_expected expected_ffb_with(const float vvir, const double z, c
   return e;
 }
 
-static struct ffb_expected expected_ffb(const float vvir, const double z, const float cold_gas,
+static struct ffb_expected expected_ffb(const float vvir, const double z, const double cold_gas,
                                         const double stars_in, const float mass_loading_in,
                                         const double energy_sn) {
   return expected_ffb_with(vvir, z, cold_gas, stars_in, mass_loading_in, energy_sn, 0);
 }
 
 /** @brief Run the helper and compare every output bit for bit with the written-out budget */
-static int run_and_compare(const float vvir, const double z, const float cold_gas,
+static int run_and_compare(const float vvir, const double z, const double cold_gas,
                            const double stars_in, const double energy_sn,
                            struct MimicSageFfbFeedbackLocals *l, struct ffb_expected *got) {
   float mass_loading = SEEDED_MASS_LOADING;
@@ -308,7 +309,7 @@ static double expected_f_ion(const double cold, const double rs, const double h)
   return f;
 }
 
-static struct GalaxyData hi_galaxy(const float cold, const float h2, const float rs) {
+static struct GalaxyData hi_galaxy(const double cold, const float h2, const float rs) {
   struct GalaxyData g;
   memset(&g, 0, sizeof(g));
   g.ColdGas = cold;
@@ -325,33 +326,34 @@ enum f_ion_class { F_ION_ANY, F_ION_ZERO, F_ION_PARTIAL, F_ION_ONE };
 static int test_hi_paths(void) {
   static const struct {
     const char *name;
-    float cold, h2, rs;
+    double cold;
+    float h2, rs;
     enum f_ion_class f_ion_class;
   } rows[] = {
       /* ColdGas 1 (so ColdGas * 0.74 is exact), H2 0.25, r_s 0.004 Mpc/h */
-      {"the general expression", 1.0f, 0.25f, 0.004f, F_ION_PARTIAL},
+      {"the general expression", 1.0, 0.25f, 0.004f, F_ION_PARTIAL},
       /* A disk entirely below the cut: tiny gas, large radius */
-      {"sigma0 <= 0.5: fully ionised, H1gas 0", 1.0e-6f, 0.0f, 1.0f, F_ION_ONE},
+      {"sigma0 <= 0.5: fully ionised, H1gas 0", 1.0e-6, 0.0f, 1.0f, F_ION_ONE},
       /* A non-positive radius: f_ion 0, H1 = atomicH = 0.5 * 0.74 - 0.125 */
-      {"r_s 0: f_ion 0, H1gas the atomic H", 0.5f, 0.125f, 0.0f, F_ION_ZERO},
+      {"r_s 0: f_ion 0, H1gas the atomic H", 0.5, 0.125f, 0.0f, F_ION_ZERO},
       /* H2 above the cold hydrogen: atomicH floored at 0 */
-      {"atomicH < 0 floored at +0", 1.0f, 0.875f, 0.004f, F_ION_ANY},
+      {"atomicH < 0 floored at +0", 1.0, 0.875f, 0.004f, F_ION_ANY},
       /* On the FFB path H2gas is +0 and the block's fma is the plain multiply */
-      {"H2gas +0, ColdGas 0.3", 0.3f, 0.0f, 0.004f, F_ION_ANY},
-      {"H2gas +0, ColdGas 1.7", 1.7f, 0.0f, 0.004f, F_ION_ANY},
-      {"H2gas +0, ColdGas 12.345", 12.345f, 0.0f, 0.004f, F_ION_ANY},
-      {"H2gas +0, ColdGas 3e-7", 3.0e-7f, 0.0f, 0.004f, F_ION_ANY},
+      {"H2gas +0, ColdGas 0.3", 0.3, 0.0f, 0.004f, F_ION_ANY},
+      {"H2gas +0, ColdGas 1.7", 1.7, 0.0f, 0.004f, F_ION_ANY},
+      {"H2gas +0, ColdGas 12.345", 12.345, 0.0f, 0.004f, F_ION_ANY},
+      {"H2gas +0, ColdGas 3e-7", 3.0e-7, 0.0f, 0.004f, F_ION_ANY},
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     struct GalaxyData g = hi_galaxy(rows[i].cold, rows[i].h2, rows[i].rs);
     struct GalaxyData before = g;
     mimic_sage_calculate_h1gas(&g, 0.73);
 
-    double atomicH = (double)rows[i].cold * 0.74 - (double)rows[i].h2;
+    double atomicH = rows[i].cold * 0.74 - (double)rows[i].h2;
     if (atomicH < 0.0) {
       atomicH = 0.0;
     }
-    const double f_ion = expected_f_ion((double)rows[i].cold, (double)rows[i].rs, 0.73);
+    const double f_ion = expected_f_ion(rows[i].cold, (double)rows[i].rs, 0.73);
     TEST_ASSERT(rows[i].f_ion_class != F_ION_ZERO || f_ion == 0.0, rows[i].name);
     TEST_ASSERT(rows[i].f_ion_class != F_ION_ONE || f_ion == 1.0, rows[i].name);
     TEST_ASSERT(rows[i].f_ion_class != F_ION_PARTIAL || (f_ion > 0.0 && f_ion < 1.0), rows[i].name);
@@ -368,7 +370,7 @@ static int test_hi_paths(void) {
 // DISK YIELD
 // ============================================================================
 
-static struct GalaxyData yield_galaxy(const float cold, const int regime) {
+static struct GalaxyData yield_galaxy(const double cold, const int regime) {
   struct GalaxyData g;
   memset(&g, 0, sizeof(g));
   g.ColdGas = cold;
@@ -441,13 +443,13 @@ static int test_yield_above_floor_routing(void) {
   const double frac = 0.25 * exp(-1.0 * mvir / 30.0);
   const double escaping = 0.25 * frac * 1.0;
   TEST_ASSERT(same_f64(l.frac_z_leave_disk_val, frac), "the central's float Mvir in the scale");
-  TEST_ASSERT(same_f32(central.MetalsHotGas, (float)((double)0.25f + escaping)),
+  TEST_ASSERT(same_f64(central.MetalsHotGas, 0.25 + escaping),
               "escaping metals = Yield * FracZleaveDiskVal * stars, added as a completed double");
   return TEST_PASS;
 }
 
 static int test_yield_below_floor(void) {
-  const float colds[2] = {0.0f, 1.0e-9f};
+  const double colds[2] = {0.0, 1.0e-9};
   for (int k = 0; k < 2; k++) {
     char msg[160];
     struct GalaxyData gal = yield_galaxy(colds[k], 0);
@@ -455,36 +457,36 @@ static int test_yield_below_floor(void) {
     struct MimicSageDiskYieldLocals l;
     mimic_sage_apply_disk_yield(&gal, &central, 0.0f, 2.0, 0.25, 0.25, 1, &l);
     snprintf(msg, sizeof(msg), "ColdGas = %g: ColdGas <= 1e-8: the cold metals untouched",
-             (double)colds[k]);
+             colds[k]);
     TEST_ASSERT(gal.MetalsColdGas == 0.5f, msg);
     snprintf(msg, sizeof(msg),
              "ColdGas = %g: all metals Yield * stars = 0.5 to the central's selected (CGM) metals",
-             (double)colds[k]);
+             colds[k]);
     TEST_ASSERT(central.MetalsCGMgas == 0.125f + 0.5f && central.MetalsHotGas == 0.25f, msg);
     snprintf(msg, sizeof(msg), "ColdGas = %g: locals: below the floor, no FracZleaveDiskVal",
-             (double)colds[k]);
+             colds[k]);
     TEST_ASSERT(l.coldgas_above_threshold == 0 && isnan(l.frac_z_leave_disk_val), msg);
   }
   return TEST_PASS;
 }
 
 static int test_yield_fused_retained(void) {
-  /* Yield 0.025, FracZleaveDisk 0, so the retained coefficient is 0.025. With stars = 0.1f / 0.025
-   * and MetalsColdGas -0.1f (a constructed edge state: a negative metal reservoir) the sum cancels
-   * to a double rounding, so the fused and unfused forms differ after the float store */
+  /* Yield 0.025, FracZleaveDisk 0, so the retained coefficient is 0.025. MetalsColdGas is minus
+   * the rounded product (a constructed edge state: a negative metal reservoir), so the sum cancels
+   * to the product's rounding, which the fused form keeps and the unfused form loses */
   const double yield = 0.025;
-  const double stars = (double)0.1f / yield;
-  const float metals = -0.1f;
+  const double stars = 1.0 / 3.0;
+  const double metals = -(yield * stars);
   const double retained = yield * (1.0 - 0.0);
-  const float fused = (float)fma(retained, stars, (double)metals);
+  const double fused = fma(retained, stars, metals);
   const double product = retained * stars;
-  const float unfused = (float)((double)metals + product);
-  TEST_ASSERT(!same_f32(fused, unfused), "the input separates the fused and unfused forms");
+  const double unfused = metals + product;
+  TEST_ASSERT(!same_f64(fused, unfused), "the input separates the fused and unfused forms");
   struct GalaxyData gal = yield_galaxy(1.0f, 0);
   gal.MetalsColdGas = metals;
   struct GalaxyData central = yield_galaxy(1.0f, 0);
   mimic_sage_apply_disk_yield(&gal, &central, 0.0f, stars, yield, 0.0, 1, NULL);
-  TEST_ASSERT(same_f32(gal.MetalsColdGas, fused),
+  TEST_ASSERT(same_f64(gal.MetalsColdGas, fused),
               "SAGE parity: the retained metals are one fused multiply-add");
   return TEST_PASS;
 }

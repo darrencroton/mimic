@@ -234,14 +234,14 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   halo->galaxy = gal;
 
   const double metallicity = cold_gas > 0.0 ? metals_cold / cold_gas : 0.0;
-  gal->ColdGas = (float)cold_gas;
-  gal->MetalsColdGas = (float)metals_cold;
-  gal->StellarMass = (float)stellar_mass;
-  gal->MetalsStellarMass = (float)(metallicity * stellar_mass);
-  gal->BulgeMass = (float)bulge_mass;
-  gal->MetalsBulgeMass = (float)(metallicity * bulge_mass);
-  gal->HotGas = (float)hot_gas;
-  gal->MetalsHotGas = (float)metals_hot;
+  gal->ColdGas = cold_gas;
+  gal->MetalsColdGas = metals_cold;
+  gal->StellarMass = stellar_mass;
+  gal->MetalsStellarMass = metallicity * stellar_mass;
+  gal->BulgeMass = bulge_mass;
+  gal->MetalsBulgeMass = metallicity * bulge_mass;
+  gal->HotGas = hot_gas;
+  gal->MetalsHotGas = metals_hot;
   gal->EjectedGas = 0.0;
   gal->MetalsEjectedGas = 0.0;
   gal->StarFormationRate = 0.0;
@@ -674,7 +674,7 @@ int test_disk_instability_starburst(void) {
  *
  * Stars 2.5 and FeedbackEjectionEfficiency 0.5 give ejected = (0.5 * EtaSNcode * EnergySNcode /
  * Vvir^2 - 3) * 2.5 with the codes formed as SAGE26 forms them, in the module's operand order
- * (the float Vvir squared in float) and narrowed to the float EjectedGas. Known-good: EnergySN
+ * (the float Vvir squared in float), the rest in double. Known-good: EnergySN
  * 1.0e51 and EtaSN 5.0e-3 give, bit for bit, the codes formed from those values. Known-bad: with
  * EnergySN or EtaSN doubled the ejected mass differs from it and equals, bit for bit, the formula
  * with the doubled code, so a parameter the module ignored would be caught.
@@ -685,7 +685,7 @@ int test_energy_and_eta_are_parameters(void) {
       {2.0 * TEST_SAGE26_ENERGY_SN, TEST_SAGE26_ETA_SN},
       {TEST_SAGE26_ENERGY_SN, 2.0 * TEST_SAGE26_ETA_SN},
   };
-  float ejected[3];
+  double ejected[3];
   init_memory_system(0);
   for (int i = 0; i < 3; i++) {
     reset_config();
@@ -709,9 +709,8 @@ int test_energy_and_eta_are_parameters(void) {
         sets[i][1] * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
     const float vvir = 100.0f;
     const double expected_double = (0.5 * (eta_code * energy_code) / (vvir * vvir) - 3.0) * 2.5;
-    const float expected = (float)expected_double;
-    TEST_ASSERT(expected > 0.0f, "the row ejects, so the codes matter");
-    TEST_ASSERT(memcmp(&ejected[i], &expected, sizeof(float)) == 0,
+    TEST_ASSERT(expected_double > 0.0, "the row ejects, so the codes matter");
+    TEST_ASSERT(memcmp(&ejected[i], &expected_double, sizeof(double)) == 0,
                 "The ejected mass is SAGE26's formula from EnergySN and EtaSN, bit for bit");
   }
   TEST_ASSERT(ejected[1] != ejected[0], "A different EnergySN must change the ejection");
@@ -965,10 +964,9 @@ int test_per_event_recheck_black_hole_gating(void) {
     cfg.ratio = rows[k].ratio;
     struct GalaxyData target;
     ROW_ASSERT(run_minor_merger(&cfg, &target, NULL) == 0, name, "init and process succeed");
-    ROW_ASSERT(target.StellarMass > (float)MINOR_TARGET_STELLAR, name,
-               "The merger burst forms stars");
+    ROW_ASSERT(target.StellarMass > MINOR_TARGET_STELLAR, name, "The merger burst forms stars");
     if (rows[k].grows) {
-      ROW_ASSERT(target.BlackHoleMass > (float)MINOR_TARGET_BLACK_HOLE, name,
+      ROW_ASSERT(target.BlackHoleMass > MINOR_TARGET_BLACK_HOLE, name,
                  "The recheck grows the black hole");
       ROW_ASSERT(target.QuasarModeBHaccretionMass > 0.0f, name, "The recheck records accretion");
     } else {
@@ -1423,8 +1421,8 @@ int test_instability_burst_samples_bulge_history(void) {
   const double dt = halo.dT / 13.0;
 
   /* The kernel's burst mass (mode 1) and its feedback renormalisation */
-  const float cold_before = gal.ColdGas;
-  const float metals_before = gal.MetalsColdGas;
+  const double cold_before = gal.ColdGas;
+  const double metals_before = gal.MetalsColdGas;
   double stars = 0.5 * gal.ColdGas;
   const double reheated = 3.0 * stars;
   if ((stars + reheated) > gal.ColdGas && (stars + reheated) > 0.0) {
@@ -1436,9 +1434,10 @@ int test_instability_burst_samples_bulge_history(void) {
   TEST_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halo, 1) == 0, "Process should succeed");
   TEST_ASSERT(bulge_history(&gal, MIMIC_SFR_HISTORY_BULGE, bin) == rate,
               "SfrBulge[bin] is stars / dt with the galaxy's substep dt");
-  TEST_ASSERT(bulge_history(&gal, MIMIC_SFR_HISTORY_BULGE_COLD_GAS, bin) == cold_before,
+  TEST_ASSERT(bulge_history(&gal, MIMIC_SFR_HISTORY_BULGE_COLD_GAS, bin) == (float)cold_before,
               "SfrBulgeColdGas[bin] adds the cold gas before the burst");
-  TEST_ASSERT(bulge_history(&gal, MIMIC_SFR_HISTORY_BULGE_COLD_GAS_METALS, bin) == metals_before,
+  TEST_ASSERT(bulge_history(&gal, MIMIC_SFR_HISTORY_BULGE_COLD_GAS_METALS, bin) ==
+                  (float)metals_before,
               "SfrBulgeColdGasMetals[bin] adds the cold metals before the burst");
   TEST_ASSERT(bulge_history_zero_outside(&gal, bin), "only the substep's bin is sampled");
   for (int k = 0; k < MIMIC_SAGE_SFR_STEPS; k++) {
@@ -1448,8 +1447,8 @@ int test_instability_burst_samples_bulge_history(void) {
   }
 
   /* A second burst in the same bin accumulates the gas (+=), not assigns it */
-  const float cold_second = gal.ColdGas;
-  float gas_sum = cold_before;
+  const double cold_second = gal.ColdGas;
+  float gas_sum = (float)cold_before; /* the history bins are float */
   gas_sum += cold_second;
   TEST_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halo, 1) == 0, "Process should succeed");
   TEST_ASSERT(bulge_history(&gal, MIMIC_SFR_HISTORY_BULGE_COLD_GAS, bin) == gas_sum,
@@ -1691,7 +1690,7 @@ static float expected_refreshed_h1(const struct GalaxyData *gal, const double h)
  *
  * One instability burst through process() on a galaxy whose stale H2gas is far above the
  * hydrogen of the cold gas the burst leaves. Under both prescriptions the commits cap H2gas at the
- * float 0.74 of the remaining cold gas. With SFprescription 1 the refresh then overwrites the
+ * 0.74 of the remaining cold gas. With SFprescription 1 the refresh then overwrites the
  * stale H1gas of 0 with neutral_atomic_hydrogen, which with the disk radius 0.01 and the context's
  * Hubble_h 0.73 removes an ionised fraction; with SFprescription 0 the refresh does not run and
  * H1gas keeps its 0. Dropping the bundle's sf_prescription initialiser would silently disable
@@ -1722,8 +1721,8 @@ int test_hydrogen_refresh_module_wiring(void) {
     TEST_ASSERT(sage26rate_starburst_feedback_process(&ctx, &halo, 1) == 0, "process succeeds");
     TEST_ASSERT(gal.ColdGas < 10.0f && gal.ColdGas > 0.0f, "the burst consumes some cold gas");
 
-    const float bound = (float)(gal.ColdGas * 0.74);
-    TEST_ASSERT(gal.H2gas == bound, "the commits cap H2gas at the float bound");
+    const double bound = gal.ColdGas * 0.74;
+    TEST_ASSERT(gal.H2gas == (float)bound, "the commits cap H2gas at the bound, stored as float");
     if (prescriptions[k] == 1) {
       TEST_ASSERT(gal.H1gas == expected_refreshed_h1(&gal, 0.73),
                   "SFprescription 1: H1gas is the refreshed, ionisation-corrected remainder");
@@ -1738,7 +1737,7 @@ int test_hydrogen_refresh_module_wiring(void) {
 
 /** @brief One zero-star instability burst (mode 1, trigger 0) with SFprescription 1, Hubble_h
  *         0.73 and the given disk radius */
-static void zero_star_burst(struct GalaxyData *gal, const float cold_gas, const float h2,
+static void zero_star_burst(struct GalaxyData *gal, const double cold_gas, const float h2,
                             const float h1, const float disk_radius,
                             struct MimicSageStarburstLocals *locals) {
   struct Halo halo;
@@ -1929,7 +1928,7 @@ int test_hydrogen_cap_recheck_growth(void) {
   TEST_ASSERT(b.instability_recheck_ran == 1, "the minor merger runs the recheck");
   TEST_ASSERT(b.recheck_bh_caps.clamp_ran == 1,
               "SFprescription 1: the recheck's growth evaluates the hydrogen cap");
-  TEST_ASSERT(b.recheck_bh_caps.max_h > 0.0f, "the bound is the float 0.74 of the cold gas left");
+  TEST_ASSERT(b.recheck_bh_caps.max_h > 0.0f, "the bound is 0.74 of the cold gas left");
   TEST_ASSERT(b.recheck_bh_caps.h2_cap_binds == 0, "H2gas 0 lies below the bound");
   TEST_ASSERT(b.recheck_bh_caps.h1_cap_binds == 1,
               "the refreshed H1gas lies above the bound the accretion lowered");
@@ -2558,7 +2557,7 @@ int test_recheck_reaches_history_bins(void) {
 /** @brief SAGE26's merger burst stars from ColdGas 1 */
 static __attribute__((noinline)) double cgm_merger_burst_stars(double mass_ratio) {
   volatile double ratio = mass_ratio;
-  volatile float cold_gas = 1.0f;
+  volatile double cold_gas = 1.0;
   return 0.56 * pow(ratio, 0.7) * cold_gas;
 }
 
@@ -2666,15 +2665,15 @@ int test_cgm_burst_recheck_sites(void) {
     static struct Halo central, host;
     static struct GalaxyData central_gal, gal;
     setup_test_galaxy(&central, &central_gal, 0, 120.0, 220.0, 4.0, 0.08, 6.0, 1.5, 40.0, 0.8);
-    central_gal.CGMgas = 40.0f;
-    central_gal.MetalsCGMgas = 0.8f;
+    central_gal.CGMgas = 40.0;
+    central_gal.MetalsCGMgas = 0.8;
     central_gal.Regime = runs[r].central_regime;
     setup_test_galaxy(&host, &gal, 1, 30.0, 140.0, 8.0, 0.16, 5.0, 1.0, 5.0, 0.1);
     host.Vmax = 50.0f;
     gal.DiskScaleRadius = 0.001f;
     gal.BlackHoleMass = 0.05f;
-    gal.CGMgas = 5.0f;
-    gal.MetalsCGMgas = 0.1f;
+    gal.CGMgas = 5.0;
+    gal.MetalsCGMgas = 0.1;
     gal.Regime = runs[r].host_regime;
     struct ModuleContext ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -2713,15 +2712,15 @@ int test_cgm_burst_recheck_sites(void) {
     ROW_ASSERT(b.recheck_wind.reservoir_cgm == host_cgm &&
                    isnan(host_cgm ? b.recheck_wind.hot_gas_energy : b.recheck_wind.cgm_gas_energy),
                name, "the recheck's wind routes by the host's Regime");
-    const float central_unselected_gas = central_cgm ? central_gal.HotGas : central_gal.CGMgas;
-    const float central_unselected_metals =
+    const double central_unselected_gas = central_cgm ? central_gal.HotGas : central_gal.CGMgas;
+    const double central_unselected_metals =
         central_cgm ? central_gal.MetalsHotGas : central_gal.MetalsCGMgas;
-    const float host_unselected_gas = host_cgm ? gal.HotGas : gal.CGMgas;
-    const float host_unselected_metals = host_cgm ? gal.MetalsHotGas : gal.MetalsCGMgas;
+    const double host_unselected_gas = host_cgm ? gal.HotGas : gal.CGMgas;
+    const double host_unselected_metals = host_cgm ? gal.MetalsHotGas : gal.MetalsCGMgas;
     /* both of the host's pairs entered as 5 / 0.1, both of the central's as 40 / 0.8 */
-    ROW_ASSERT(central_unselected_gas == 40.0f && central_unselected_metals == 0.8f, name,
+    ROW_ASSERT(central_unselected_gas == 40.0 && central_unselected_metals == 0.8, name,
                "the central's unselected pair is unchanged");
-    ROW_ASSERT(host_unselected_gas == 5.0f && host_unselected_metals == 0.1f, name,
+    ROW_ASSERT(host_unselected_gas == 5.0 && host_unselected_metals == 0.1, name,
                "the host's pair its wind does not select is unchanged");
   }
   return TEST_PASS;
@@ -2767,9 +2766,9 @@ int test_ffb_target_merger_continuation(void) {
               "the central's end state is the same for both targets");
 
   /* The merger acted: the burst formed stars, the black hole grew */
-  TEST_ASSERT(ffb_target.StellarMass > (float)MINOR_TARGET_STELLAR,
+  TEST_ASSERT(ffb_target.StellarMass > MINOR_TARGET_STELLAR,
               "the burst formed stars on the FFB target");
-  TEST_ASSERT(ffb_target.BlackHoleMass > (float)MINOR_TARGET_BLACK_HOLE,
+  TEST_ASSERT(ffb_target.BlackHoleMass > MINOR_TARGET_BLACK_HOLE,
               "the black hole grew on the FFB target");
 
   /* The baryons of the closed target-and-central system are conserved */

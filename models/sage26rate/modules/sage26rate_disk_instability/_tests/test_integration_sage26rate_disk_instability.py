@@ -13,7 +13,7 @@ zeros, so no case runs it that way. The run is configured once and shared by the
 Test cases:
   - test_property_values_physical: the run reports no memory leak; unstable disks occur (some rows
     hold a bulge), and every row's BulgeMass and MetalsBulgeMass are non-negative, BulgeMass at
-    most StellarMass and MetalsBulgeMass within float rounding of MetalsStellarMass
+    most StellarMass and MetalsBulgeMass within double rounding of MetalsStellarMass
 
 UnstableDiskGasFraction is an internal hand-off to the downstream modules (not an output
 property), so the instability's gas branch is asserted in the C unit tests.
@@ -90,9 +90,9 @@ SUPPLY_PARAMS = {
 }
 
 
-# Largest excess of MetalsBulgeMass over MetalsStellarMass, in units of ColdGas + StellarMass:
-# twice the float32 rounding of the disk mass (2^-23)
-METALS_EXCESS_SCALE = 2.0**-22
+# Allowance for MetalsBulgeMass above MetalsStellarMass, in units of ColdGas + StellarMass: 16
+# double roundings (u = 2^-53), derived in test_property_values_physical
+METALS_EXCESS_SCALE = 2.0**-49
 
 
 def supply_run():
@@ -112,39 +112,42 @@ def test_property_values_physical():
     no mergers), so BulgeMass <= StellarMass holds exactly on every row.
 
     The transfer itself is not capped (the SAGE parity marker on the transfer in
-    sage_disk_instability_physics.h): the disk mass ColdGas + (StellarMass - BulgeMass) is summed
-    in float, unstable_stars follows from it, and its metals go straight into the float
-    MetalsBulgeMass with no clamp. The one float32 rounding of the disk mass can so leave
-    MetalsBulgeMass above MetalsStellarMass by about 2^-24 of (ColdGas + StellarMass) times the
-    stars' metallicity, which is at most 1. The bound is therefore
-    METALS_EXCESS_SCALE * (ColdGas + StellarMass), 2^-22. A disk with no stars transfers exactly
-    nothing, so a row with StellarMass = 0 has no allowance; a wrong transfer would exceed the
-    bound by orders of magnitude.
+    sage_disk_instability_physics.h), and MetalsBulgeMass has no clamp, so the double roundings
+    of one transfer can leave it above MetalsStellarMass. With u = 2^-53: the disk stars
+    StellarMass - BulgeMass and the disk mass ColdGas + stars round once each, and so do the gas
+    fraction, its complement and the product with disk mass - mcrit (mcrit >= 0), so the moved
+    stars exceed the disk's stars by at most u (2 ColdGas + 5 StellarMass). Their metallicity (a
+    difference and a quotient, at most 1) and the fused addition to MetalsBulgeMass add at most
+    4 u StellarMass, about 9 u (ColdGas + StellarMass) together. The excess does not build up: a
+    disk whose metals are not positive moves none, and one whose metals are positive starts
+    below MetalsStellarMass again. The bound is METALS_EXCESS_SCALE * (ColdGas + StellarMass),
+    16 u, on the row as written. A disk with no stars transfers exactly nothing, so a row with
+    StellarMass = 0 has no allowance.
     """
     run = supply_run()
     assert check_no_memory_leaks(run.stdout, run.stderr), "Should not have memory leaks"
     halos, _metadata = load_binary_halos(run.output_dir / "model_z0.000_0")
     assert len(halos) > 0, "Should have output halos"
 
-    bulge = np.asarray(halos["BulgeMass"], dtype=np.float32)
-    metals_bulge = np.asarray(halos["MetalsBulgeMass"], dtype=np.float32)
+    bulge = np.asarray(halos["BulgeMass"], dtype=np.float64)
+    metals_bulge = np.asarray(halos["MetalsBulgeMass"], dtype=np.float64)
     print(f"  {int(np.sum(bulge > 0))} of {len(halos)} rows hold a bulge")
     assert np.sum(bulge > 0) > 0, "unstable disks should move stars to the bulge on some rows"
     assert np.sum(metals_bulge > 0) > 0, "the moved stars should carry metals to the bulge"
 
-    stellar_mass = np.asarray(halos["StellarMass"], dtype=np.float32)
-    disk_scale = np.float32(METALS_EXCESS_SCALE) * (
-        np.asarray(halos["ColdGas"], dtype=np.float32) + stellar_mass
+    stellar_mass = np.asarray(halos["StellarMass"], dtype=np.float64)
+    disk_scale = METALS_EXCESS_SCALE * (
+        np.asarray(halos["ColdGas"], dtype=np.float64) + stellar_mass
     )
     disk_scale[stellar_mass == 0] = 0  # no stars, no transfer, no rounding
 
     assert (bulge >= 0).all(), "BulgeMass should be >= 0"
     assert (bulge <= stellar_mass).all(), "BulgeMass should not exceed StellarMass"
     assert (metals_bulge >= 0).all(), "MetalsBulgeMass should be >= 0"
-    metals_stellar = np.asarray(halos["MetalsStellarMass"], dtype=np.float32)
+    metals_stellar = np.asarray(halos["MetalsStellarMass"], dtype=np.float64)
     assert (
         metals_bulge <= metals_stellar + disk_scale
-    ).all(), "MetalsBulgeMass should exceed MetalsStellarMass by at most 2^-22 of the disk scale"
+    ).all(), "MetalsBulgeMass should exceed MetalsStellarMass by at most 2^-49 of the disk scale"
 
 
 def main():
