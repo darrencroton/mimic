@@ -1,0 +1,31 @@
+module:
+  name: sage26rate_determine_regime
+  description: >-
+    Classifies every Type 0 row of the FoF group as CGM regime (0) or hot-halo regime (1) from its
+    Mvir against the Dekel & Birnboim (2006) shock mass MShockMsun, with SAGE26's sigmoid of
+    width 0.1 dex realised against the galaxy's own RegimeDraw, which the module sets the first
+    time it sees the row (halo_uniform of MostBoundID, the snapshot and stream 2, in
+    shared/sage_regime_draws.h); satellites and orphans keep their Regime; runs only with
+    CGMrecipeOn 1 and writes nothing with CGMrecipeOn 0
+
+  supported_processing_modes: [process_full_halo]
+
+  dependencies:
+    properties:
+      - Type            # read: only Type 0 rows are classified
+      - Mvir            # read
+      - MostBoundID     # read: the halo key of the first-sighting draw
+      - UniqueGalaxyID  # read: names the row in the error log when its draw is unset
+      - RegimeDraw      # read, and written once when still unset (CGMrecipeOn 1 only)
+      - Regime          # written (CGMrecipeOn 1 only)
+    parameters:
+      - CGMrecipeOn     # required: 0 (no classification) or 1
+      - MShockMsun      # required: shock mass in physical Msun, positive and finite
+
+  tests:
+    unit: _tests/test_unit_sage26rate_determine_regime.c
+    integration: _tests/test_integration_sage26rate_determine_regime.py
+    scientific: []
+
+  docs:
+    physics: README.md

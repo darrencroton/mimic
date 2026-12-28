@@ -1,0 +1,26 @@
+module:
+  name: sage26rate_reionization
+  description: >-
+    Calculates per-galaxy reionization suppression factor using Gnedin (2000) model; sets
+    HaloBaryonFraction for each galaxy using its own Mvir
+
+  supported_processing_modes: [process_full_halo]
+
+  dependencies:
+    properties:
+      - Type
+      - Mvir
+      - HaloBaryonFraction
+    parameters:
+      - ReionizationOn    # required: 1 (to switch reionization off, remove this module with ReionizationOn, Reionization_z0 and Reionization_zr)
+      - GlobalBaryonFraction
+      - Reionization_z0   # required: finite, > -1, above Reionization_zr
+      - Reionization_zr   # required: finite, > -1, below Reionization_z0
+
+  tests:
+    unit: _tests/test_unit_sage26rate_reionization.c
+    integration: _tests/test_integration_sage26rate_reionization.py
+    scientific: []
+
+  docs:
+    physics: README.md
