@@ -1,6 +1,6 @@
 /**
  * @file    sage_merger_ops.h
- * @brief   Live-target baryon transfer helpers for SAGE merger/disruption parity
+ * @brief   Mass ratio and baryon transfers of a merger and a disruption
  *
  * These helpers operate on already-resolved live target galaxies. They do not
  * clear the source galaxy; the caller owns source Type changes and event routing.

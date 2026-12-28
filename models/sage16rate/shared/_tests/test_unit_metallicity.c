@@ -13,7 +13,7 @@
  *     zero or negative metals, both zero, both negative). Ratios are compared exactly: the
  *     expected value is the double quotient written out from the row's own inputs.
  *   - test_remove_gas: mimic_remove_gas takes the metals that go with the gas, all of them when
- *     the gas leaves entirely, and leaves nothing negative
+ *     the gas leaves entirely and they are within it, and leaves nothing negative
  *   - test_add_carried_metals: mimic_add_carried_metals fills a reservoir up to its gas and returns
  *     the rest
  */
@@ -77,7 +77,7 @@ int test_metallicity_table(void) {
  * @test    test_remove_gas
  * @brief   Gas leaves at the reservoir's metallicity and nothing negative stays behind
  *
- * The first rows are binary fractions, so exact. 0.11 in 0.3 is a pair whose metals a plain
+ * The first rows are binary fractions, so exact. 0.19 in 0.3 is a pair whose metals a plain
  * subtraction of (M / G) * G leaves below zero.
  */
 int test_remove_gas(void) {
@@ -88,13 +88,18 @@ int test_remove_gas(void) {
   } rows[] = {
       {"half the gas takes half the metals", 4.0, 1.0, 2.0, 2.0, 0.5, 0.5},
       {"nothing removed changes nothing", 4.0, 1.0, 0.0, 4.0, 1.0, 0.0},
-      {"all the gas takes all the metals", 0.3, 0.11, 0.3, 0.0, 0.0, 0.11},
-      {"an amount that rounds above the gas empties it", 0.3, 0.11, 0x1.3333333333334p-2, 0.0, 0.0,
-       0.11},
+      {"all the gas takes all the metals", 0.3, 0.19, 0.3, 0.0, 0.0, 0.19},
+      {"an amount that rounds above the gas empties it", 0.3, 0.19, 0x1.3333333333334p-2, 0.0, 0.0,
+       0.19},
       {"metal-free gas takes no metals", 4.0, 0.0, 4.0, 0.0, 0.0, 0.0},
       {"metals beyond the gas do not leave with it", 1.0, 3.0, 1.0, 0.0, 2.0, 1.0},
       {"an empty reservoir stays empty", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
   };
+
+  const double metallicity = 0.19 / 0.3;
+  const volatile double share = metallicity * 0.3;
+  TEST_ASSERT(0.19 - share < 0.0 && fma(-metallicity, 0.3, 0.19) < 0.0,
+              "a plain subtraction must round below zero, fused or not");
 
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     double gas = rows[i].gas;

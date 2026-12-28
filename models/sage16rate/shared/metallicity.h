@@ -53,8 +53,9 @@ static inline double mimic_get_metallicity(double gas, double metals) {
 /**
  * @brief Take gas out of a reservoir together with its share of the metals
  *
- * The gas leaves at the reservoir's metallicity, and gas that leaves entirely takes all of its
- * metals. A subtraction that rounds below zero leaves zero.
+ * The gas leaves at the reservoir's metallicity, which is at most 1. Gas that leaves entirely takes
+ * all of the metals when they are within the gas; metals beyond the gas stay behind. A subtraction
+ * that rounds below zero leaves zero.
  *
  * @param gas     Gas mass of the reservoir, reduced by @p amount
  * @param metals  Metal mass of the reservoir, reduced by the returned mass

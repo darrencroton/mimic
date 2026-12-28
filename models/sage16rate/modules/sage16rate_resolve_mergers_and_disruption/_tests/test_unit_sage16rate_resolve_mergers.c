@@ -22,6 +22,8 @@
  *     satellite with a black hole keep the group's baryons and metals, and leave a valid state
  *   - test_orphan_of_a_consumed_satellite: an orphan whose own satellite is consumed, in the same
  *     pass or in an earlier substep, reaches the central, by a merger and by a disruption
+ *   - test_orphan_of_a_live_satellite: an orphan whose own satellite stays goes to that satellite,
+ *     by a merger and by a disruption, and the central is untouched
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -397,6 +399,78 @@ int test_orphan_of_a_consumed_satellite(void) {
   return TEST_PASS;
 }
 
+/** Whether a galaxy holds the wanted state, each part to 1e-12 relative */
+static int holds(const struct GalaxyData *g, const struct State *want) {
+  return conserved(g->HotGas, want->hot) && conserved(g->ColdGas, want->cold) &&
+         conserved(g->EjectedGas, want->ejected) && conserved(g->StellarMass, want->stellar) &&
+         conserved(g->BlackHoleMass, want->black_hole) && conserved(g->ICS, want->ics) &&
+         conserved(g->MetalsHotGas, want->metals_hot) &&
+         conserved(g->MetalsColdGas, want->metals_cold) &&
+         conserved(g->MetalsEjectedGas, want->metals_ejected) &&
+         conserved(g->MetalsStellarMass, want->metals_stellar) &&
+         conserved(g->MetalsICS, want->metals_ics) && conserved(g->BulgeMass, want->bulge) &&
+         conserved(g->MetalsBulgeMass, want->metals_bulge);
+}
+
+/**
+ * @test    test_orphan_of_a_live_satellite
+ * @brief   An orphan whose own satellite stays goes to that satellite, not to the FoF central
+ *
+ * The group is that of test_orphan_of_a_consumed_satellite with a satellite that stays. The wanted
+ * states are the satellite's reservoirs plus the orphan's, by hand. A merger adds each reservoir
+ * to its own kind and the orphan's stars to the bulge as well (the mass ratio, 0.60 / 1.71 = 0.35,
+ * is minor at the threshold of 0.5). A disruption adds the orphan's cold and hot gas to the hot
+ * gas and its stars to the ICS. Both hand over the black hole, 0.0037 + 0.0023.
+ */
+int test_orphan_of_a_live_satellite(void) {
+  static const struct {
+    const char *name;
+    float orphan_merg_time;
+    struct State satellite;
+  } rows[] = {{"orphan merges",
+               MERGES,
+               {0.437, 0.54, 0.249, 1.77, 0.006, 0.0861, 0.00503, 0.0086, 0.00147, 0.0379, 0.001341,
+                0.70, 0.0148}},
+              {"orphan disrupted",
+               DISRUPTED,
+               {0.567, 0.41, 0.249, 1.3, 0.006, 0.5561, 0.00693, 0.0067, 0.00147, 0.029, 0.010241,
+                0.23, 0.0059}}};
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct Halo halos[3];
+    struct GalaxyData gal[3];
+    place_in_group(&halos[0], &gal[0], 0, 0, 0.0f, &GROUP_CENTRAL);
+    place_in_group(&halos[1], &gal[1], 1, 1, STAYS, &GROUP_SATELLITE);
+    place_in_group(&halos[2], &gal[2], 2, 1, rows[r].orphan_merg_time, &GROUP_ORPHAN);
+    const struct GalaxyData central_before = gal[0];
+    const double baryons = live_baryons(halos, 3);
+    const double metals = live_metals(halos, 3);
+
+    const int rc = run_pass(halos, 3, 0.5);
+
+    const int row_ok =
+        rc == 0 && halos[1].Type == 1 && halos[2].Type == 3 && holds(&gal[1], &rows[r].satellite) &&
+        memcmp(&gal[0], &central_before, sizeof(central_before)) == 0 &&
+        conserved(live_baryons(halos, 3), baryons) && conserved(live_metals(halos, 3), metals) &&
+        nothing_negative(&gal[1]) && tracers_within_parents(&gal[1]) && bulge_within_stars(&gal[1]);
+    if (!row_ok) {
+      fprintf(stderr,
+              "  row '%s': rc %d, Types %d %d, satellite HotGas %.9g StellarMass %.9g ICS %.9g "
+              "BlackHoleMass %.9g, central untouched %d, baryons %.17g -> %.17g\n",
+              rows[r].name, rc, halos[1].Type, halos[2].Type, gal[1].HotGas, gal[1].StellarMass,
+              gal[1].ICS, gal[1].BlackHoleMass,
+              memcmp(&gal[0], &central_before, sizeof(central_before)) == 0, baryons,
+              live_baryons(halos, 3));
+      ok = 0;
+    }
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok,
+              "the orphan's mass must reach its own live satellite and leave the central alone");
+  return TEST_PASS;
+}
+
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
@@ -409,6 +483,7 @@ int main(void) {
   TEST_RUN(test_pass_end_state);
   TEST_RUN(test_events_conserve_the_group);
   TEST_RUN(test_orphan_of_a_consumed_satellite);
+  TEST_RUN(test_orphan_of_a_live_satellite);
 
   TEST_SUMMARY();
   return TEST_RESULT();

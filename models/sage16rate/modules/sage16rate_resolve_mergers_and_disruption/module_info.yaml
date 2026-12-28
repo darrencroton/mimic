@@ -1,7 +1,7 @@
 module:
   name: sage16rate_resolve_mergers_and_disruption
   description: >-
-    Single-pass SAGE merger/disruption handler with immediate live-target mutation and merger event
+    Single-pass merger/disruption handler with immediate live-target mutation and merger event
     emission
 
   supported_processing_modes: [process_full_halo]
