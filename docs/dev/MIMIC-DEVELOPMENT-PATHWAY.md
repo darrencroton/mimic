@@ -1,7 +1,7 @@
 # Mimic Development Pathway
 
 **Purpose:** The entry point for the work still to do: the goal, what is next, and what remains, in order.
-**Status:** Active · last revised 2026-12-27 · v1.8 is released; **Phase 5, the three results, is next**, starting with Result 3.
+**Status:** Active · last revised 2026-12-28 · v1.8 is released; **Phase 5, the three results, is next**, starting with Result 3.
 
 Finished work is not described here. What Mimic is and does is in the guides, the package READMEs and `CHANGELOG.md`; how it got there is in git history and, on the owner's machines, `archive/dev-plans/`.
 
@@ -47,13 +47,13 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 | Result | How it is run | Size |
 |---|---|---|
-| 3, first | A campaign on v1.8, in gated milestones; the fork's go or no-go is the owner's | Weeks |
+| 3, first | A campaign on v1.8's source (`cfe701ce`), `r3-recalibration`; the owner is asked only if a fork misses its conditions or a limit is reached | About two weeks |
 | 2, second | A session runs one command, from the definition. No campaign: it makes the existing ladder again on the final version | About a day |
 | 1, last | A session runs one command on each machine, from the definition. No campaign. The owner runs the MacBook Pro's half, and each machine is otherwise idle | One command per machine |
 
-They run one after the other, each starting from a checkout of a release tag and not from `main`, which moves on. **The final version** is v1.8 if Result 3 changes nothing in Mimic, and otherwise the release that closes it (v1.8.1), tagged before Results 2 and 1 start; the paper describes and cites that version. If the core changes while Result 3 runs, the identity gates show that its earlier milestones still stand. The benchmark is last because those gates compare galaxies, not time or memory, so only a run on the final version gives timings the paper can cite. The owner may start the ladder earlier, on a tag made once the fork is built and the core has settled, but never beside Result 3's timed runs; the identity gates must then show that the final version gives the same galaxies.
+They run one after the other, each starting from a pinned commit and not from `main`, which moves on: Result 3 from `cfe701ce`, Results 2 and 1 from a release tag. **The final version** is v1.8 if Result 3 changes nothing in Mimic, and otherwise the release that closes it, tagged before Results 2 and 1 start; the paper describes and cites that version. If the core changes while Result 3 runs, the identity gates show that its earlier milestones still stand. The benchmark is last because those gates compare galaxies, not time or memory, so only a run on the final version gives timings the paper can cite. The owner may start the ladder earlier, on a tag made once the fork is built and the core has settled, but never beside Result 3's timed runs; the identity gates must then show that the final version gives the same galaxies.
 
-**Result 3 opens with its brief and one small rehearsal.** The dossier goes under `campaigns/` on the Mac Studio (a link that git ignores: the dossiers are outside this repository), with a brief, a launcher and an owner's page, pinned to the release commit and to `campaign-policy.json`. [What a campaign brief carries](MIMIC-PAPER-RESULTS-PLAN.md#what-a-campaign-brief-carries) lists the rules earlier campaigns paid for. The rehearsal takes the calibration over a range of substeps, the one part that has never run from end to end, through on mini-Millennium with small sets, from launch to a table in the form the paper reads. The campaign starts when the dossier passes `campaign-preflight --owner`, the external panel has reviewed it, the rehearsal has passed and the owner says so. A campaign's own seats read their dossier and never this directory.
+**Result 3 opens with its brief, and its campaign with one small rehearsal.** The dossier goes under `campaigns/` on the Mac Studio (a link that git ignores: the dossiers are outside this repository), with a brief, a launcher and an owner's page, pinned to a named commit of `main` and to `campaign-policy.json`. That commit is `cfe701ce` (owner, 2026-12-28): v1.8 with later fixes to a spec's store entry, the baseline's record and documents, and no change to the source, the models or the simulations. [What a campaign brief carries](MIMIC-PAPER-RESULTS-PLAN.md#what-a-campaign-brief-carries) lists the rules earlier campaigns paid for. The rehearsal is the campaign's first node. It takes the calibration over a range of substeps, the one part that has never run from end to end, through on mini-Millennium with small sets, from launch to a table in the form the paper reads. The campaign starts when the dossier passes `campaign-preflight --owner`, the external panel has reviewed it and the owner says so. A campaign's own seats read their dossier and never this directory.
 
 ### Phase 6: The paper
 
@@ -69,15 +69,15 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 | Capabilities first, then v1.8, then the results | 2026-12-26 |
 | The results run in the order 3, 2, 1, with Results 2 and 1 on the final version | 2026-12-27 |
 | `sage26` stays at SAGE26 v1.1.2 and does not follow later releases: it represents SAGE26 Paper I, not the dust, DarkSAGE and spectra work since. On mini-Uchuu both packages run Paper I's parameters (baryon fraction 0.15) | 2026-12-27 |
-| No throwaway trial of the rate mode: Result 3's fourth milestone writes the same laws and keeps them, and a gap it finds in the core becomes v1.8.1 | 2026-12-27 |
+| No throwaway trial of the rate mode: Result 3's third milestone writes the laws and keeps them, and a gap it finds in the core is fixed in the release that closes Result 3 | 2026-12-27 |
 | Only Result 3 is a campaign, with one brief and one small rehearsal. Results 1 and 2 are run once, on the final version, from their definitions | 2026-12-27 |
 | Result 1 covers four boxes and includes `sage26` | 2026-12-26 |
-| Result 3's prerequisites are its campaign's first milestone, behind a hard gate; they no longer have to be met before its brief is frozen | 2026-12-26 |
+| Result 3 is a demonstration of the toolkit and does the least that gives the paper an honest version of each figure. A fit is equivalent when it is roughly as good as the shipped model's. This replaces the hard gate on the instrument | 2026-12-28 |
 | The rate mode gains a transfer out of the central; the fork's physics is not changed to avoid it | 2026-12-26 |
 | Discrete modules clamp their own negative rounding residues; the core keeps refusing them | 2026-12-26 |
-| `sage26rate` is optional and never holds up the paper | 2026-12-26 |
-| A fork lives on a tagged branch the paper can cite. It is not part of v1.8 and is not released as a published model | 2026-12-26 |
-| Compute limits are set for each milestone after its cost pilot | 2026-12-26 |
+| `sage26rate` is in the Result 3 campaign, last, and never holds up the paper | 2026-12-28 |
+| The forks ship on `main`, in the release that closes Result 3, as worked examples of the rate mode and not as published models | 2026-12-28 |
+| Compute limits are set for the Result 3 campaign as a whole, in its brief | 2026-12-28 |
 | The owner writes no standard of a fit in advance. The Campaign Manager records its own before its runs and never loosens it, and the owner judges it with the results | 2026-12-17 |
 | A refused fork is a result the paper reports | 2026-11-23 |
 

@@ -7,7 +7,7 @@
 |---|---|---|
 | [1. The benchmark](#result-1-the-benchmark) | Ready: the matrix has run through `mpirun`, and `sage26` peaks at 3.3 GB on whole micro-Uchuu under the horizontal driver | None. Every `benchmarks/matrix_*` directory is a test from before the wall-time fix `f71608c2` and cannot be cited |
 | [2. The module ladder](#result-2-the-module-ladder) | Ready | A complete set from 2026-12-24, made before v1.8 and not yet read into the paper |
-| [3. Recalibration](#result-3-recalibration-when-the-numerics-change) | The core changes and the definitions are in; the campaign's first milestone makes the instrument precise enough | The `sage16` baseline at 10 substeps only |
+| [3. Recalibration](#result-3-recalibration-when-the-numerics-change) | The core changes and the definitions are in; the campaign `r3-recalibration` is drafted | The `sage16` baseline at 10 substeps only |
 
 *Phase G* below is the campaign `phase-g` (December 2026), which measured the floors, calibrated `sage16` at 10 substeps and made the present ladder tables. Its dossier is `campaigns/phase-g` on the Mac Studio.
 
@@ -83,60 +83,54 @@ With serial and one MPI count that is 48 runs on each machine.
 
 ## Result 3: Recalibration When the Numerics Change
 
-**Question.** How far must the calibrated parameters move to keep the same fit to the observations when the numerics change?
+**Question.** When a model's numerics change, how do its calibrated parameters move while its fit to the observations stays equivalent?
 
-- **(a)** The model integrated as coupled rate equations, in the fork `sage16rate` and, if wanted, `sage26rate`. Each fork is compared with its parent in two ways of equal weight: calibration against calibration, and against the parent's published results.
-- **(b)** The time step, from 1 to 200 substeps, with the shipped 10 marked: the convergence curve at fixed parameters, and the parameters the same fit requires at each step count. This comes first, because it needs no fork.
-- **(c)** Both together: the fork against its own substep count.
+**What it is for (owner, 2026-12-28).** The paper presents Mimic as a toolkit and a workflow. This result demonstrates both on `sage16` and `sage26`; it is not a precise measurement of either, and the campaign does the least that gives an honest version of each figure. *Equivalent* is roughly as good as the model fits as shipped. A shortcoming that would take days to remove goes into the paper's discussion.
+
+- **(a)** Each model integrated as coupled rate equations: `sage16rate`, then `sage26rate`, each calibrated once against the observations and set beside its parent.
+- **(b)** The time step, from 1 to 200 substeps, with the shipped 10 marked: the convergence curve at fixed parameters, and the parameters and fits at 1, 5, 10, 50 and 200. This comes first, because it needs no fork.
+- **(c)** Both together: the fork's convergence curve against its own segment count, beside its parent's.
 
 The fit is to the z = 0 stellar mass function. Mass functions at higher redshift, the star formation history and the black hole relation are held back as checks.
 
 ### Milestones
 
-Each banks a result the paper can use alone. The campaign stops at a gate that does not pass.
+The campaign is `r3-recalibration`, and its brief is the contract. Each milestone banks a result the paper can use alone.
 
 | # | Milestone | Ends with |
 |---|---|---|
-| 1 | **The instrument made fit for this measurement** (below) | **A hard gate:** no Result 3 measurement is made until every item passes |
-| 2 | Cost pilots at 1, 10 and 200 substeps, and a reproducible measurement of how far the shipped `sage16` is from converged | A compute limit for each later milestone, set by the owner |
-| 3 | The time step for `sage16`, then for `sage26` | Result 3(b), complete without a fork |
-| 4 | The case for `sage16rate`: its rate laws on mini-Millennium, with the check that they have no side effects, and their cost and memory | **The owner's go or no-go** |
-| 5 | The fork built | Convergence and module-order independence shown |
-| 6 | The fork calibrated and compared | Results 3(a) and 3(c) for `sage16` |
-| 7 | `sage26rate`, optional | The same for `sage26`, or a follow-on campaign |
+| 1 | The time step for `sage16`, after a rehearsal of the whole chain on mini-Millennium; the convergence curves of both models | Result 3(b) for `sage16` |
+| 2 | The time step for `sage26` | Result 3(b) for `sage26` |
+| 3 | `sage16rate` built as the worked example of the rate mode: every natural rate a law, the events discrete, with a guide | Convergence, conservation and module-order independence shown; result 3(c) |
+| 4 | `sage16rate` calibrated | Result 3(a) for `sage16` |
+| 5 | `sage26rate` built | As milestone 3, for `sage26` |
+| 6 | `sage26rate` calibrated | Result 3(a) for `sage26`. Milestones 5 and 6 never hold up the paper |
 
-**Milestone 1, item by item.**
-1. **Refine the emulator inside the fitted region** until its error there is below the floor. It is now about 2.3 times the floor (median 0.075 dex) and supplies about 79% of the posterior variance, so a shift of a few hundredths of a dex would be hidden. Look hardest at low `SfrEfficiency`, where the 13 wrongly excluded held-out runs concentrate (p = 0.002). Report the in-region emulator variance with the baseline.
-2. **Run a fresh, blind planted control:** a new point and seed, distinct posterior seeds, and truths never shown to any seat. Phase G's was not blind.
-3. **Keep the validation limit fixed in advance.** The range specs state it: 0.075 on 512 held-out runs, with its pass probabilities. When the signed calibration used it, it had been set after the result, on 256 runs.
-4. **Recompute the baseline posterior** on the present sampler (`posterior.json` format 4).
-5. **Use the planted-control rules for a range of substeps** (`sage16-substeps-plant-rule.yaml`, `sage26-millennium-plant-rule.yaml`): one point at 1 substep and one at 200, with containment judged at 99.74%. The rule signed first covers 10 substeps only.
-
-The evidence behind this list and the reading rules is phase G's post-campaign review, `docs/post-campaign-review.md` in its dossier (sections 4.3 and 7.2).
+**Left out on purpose, each a sentence in the discussion:** an emulator more precise than the floor (its error is about 0.07 dex, reported and not gated); a planted control over the range of substeps; the repeat against Driver et al. (2022), which needs no new runs and can be added later; a calibration of the fork against its parent's published population, replaced by an overlay; and a split of a fork's shift between numerics and rewritten laws.
 
 ### The baseline it starts from
 
 - **Parameters:** `bench/calibrations/sage16-millennium-ss10-r3.yaml`, `sage16` at 10 substeps on Millennium tree files 0 to 7. It agrees with Baldry et al. (2008) by the standard recorded before its runs, with a validation limit loosened after the result was seen.
 - **Frozen definitions:** the fits, check and ranges in `bench/mimic-bench/specs/` and the packages' `parameter_ranges.yaml`. The campaign never changes its own target.
 - **Floors (`sigma_disc`), in dex, for `sage16` and `sage26`:** `smf_z0` 0.032638 and 0.032282, `smf_z0_driver` 0.032657 and 0.032316, `smf_z1p25` 0.060957 and 0.060836, `smf_z2p25` 0.128389 and 0.065393, `sfrd` 0.039639 and 0.039231, `bhbm_z0` 0 for both. At z = 2.25 `sage26`'s partial-box offset is lost in counting noise and entered as 0, while `sage16`'s rests on one point with 6 galaxies, so compare the two models there in dex and never by pass or fail. The floors leave out the substep residual, because that is what this result measures.
-- **`sage26` has no baseline calibration yet;** Milestone 3 makes it at 10 substeps. Its range spec, fits, check and plant rule are the `specs/sage26-millennium-*` files. The owner signed the two fits, the check and the plant rule on 2026-12-27, with `sage16-substeps-plant-rule.yaml`. The measurements behind the floors, the identifiable parameters and the prices below are in `archive/dev-plans/BENCH-DEFINITION-MEASUREMENTS.md`.
+- **`sage26` has no baseline calibration yet;** Milestone 2 makes it at 10 substeps. Its range spec, fits, check and plant rule are the `specs/sage26-millennium-*` files. The owner signed the two fits, the check and the plant rule on 2026-12-27, with `sage16-substeps-plant-rule.yaml`. The measurements behind the floors, the identifiable parameters and the prices below are in `archive/dev-plans/BENCH-DEFINITION-MEASUREMENTS.md`.
 
 ### Rules for reading the results
 
 - The baseline already fails three of the four held-back checks (`smf_z1p25`, `smf_z2p25`, `bhbm_z0`), and so does the shipped `sage16`. The check is read as a change from that.
 - Only 8 parameters are constrained. `FracZleaveDisk`, `ThresholdMajorMerger` and `ThresholdSatDisruption` have no effect on the z = 0 mass function. Say so up front.
 - The floors were measured at 10 substeps. That they hold at other counts is an assumption, stated as one. Their estimators' known weaknesses are recorded and stay frozen.
-- The comparison is repeated against Driver et al. (2022) as a test of the choice of target. Its wider region partly reflects 9 bins against Baldry's 23.
+- A repeat against Driver et al. (2022), if made later, tests the choice of target. Its wider region partly reflects 9 bins against Baldry's 23.
 - `sage26`'s substep axis uses one fixed-scheme template, with the count set by the spec. Its shipped dynamic scheme gives 10 substeps except where a tree link skips a snapshot.
 - Each model keeps its shipped module order. Order dependence, if measured, is a separate result.
-- **Attribution is the largest scientific risk.** A fork's shift mixes the change of numerics with re-derived physics. The parent at a converged step count is the numerics-only reference, and each change of physics gets its own ablation.
+- **Attribution is the largest scientific risk.** A fork's shift mixes the change of numerics with re-derived physics. The campaign does not split the two, and the paper says so.
 - Mode-loss flags from early sampler resets are expected (7 to 10 were measured). If thin lobes stop the posteriors converging, a sampler redesign is considered on that evidence only: more walkers (104 or above), density-weighted resets and leave-one-walker-out diagnostics first.
 
 ### Data, figures and practical notes
 
-**Data.** The run store; a region, posterior and benchmark for each step count and model; the convergence tables; the fork's tagged branch.
+**Data.** The run store; a region, posterior and twenty real runs for each step count and model, with benchmarks at some; the convergence tables; the two fork packages.
 
-**In the paper.** The convergence curve; each parameter against step count with its allowed region; the parent's and the fork's regions side by side. Sections 9 and 10.
+**In the paper.** The convergence curve; each parameter against step count with its allowed region; each model beside its rate version. Sections 9 and 10.
 
 **Practical.**
 - **Run times on the Mac Studio,** Millennium files 0 to 7, one run alone at 1, 10 and 200 substeps: `sage16` 4.8, 17 and 274 s; `sage26` 21, 86 and 1,420 s. At eight workers the range design and held-out set (3,072 runs) are priced at 5.6 hours for `sage16` and 29.4 for `sage26`, from 128-run pilots in which no run failed (2026-12-26). A whole-box `sage26` run at 10 substeps takes just under 2 hours with three at once.
