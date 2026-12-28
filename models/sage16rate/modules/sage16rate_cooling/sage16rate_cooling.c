@@ -44,6 +44,9 @@
  *     b               mass kept from cooling per mass accreted [dimensionless]
  *     A               accretion rate of the black hole [1e10 Msun/h per time]
  *     Bondi           Bondi rate, from gas that cools as fast as it falls in [1e10 Msun/h per time]
+ *     2.5 pi, 0.375, 0.6   numerical factors of the parent's form of the Bondi rate. Its source
+ *                     gives the rate as 4 pi G^2 BlackHole^2 rho / c_s^3, for gas of density rho
+ *                     and sound speed c_s, and does not derive the factors [dimensionless]
  *     Eddington       rate that powers the Eddington luminosity, 1.3e38 erg/s per Msun of black
  *                     hole, at an efficiency of 0.1 [1e10 Msun/h per time]
  *     RadioModeEfficiency   scales the Bondi rate [dimensionless, from 0 to 10]

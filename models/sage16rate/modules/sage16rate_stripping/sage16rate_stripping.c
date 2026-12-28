@@ -60,7 +60,7 @@ int sage16rate_stripping_rates(const struct RateContext *ctx, const struct Halo 
     return 0;
   }
 
-  /* HaloBaryonFraction is -1 until sage16rate_reionization sets it. */
+  /* HaloBaryonFraction is -1 until sage16rate_reionization sets it; 0 counts as unset too. */
   const double baryon_fraction =
       galaxy->HaloBaryonFraction > 0.0 ? galaxy->HaloBaryonFraction : GLOBAL_BARYON_FRAC;
   const double baryons = galaxy->HotGas + galaxy->ColdGas + galaxy->EjectedGas +

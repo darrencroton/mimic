@@ -28,5 +28,5 @@ It is 0 on centrals and orphans, and where `dT` is not positive. `E` is taken at
 
 ## Differences from the Parent
 
-- **The result does not depend on the number of substeps.** The parent strips 1/N of the excess in each of N substeps and recomputes the excess every time, so the fraction it strips in an interval depends on N. Here the law is followed through the interval, and a satellite that nothing else feeds loses at most a fraction 1 - 1/e of its hot gas in it.
+- **The law does not depend on the number of substeps.** The parent strips 1/N of the excess in each of N substeps and recomputes the excess every time, so the fraction it strips in an interval depends on N. Here the law is followed through the interval. The integrated result still has a small dependence on N, through the integrator's error and through the events, which act once in each substep. In the exact solution a satellite that nothing else feeds loses at most a fraction 1 - 1/e of its hot gas in it.
 - **There is no cap.** The hot gas drains on the interval `dT` at the fastest, so it cannot be overdrawn. The parent limits the gas and the metals it strips to what is there.
