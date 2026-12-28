@@ -230,6 +230,15 @@ def test_rate_integration_settings():
     print("  ✓ RateIntegration attributes record both schemes' settings and methods")
 
 
+def _assert_no_declared_change(changes, label):
+    """Both fixture totals are in the {total: count} record with a count of 0, and so is the count
+    of every other total in it (the build records one row per total it declares)."""
+    fixture = {total: changes.get(total) for total in FIXTURE_TOTALS}
+    assert fixture == {total: 0 for total in FIXTURE_TOTALS}, f"{label}: {changes}"
+    others = {t: c for t, c in changes.items() if t not in FIXTURE_TOTALS and c != 0}
+    assert not others, f"{label}: declared changes to other totals {others}"
+
+
 def _top_bin(counts):
     occupied = np.flatnonzero(counts)
     return int(occupied[-1]) if occupied.size else -1
@@ -284,7 +293,7 @@ def test_step_statistics_arithmetic():
         assert _top_bin(k_max_counts) == _k_max_bin(k_max, min_exponent, max_exponent), scheme
 
         recorded = {row["total"].decode(): int(row["count"]) for row in changes}
-        assert recorded == {total: 0 for total in FIXTURE_TOTALS}, f"{scheme}: {recorded}"
+        _assert_no_declared_change(recorded, scheme)
     print("  ✓ Histograms sum to the segments; maxima sit in the top bins; no declared change")
 
 

@@ -1,0 +1,26 @@
+module:
+  name: sage16rate_apply_infall
+  description: >-
+    Distributes infalling gas to hot reservoir over substeps with metallicity tracking; acts on FOF
+    central only
+
+  supported_processing_modes: [process_full_halo]
+
+  dependencies:
+    properties:
+      - Type
+      - Mvir
+      - InfallingGas
+      - HotGas
+      - MetalsHotGas
+      - EjectedGas
+      - MetalsEjectedGas
+    parameters: []
+
+  tests:
+    unit: null
+    integration: null
+    scientific: []
+
+  docs:
+    physics: README.md
