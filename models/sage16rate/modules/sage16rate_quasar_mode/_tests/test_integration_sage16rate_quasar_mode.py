@@ -7,14 +7,13 @@ committed test trees, on a pipeline that supplies the gas the module acts on.
 
 A pipeline with the disk instability and the module alone gives an all-zero output (nothing creates
 gas or stars), where a finite or sign check cannot fail. Every run here therefore uses GAS_PHASES:
-the infall, cooling, star-formation and supernova chain builds the stellar disk and cold gas that
+infall, cooling and star formation with supernovae build the stellar disk and cold gas that
 a disk instability needs, then sage16rate_disk_instability writes the trigger and sage16rate_quasar_mode
 grows the black hole from it. The merger channel (process_per_event) is exercised through the real
 merger producer in sage16rate_resolve_mergers_and_disruption/_tests/
 test_integration_sage16rate_merger_event_consumers.py.
 
-The test cases share three runs of GAS_PHASES (AGNrecipe 2),
-which differ in one parameter each:
+The test cases share three runs of GAS_PHASES, which differ in one parameter each:
   gas_mid      BlackHoleGrowthRate 0.01, QuasarModeEfficiency 0.001
   gas_growth   BlackHoleGrowthRate 0.02, QuasarModeEfficiency 0.001
   gas_wind     BlackHoleGrowthRate 0.01, QuasarModeEfficiency 0.01
@@ -55,7 +54,7 @@ from framework import (
 
 RUNS = SharedRuns()
 
-# The gas supply and star-formation chain that build the stellar disk and cold gas a disk
+# The gas supply and star formation that build the stellar disk and cold gas a disk
 # instability needs, then the instability and the module
 GAS_PHASES = {
     "pre_timestep": [
@@ -63,14 +62,12 @@ GAS_PHASES = {
         ("sage16rate_reionization", "process_full_halo"),
         ("sage16rate_prepare_infall_budget", "process_full_halo"),
     ],
-    "galaxy_physics": [
-        ("sage16rate_apply_infall", "process_full_halo"),
-        ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage16rate_radio_mode_heating", "process_by_galaxy"),
-        ("sage16rate_apply_cooling", "process_by_galaxy"),
-        ("sage16rate_calculate_star_formation", "process_by_galaxy"),
-        ("sage16rate_calculate_supernova_feedback", "process_by_galaxy"),
-        ("sage16rate_apply_star_formation_supernova", "process_by_galaxy"),
+    "flows": [
+        ("sage16rate_infall", "process_rates"),
+        ("sage16rate_cooling", "process_rates"),
+        ("sage16rate_star_formation", "process_rates"),
+    ],
+    "disk_instability": [
         ("sage16rate_disk_instability", "process_by_galaxy"),
         ("sage16rate_quasar_mode", "process_by_galaxy"),
     ],
@@ -86,7 +83,6 @@ def gas_params(black_hole_growth_rate, quasar_mode_efficiency):
         "QuasarModeEfficiency": quasar_mode_efficiency,
         "StarFormingDiskFactor": 3.0,
         "GlobalBaryonFraction": 0.17,
-        "AGNrecipe": 2,
         "RadioModeEfficiency": 0.08,
         "SfrEfficiency": 0.02,
         "FeedbackReheatingEpsilon": 3.0,

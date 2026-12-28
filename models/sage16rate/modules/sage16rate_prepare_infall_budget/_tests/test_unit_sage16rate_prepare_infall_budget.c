@@ -175,8 +175,7 @@ int test_halo_baryon_fraction_sentinel_falls_back_to_global(void) {
  *
  * HaloBaryonFraction 0.25 at Mvir 64 allows 16; the central holds stellar 8, cold 4, hot 2.5,
  * ejected 1.25, ICS 0.5 and black hole 0.0625, 16.3125 in all. Every input is a binary fraction,
- * so the budget is the exact literal -0.3125: a dropped or doubled term, or a float narrowing of
- * the sum, changes it.
+ * so the budget is the exact literal -0.3125, which a dropped or doubled term changes.
  */
 int test_physics_calculation_basic(void) {
   /* ===== SETUP ===== */

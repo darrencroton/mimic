@@ -5,7 +5,7 @@ Applies collisional starburst physics from disk-instability triggers and merger 
 ## Processing Contract
 
 - Supported modes: `process_by_galaxy`, `process_per_event`
-- `process_by_galaxy` path consumes disk-instability triggers in `galaxy_physics`
+- `process_by_galaxy` path consumes disk-instability triggers in `disk_instability`
 - `process_per_event` path consumes merger events in `satellite_mergers`
 
 ## Properties
@@ -24,7 +24,6 @@ Applies collisional starburst physics from disk-instability triggers and merger 
 - `BlackHoleGrowthRate`
 - `QuasarModeEfficiency`
 - `ThresholdMajorMerger`
-- `AGNrecipe` (0 to 3, the same key `sage16rate_radio_mode_heating` and `sage16rate_quasar_mode` read; loaded only when the post-minor-merger disk-instability recheck is active and `sage16rate_quasar_mode` is configured as `process_per_event`): `0` stops the recheck's black-hole growth and quasar wind, as in SAGE (`sage-model/src/model_disk_instability.c:67-68`), so that run gets no warning about the quasar module; `1` to `3` leave behaviour unchanged. The shipped run files use `2`.
 
 ## Ordering
 
@@ -40,3 +39,9 @@ Applies collisional starburst physics from disk-instability triggers and merger 
 ## Events
 
 Consumes `merger` events from `sage16rate_resolve_mergers_and_disruption`.
+
+## Differences from the Parent
+
+- **The yield needs a carrier.** New metals are put only where there is metal-free gas to carry them, so a burst never raises the metals of a reservoir above its gas. The yield goes first to the reservoirs the parent names: shared between the galaxy's cold gas and the central's hot gas in a minor burst that leaves more than 1e-8 of cold gas (1e10 Msun/h, `SAGE_COLD_GAS_YIELD_THRESHOLD`), and all to the central's hot gas otherwise. What they cannot carry goes to the central's ejected gas, where the burst has just sent the hot gas, and what still finds no carrier is not made. The parent adds the yield without looking at the gas, and so can put it in hot gas that the same burst has emptied.
+- **The quasar wind of the recheck has no switch.** The disk instability that follows a minor merger grows the black hole whenever `sage16rate_quasar_mode` consumes the merger event. The parent has a parameter that turns this off.
+- **No negative residue.** Gas that leaves a reservoir entirely takes all of the metals with it when they are within the gas (metals beyond the gas stay behind, as in the parent), and a subtraction that rounds below zero leaves zero. The parent keeps what rounding leaves, which can be a small negative mass.

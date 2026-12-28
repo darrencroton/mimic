@@ -1,0 +1,37 @@
+module:
+  name: sage16rate_infall
+  description: >-
+    Rate law that spreads the snapshot's infall budget over the interval: a gain feeds the FoF
+    central's hot gas, a loss drains its hot and ejected gas in proportion
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    transfers:
+      - name: gain            # source: mass per time
+        from: external
+        to: HotGas
+      - name: hot_loss        # sink: specific rate
+        from: HotGas
+        to: external
+      - name: ejected_loss    # sink: specific rate
+        from: EjectedGas
+        to: external
+
+  dependencies:
+    properties:
+      - Type
+      - dT
+      - InfallingGas
+      - HotGas
+      - EjectedGas
+    parameters: []
+
+  tests:
+    unit: _tests/test_unit_sage16rate_infall.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

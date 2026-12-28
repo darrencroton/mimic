@@ -1,0 +1,335 @@
+/**
+ * @file    test_unit_sage16rate_cooling.c
+ * @brief   Unit tests for the rate laws of cooling and the radio mode
+ *
+ * The laws are called directly and both coefficients are compared with values worked out by hand
+ * from the laws, in physical units: cooling c - b * A / Hot and accretion A / Hot, with
+ * c = min(1, rcool / (2 Rvir)) / t_dyn, b = (1.34e5 / Vvir)^2 and
+ * A = min(Bondi, Eddington, c * Hot / b).
+ *
+ * Most rows share one halo, Vvir = 170 km/s and Rvir = 0.17 Mpc/h, so that t_dyn = 0.001 and
+ * b = 621314.8789. Its virial temperature is 35.9 * 170^2 = 1.03751e6 K, log T = 6.016. Between
+ * log T = 6.00 and 6.05 the cooling tables are flat, so Lambda needs no interpolation:
+ *
+ *     metal-free gas (stripped_mzero.cie):      log Lambda = -23.33,  x = 2.451993084
+ *     gas of solar metallicity (stripped_m-00.cie):         -21.96,  x = 0.104597003
+ *
+ * with x = m_p k T / Lambda over the unit of density times time, 6.7698e-31 * 3.08568e19
+ * = 2.0890e-11 s g / cm^3. Then rcool / (2 Rvir) is 0.0431977 * sqrt(Hot) and 0.2091512 *
+ * sqrt(Hot).
+ *
+ * Test cases:
+ *   - test_law_values: every limit of the cooling and of the accretion
+ *   - test_complete_suppression: where the cooling itself limits the accretion, the gas that cools
+ *     is 0 to rounding and never negative
+ *   - test_cooling_is_continuous: no jump at rcool = Rvir or at rcool = 2 Rvir
+ *   - test_coefficients_are_finite: every kind of degenerate row gives finite coefficients of at
+ *     least 0
+ *   - test_table_lookup_keeps_no_state: a lookup gives the same bits whatever was looked up before
+ *   - test_startup_checks_the_efficiency: module_system_init() accepts a RadioModeEfficiency from 0
+ *     to 10 and refuses one outside, naming it
+ */
+
+#include "../../../../tests/framework/test_framework.h"
+#include "core/module_interface.h"
+#include "core/module_registry.h"
+#include "core/rate_integrator.h"
+#include "include/globals.h"
+#include "include/types.h"
+#include "module_system/generated/rate_contracts.h"
+#include "util/error.h"
+#include "util/memory.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../../../../tests/framework/test_phase_config.h"
+#include "cooling_tables.h"
+
+/* Shared SAGE16RATE test fixture boilerplate (counters, config reset, module registration) */
+#include "modules/_tests/sage_test_fixtures.h"
+
+extern int sage16rate_cooling_init(void);
+extern int sage16rate_cooling_rates(const struct RateContext *ctx, const struct Halo *halo,
+                                    double *coefficients);
+extern int sage16rate_cooling_cleanup(void);
+
+#define COOLING SAGE16RATE_COOLING_TRANSFER_COOLING
+#define ACCRETION SAGE16RATE_COOLING_TRANSFER_ACCRETION
+#define NUM_TRANSFERS SAGE16RATE_COOLING_NUM_TRANSFERS
+
+/** 1 / t_dyn of the halo most rows share */
+static const double FREE_FALL = 1000.0;
+
+/** Relative tolerance on a hand-worked value. The tables hold log Lambda in single precision, which
+ * moves Lambda by up to 2.1e-6 from the value printed in the files that the hand values use. */
+static const double HAND_TOLERANCE = 3.0e-6;
+
+/** Mimic's units, 1e10 Msun/h, Mpc/h and km/s, and RadioModeEfficiency as the one parameter */
+static void configure(const char *efficiency) {
+  const double mass = 1.989e43, length = 3.08568e24, velocity = 1.0e5;
+  const double time = length / velocity;
+  reset_config();
+  MimicConfig.Hubble_h = 0.73;
+  MimicConfig.UnitTime_in_s = time;
+  MimicConfig.UnitDensity_in_cgs = mass / (length * length * length);
+  MimicConfig.UnitEnergy_in_cgs = mass * velocity * velocity;
+  MimicConfig.G = 6.672e-8 * mass / (length * velocity * velocity);
+  MimicConfig.NumModelParams = 1;
+  snprintf(MimicConfig.ModelParams[0].param_name, MAX_STRING_LEN, "RadioModeEfficiency");
+  snprintf(MimicConfig.ModelParams[0].value, MAX_STRING_LEN, "%s", efficiency);
+}
+
+/** Both coefficients of one row, NaN when the law fails */
+static void evaluate(const struct Halo *halo, double c[NUM_TRANSFERS]) {
+  const struct RateContext ctx = {.params = &MimicConfig};
+  c[COOLING] = c[ACCRETION] = 0.0;
+  if (sage16rate_cooling_rates(&ctx, halo, c) != 0) {
+    c[COOLING] = c[ACCRETION] = NAN;
+  }
+}
+
+/** The coefficients of hot gas of metallicity z around a black hole, in the halo most rows share */
+static void evaluate_gas(double hot, double z, double black_hole, double c[NUM_TRANSFERS]) {
+  struct GalaxyData galaxy = {0};
+  galaxy.HotGas = hot;
+  galaxy.MetalsHotGas = z * hot;
+  galaxy.BlackHoleMass = black_hole;
+  const struct Halo halo = {.Type = 0, .dT = 0.5, .Vvir = 170.0, .Rvir = 0.17, .galaxy = &galaxy};
+  evaluate(&halo, c);
+}
+
+int test_law_values(void) {
+  static const struct {
+    const char *name;
+    const char *efficiency;
+    double vvir, rvir, hot, z, black_hole;
+    double cooling, accretion;
+  } rows[] = {
+      /* 0.0431977 / 0.001 and 0.2091512 / 0.001 */
+      {"cooling radius, metal-free gas, no black hole", "0.08", 170.0, 0.17, 1.0, 0.0, 0.0,
+       43.197681140962, 0.0},
+      {"cooling radius, solar gas, no black hole", "0.08", 170.0, 0.17, 1.0, 0.02, 0.0,
+       209.15123552163, 0.0},
+      /* rcool / (2 Rvir) = 0.2091512 * sqrt(100) = 2.09, above 1 */
+      {"free fall, no black hole", "0.08", 170.0, 0.17, 100.0, 0.02, 0.0, 1000.0, 0.0},
+      /* Bondi = 0.08 * 2.5 pi * 43.00708 * 0.225 * 2.451993 * 1e-6 = 1.490807e-5, below
+       * Eddington = 0.0306969 and c * Hot / b = 6.952623e-5: 43.19768 - 621314.88 * 1.490807e-5 */
+      {"accretion at the Bondi rate", "0.08", 170.0, 0.17, 1.0, 0.0, 1.0e-6, 33.935072464282,
+       1.4908074780356e-05},
+      /* Bondi = 0.08 * 2.5 pi * 43.00708 * 0.225 * 0.104597 * 1e-3 = 6.359479e-4, on a Hot of 100
+       */
+      {"free fall held back at the Bondi rate", "0.08", 170.0, 0.17, 100.0, 0.02, 1.0e-3,
+       996.04876084785, 6.3594793660624e-06},
+      /* A cluster: t_dyn = 0.001, log T = 7.907277, log Lambda = -22.75 + 0.02 * 0.1455, b =
+       * 7980.444. Eddington = 1.3e38 * (1e6 / 0.73) erg/s / (0.1 c^2) = 3.0696869, below
+       * Bondi = 3.790578 and c * Hot / b = 45.8: 36.54349 - 7980.444 * 3.0696869 / 1e4 */
+      {"accretion at the Eddington rate", "10", 1500.0, 1.5, 1.0e4, 0.0, 1.0e-4, 34.093740227241,
+       3.0696869310893e-04},
+      /* Bondi = 0.149 is above c * Hot / b = 6.952623e-5: 43.19768 / 621314.88 */
+      {"accretion limited by the cooling", "0.08", 170.0, 0.17, 1.0, 0.0, 1.0e-2, 0.0,
+       6.9526229949533e-05},
+      {"no radio mode at an efficiency of 0", "0", 170.0, 0.17, 1.0, 0.0, 1.0e-2, 43.197681140962,
+       0.0},
+      {"no hot gas", "0.08", 170.0, 0.17, 0.0, 0.0, 1.0e-2, 0.0, 0.0},
+  };
+
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    configure(rows[i].efficiency);
+    TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
+    struct GalaxyData galaxy = {0};
+    galaxy.HotGas = rows[i].hot;
+    galaxy.MetalsHotGas = rows[i].z * rows[i].hot;
+    galaxy.BlackHoleMass = rows[i].black_hole;
+    const struct Halo halo = {
+        .Type = 0, .dT = 0.5, .Vvir = rows[i].vvir, .Rvir = rows[i].rvir, .galaxy = &galaxy};
+    double c[NUM_TRANSFERS];
+    evaluate(&halo, c);
+    /* A cooling of 0 is held to the rounding of the difference that gives it */
+    const double cooling_tolerance =
+        rows[i].cooling > 0.0 ? HAND_TOLERANCE * rows[i].cooling : 1e-12;
+    TEST_ASSERT(fabs(c[COOLING] - rows[i].cooling) <= cooling_tolerance, rows[i].name);
+    TEST_ASSERT(fabs(c[ACCRETION] - rows[i].accretion) <= HAND_TOLERANCE * rows[i].accretion,
+                rows[i].name);
+    sage16rate_cooling_cleanup();
+  }
+  return TEST_PASS;
+}
+
+/* A black hole of 1 could accrete far more than it takes to stop the cooling at every content here,
+ * so the cooling is a difference of two equal numbers, each rounded. */
+int test_complete_suppression(void) {
+  configure("0.08");
+  TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
+  for (int i = 0; i < 4000; i++) {
+    const double hot = 1.0e-6 * pow(10.0, i * 0.002); /* 1e-6 to 1e2 */
+    double with[NUM_TRANSFERS], without[NUM_TRANSFERS];
+    evaluate_gas(hot, 0.01, 1.0, with);
+    evaluate_gas(hot, 0.01, 0.0, without);
+    TEST_ASSERT(with[COOLING] >= 0.0, "the cooling must not be negative");
+    TEST_ASSERT(with[COOLING] <= 8.0 * DBL_EPSILON * without[COOLING],
+                "the cooling must be 0 to rounding");
+    TEST_ASSERT(with[ACCRETION] > 0.0 && with[ACCRETION] < without[COOLING],
+                "the black hole takes less gas than would have cooled");
+  }
+  sage16rate_cooling_cleanup();
+  return TEST_PASS;
+}
+
+/* In solar gas rcool / (2 Rvir) = 0.2091512 * sqrt(Hot), which is 1/2 at Hot = 5.7150382 and 1 at
+ * four times that. The rate is half of free fall at the first and free fall at the second. */
+int test_cooling_is_continuous(void) {
+  static const struct {
+    const char *name;
+    double hot, rate;
+  } rows[] = {{"rcool = Rvir", 5.715038228688939, 500.0},
+              {"rcool = 2 Rvir", 22.860152914755755, 1000.0}};
+  const double step = 1.0e-4;
+  configure("0.08");
+  TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
+  TEST_ASSERT(rows[1].rate == FREE_FALL, "the second row is at free fall");
+
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    double below[NUM_TRANSFERS], above[NUM_TRANSFERS];
+    evaluate_gas(rows[i].hot * (1.0 - step), 0.02, 0.0, below);
+    evaluate_gas(rows[i].hot * (1.0 + step), 0.02, 0.0, above);
+    /* The rate goes as the square root of the content, so a step moves it by half as much,
+     * which leaves the other half for the single precision of the tables */
+    TEST_ASSERT(fabs(below[COOLING] - rows[i].rate) <= step * rows[i].rate, rows[i].name);
+    TEST_ASSERT(fabs(above[COOLING] - rows[i].rate) <= step * rows[i].rate, rows[i].name);
+    TEST_ASSERT(below[COOLING] < rows[i].rate && above[COOLING] >= below[COOLING],
+                "the rate must rise with the content");
+  }
+  sage16rate_cooling_cleanup();
+  return TEST_PASS;
+}
+
+int test_coefficients_are_finite(void) {
+  static const double contents[] = {0.0, 1.0e-30, 1.0};
+  static const double metallicities[] = {0.0, 0.02, 1.0};
+  static const double black_holes[] = {0.0, 1.0e-30, 1.0e-2};
+  static const double intervals[] = {0.5, 0.0, -1.0};
+  static const double velocities[] = {0.0, 170.0};
+  static const double radii[] = {0.0, 0.17};
+  configure("0.08");
+  TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
+
+  for (int n = 0; n < 3 * 3 * 3 * 3 * 3 * 2 * 2; n++) {
+    struct GalaxyData galaxy = {0};
+    galaxy.HotGas = contents[(n / 3) % 3];
+    galaxy.MetalsHotGas = metallicities[(n / 9) % 3] * galaxy.HotGas;
+    galaxy.BlackHoleMass = black_holes[(n / 27) % 3];
+    /* Type runs over a central, a satellite and an orphan; Mvir is 0 on every row */
+    const struct Halo halo = {.Type = n % 3,
+                              .dT = intervals[(n / 81) % 3],
+                              .Vvir = velocities[(n / 243) % 2],
+                              .Rvir = radii[n / 486],
+                              .galaxy = &galaxy};
+    double c[NUM_TRANSFERS];
+    evaluate(&halo, c);
+    for (int t = 0; t < NUM_TRANSFERS; t++) {
+      TEST_ASSERT(isfinite(c[t]) && c[t] >= 0.0, "each coefficient must be finite and >= 0");
+      TEST_ASSERT(c[t] <= FREE_FALL, "no coefficient grows as the hot gas empties");
+    }
+    if (halo.Vvir <= 0.0 || halo.Rvir <= 0.0 || galaxy.HotGas <= 0.0) {
+      TEST_ASSERT(c[COOLING] == 0.0 && c[ACCRETION] == 0.0, "nothing moves without gas or a halo");
+    } else {
+      TEST_ASSERT(c[COOLING] + c[ACCRETION] > 0.0, "gas in a halo cools or is accreted");
+    }
+  }
+  sage16rate_cooling_cleanup();
+  return TEST_PASS;
+}
+
+int test_table_lookup_keeps_no_state(void) {
+  enum { TEMPERATURES = 13, METALLICITIES = 9, LOOKUPS = TEMPERATURES * METALLICITIES };
+  double forward[LOOKUPS], backward[LOOKUPS], again[LOOKUPS];
+  configure("0.08");
+  TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
+
+/* log T from 3.5 to 9.02 and log Z from -10 to 1.2, both past the ends of the tables */
+#define LOOKUP(i)                                                                                  \
+  get_metaldependent_cooling_rate(3.5 + 0.46 * ((i) / METALLICITIES),                              \
+                                  -10.0 + 1.4 * ((i) % METALLICITIES))
+  for (int i = 0; i < LOOKUPS; i++) {
+    forward[i] = LOOKUP(i);
+    TEST_ASSERT(isfinite(forward[i]) && forward[i] > 0.0, "a cooling rate must be positive");
+  }
+  for (int i = LOOKUPS - 1; i >= 0; i--) {
+    backward[i] = LOOKUP(i);
+  }
+  for (int i = 0; i < LOOKUPS; i++) {
+    const int k = (i * 7) % LOOKUPS; /* 7 and the 117 lookups share no factor */
+    again[k] = LOOKUP(k);
+  }
+#undef LOOKUP
+  TEST_ASSERT(memcmp(forward, backward, sizeof(forward)) == 0, "the order must not matter");
+  TEST_ASSERT(memcmp(forward, again, sizeof(forward)) == 0, "the order must not matter");
+
+  /* Half way between [Fe/H] = -0.5 and 0 at log T = 6: log Lambda = (-22.32 - 21.96) / 2 */
+  const double midway = get_metaldependent_cooling_rate(6.0, log10(0.02) - 0.25);
+  TEST_ASSERT(fabs(log10(midway) + 22.14) <= 1e-6, "the lookup should interpolate");
+  sage16rate_cooling_cleanup();
+  return TEST_PASS;
+}
+
+int test_startup_checks_the_efficiency(void) {
+  static const struct {
+    const char *value;
+    int accepted;
+  } rows[] = {{"0", 1}, {"0.08", 1}, {"2", 1}, {"10", 1}, {"-0.01", 0}, {"10.01", 0}};
+  ensure_modules_registered();
+
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    configure(rows[i].value);
+    init_memory_system(0);
+    MimicConfig.SubSteps = 1;
+    MimicConfig.RateIntegration = (struct MimicRateIntegration){.scheme = RATE_SCHEME_EXPLICIT,
+                                                                .relative_tolerance = 1.0e-4,
+                                                                .absolute_tolerance = 1.0e-7,
+                                                                .max_steps_per_segment = 100000,
+                                                                .max_rejections_per_step = 30};
+    test_phase_add("flows", "sage16rate_cooling", PROCESSING_MODE_RATES);
+
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "a temporary file should open");
+    FILE *old_out = set_log_output(capture);
+    const int rc = module_system_init();
+    set_log_output(old_out);
+    const char *log = read_captured_log(capture);
+    fclose(capture);
+
+    if (rows[i].accepted) {
+      TEST_ASSERT(rc == 0, "start-up should accept the efficiency");
+      module_system_cleanup();
+    } else {
+      TEST_ASSERT(rc != 0, "start-up should refuse the efficiency");
+      TEST_ASSERT(strstr(log, "RadioModeEfficiency") != NULL &&
+                      strstr(log, "out of valid range [0, 10]") != NULL,
+                  "the message should name the parameter and its range");
+      test_free_substep_phases();
+    }
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+int main(void) {
+  initialize_error_handling(LOG_LEVEL_WARNING, NULL);
+  printf("============================================================\n");
+  printf("UNIT TEST: Cooling and Radio Mode Rate Laws\n");
+  printf("============================================================\n");
+
+  TEST_RUN(test_law_values);
+  TEST_RUN(test_complete_suppression);
+  TEST_RUN(test_cooling_is_continuous);
+  TEST_RUN(test_coefficients_are_finite);
+  TEST_RUN(test_table_lookup_keeps_no_state);
+  TEST_RUN(test_startup_checks_the_efficiency);
+
+  TEST_SUMMARY();
+
+  return TEST_RESULT();
+}

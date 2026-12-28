@@ -23,4 +23,4 @@ Prepares the baryon infall budget for the current FoF system by consolidating sa
 
 ## Notes
 
-`InfallingGas` is a transport field consumed by `sage16rate_apply_infall` during substeps.
+`InfallingGas` is a transport field that the rate law `sage16rate_infall` spreads over the snapshot interval.

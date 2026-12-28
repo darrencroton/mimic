@@ -6,7 +6,7 @@ Validates the disk instability module through one real Mimic run on the committe
 pipeline that supplies the disks an instability needs.
 
 The supply pipeline: infall supplies the hot gas, cooling the
-cold gas, and the star-formation chain the stellar disk; sage16rate_disk_instability then moves the
+cold gas, and star formation the stellar disk; sage16rate_disk_instability then moves the
 stars of unstable disks to the bulge. Disk instability alone would act on empty galaxies and write
 zeros, so no case runs it that way. The run is configured once and shared by the cases.
 
@@ -41,23 +41,22 @@ from framework import (  # noqa: E402
 
 RUNS = SharedRuns()
 
-# The gas supply and the star-formation chain, then the disk instability and the metal yield that
-# gives the stars, and so the bulge, their metals
+# The gas supply, star formation and the metal yield that gives the stars, and so the bulge, their
+# metals, then the disk instability
 SUPPLY_PHASES = {
     "pre_timestep": [
         ("sage16rate_set_disk_scale_radius", "process_full_halo"),
         ("sage16rate_reionization", "process_full_halo"),
         ("sage16rate_prepare_infall_budget", "process_full_halo"),
     ],
-    "galaxy_physics": [
-        ("sage16rate_apply_infall", "process_full_halo"),
-        ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
-        ("sage16rate_apply_cooling", "process_by_galaxy"),
-        ("sage16rate_calculate_star_formation", "process_by_galaxy"),
-        ("sage16rate_calculate_supernova_feedback", "process_by_galaxy"),
-        ("sage16rate_apply_star_formation_supernova", "process_by_galaxy"),
+    "flows": [
+        ("sage16rate_infall", "process_rates"),
+        ("sage16rate_cooling", "process_rates"),
+        ("sage16rate_star_formation", "process_rates"),
+        ("sage16rate_metal_yield", "process_rates"),
+    ],
+    "disk_instability": [
         ("sage16rate_disk_instability", "process_by_galaxy"),
-        ("sage16rate_apply_metal_enrichment", "process_by_galaxy"),
     ],
     "satellite_mergers": [],
     "post_timestep": [],
@@ -65,6 +64,7 @@ SUPPLY_PHASES = {
 SUPPLY_PARAMS = {
     "StarFormingDiskFactor": 3.0,
     "GlobalBaryonFraction": 0.17,
+    "RadioModeEfficiency": 0.0,
     "SfrEfficiency": 0.02,
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
@@ -90,10 +90,7 @@ def test_property_values_physical():
     MetalsBulgeMass each at most StellarMass and MetalsStellarMass), so the bounds are exact and
     carry no rounding allowance. The run's own leak report is clean.
 
-    MetalsHotGas is not negative on any row. sage16rate_apply_star_formation_supernova ejects all
-    of a central's hot gas on some rows here, and no yield reaches the hot gas while a galaxy's
-    ColdGas is above the metal enrichment's threshold (FracZleaveDisk 0). With that module's
-    clamp removed this test fails on arm64.
+    Supernovae eject hot gas on some rows here, and MetalsHotGas is not negative on any row.
     """
     run = supply_run()
     assert check_no_memory_leaks(run.stdout, run.stderr), "Should not have memory leaks"

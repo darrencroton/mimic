@@ -24,8 +24,8 @@
  *   - test_per_event_recheck_black_hole_gating: the post-minor-merger recheck grows the black
  *     hole only with the quasar consumer configured and a ratio strictly below
  *     ThresholdMajorMerger
- *   - test_per_event_recheck_agn_recipe_zero_keeps_black_hole: AGNrecipe 0 stops the follow-up's
- *     black-hole growth, as in SAGE, with the quasar module present; at AGNrecipe 2 the recheck
+ *   - test_per_event_recheck_with_and_without_quasar: without the quasar module the recheck still
+ *     bursts and the black hole is unchanged; with it the recheck
  *     records accretion, consumes cold gas and conserves the baryons of the target and its central
  *   - test_process_guards: process() on bad state (ngal != 1, NULL host or central galaxy, a zero
  *     mass ratio, a non-positive event dt, invalid and sentinel timesteps) returns the right
@@ -33,7 +33,11 @@
  *   - test_no_burst_leaves_state: no trigger, or a trigger with no cold gas, leaves the galaxy
  *     bit for bit unchanged
  *   - test_zero_vvir: a burst on a zero-Vvir host forms stars and ejects nothing
- *   - test_ejection_of_all_hot_gas: ejecting all the central's hot gas leaves no negative metals
+ *   - test_yield_needs_a_carrier: the yield goes only where metal-free gas can carry it, over
+ *     full, partial, emptied and absent carriers, and no tracer exceeds its parent
+ *   - test_exhausted_cold_gas_leaves_nothing_negative: a burst that uses all the cold gas leaves no
+ *     negative gas or metals
+ *   - test_ejection_of_all_hot_gas: ejecting all the central's hot gas takes all of its metals
  *   - test_module_initialization: module_system_init accepts the module's placement
  *
  * @author  Mimic Development Team
@@ -200,21 +204,13 @@ static void append_model_param(const char *param_name, double value) {
   MimicConfig.NumModelParams = idx + 1;
 }
 
-/* AGNrecipe is an integer key: the loader parses it strictly, so "%.6f" would be refused. */
-static void append_model_param_int(const char *param_name, int value) {
-  const int idx = MimicConfig.NumModelParams;
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "%s", param_name);
-  snprintf(MimicConfig.ModelParams[idx].value, MAX_STRING_LEN, "%d", value);
-  MimicConfig.NumModelParams = idx + 1;
-}
-
-/* The module loads AGNrecipe only with the recheck active and the quasar module present. */
-static void setup_post_merger_recheck_parameters_agn(int include_quasar, int agn_recipe) {
+/* The module loads the quasar parameters only with the recheck active and the quasar module
+ * present. */
+static void setup_post_merger_recheck_parameters(int include_quasar) {
   append_model_param("StarFormingDiskFactor", 3.0);
   if (include_quasar) {
     append_model_param("BlackHoleGrowthRate", 0.02);
     append_model_param("QuasarModeEfficiency", 0.001);
-    append_model_param_int("AGNrecipe", agn_recipe);
   }
 }
 
@@ -293,14 +289,12 @@ static struct ModuleEvent merger_event(const double mass_ratio, const double dt)
 struct minor_merger {
   int disk_instability; /**< sage16rate_disk_instability by galaxy: the post-merger recheck */
   int quasar;           /**< sage16rate_quasar_mode per event: the recheck grows the black hole */
-  int agn_recipe;       /**< AGNrecipe supplied with the quasar parameters */
   double ratio;         /**< the event's mass ratio (value0) */
   double event_dt;      /**< the event's substep dt (value1) */
 };
 
-/** The default scenario: no consumers, AGNrecipe 2, a ratio of 0.2 (below ThresholdMajorMerger) */
-static const struct minor_merger MINOR_MERGER_DEFAULT = {
-    .agn_recipe = 2, .ratio = 0.2, .event_dt = 0.1};
+/** The default scenario: no consumers and a ratio of 0.2 (below ThresholdMajorMerger) */
+static const struct minor_merger MINOR_MERGER_DEFAULT = {.ratio = 0.2, .event_dt = 0.1};
 
 /**
  * @brief Run one merger event through sage16rate_starburst_feedback on a satellite target (cold gas
@@ -320,10 +314,10 @@ static int run_minor_merger(const struct minor_merger *cfg, struct GalaxyData *t
   reset_config();
   setup_test_parameters(1.0, 0.0, 0.43, 0.03, 0.0, 0.3);
   if (cfg->disk_instability || cfg->quasar) {
-    setup_post_merger_recheck_parameters_agn(cfg->quasar, cfg->agn_recipe);
+    setup_post_merger_recheck_parameters(cfg->quasar);
   }
   if (cfg->disk_instability) {
-    test_phase_add("galaxy_physics", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
+    test_phase_add("disk_instability", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
   }
   if (cfg->quasar) {
     test_phase_add("satellite_mergers", "sage16rate_quasar_mode", PROCESSING_MODE_PER_EVENT);
@@ -659,27 +653,21 @@ int test_per_event_recheck_black_hole_gating(void) {
 }
 
 /**
- * @test    test_per_event_recheck_agn_recipe_zero_keeps_black_hole
- * @brief   AGNrecipe 0 stops the post-minor-merger recheck's black-hole growth
+ * @test    test_per_event_recheck_with_and_without_quasar
+ * @brief   What the post-minor-merger recheck does with the quasar consumer present and absent
  *
- * SAGE gates grow_black_hole() on AGNrecipeOn in check_disk_instability
- * (sage-model/src/model_disk_instability.c:67-68). With the recheck active and
- * sage16rate_quasar_mode present, AGNrecipe 2 grows the black hole
- * (test_per_event_recheck_black_hole_gating); AGNrecipe 0 must leave the
- * black hole as if the quasar module were absent, while the recheck's starburst still runs.
- *
- * Expected: BlackHoleMass and QuasarModeBHaccretionMass unchanged; every other reservoir
- * equal to the run without the quasar module; bulge above the run with no recheck. The
- * AGNrecipe 2 run (the positive control) must also conserve the baryons and consume cold gas.
+ * Expected: without the quasar module the black hole is unchanged and the recheck's starburst
+ * still builds bulge above the run with no recheck. With it the recheck records the accretion,
+ * consumes or ejects more cold gas and reduces no stars, and the baryons of the target and its
+ * central (cold, hot and ejected gas, stars and black hole) are conserved across the merger.
  */
-int test_per_event_recheck_agn_recipe_zero_keeps_black_hole(void) {
+int test_per_event_recheck_with_and_without_quasar(void) {
   init_memory_system(0);
 
   struct GalaxyData no_recheck;
   struct GalaxyData no_quasar;
-  struct GalaxyData agn_zero;
-  struct GalaxyData agn_on;
-  struct GalaxyData agn_on_central;
+  struct GalaxyData quasar;
+  struct GalaxyData quasar_central;
 
   struct minor_merger cfg = MINOR_MERGER_DEFAULT;
   TEST_ASSERT(run_minor_merger(&cfg, &no_recheck, NULL) == 0,
@@ -688,44 +676,178 @@ int test_per_event_recheck_agn_recipe_zero_keeps_black_hole(void) {
   TEST_ASSERT(run_minor_merger(&cfg, &no_quasar, NULL) == 0,
               "Run without the quasar module should succeed");
   cfg.quasar = 1;
-  cfg.agn_recipe = 0;
-  TEST_ASSERT(run_minor_merger(&cfg, &agn_zero, NULL) == 0,
-              "Init and process with AGNrecipe 0 should succeed");
-  cfg.agn_recipe = 2;
-  TEST_ASSERT(run_minor_merger(&cfg, &agn_on, &agn_on_central) == 0,
-              "Run with AGNrecipe 2 should succeed");
+  TEST_ASSERT(run_minor_merger(&cfg, &quasar, &quasar_central) == 0,
+              "Run with the quasar module should succeed");
 
-  TEST_ASSERT_DOUBLE_EQUAL(agn_zero.BlackHoleMass, 0.05, 1e-6,
-                           "BH mass should be unchanged by the recheck at AGNrecipe 0");
-  TEST_ASSERT_DOUBLE_EQUAL(agn_zero.QuasarModeBHaccretionMass, 0.0, 1e-6,
-                           "No BH accretion should be tallied by the recheck at AGNrecipe 0");
-  TEST_ASSERT_DOUBLE_EQUAL(agn_zero.ColdGas, no_quasar.ColdGas, 1e-9,
-                           "AGNrecipe 0 with the quasar module should match its absence (ColdGas)");
-  TEST_ASSERT_DOUBLE_EQUAL(agn_zero.BulgeMass, no_quasar.BulgeMass, 1e-9,
-                           "AGNrecipe 0 with the quasar module should match its absence (Bulge)");
-  TEST_ASSERT_DOUBLE_EQUAL(agn_zero.StellarMass, no_quasar.StellarMass, 1e-9,
-                           "AGNrecipe 0 with the quasar module should match its absence (Stars)");
-  TEST_ASSERT(agn_zero.BulgeMass > no_recheck.BulgeMass,
-              "The recheck's starburst should still run at AGNrecipe 0");
-  TEST_ASSERT(agn_on.BlackHoleMass > 0.05, "Positive control: AGNrecipe 2 should grow the BH");
+  TEST_ASSERT(no_quasar.BlackHoleMass == MINOR_TARGET_BLACK_HOLE &&
+                  no_quasar.QuasarModeBHaccretionMass == 0.0f,
+              "The black hole should be unchanged without the quasar module");
+  TEST_ASSERT(no_quasar.BulgeMass > no_recheck.BulgeMass,
+              "The recheck's starburst should run without the quasar module");
 
-  /* The recheck at AGNrecipe 2, against the merger without it: it records the accretion, consumes
-   * or ejects more cold gas and reduces no stars, and the baryons of the target and its central
-   * (cold, hot and ejected gas, stars and black hole) are conserved across the merger */
-  TEST_ASSERT(agn_on.QuasarModeBHaccretionMass > no_recheck.QuasarModeBHaccretionMass,
+  TEST_ASSERT(quasar.BlackHoleMass > MINOR_TARGET_BLACK_HOLE,
+              "The recheck should grow the black hole with the quasar module");
+  TEST_ASSERT(quasar.QuasarModeBHaccretionMass > no_recheck.QuasarModeBHaccretionMass,
               "The recheck should record extra BH accretion");
-  TEST_ASSERT(agn_on.ColdGas < no_recheck.ColdGas,
+  TEST_ASSERT(quasar.ColdGas < no_recheck.ColdGas,
               "The recheck should consume or eject more cold gas");
-  TEST_ASSERT(agn_on.StellarMass >= no_recheck.StellarMass,
+  TEST_ASSERT(quasar.StellarMass >= no_recheck.StellarMass,
               "The recheck should not reduce the stellar mass");
   const double before = 8.0 + MINOR_TARGET_STELLAR + 5.0 + MINOR_TARGET_BLACK_HOLE + 40.0;
-  const double after = agn_on.ColdGas + agn_on.StellarMass + agn_on.HotGas + agn_on.EjectedGas +
-                       agn_on.BlackHoleMass + agn_on_central.HotGas + agn_on_central.EjectedGas;
-  TEST_ASSERT_DOUBLE_EQUAL(after, before, 1e-4,
+  const double after = quasar.ColdGas + quasar.StellarMass + quasar.HotGas + quasar.EjectedGas +
+                       quasar.BlackHoleMass + quasar_central.HotGas + quasar_central.EjectedGas;
+  TEST_ASSERT_DOUBLE_EQUAL(after, before, 1e-12 * before,
                            "Total baryons (target+central) must be conserved across the merger");
 
   check_memory_leaks();
 
+  return TEST_PASS;
+}
+
+// ============================================================================
+// THE CARRIER OF THE YIELD, AND EXHAUSTED RESERVOIRS
+// ============================================================================
+
+/**
+ * @test    test_yield_needs_a_carrier
+ * @brief   New metals go only where metal-free gas can carry them: first to the cold gas and the
+ *          central's hot gas in the recipe's shares, then to the central's ejected gas, and what
+ *          still finds no carrier is not made
+ *
+ * A disk-instability burst of a satellite with ColdGas 10 beside its central (Mvir 30), at
+ * FeedbackReheatingEpsilon 3, FeedbackEjectionEfficiency 0.5, RecycleFraction 0.43, Yield 0.03,
+ * FracZleaveDisk 0.5 and ThresholdMajorMerger 0.3. By hand:
+ *   - trigger 0.2 (minor): stars 2, reheated 6, cold gas left 2.86. The yield is 0.06, of which
+ *     f = 0.5 exp(-1) = 0.18393972 goes to the hot gas, 0.01103638324, and the rest,
+ *     0.04896361676, to the cold gas.
+ *   - trigger 0.5 (major): stars 2.5, reheated 7.5, cold gas left 1.075. The yield is 0.075, all
+ *     of it for the hot gas.
+ *   - Vvir 300 ejects nothing; at Vvir 50 the ejection, 47 times the stars, takes all the hot gas.
+ * With the cold gas at metallicity Z, the cold gas left holds Z times its mass of metals and the
+ * reheated gas brings Z times its mass to the hot gas, so at Z = 0.999 the cold gas left can carry
+ * 0.00286 and 7.5 of reheated gas alone 0.0075, and at Z = 1 neither can carry anything.
+ *
+ * Each row checks the end state, the mass of metals made to 1e-12 relative, that every tracer is
+ * at most its parent, and that the satellite's own hot and ejected gas receive nothing.
+ */
+int test_yield_needs_a_carrier(void) {
+  const struct {
+    const char *name;
+    double trigger, vvir_central;
+    double metals_cold, hot, metals_hot, ejected, metals_ejected;                     /* input */
+    double metals_cold_out, hot_out, metals_hot_out, ejected_out, metals_ejected_out; /* wanted */
+    double made;
+  } rows[] = {
+      {"minor burst, both reservoirs carry their share", 0.2, 300.0, 0.2, 50.0, 1.0, 4.0, 0.1,
+       0.10616361676, 56.0, 1.13103638324, 4.0, 0.1, 0.06},
+      {"major burst, the hot gas carries it all", 0.5, 300.0, 0.2, 50.0, 1.0, 4.0, 0.1, 0.0215,
+       57.5, 1.225, 4.0, 0.1, 0.075},
+      {"the cold gas carries part, the rest goes to the ejected gas", 0.2, 300.0, 9.99, 50.0, 1.0,
+       4.0, 0.1, 2.86, 56.0, 7.00503638324, 4.0, 0.14610361676, 0.06},
+      {"the hot gas carries part, the rest goes to the ejected gas", 0.5, 300.0, 9.99, 0.0, 0.0,
+       4.0, 0.1, 1.073925, 7.5, 7.5, 4.0, 0.1675, 0.075},
+      {"the burst empties the hot gas, the yield goes with the ejected gas", 0.5, 50.0, 0.2, 50.0,
+       1.0, 4.0, 0.1, 0.0215, 0.0, 0.0, 61.5, 1.325, 0.075},
+      {"neither share finds a carrier, all goes to the ejected gas", 0.2, 300.0, 10.0, 0.0, 0.0,
+       4.0, 0.1, 2.86, 6.0, 6.0, 4.0, 0.16, 0.06},
+      {"the ejected gas carries part, the rest is not made", 0.5, 300.0, 10.0, 0.0, 0.0, 0.05, 0.01,
+       1.075, 7.5, 7.5, 0.05, 0.05, 0.04},
+      {"no carrier anywhere, no metal is made", 0.5, 300.0, 10.0, 0.0, 0.0, 0.0, 0.0, 1.075, 7.5,
+       7.5, 0.0, 0.0, 0.0},
+  };
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const char *name = rows[k].name;
+    reset_config();
+    setup_test_parameters(3.0, 0.5, 0.43, 0.03, 0.5, 0.3);
+    ROW_ASSERT(sage16rate_starburst_feedback_init() == 0, name, "Module init should succeed");
+
+    struct Halo group[2];
+    struct GalaxyData central, gal;
+    setup_test_galaxy(&group[0], &central, 0, 30.0, rows[k].vvir_central, 0.0, 0.0, 6.0, 1.5,
+                      rows[k].hot, rows[k].metals_hot);
+    central.EjectedGas = rows[k].ejected;
+    central.MetalsEjectedGas = rows[k].metals_ejected;
+    setup_test_galaxy(&group[1], &gal, 1, 20.0, 150.0, 10.0, rows[k].metals_cold, 5.0, 1.0, 3.0,
+                      0.03);
+    gal.EjectedGas = 0.7;
+    gal.MetalsEjectedGas = 0.007;
+    gal.UnstableDiskGasFraction = rows[k].trigger;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &group[0]);
+    const double baryons = live_baryons(group, 2);
+    const double metals = live_metals(group, 2);
+
+    ROW_ASSERT(sage16rate_starburst_feedback_process(&ctx, &group[1], 1) == 0, name,
+               "Process function should succeed");
+
+    ROW_ASSERT(close_to(gal.MetalsColdGas, rows[k].metals_cold_out), name, "MetalsColdGas");
+    ROW_ASSERT(close_to(central.HotGas, rows[k].hot_out), name, "central HotGas");
+    ROW_ASSERT(close_to(central.MetalsHotGas, rows[k].metals_hot_out), name,
+               "central MetalsHotGas");
+    ROW_ASSERT(close_to(central.EjectedGas, rows[k].ejected_out), name, "central EjectedGas");
+    ROW_ASSERT(close_to(central.MetalsEjectedGas, rows[k].metals_ejected_out), name,
+               "central MetalsEjectedGas");
+    ROW_ASSERT(gal.HotGas == 3.0 && gal.MetalsHotGas == 0.03 && gal.EjectedGas == 0.7 &&
+                   gal.MetalsEjectedGas == 0.007,
+               name, "The satellite's own hot and ejected gas receive nothing");
+
+    ROW_ASSERT(fabs(live_baryons(group, 2) - baryons) <= 1e-12 * baryons, name,
+               "Baryons should be conserved");
+    if (rows[k].made > 0.0) {
+      ROW_ASSERT(fabs(live_metals(group, 2) - metals - rows[k].made) <= 1e-12 * rows[k].made, name,
+                 "The metals made");
+    } else {
+      ROW_ASSERT(fabs(live_metals(group, 2) - metals) <= 1e-15 * metals, name, "No metal is made");
+    }
+    ROW_ASSERT(tracers_within_parents(&gal) && tracers_within_parents(&central), name,
+               "Every tracer should be at most its parent");
+    ROW_ASSERT(nothing_negative(&gal) && nothing_negative(&central), name,
+               "Nothing should be negative");
+
+    sage16rate_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_exhausted_cold_gas_leaves_nothing_negative
+ * @brief   A burst that uses all the cold gas leaves no negative gas or metals
+ *
+ * With RecycleFraction 0 and a trigger of 1 the stars and the reheated gas together are the whole
+ * of the cold gas, taken in two subtractions. For these masses a plain subtraction of the two
+ * leaves both the cold gas and its metals a rounding step below zero.
+ */
+int test_exhausted_cold_gas_leaves_nothing_negative(void) {
+  const struct {
+    double cold_gas, metals_cold;
+  } rows[] = {{0.7, 0.007}, {0.7, 0.014}, {11.1, 0.111}, {11.1, 1.11}};
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    reset_config();
+    setup_test_parameters(0.5, 0.0, 0.0, 0.0, 0.0, 0.3);
+    TEST_ASSERT(sage16rate_starburst_feedback_init() == 0, "Module init should succeed");
+
+    struct Halo halo;
+    struct GalaxyData gal;
+    setup_test_galaxy(&halo, &gal, 0, 100.0, 300.0, rows[k].cold_gas, rows[k].metals_cold, 5.0, 1.0,
+                      3.5, 0.1);
+    gal.UnstableDiskGasFraction = 1.0;
+    struct ModuleContext ctx;
+    setup_test_context(&ctx, &halo);
+
+    TEST_ASSERT(sage16rate_starburst_feedback_process(&ctx, &halo, 1) == 0,
+                "Process function should succeed");
+    TEST_ASSERT(nothing_negative(&gal), "No reservoir or tracer should be negative");
+    TEST_ASSERT(gal.ColdGas <= 1e-15 * rows[k].cold_gas &&
+                    gal.MetalsColdGas <= 1e-15 * rows[k].cold_gas,
+                "The cold gas should be exhausted");
+    sage16rate_starburst_feedback_cleanup();
+  }
+  check_memory_leaks();
   return TEST_PASS;
 }
 
@@ -880,12 +1002,12 @@ int test_no_burst_leaves_state(void) {
 
 /**
  * @test    test_ejection_of_all_hot_gas
- * @brief   A burst that ejects all the central's hot gas leaves MetalsHotGas not negative
+ * @brief   A burst that ejects all the central's hot gas ejects all of its metals
  *
  * The cold gas holds no metals and there is no yield, so the reheating of 7.5 adds mass alone to
  * the hot gas and nothing reaches it after the ejection. The ejection then sees HotGas 11 with
  * MetalsHotGas 0.1, a pair for which M - (M / H) * H is below zero in double whether or not the
- * compiler fuses the multiply and subtract, so it exercises the module's clamp on either build.
+ * compiler fuses the multiply and subtract, so a plain subtraction would leave a negative mass.
  */
 int test_ejection_of_all_hot_gas(void) {
   init_memory_system(0);
@@ -903,7 +1025,8 @@ int test_ejection_of_all_hot_gas(void) {
   TEST_ASSERT(sage16rate_starburst_feedback_process(&ctx, &halo, 1) == 0,
               "Process function should succeed");
   TEST_ASSERT(gal.HotGas == 0.0 && gal.EjectedGas == 11.0, "all the hot gas should be ejected");
-  TEST_ASSERT(gal.MetalsHotGas >= 0.0, "MetalsHotGas should not be negative");
+  TEST_ASSERT(gal.MetalsHotGas == 0.0 && gal.MetalsEjectedGas == 0.1,
+              "all the hot metals should leave with the gas");
 
   sage16rate_starburst_feedback_cleanup();
   check_memory_leaks();
@@ -974,7 +1097,7 @@ int test_module_initialization(void) {
   MimicConfig.OmegaLambda = 0.75;
   MimicConfig.Hubble_h = 0.73;
 
-  test_phase_add("galaxy_physics", "sage16rate_starburst_feedback", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add("disk_instability", "sage16rate_starburst_feedback", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   /* Set required parameters */
@@ -1023,7 +1146,9 @@ int main(void) {
 
   /* The post-minor-merger recheck */
   TEST_RUN(test_per_event_recheck_black_hole_gating);
-  TEST_RUN(test_per_event_recheck_agn_recipe_zero_keeps_black_hole);
+  TEST_RUN(test_per_event_recheck_with_and_without_quasar);
+  TEST_RUN(test_yield_needs_a_carrier);
+  TEST_RUN(test_exhausted_cold_gas_leaves_nothing_negative);
 
   /* Guards on bad state */
   TEST_RUN(test_process_guards);

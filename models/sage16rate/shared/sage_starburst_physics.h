@@ -39,6 +39,10 @@ struct MimicStarburstParams {
 /**
  * @brief Apply collisional-starburst recipe for one event
  *
+ * The yield goes only where metal-free gas can carry it: first to the cold gas of the galaxy and
+ * the hot gas of the central in the recipe's shares, then to the central's ejected gas. What
+ * still finds no carrier is not made.
+ *
  * @param efficiency_factor  Trigger efficiency (merger mass ratio or unstable disk fraction)
  * @param gal                Galaxy receiving the starburst (may differ from central)
  * @param central_gal        FoF central galaxy receiving reheated/ejected gas
@@ -57,9 +61,7 @@ mimic_apply_collisional_starburst(double efficiency_factor, struct GalaxyData *g
   double reheated_mass;
   double ejected_mass;
   double vvir_central;
-  double metallicity;
-  double metallicity_cold;
-  double metallicity_hot;
+  double uncarried_metals;
 
   if (gal == NULL || central_gal == NULL || central_halo == NULL || p == NULL ||
       efficiency_factor <= 0.0) {
@@ -98,38 +100,30 @@ mimic_apply_collisional_starburst(double efficiency_factor, struct GalaxyData *g
     ejected_mass = 0.0;
   }
 
-  metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  gal->ColdGas -= (1.0 - p->recycle_fraction) * stars;
-  gal->MetalsColdGas -= metallicity * (1.0 - p->recycle_fraction) * stars;
-  gal->StellarMass += (1.0 - p->recycle_fraction) * stars;
-  gal->MetalsStellarMass += metallicity * (1.0 - p->recycle_fraction) * stars;
-  gal->BulgeMass += (1.0 - p->recycle_fraction) * stars;
-  gal->MetalsBulgeMass += metallicity * (1.0 - p->recycle_fraction) * stars;
+  const double locked_mass = (1.0 - p->recycle_fraction) * stars;
+  const double locked_metals = mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, locked_mass);
+  gal->StellarMass += locked_mass;
+  gal->MetalsStellarMass += locked_metals;
+  gal->BulgeMass += locked_mass;
+  gal->MetalsBulgeMass += locked_metals;
 
   if (rate_dt > 0.0) {
     gal->StarFormationRate += stars / rate_dt;
   }
 
-  metallicity_cold = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
-  gal->ColdGas -= reheated_mass;
-  gal->MetalsColdGas -= metallicity_cold * reheated_mass;
-
+  const double reheated_metals =
+      mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, reheated_mass);
   central_gal->HotGas += reheated_mass;
-  central_gal->MetalsHotGas += metallicity_cold * reheated_mass;
+  central_gal->MetalsHotGas += reheated_metals;
 
   if (ejected_mass > central_gal->HotGas) {
     ejected_mass = central_gal->HotGas;
   }
 
-  metallicity_hot = mimic_get_metallicity(central_gal->HotGas, central_gal->MetalsHotGas);
-  central_gal->HotGas -= ejected_mass;
-  central_gal->MetalsHotGas -= metallicity_hot * ejected_mass;
-  /* Ejecting all the hot gas can leave a rounding residue below zero. */
-  if (central_gal->MetalsHotGas < 0.0) {
-    central_gal->MetalsHotGas = 0.0;
-  }
+  const double ejected_metals =
+      mimic_remove_gas(&central_gal->HotGas, &central_gal->MetalsHotGas, ejected_mass);
   central_gal->EjectedGas += ejected_mass;
-  central_gal->MetalsEjectedGas += metallicity_hot * ejected_mass;
+  central_gal->MetalsEjectedGas += ejected_metals;
 
   if (rate_dt > 0.0) {
     gal->SupernovaOutflowRate += reheated_mass / rate_dt;
@@ -139,11 +133,16 @@ mimic_apply_collisional_starburst(double efficiency_factor, struct GalaxyData *g
       efficiency_factor < p->threshold_major_merger) {
     const double frac_z_leave_disk_val =
         p->frac_z_leave_disk * exp(-1.0 * central_halo->Mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
-    gal->MetalsColdGas += p->yield * (1.0 - frac_z_leave_disk_val) * stars;
-    central_gal->MetalsHotGas += p->yield * frac_z_leave_disk_val * stars;
+    uncarried_metals = mimic_add_carried_metals(gal->ColdGas, &gal->MetalsColdGas,
+                                                p->yield * (1.0 - frac_z_leave_disk_val) * stars);
+    uncarried_metals += mimic_add_carried_metals(central_gal->HotGas, &central_gal->MetalsHotGas,
+                                                 p->yield * frac_z_leave_disk_val * stars);
   } else {
-    central_gal->MetalsHotGas += p->yield * stars;
+    uncarried_metals =
+        mimic_add_carried_metals(central_gal->HotGas, &central_gal->MetalsHotGas, p->yield * stars);
   }
+  mimic_add_carried_metals(central_gal->EjectedGas, &central_gal->MetalsEjectedGas,
+                           uncarried_metals);
 }
 
 #endif /* MIMIC_SHARED_SAGE_STARBURST_PHYSICS_H */

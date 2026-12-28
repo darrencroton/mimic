@@ -36,7 +36,7 @@ galaxy_properties:
     type: double  # SAGE parity: infallingGas is a double local in SAGE's evolve loop
     units: 1e10 Msun/h
     description: Cosmological gas infalling onto galaxy this snapshot
-    notes: Transport scratch buffer written by sage16rate_prepare_infall_budget (pre_timestep); read by sage16rate_apply_infall (galaxy_physics)
+    notes: Transport scratch buffer written by sage16rate_prepare_infall_budget (pre_timestep); read by sage16rate_infall (the rate phase)
     output: false
     init_source: default
     init_value: 0.0
@@ -44,17 +44,18 @@ galaxy_properties:
     range: [-100000.0, 100000.0]  # Can be negative for mass loss
     sentinels: [0.0]  # Can be zero if no infall (e.g., satellites)
 
-  - name: CoolingGas
-    type: double  # SAGE parity: coolingGas is a double local through SAGE's cooling chain
+  - name: CooledGas
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Gas mass cooling from hot to cold this substep
-    notes: Transport scratch buffer written by sage16rate_calculate_cooling_budget; read/modified by sage16rate_radio_mode_heating; consumed by sage16rate_apply_cooling
+    description: Hot gas that cooled onto the cold gas this snapshot
+    notes: Gathered by the rate phase from the transfer cooling of sage16rate_cooling; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
-    init_repeat: true
-    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (cannot be negative)
-    sentinels: [0.0]  # Can legitimately be zero (no cooling)
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when nothing has cooled
 
   - name: ColdGas
     type: double
@@ -131,17 +132,18 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
     sentinels: [0.0]  # Zero if no satellites have been disrupted
 
-  - name: NewStellarMass
-    type: double  # SAGE parity: stars is a double local in SAGE
+  - name: DiscStarsFormed
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: New stars formed this timestep
-    notes: Transport scratch buffer written by sage16rate_calculate_star_formation; read by sage16rate_calculate_supernova_feedback and sage16rate_apply_star_formation_supernova
+    description: Mass that disc star formation added to the stars this snapshot, after recycling
+    notes: Gathered by the rate phase from the transfer stars of sage16rate_star_formation; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no star formation occurring
+    sentinels: [0.0]  # Zero when no stars have formed
 
   - name: StarFormationRate
     type: float
@@ -263,34 +265,23 @@ galaxy_properties:
   # ENERGY & FEEDBACK
   # =============================================================================
 
-  - name: SupernovaReheatedMass
-    type: double  # SAGE parity: reheated_mass is a double local in SAGE
+  - name: ReheatedGas
+    type: double
+    reservoir: {kind: observer}
     units: 1e10 Msun/h
-    description: Gas mass to be reheated by supernova feedback this timestep
-    notes: Transport scratch buffer written by sage16rate_calculate_supernova_feedback; consumed by sage16rate_apply_star_formation_supernova
+    description: Cold gas that the supernovae of disc star formation reheated this snapshot
+    notes: Gathered by the rate phase from the transfer reheating of sage16rate_star_formation; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
     init_repeat: true  # Reset each snapshot
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no feedback occurring
-
-  - name: SupernovaEjectedMass
-    type: double  # SAGE parity: ejected_mass is a double local in SAGE
-    units: 1e10 Msun/h
-    description: Gas mass to be ejected by supernova feedback this timestep
-    notes: Transport scratch buffer written by sage16rate_calculate_supernova_feedback; consumed by sage16rate_apply_star_formation_supernova
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true  # Reset each snapshot
-    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
-    sentinels: [0.0]  # Zero when no feedback occurring
+    sentinels: [0.0]  # Zero when no stars have formed
 
   - name: Cooling
-    type: double  # Note: double precision for energy accumulation over time
+    type: double  # A power, held in code units
     units: log10(erg/s)
-    description: Cumulative cooling energy (0.5 * m * V_vir^2), converted to erg/s and log10-transformed
+    description: Mean cooling power over the snapshot interval, 0.5 * Vvir^2 times the gas that cooled / dT, written as log10(erg/s)
     output: true
     init_source: default
     init_value: 0.0
@@ -298,13 +289,13 @@ galaxy_properties:
     output_source: galaxy_property
     output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
     output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
-    range: [0.0, 1000000.0]  # Energy can accumulate to very large values
+    range: [0.0, 1000000.0]  # log10(erg/s), a generous upper bound
     sentinels: [0.0]  # Can be zero if no cooling has occurred
 
   - name: Heating
-    type: double  # Note: double precision for energy accumulation over time
+    type: double  # A power, held in code units
     units: log10(erg/s)
-    description: Cumulative AGN heating energy (0.5 * m * V_vir^2), converted to erg/s and log10-transformed
+    description: Mean radio-mode heating power over the snapshot interval, 0.5 * (1.34e5 km/s)^2 times the gas accreted / dT, written as log10(erg/s)
     output: true
     init_source: default
     init_value: 0.0
@@ -312,42 +303,21 @@ galaxy_properties:
     output_source: galaxy_property
     output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
     output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
-    range: [0.0, 1000000.0]  # Energy can accumulate to very large values
+    range: [0.0, 1000000.0]  # log10(erg/s), a generous upper bound
     sentinels: [0.0]  # Can be zero if no AGN heating has occurred
 
-  - name: Rcool
-    type: double  # SAGE parity: rcool is a double local passed into do_AGN_heating
-    units: Mpc/h
-    description: Cooling radius calculated this substep
-    notes: Transport scratch buffer written by sage16rate_calculate_cooling_budget; read by sage16rate_apply_cooling
+  - name: RadioModeAccretedGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Hot gas the black hole accreted in the radio mode this snapshot
+    notes: Gathered by the rate phase from the transfer accretion of sage16rate_cooling; read by sage16rate_record_rates
     output: false
     init_source: default
     init_value: 0.0
-    init_repeat: true
-    range: [0.0, 10.0]  # 0 to 10 Mpc/h (cannot be negative)
-    sentinels: [0.0]  # Can be zero if no cooling
-
-  - name: CoolingLambda
-    type: double  # SAGE parity: lambda is a double local in SAGE's cooling_recipe
-    units: erg cm^3/s
-    description: Metallicity-dependent cooling function Lambda(T,Z) from Sutherland & Dopita (1993)
-    notes: Transport scratch buffer written by sage16rate_calculate_cooling_budget; diagnostic only, never written to output
-    output: false
-    init_source: default
-    init_value: 0.0
-    init_repeat: true
-    range: [0.0, 1.0e-20]  # Cooling function range (cannot be negative)
-    sentinels: [0.0]  # Can be zero if no cooling or primordial gas
-
-  - name: Rheat
-    type: float
-    units: Mpc/h
-    description: Heating radius from past AGN feedback events
-    output: false
-    init_source: default
-    init_value: 0.0
-    range: [0.0, 10.0]  # Comparable to virial radius
-    sentinels: [0.0]  # Can be zero if no AGN heating has occurred
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero without a black hole or cooling gas
 
   - name: SupernovaOutflowRate
     type: float

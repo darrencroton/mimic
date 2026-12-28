@@ -106,7 +106,7 @@ int sage16rate_reionization_init(void) {
 
   /* Ordering: reionization writes HaloBaryonFraction, so it must run before any same-phase
      consumer. sage16rate_prepare_infall_budget is the pre_timestep consumer; later-phase consumers
-     (e.g. sage16rate_satellite_stripping) are structurally guaranteed to run after pre_timestep. */
+     (e.g. sage16rate_stripping) are structurally guaranteed to run after pre_timestep. */
   if (module_configured_in_phase("sage16rate_prepare_infall_budget", MimicConfig.pre_timestep,
                                  MimicConfig.num_pre_timestep, PROCESSING_MODE_FULL_HALO) &&
       !module_precedes_in_phase("sage16rate_reionization", "sage16rate_prepare_infall_budget",

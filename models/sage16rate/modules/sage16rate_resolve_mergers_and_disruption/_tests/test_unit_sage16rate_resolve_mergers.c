@@ -1,14 +1,16 @@
 /**
  * @file    test_unit_sage16rate_resolve_mergers.c
- * @brief   End-state tests of sage16rate_resolve_mergers_and_disruption's merger and disruption
- * pass
+ * @brief   End-state and conservation tests of sage16rate_resolve_mergers_and_disruption's merger
+ *          and disruption pass
  *
  * One scenario builder places a FoF central (row 0, Type 0) and one Type 1 satellite (row 1)
  * from named reservoir fixtures, runs process() for one substep and checks the end state exactly.
  * The substep is dT 0.5 in one substep from Age[current] 13.75, so every clock drops by 0.5 and
  * every merger time is 13.75 + 0.5 - 0.5 * 0.5 = 14.0, all exact in float. The module's action
  * hook records what the pass did to the satellite and the merger's mass ratio. Expected values
- * are hand-computed literals.
+ * are hand-computed literals. The conservation tests build larger groups whose CentralHalo links
+ * are those the core sets: every row of a subhalo names that subhalo's Type 0 or Type 1 row, so a
+ * Type 1 names itself.
  *
  * Test cases:
  *   - test_pass_end_state: the eligibility gate (failing, at the threshold, zero baryons), the
@@ -16,6 +18,12 @@
  *     for one reaching 0, the ratio of 1 for two empty galaxies, the strict 0.1 floor of the
  *     minor-merger time, and the major/minor split just below, at and just above
  *     ThresholdMajorMerger (equality is minor)
+ *   - test_events_conserve_the_group: a minor merger, a major merger and a disruption of a
+ *     satellite with a black hole keep the group's baryons and metals, and leave a valid state
+ *   - test_orphan_of_a_consumed_satellite: an orphan whose own satellite is consumed, in the same
+ *     pass or in an earlier substep, reaches the central, by a merger and by a disruption
+ *   - test_orphan_of_a_live_satellite: an orphan whose own satellite stays goes to that satellite,
+ *     by a merger and by a disruption, and the central is untouched
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -217,6 +225,253 @@ int test_pass_end_state(void) {
   return TEST_PASS;
 }
 
+/** Every reservoir, tracer and bulge part of one galaxy, in the order set_state() takes them */
+struct State {
+  double hot, cold, ejected, stellar, black_hole, ics;
+  double metals_hot, metals_cold, metals_ejected, metals_stellar, metals_ics;
+  double bulge, metals_bulge;
+};
+
+static const struct State GROUP_CENTRAL = {11.3,  2.7,   3.1,  7.9,    0.013, 0.61, 0.17,
+                                           0.031, 0.023, 0.19, 0.0071, 2.3,   0.047};
+static const struct State GROUP_SATELLITE = {0.37,   0.41,   0.19,  1.3,    0.0037, 0.083, 0.0043,
+                                             0.0067, 0.0011, 0.029, 0.0013, 0.23,   0.0059};
+static const struct State GROUP_BYSTANDER = {0.71,   0.53,   0.29,  0.97,    0.0019, 0.017, 0.0083,
+                                             0.0079, 0.0031, 0.013, 0.00029, 0.11,   0.0017};
+static const struct State GROUP_ORPHAN = {0.067,    0.13,    0.059,  0.47,    0.0023,
+                                          0.0031,   0.00073, 0.0019, 0.00037, 0.0089,
+                                          0.000041, 0.19,    0.0037};
+
+/** Place one row of a group; `host` is the index its CentralHalo names */
+static void place_in_group(struct Halo *halo, struct GalaxyData *gal, int type, int host,
+                           float merg_time, const struct State *s) {
+  const struct Body empty = {0};
+  /* Mvir 0 passes the eligibility gate; 1000 is far above ThresholdSatDisruption times any mass */
+  place(halo, gal, type, merg_time > 900.0f ? 1000.0 : 0.0, type == 0 ? 0.0f : merg_time, &empty);
+  if (merg_time > 900.0f) {
+    gal->MergTime = 900.0f;
+  }
+  halo->CentralHalo = host;
+  gal->HotGas = s->hot;
+  gal->ColdGas = s->cold;
+  gal->EjectedGas = s->ejected;
+  gal->StellarMass = s->stellar;
+  gal->BlackHoleMass = s->black_hole;
+  gal->ICS = s->ics;
+  gal->MetalsHotGas = s->metals_hot;
+  gal->MetalsColdGas = s->metals_cold;
+  gal->MetalsEjectedGas = s->metals_ejected;
+  gal->MetalsStellarMass = s->metals_stellar;
+  gal->MetalsICS = s->metals_ics;
+  gal->BulgeMass = s->bulge;
+  gal->MetalsBulgeMass = s->metals_bulge;
+}
+
+/* MergTime of a row that merges, is disrupted, or stays, in the one substep of 0.5 */
+#define MERGES 0.25f
+#define DISRUPTED 5.0f
+#define STAYS 999.0f
+
+/** Run the pass over a group with ThresholdMajorMerger `threshold_major`; 0 on success */
+static int run_pass(struct Halo *halos, int ngal, double threshold_major) {
+  struct ModuleContext ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  set_parameters(threshold_major);
+  test_pre_timestep_add(CLOCK, PROCESSING_MODE_FULL_HALO);
+  ctx.time = AGE_CURRENT;
+  ctx.num_substeps = 1;
+  ctx.params = &MimicConfig;
+  ctx.central_galaxy = &halos[0];
+  int rc = sage16rate_resolve_mergers_and_disruption_init();
+  if (rc == 0) {
+    rc = sage16rate_resolve_mergers_and_disruption_process(&ctx, halos, ngal);
+  }
+  sage16rate_resolve_mergers_and_disruption_cleanup();
+  test_free_pre_timestep();
+  return rc;
+}
+
+/** Whether two sums agree to 1e-12 relative */
+static int conserved(double after, double before) {
+  return fabs(after - before) <= 1e-12 * fabs(before);
+}
+
+/**
+ * @test    test_events_conserve_the_group
+ * @brief   A merger and a disruption keep the six reservoirs and the five tracers of the live rows
+ *
+ * The group is a central, a satellite with a black hole of 0.0037 that is consumed, and a second
+ * satellite that stays. The black hole goes to the central in every case: 0.013 + 0.0037. The
+ * mass ratio, (1.3 + 0.41) / (7.9 + 2.7) = 0.161, is minor at a threshold of 0.3 and major at 0.1.
+ */
+int test_events_conserve_the_group(void) {
+  const struct {
+    const char *name;
+    float merg_time;
+    double threshold_major;
+  } rows[] = {
+      {"minor merger", MERGES, 0.3}, {"major merger", MERGES, 0.1}, {"disruption", DISRUPTED, 0.3}};
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct Halo halos[3];
+    struct GalaxyData gal[3];
+    place_in_group(&halos[0], &gal[0], 0, 0, 0.0f, &GROUP_CENTRAL);
+    place_in_group(&halos[1], &gal[1], 1, 1, rows[r].merg_time, &GROUP_SATELLITE);
+    place_in_group(&halos[2], &gal[2], 1, 2, STAYS, &GROUP_BYSTANDER);
+    const double baryons = live_baryons(halos, 3);
+    const double metals = live_metals(halos, 3);
+
+    const int rc = run_pass(halos, 3, rows[r].threshold_major);
+
+    const int row_ok = rc == 0 && halos[1].Type == 3 && halos[2].Type == 1 &&
+                       conserved(live_baryons(halos, 3), baryons) &&
+                       conserved(live_metals(halos, 3), metals) &&
+                       fabs(gal[0].BlackHoleMass - 0.0167) <= 1e-15 && nothing_negative(&gal[0]) &&
+                       tracers_within_parents(&gal[0]) && bulge_within_stars(&gal[0]);
+    if (!row_ok) {
+      fprintf(stderr,
+              "  row '%s': rc %d, Types %d %d, baryons %.17g -> %.17g, metals %.17g -> %.17g, "
+              "BlackHoleMass %.17g\n",
+              rows[r].name, rc, halos[1].Type, halos[2].Type, baryons, live_baryons(halos, 3),
+              metals, live_metals(halos, 3), gal[0].BlackHoleMass);
+      ok = 0;
+    }
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok, "each event must keep the group's baryons and metals and a valid state");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_orphan_of_a_consumed_satellite
+ * @brief   An orphan whose own satellite has been consumed goes to the FoF central
+ *
+ * The group is a central (row 0), a satellite (row 1) and an orphan of that satellite (row 2,
+ * whose CentralHalo names row 1). In the first two rows of the table all are due in one pass, so
+ * the satellite is consumed just before the orphan; in the last two the satellite was consumed in
+ * an earlier substep and is already Type 3. Either way the central ends with the mass of every
+ * live row, and the consumed satellite receives nothing.
+ */
+int test_orphan_of_a_consumed_satellite(void) {
+  const struct {
+    const char *name;
+    int consumed_earlier;
+    float orphan_merg_time;
+  } rows[] = {{"satellite and orphan due in one pass, orphan merges", 0, MERGES},
+              {"satellite and orphan due in one pass, orphan disrupted", 0, DISRUPTED},
+              {"satellite consumed earlier, orphan merges", 1, MERGES},
+              {"satellite consumed earlier, orphan disrupted", 1, DISRUPTED}};
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct Halo halos[3];
+    struct GalaxyData gal[3];
+    place_in_group(&halos[0], &gal[0], 0, 0, 0.0f, &GROUP_CENTRAL);
+    place_in_group(&halos[1], &gal[1], 1, 1, MERGES, &GROUP_SATELLITE);
+    place_in_group(&halos[2], &gal[2], 2, 1, rows[r].orphan_merg_time, &GROUP_ORPHAN);
+    if (rows[r].consumed_earlier) {
+      halos[1].Type = 3;
+    }
+    const double baryons = live_baryons(halos, 3);
+    const double metals = live_metals(halos, 3);
+
+    const int rc = run_pass(halos, 3, 0.3);
+
+    /* rows 1 and 2 are consumed, so the live rows are the central alone */
+    const int row_ok =
+        rc == 0 && halos[1].Type == 3 && halos[2].Type == 3 &&
+        conserved(live_baryons(halos, 3), baryons) && conserved(live_metals(halos, 3), metals) &&
+        gal[1].HotGas == GROUP_SATELLITE.hot && gal[1].StellarMass == GROUP_SATELLITE.stellar &&
+        gal[1].BlackHoleMass == GROUP_SATELLITE.black_hole && gal[1].ICS == GROUP_SATELLITE.ics &&
+        nothing_negative(&gal[0]) && tracers_within_parents(&gal[0]) && bulge_within_stars(&gal[0]);
+    if (!row_ok) {
+      fprintf(stderr,
+              "  row '%s': rc %d, Types %d %d, baryons %.17g -> %.17g, metals %.17g -> %.17g, "
+              "consumed satellite HotGas %.9g StellarMass %.9g ICS %.9g\n",
+              rows[r].name, rc, halos[1].Type, halos[2].Type, baryons, live_baryons(halos, 3),
+              metals, live_metals(halos, 3), gal[1].HotGas, gal[1].StellarMass, gal[1].ICS);
+      ok = 0;
+    }
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok, "the orphan's mass must reach the central");
+  return TEST_PASS;
+}
+
+/** Whether a galaxy holds the wanted state, each part to 1e-12 relative */
+static int holds(const struct GalaxyData *g, const struct State *want) {
+  return conserved(g->HotGas, want->hot) && conserved(g->ColdGas, want->cold) &&
+         conserved(g->EjectedGas, want->ejected) && conserved(g->StellarMass, want->stellar) &&
+         conserved(g->BlackHoleMass, want->black_hole) && conserved(g->ICS, want->ics) &&
+         conserved(g->MetalsHotGas, want->metals_hot) &&
+         conserved(g->MetalsColdGas, want->metals_cold) &&
+         conserved(g->MetalsEjectedGas, want->metals_ejected) &&
+         conserved(g->MetalsStellarMass, want->metals_stellar) &&
+         conserved(g->MetalsICS, want->metals_ics) && conserved(g->BulgeMass, want->bulge) &&
+         conserved(g->MetalsBulgeMass, want->metals_bulge);
+}
+
+/**
+ * @test    test_orphan_of_a_live_satellite
+ * @brief   An orphan whose own satellite stays goes to that satellite, not to the FoF central
+ *
+ * The group is that of test_orphan_of_a_consumed_satellite with a satellite that stays. The wanted
+ * states are the satellite's reservoirs plus the orphan's, by hand. A merger adds each reservoir
+ * to its own kind and the orphan's stars to the bulge as well (the mass ratio, 0.60 / 1.71 = 0.35,
+ * is minor at the threshold of 0.5). A disruption adds the orphan's cold and hot gas to the hot
+ * gas and its stars to the ICS. Both hand over the black hole, 0.0037 + 0.0023.
+ */
+int test_orphan_of_a_live_satellite(void) {
+  static const struct {
+    const char *name;
+    float orphan_merg_time;
+    struct State satellite;
+  } rows[] = {{"orphan merges",
+               MERGES,
+               {0.437, 0.54, 0.249, 1.77, 0.006, 0.0861, 0.00503, 0.0086, 0.00147, 0.0379, 0.001341,
+                0.70, 0.0148}},
+              {"orphan disrupted",
+               DISRUPTED,
+               {0.567, 0.41, 0.249, 1.3, 0.006, 0.5561, 0.00693, 0.0067, 0.00147, 0.029, 0.010241,
+                0.23, 0.0059}}};
+  int ok = 1;
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    struct Halo halos[3];
+    struct GalaxyData gal[3];
+    place_in_group(&halos[0], &gal[0], 0, 0, 0.0f, &GROUP_CENTRAL);
+    place_in_group(&halos[1], &gal[1], 1, 1, STAYS, &GROUP_SATELLITE);
+    place_in_group(&halos[2], &gal[2], 2, 1, rows[r].orphan_merg_time, &GROUP_ORPHAN);
+    struct GalaxyData central_before;
+    memcpy(&central_before, &gal[0], sizeof(central_before)); /* keeps the padding, for memcmp */
+    const double baryons = live_baryons(halos, 3);
+    const double metals = live_metals(halos, 3);
+
+    const int rc = run_pass(halos, 3, 0.5);
+
+    const int row_ok =
+        rc == 0 && halos[1].Type == 1 && halos[2].Type == 3 && holds(&gal[1], &rows[r].satellite) &&
+        memcmp(&gal[0], &central_before, sizeof(central_before)) == 0 &&
+        conserved(live_baryons(halos, 3), baryons) && conserved(live_metals(halos, 3), metals) &&
+        nothing_negative(&gal[1]) && tracers_within_parents(&gal[1]) && bulge_within_stars(&gal[1]);
+    if (!row_ok) {
+      fprintf(stderr,
+              "  row '%s': rc %d, Types %d %d, satellite HotGas %.9g StellarMass %.9g ICS %.9g "
+              "BlackHoleMass %.9g, central untouched %d, baryons %.17g -> %.17g\n",
+              rows[r].name, rc, halos[1].Type, halos[2].Type, gal[1].HotGas, gal[1].StellarMass,
+              gal[1].ICS, gal[1].BlackHoleMass,
+              memcmp(&gal[0], &central_before, sizeof(central_before)) == 0, baryons,
+              live_baryons(halos, 3));
+      ok = 0;
+    }
+  }
+  check_memory_leaks();
+  TEST_ASSERT(ok,
+              "the orphan's mass must reach its own live satellite and leave the central alone");
+  return TEST_PASS;
+}
+
 int main(void) {
   initialize_error_handling(LOG_LEVEL_WARNING, NULL);
 
@@ -227,6 +482,9 @@ int main(void) {
   printf("%s", NC);
 
   TEST_RUN(test_pass_end_state);
+  TEST_RUN(test_events_conserve_the_group);
+  TEST_RUN(test_orphan_of_a_consumed_satellite);
+  TEST_RUN(test_orphan_of_a_live_satellite);
 
   TEST_SUMMARY();
   return TEST_RESULT();

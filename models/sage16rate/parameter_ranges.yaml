@@ -7,8 +7,7 @@
 # Each entry carries, in this order: name (a modules.parameters key), description (what the
 # parameter does), range ([low, high], containing the run file's value), scale (log or linear),
 # searched (true to vary it; false to hold it at the run file's value) and reason. All parameter
-# values are dimensionless at the shipped AGNrecipe 2 (Bondi); under AGNrecipe 1,
-# RadioModeEfficiency is a rate.
+# values are dimensionless.
 
 parameters:
 
@@ -71,14 +70,17 @@ parameters:
 
   - name: RadioModeEfficiency
     description: Radio-mode AGN feedback efficiency
-    range: [0.0016, 0.4]
+    range: [0.0016, 2.0]
     scale: log
     searched: true
     reason: >-
-      the range is a factor 5 above the run file's 0.08 and a factor 50 below it. Its lower end lies
-      a decade below the factor-5 bound, 0.016, so that a best point near that bound lies inside the
-      search box, not on its face. This is a design choice about the shipped value, not a literature
-      bound.
+      the range is a factor 25 above the run file's 0.08 and a factor 50 below it. The heat of the
+      radio mode offsets cooling only as it is released, with no heating radius that accumulates
+      from step to step, so suppressing cooling completely needs the black hole to supply all of the
+      unsuppressed cooling rate, and may take a larger efficiency than in a model that keeps one;
+      the upper end allows for that. The lower end lies a decade below the factor-5 bound, 0.016,
+      so that a best point near that bound lies inside the search box, not on its face. This is a
+      design choice about the shipped value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: BH growth efficiency during mergers

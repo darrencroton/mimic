@@ -1,9 +1,9 @@
 /**
  * @file metallicity.h
- * @brief Common metallicity calculation utilities for physics modules
+ * @brief Metal bookkeeping of the gas reservoirs, shared by the physics modules
  *
- * This shared utility provides robust metallicity calculations used by
- * multiple physics modules across the gas-cycle, feedback, and merger chains.
+ * The metallicity of a reservoir, the removal of gas together with its metals, and the addition
+ * of new metals to a reservoir that has the gas to carry them.
  *
  * @note This file is part of the model-local shared utilities system.
  *       Modules include it using relative paths: #include "shared/metallicity.h"
@@ -11,6 +11,8 @@
 
 #ifndef MIMIC_SHARED_METALLICITY_H
 #define MIMIC_SHARED_METALLICITY_H
+
+#include <math.h>
 
 #include "constants.h"
 
@@ -46,6 +48,59 @@ static inline double mimic_get_metallicity(double gas, double metals) {
   }
 
   return metallicity;
+}
+
+/**
+ * @brief Take gas out of a reservoir together with its share of the metals
+ *
+ * The gas leaves at the reservoir's metallicity, which is at most 1. Gas that leaves entirely takes
+ * all of the metals when they are within the gas; metals beyond the gas stay behind. A subtraction
+ * that rounds below zero leaves zero.
+ *
+ * @param gas     Gas mass of the reservoir, reduced by @p amount
+ * @param metals  Metal mass of the reservoir, reduced by the returned mass
+ * @param amount  Gas mass to remove, at most *gas to rounding
+ * @return        Metal mass that left with the gas, for the caller to add where the gas goes
+ */
+static inline double mimic_remove_gas(double *gas, double *metals, double amount) {
+  const double metallicity = mimic_get_metallicity(*gas, *metals);
+  double removed_metals = metallicity * amount;
+  if (metallicity > 0.0 && amount >= *gas) {
+    removed_metals = fmin(*metals, *gas);
+  }
+
+  *gas -= amount;
+  if (*gas < 0.0) {
+    *gas = 0.0;
+  }
+  *metals -= removed_metals;
+  if (*metals < 0.0) {
+    *metals = 0.0;
+  }
+
+  return removed_metals;
+}
+
+/**
+ * @brief Add new metals to a reservoir, as far as its metal-free gas can carry them
+ *
+ * @param gas     Gas mass of the reservoir
+ * @param metals  Metal mass of the reservoir, raised to at most @p gas
+ * @param amount  Metal mass to add
+ * @return        Metal mass that found no carrier here
+ */
+static inline double mimic_add_carried_metals(double gas, double *metals, double amount) {
+  const double metal_free_gas = gas - *metals;
+
+  if (metal_free_gas <= 0.0) {
+    return amount;
+  }
+  if (amount < metal_free_gas) {
+    *metals += amount;
+    return 0.0;
+  }
+  *metals = gas;
+  return amount - metal_free_gas;
 }
 
 #endif /* MIMIC_SHARED_METALLICITY_H */

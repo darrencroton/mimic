@@ -23,6 +23,8 @@
  *     its metals at the stellar totals
  *   - test_transfer_clamps_to_stellar_totals: double values whose unclamped sum rounds above
  *     the stellar total, for the stars and for the metals, are clamped to it
+ *   - test_event_leaves_a_valid_state: over a grid of disks, nothing is negative and no bulge part
+ *     exceeds its whole after the event, and the reservoirs and tracers are untouched
  *
  */
 
@@ -69,8 +71,8 @@ static void setup_module_for_physics_test(double disk_factor) {
   MimicConfig.Hubble_h = 0.73;
   MimicConfig.G = 43007.1; /* G in code units: (km/s)² Mpc / (1e10 Msun/h) */
 
-  /* Configure sage16rate_disk_instability module in galaxy_physics */
-  test_phase_add("galaxy_physics", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
+  /* Configure sage16rate_disk_instability module in disk_instability */
+  test_phase_add("disk_instability", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   /* Set test parameters */
@@ -128,7 +130,7 @@ int test_module_initialization(void) {
   MimicConfig.G = 43007.1;
 
   /* Configure sage16rate_disk_instability module */
-  test_phase_add("galaxy_physics", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add("disk_instability", "sage16rate_disk_instability", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   setup_test_parameters(3.0);
@@ -444,6 +446,58 @@ int test_transfer_clamps_to_stellar_totals(void) {
 }
 
 /**
+ * @test    test_event_leaves_a_valid_state
+ * @brief   Over a grid of disks, stable and unstable, the event leaves nothing negative and no
+ *          bulge part larger than its whole
+ *
+ * Decimal masses and metallicities make the differences and products round. The grid holds disks
+ * without gas, without stars and all bulge, and Vmax 0, where the whole disk moves. The event
+ * moves stars between two parts of the stellar mass, so every reservoir and tracer must come out
+ * bit for bit unchanged.
+ */
+int test_event_leaves_a_valid_state(void) {
+  static const double cold[] = {0.0, 0.1, 3.7};
+  static const double stellar[] = {0.0, 0.3, 1.1, 48.501};
+  static const double bulge_fraction[] = {0.0, 0.1, 0.7, 1.0};
+  static const double metallicity[] = {0.0, 0.013, 0.9, 1.0};
+  static const float vmax[] = {0.0f, 150.0f, 900.0f};
+  int unstable = 0;
+
+  setup_module_for_physics_test(3.0);
+  for (int n = 0; n < 3 * 4 * 4 * 4 * 3; n++) {
+    const double stars = stellar[(n / 3) % 4];
+    const double bulge = bulge_fraction[(n / 12) % 4] * stars;
+    const double z = metallicity[(n / 48) % 4];
+    struct Halo halo = create_test_halo(vmax[n / 192], cold[n % 3], stars, bulge, 0.03f);
+    struct GalaxyData *gal = halo.galaxy;
+    gal->MetalsStellarMass = z * stars;
+    gal->MetalsBulgeMass = z * bulge;
+    gal->MetalsColdGas = z * gal->ColdGas;
+    const struct GalaxyData before = *gal;
+
+    struct ModuleContext ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.params = &MimicConfig;
+    ctx.central_galaxy = &halo;
+    TEST_ASSERT(sage16rate_disk_instability_process(&ctx, &halo, 1) == 0, "process succeeds");
+
+    TEST_ASSERT(nothing_negative(gal), "no reservoir, tracer or bulge part is negative");
+    TEST_ASSERT(bulge_within_stars(gal), "no bulge part is larger than its whole");
+    TEST_ASSERT(gal->ColdGas == before.ColdGas && gal->StellarMass == before.StellarMass &&
+                    gal->MetalsColdGas == before.MetalsColdGas &&
+                    gal->MetalsStellarMass == before.MetalsStellarMass,
+                "the reservoirs and tracers are untouched");
+    unstable += gal->BulgeMass > before.BulgeMass;
+    free_test_halo(&halo);
+  }
+  TEST_ASSERT(unstable > 100, "the grid must hold many unstable disks");
+
+  module_system_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @brief   Main test runner
  *
  * Executes all sage16rate_disk_instability comprehensive tests and reports results.
@@ -464,6 +518,7 @@ int main(void) {
   TEST_RUN(test_unstable_disk_transfer);
   TEST_RUN(test_full_disk_transfer_clamps_to_available_mass);
   TEST_RUN(test_transfer_clamps_to_stellar_totals);
+  TEST_RUN(test_event_leaves_a_valid_state);
 
   /* Print summary and return result */
   TEST_SUMMARY();

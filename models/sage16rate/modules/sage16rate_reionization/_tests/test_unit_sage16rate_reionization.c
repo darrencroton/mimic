@@ -44,7 +44,8 @@ extern int sage16rate_reionization_process(struct ModuleContext *, struct Halo *
 #define FIXTURE_GLOBAL_BARYON_FRACTION 0.17
 #define FIXTURE_CODE_G 43007.1
 
-/** @brief Relative tolerance on HaloBaryonFraction: the float store is good to 6e-8 */
+/** @brief Relative tolerance on HaloBaryonFraction: the formula takes Mvir as a float, good to
+ * 6e-8, and the literals carry twelve digits */
 #define MODIFIER_RTOL 1e-6
 
 /** @brief HaloBaryonFraction for GlobalBaryonFraction 1 at z = 0, Mvir = 100: 0.974958096077 */
@@ -156,7 +157,7 @@ int test_global_baryon_fraction_scales_output(void) {
  * @test    test_reionization_modifier_table
  * @brief   HaloBaryonFraction equals GlobalBaryonFraction times the exact modifier
  *
- * Expected: each row's literal, to the float store's precision. The rows cover the mass
+ * Expected: each row's literal, to MODIFIER_RTOL. The rows cover the mass
  *           dependence (Mvir 0.1 to 1e5), the redshift branch of f_of_a (a >= a_r for z = 0 and
  *           2, the middle branch a_0 < a < a_r at z = 7.5, a <= a_0 at z = 8 and 9) and a code G
  *           small enough that the characteristic mass exceeds the filtering mass.

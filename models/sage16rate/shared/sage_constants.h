@@ -29,16 +29,16 @@
 #define SAGE_MERGTIME_CEILING 998.0
 #define SAGE_MERGTIME_IMMEDIATE -1.0
 
-/* SAGE parity: collisional_starburst_recipe and the disk-SF yield both gate
- * metal production on this cold-gas floor (1e10 Msun/h code units). */
+/* SAGE parity: collisional_starburst_recipe shares its metal yield with the cold gas
+ * only above this cold-gas floor (1e10 Msun/h code units). */
 #define SAGE_COLD_GAS_YIELD_THRESHOLD 1.0e-8
 
-/* Krumholz & Dekel (2011) metal-ejection halo-mass scale, in 1e10 Msun/h:
+/* Krumholz & Dekel (2012) metal-ejection halo-mass scale, in 1e10 Msun/h:
  * FracZleaveDisk is attenuated by exp(-central Mvir / this scale). */
 #define SAGE_METAL_EJECTION_MVIR_SCALE 30.0
 
-/* Virial temperature coefficient: T_vir[K] = 35.9 * (Vvir[km/s])^2,
- * i.e. T = mu * m_p * Vvir^2 / (2 k_B) with mu = 0.59 for ionized gas. */
-#define SAGE_TVIR_K_PER_SQKMS 35.9
+/* Radio-mode accretion energy as a velocity [km/s]: a unit of accreted mass releases
+ * 0.5 * (this)^2, which is eta * c^2 with a radiative efficiency eta of 0.1. */
+#define SAGE_RADIO_MODE_VELOCITY 1.34e5
 
 #endif /* MIMIC_SHARED_SAGE_CONSTANTS_H */

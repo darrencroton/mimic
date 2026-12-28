@@ -33,7 +33,6 @@ static inline double mimic_apply_black_hole_growth(struct Halo *halo, double eff
   struct GalaxyData *gal;
   double bh_accrete;
   double accrete;
-  double metallicity;
 
   if (halo == NULL || halo->galaxy == NULL || efficiency_factor <= 0.0 ||
       black_hole_growth_rate <= 0.0) {
@@ -50,11 +49,10 @@ static inline double mimic_apply_black_hole_growth(struct Halo *halo, double eff
                (1.0 + (280.0 / halo->Vvir) * (280.0 / halo->Vvir)) * gal->ColdGas;
 
   accrete = (bh_accrete > gal->ColdGas) ? gal->ColdGas : bh_accrete;
-  metallicity = mimic_get_metallicity(gal->ColdGas, gal->MetalsColdGas);
 
+  /* The black hole has no metal tracer: the metals that fall in with the gas leave the galaxy. */
+  mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, accrete);
   gal->BlackHoleMass += accrete;
-  gal->ColdGas -= accrete;
-  gal->MetalsColdGas -= metallicity * accrete;
   gal->QuasarModeBHaccretionMass += accrete;
 
   return accrete;

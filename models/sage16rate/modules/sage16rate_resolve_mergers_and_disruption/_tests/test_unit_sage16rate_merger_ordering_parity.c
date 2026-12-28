@@ -1,17 +1,16 @@
 /**
  * @file    test_unit_sage16rate_merger_ordering_parity.c
- * @brief   Immediate-order parity fixtures for SAGE merger/disruption ordering
+ * @brief   Fixtures for the in-pass order of mergers and disruptions
  *
- * These tests run the resolver's process() against SAGE's in-pass ordering documented in the
- * module README: each satellite's target is mutated before the next row is considered, and a
- * target consumed earlier in the pass is redirected once through its own central.
+ * These tests run the resolver's process() against the ordering the module README documents: each
+ * satellite's target is mutated before the next row is considered, as in SAGE, and a satellite
+ * whose target was consumed earlier in the pass goes to the FoF central.
  *
  * Test cases:
  *   - test_shared_target_immediate_trace: a disruption then a merger onto the same FoF central,
  *     in row order, with the merger's major/minor label
  *   - test_consumed_target_redirect_trace: an orphan whose Type 1 target merged earlier in the
- *     pass is redirected to that target's central, where the redirected merger is major (the
- *     receiving galaxy ends with 2.4 of stars, all bulge)
+ *     pass goes to the FoF central, not to another live satellite, where its merger is minor
  */
 
 #include "../../../../tests/framework/parity_trace.h"
@@ -185,20 +184,16 @@ static int trace_matches_contract(const char *label, const struct ParityTrace *e
 }
 
 static int state_matches_contract(const char *label, double expected_stellar, double expected_bulge,
-                                  const struct GalaxyData *actual_target,
-                                  const struct GalaxyData *actual_fof) {
+                                  const struct GalaxyData *actual_target) {
   if (fabs(actual_target->StellarMass - expected_stellar) <= 1e-6 &&
       fabs(actual_target->BulgeMass - expected_bulge) <= 1e-6) {
     return 0;
   }
 
   fprintf(stderr, "FAIL: %s\n", label);
-  fprintf(stderr, "  Expected redirect target StellarMass=%.3f BulgeMass=%.3f\n", expected_stellar,
-          expected_bulge);
-  fprintf(stderr, "  Actual redirect target StellarMass=%.3f BulgeMass=%.3f\n",
-          actual_target->StellarMass, actual_target->BulgeMass);
-  fprintf(stderr, "  Actual FOF target      StellarMass=%.3f BulgeMass=%.3f\n",
-          actual_fof->StellarMass, actual_fof->BulgeMass);
+  fprintf(stderr, "  Expected StellarMass=%.3f BulgeMass=%.3f\n", expected_stellar, expected_bulge);
+  fprintf(stderr, "  Actual   StellarMass=%.3f BulgeMass=%.3f\n", actual_target->StellarMass,
+          actual_target->BulgeMass);
   return 1;
 }
 
@@ -224,13 +219,12 @@ static void setup_consumed_target_fixture(struct ModuleContext *ctx, struct Halo
                   1.0, 0.2, 3.0);
 
   /*
-   * Type 1 satellites ignore CentralHalo in the split modules. This fixture
-   * uses halos[1].CentralHalo as the SAGE-style one-hop redirect destination
-   * that should be followed after halos[1] is consumed.
+   * CentralHalo names the Type 0 or Type 1 row of a row's own subhalo, so halos[1] and halos[2]
+   * name themselves and the orphan halos[3] names halos[1]. halos[2] stays live throughout.
    */
-  setup_test_halo(&halos[1], &galaxies[1], 2001, 1, 2, 1.0, 0.0, 120.0, -0.1, 2.0, 1.0, 0.5, 0.1,
+  setup_test_halo(&halos[1], &galaxies[1], 2001, 1, 1, 1.0, 0.0, 120.0, -0.1, 2.0, 1.0, 0.5, 0.1,
                   0.0, 0.3);
-  setup_test_halo(&halos[2], &galaxies[2], 2002, 1, 0, 20.0, 0.0, 100.0, 5.0, 1.2, 0.3, 0.3, 0.1,
+  setup_test_halo(&halos[2], &galaxies[2], 2002, 1, 2, 20.0, 0.0, 100.0, 5.0, 1.2, 0.3, 0.3, 0.1,
                   0.0, 0.2);
   setup_test_halo(&halos[3], &galaxies[3], 2003, 2, 1, 0.5, 0.0, 70.0, -0.1, 1.2, 0.6, 0.2, 0.1,
                   0.0, 0.1);
@@ -285,10 +279,11 @@ int test_consumed_target_redirect_trace(void) {
   struct ParityTrace expected_trace;
   struct ParityTrace actual_trace;
   const double first_ratio = calculate_mass_ratio(3.0, 20.0);
-  const double expected_second_ratio = calculate_mass_ratio(1.8, 1.5);
+  /* the central holds 20 + 3 once the first merger is done */
+  const double expected_second_ratio = calculate_mass_ratio(1.8, 23.0);
   int parity_failure = 0;
 
-  printf("  Testing: consumed Type 2 target redirect trace...\n");
+  printf("  Testing: orphan of a consumed satellite trace...\n");
 
   init_memory_system(0);
   reset_config();
@@ -302,7 +297,7 @@ int test_consumed_target_redirect_trace(void) {
   active_trace = &actual_trace;
 
   parity_trace_append(&expected_trace, "01|merge|src=1|dst=0|%s", classify_merger(first_ratio));
-  parity_trace_append(&expected_trace, "02|merge|src=3|dst=2|%s",
+  parity_trace_append(&expected_trace, "02|merge|src=3|dst=0|%s",
                       classify_merger(expected_second_ratio));
 
   TEST_ASSERT(sage16rate_resolve_mergers_and_disruption_process(&ctx, halos, 4) == 0,
@@ -311,12 +306,13 @@ int test_consumed_target_redirect_trace(void) {
   TEST_ASSERT(halos[3].Type == 3, "Second merger should consume the Type 2 orphan");
 
   parity_failure =
-      trace_matches_contract("Consumed-target redirect fixture should match SAGE one-hop redirect",
+      trace_matches_contract("An orphan of a consumed satellite should go to the FoF central",
                              &expected_trace, &actual_trace);
-  /* The redirected merger is major: halo 2's 1.2 of stars gain the orphan's 1.2, all bulge */
-  parity_failure |=
-      state_matches_contract("SAGE redirect should deliver a major merger remnant to halo 2", 2.4,
-                             2.4, halos[2].galaxy, halos[0].galaxy);
+  /* The central's 18 of stars gain 2.0 and 1.2, and its bulge of 3 the same, in minor mergers */
+  parity_failure |= state_matches_contract("The central should receive both satellites' stars",
+                                           21.2, 6.2, halos[0].galaxy);
+  parity_failure |= state_matches_contract("The live satellite should receive nothing", 1.2, 0.2,
+                                           halos[2].galaxy);
 
   cleanup_parity_modules();
   check_memory_leaks();

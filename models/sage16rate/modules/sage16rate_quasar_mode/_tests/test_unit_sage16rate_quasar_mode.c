@@ -20,8 +20,10 @@
  *     the original cold binding energy) or nothing, with exact reservoirs, through both channels
  *   - test_process_guards: NULL galaxy, ngal != 1 (an error, state untouched), ColdGas <= 0, a
  *     zero trigger and a zero or negative merger ratio (no growth), for both channels
- *   - test_agn_recipe_channels: AGNrecipe 0 grows no black hole in either channel, AGNrecipe 1,
- *     2 and 3 grow it by the exact accretion in the same setup
+ *   - test_growth_in_both_channels: the merger event and the disk instability each grow the black
+ *     hole by the exact accretion
+ *   - test_exhaustion_leaves_nothing_negative: accreting all the cold gas, or all but a sliver,
+ *     leaves no negative gas or metals, for metals that a plain subtraction rounds below zero
  *   - test_module_initialization: module_system_init accepts the module in its by-galaxy phase
  *
  * @author  Mimic Development Team
@@ -97,14 +99,12 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
 }
 
 /**
- * @brief   Setup test parameters with an explicit AGNrecipe
+ * @brief   Setup test parameters
  *
  * @param   growth_rate       Black hole growth rate
  * @param   quasar_efficiency Quasar mode efficiency
- * @param   agn_recipe        AGNrecipe (0=off, 1=empirical, 2=Bondi, 3=cold cloud)
  */
-static void setup_test_parameters_agn(double growth_rate, double quasar_efficiency,
-                                      int agn_recipe) {
+static void setup_test_parameters(double growth_rate, double quasar_efficiency) {
   /* Set model parameters in MimicConfig */
   int idx = 0;
 
@@ -114,20 +114,7 @@ static void setup_test_parameters_agn(double growth_rate, double quasar_efficien
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "QuasarModeEfficiency");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%.6f", quasar_efficiency);
 
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "AGNrecipe");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "%d", agn_recipe);
-
   MimicConfig.NumModelParams = idx;
-}
-
-/**
- * @brief   Setup test parameters with the shipped AGNrecipe (2, Bondi)
- *
- * @param   growth_rate       Black hole growth rate
- * @param   quasar_efficiency Quasar mode efficiency
- */
-static void setup_test_parameters(double growth_rate, double quasar_efficiency) {
-  setup_test_parameters_agn(growth_rate, quasar_efficiency, 2);
 }
 
 /**
@@ -494,40 +481,32 @@ int test_process_guards(void) {
 }
 
 /**
- * @test    test_agn_recipe_channels
- * @brief   AGNrecipe 0 grows no black hole in either channel, as SAGE gates grow_black_hole() on
- *          AGNrecipeOn after a merger and in the disk-instability check; AGNrecipe 1, 2 and 3
- *          grow it by the exact accretion in the same setup
+ * @test    test_growth_in_both_channels
+ * @brief   The merger event and the disk instability each grow the black hole by the exact
+ *          accretion
  *
  * Hand calculation (BlackHoleGrowthRate 0.01, Vvir 300, ColdGas 10): a merger ratio of 0.3 gives
  * 0.01 * 0.3 / (1 + (280 / 300)^2) * 10 = 0.016033254156769594 and an instability trigger of 0.5
- * gives 0.02672209026128266. The AGNrecipe 1, 2 and 3 rows are the controls that the same input
- * grows a black hole, so the gate tests for 0 and not for "not 2".
+ * gives 0.02672209026128266.
  *
- * Expected: AGNrecipe 0: success; BlackHoleMass, ColdGas, MetalsColdGas and
- *           QuasarModeBHaccretionMass unchanged; otherwise the exact accretion
- * Validates: the AGNrecipe gate of both channels
+ * Expected: the exact accretion in BlackHoleMass, ColdGas and QuasarModeBHaccretionMass
+ * Validates: both trigger channels act with the module's two parameters alone
  */
-int test_agn_recipe_channels(void) {
+int test_growth_in_both_channels(void) {
   const struct {
     const char *name;
-    int agn_recipe;
     int per_event;
     double want_accrete;
   } rows[] = {
-      {"AGNrecipe 2, merger event", 2, 1, 0.016033254156769594},
-      {"AGNrecipe 0, merger event", 0, 1, 0.0},
-      {"AGNrecipe 3, merger event", 3, 1, 0.016033254156769594},
-      {"AGNrecipe 2, disk instability", 2, 0, 0.02672209026128266},
-      {"AGNrecipe 0, disk instability", 0, 0, 0.0},
-      {"AGNrecipe 1, disk instability", 1, 0, 0.02672209026128266},
+      {"merger event", 1, 0.016033254156769594},
+      {"disk instability", 0, 0.02672209026128266},
   };
   int ok = 1;
   init_memory_system(0);
   for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
     reset_config();
-    setup_test_parameters_agn(0.01, 0.001, rows[r].agn_recipe);
-    TEST_ASSERT(sage16rate_quasar_mode_init() == 0, "init must accept AGNrecipe 0 to 3");
+    setup_test_parameters(0.01, 0.001);
+    TEST_ASSERT(sage16rate_quasar_mode_init() == 0, "init must succeed");
 
     struct Halo halo;
     struct GalaxyData gal;
@@ -542,32 +521,84 @@ int test_agn_recipe_channels(void) {
     }
     const double initial_bh = gal.BlackHoleMass;
     const double initial_cold = gal.ColdGas;
-    const double initial_metals = gal.MetalsColdGas;
 
     const int status = sage16rate_quasar_mode_process(&ctx, &halo, 1);
 
-    int row_ok = status == 0;
-    if (rows[r].want_accrete == 0.0) {
-      row_ok = row_ok && gal.BlackHoleMass == initial_bh && gal.ColdGas == initial_cold &&
-               gal.MetalsColdGas == initial_metals && gal.QuasarModeBHaccretionMass == 0.0f;
-    } else {
-      const double tracker_tol = 1e-6 * rows[r].want_accrete;
-      row_ok = row_ok &&
-               is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tracker_tol) &&
-               is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, 1e-12) &&
-               is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 1e-12);
-    }
+    const double tracker_tol = 1e-6 * rows[r].want_accrete;
+    const int row_ok = status == 0 &&
+                       is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tracker_tol) &&
+                       is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, 1e-12) &&
+                       is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 1e-12);
     if (!row_ok) {
-      printf("\n  %s: status %d, BlackHoleMass growth %.9g, ColdGas %.9g, MetalsColdGas %.9g, "
-             "tracker %.9g (accretion wanted %.9g)",
-             rows[r].name, status, gal.BlackHoleMass - initial_bh, gal.ColdGas, gal.MetalsColdGas,
+      printf("\n  %s: status %d, BlackHoleMass growth %.9g, ColdGas %.9g, tracker %.9g (accretion "
+             "wanted %.9g)",
+             rows[r].name, status, gal.BlackHoleMass - initial_bh, gal.ColdGas,
              (double)gal.QuasarModeBHaccretionMass, rows[r].want_accrete);
       ok = 0;
     }
     sage16rate_quasar_mode_cleanup();
   }
   check_memory_leaks();
-  TEST_ASSERT(ok, "AGNrecipe 0 must grow no black hole and the others must grow it exactly");
+  TEST_ASSERT(ok, "each channel must grow the black hole by the exact accretion");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_exhaustion_leaves_nothing_negative
+ * @brief   Accreting all the cold gas leaves no cold gas and no cold metals, not a negative residue
+ *
+ * BlackHoleGrowthRate 0.5, a trigger (or merger ratio) of 4 and Vvir 280 give 0.5 * 4 / 2 = 1, so
+ * the accretion is the whole of the cold gas. The metals are values for which M - (M / G) * G is
+ * below zero in double, whether or not the compiler fuses the multiply and subtract; each row
+ * asserts that premise. A trigger just below 4 leaves a sliver of gas.
+ */
+int test_exhaustion_leaves_nothing_negative(void) {
+  const struct {
+    double cold_gas, metals, trigger;
+  } rows[] = {{0.3, 0.19, 4.0},
+              {0.7, 0.11, 4.0},
+              {11.0, 0.1, 4.0},
+              {0.3, 0.19, 0x1.fffffffffffffp+1},
+              {11.0, 0.1, 0x1.fffffffffffffp+1}};
+  init_memory_system(0);
+  for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+    const double metallicity = rows[r].metals / rows[r].cold_gas;
+    const volatile double moved = metallicity * rows[r].cold_gas;
+    TEST_ASSERT(rows[r].metals - moved < 0.0 &&
+                    fma(-metallicity, rows[r].cold_gas, rows[r].metals) < 0.0,
+                "the row's metals must round below zero in a plain subtraction");
+
+    for (int channel = 0; channel < 2; channel++) { /* 0 the instability, 1 the merger event */
+      reset_config();
+      setup_test_parameters(0.5, 0.0);
+      TEST_ASSERT(sage16rate_quasar_mode_init() == 0, "init must succeed");
+
+      struct Halo halo;
+      struct GalaxyData gal;
+      setup_test_galaxy(&halo, &gal, 0, 100.0, 280.0, rows[r].cold_gas, rows[r].metals, 0.0, 0.0,
+                        0.0);
+      struct ModuleContext ctx;
+      setup_test_context(&ctx);
+      struct ModuleEvent event = merger_event(rows[r].trigger);
+      if (channel == 1) {
+        ctx.active_event = &event;
+      } else {
+        gal.UnstableDiskGasFraction = rows[r].trigger;
+      }
+
+      TEST_ASSERT(sage16rate_quasar_mode_process(&ctx, &halo, 1) == 0, "process must succeed");
+      TEST_ASSERT(nothing_negative(&gal), "no reservoir or tracer may be negative");
+      TEST_ASSERT(gal.ColdGas <= 1e-15 * rows[r].cold_gas, "the cold gas must be exhausted");
+      if (rows[r].trigger == 4.0) {
+        TEST_ASSERT(gal.ColdGas == 0.0 && gal.MetalsColdGas == 0.0,
+                    "gas accreted entirely must take all of its metals");
+      }
+      TEST_ASSERT(is_close(gal.BlackHoleMass, rows[r].cold_gas, 1e-15 * rows[r].cold_gas),
+                  "the black hole must hold the gas");
+      sage16rate_quasar_mode_cleanup();
+    }
+  }
+  check_memory_leaks();
   return TEST_PASS;
 }
 
@@ -592,7 +623,7 @@ int test_module_initialization(void) {
   MimicConfig.OmegaLambda = 0.75;
   MimicConfig.Hubble_h = 0.73;
 
-  test_phase_add("galaxy_physics", "sage16rate_quasar_mode", PROCESSING_MODE_BY_GALAXY);
+  test_phase_add("disk_instability", "sage16rate_quasar_mode", PROCESSING_MODE_BY_GALAXY);
   MimicConfig.SubSteps = 1;
 
   /* Set required parameters */
@@ -601,8 +632,6 @@ int test_module_initialization(void) {
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "0.01");
   snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "QuasarModeEfficiency");
   snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "0.001");
-  snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "AGNrecipe");
-  snprintf(MimicConfig.ModelParams[idx++].value, MAX_STRING_LEN, "2");
   MimicConfig.NumModelParams = idx;
 
   /* ===== EXECUTE ===== */
@@ -633,7 +662,8 @@ int main(void) {
   TEST_RUN(test_accretion_formula);
   TEST_RUN(test_quasar_wind);
   TEST_RUN(test_process_guards);
-  TEST_RUN(test_agn_recipe_channels);
+  TEST_RUN(test_growth_in_both_channels);
+  TEST_RUN(test_exhaustion_leaves_nothing_negative);
 
   /* Module lifecycle */
   TEST_RUN(test_module_initialization);

@@ -1,6 +1,6 @@
 /**
  * @file    sage_merger_ops.h
- * @brief   Live-target baryon transfer helpers for SAGE merger/disruption parity
+ * @brief   Mass ratio and baryon transfers of a merger and a disruption
  *
  * These helpers operate on already-resolved live target galaxies. They do not
  * clear the source galaxy; the caller owns source Type changes and event routing.
@@ -54,7 +54,8 @@ static inline void mimic_sage_merge_transfer(struct GalaxyData *target,
 }
 
 /**
- * @brief Apply SAGE disruption transfer: heat gas, preserve ICS, and move stars to ICS.
+ * @brief Disruption transfer: heat the gas, move the stars to the ICS, and hand over the ejected
+ *        gas, the ICS and the black hole.
  */
 static inline void mimic_sage_disruption_transfer(struct GalaxyData *target,
                                                   const struct GalaxyData *satellite) {
@@ -69,6 +70,8 @@ static inline void mimic_sage_disruption_transfer(struct GalaxyData *target,
 
   target->ICS += satellite->StellarMass;
   target->MetalsICS += satellite->MetalsStellarMass;
+
+  target->BlackHoleMass += satellite->BlackHoleMass;
 }
 
 #endif /* MIMIC_SHARED_SAGE_MERGER_OPS_H */

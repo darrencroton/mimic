@@ -7,7 +7,7 @@ sage16rate_resolve_mergers_and_disruption -> module_emit_event() -> process_per_
 
 Test cases:
   - test_quasar_consumer_receives_merger_events: removing the quasar consumer removes
-    merger-driven black-hole growth (base run against the no-quasar run)
+    merger-driven black-hole growth and accretion (base run against the no-quasar run)
   - test_starburst_consumer_receives_merger_events: removing the burst consumer removes
     merger-driven bulge growth and burst star formation (base run against the no-burst run)
 
@@ -40,7 +40,6 @@ MERGER_MODEL_PARAMS = {
     "FeedbackReheatingEpsilon": 3.0,
     "FeedbackEjectionEfficiency": 0.3,
     "ReIncorporationFactor": 0.15,
-    "AGNrecipe": 2,
     "RadioModeEfficiency": 0.08,
     "BlackHoleGrowthRate": 0.015,
     "QuasarModeEfficiency": 0.005,
@@ -58,16 +57,15 @@ PRE_TIMESTEP_PHASE = [
     ("sage16rate_initialise_merger_clock", "process_full_halo"),
 ]
 
-GALAXY_PHYSICS_MODULES = [
-    ("sage16rate_apply_infall", "process_full_halo"),
-    ("sage16rate_reincorporation", "process_full_halo"),
-    ("sage16rate_satellite_stripping", "process_by_galaxy"),
-    ("sage16rate_calculate_cooling_budget", "process_by_galaxy"),
-    ("sage16rate_radio_mode_heating", "process_by_galaxy"),
-    ("sage16rate_apply_cooling", "process_by_galaxy"),
-    ("sage16rate_calculate_star_formation", "process_by_galaxy"),
-    ("sage16rate_calculate_supernova_feedback", "process_by_galaxy"),
-    ("sage16rate_apply_star_formation_supernova", "process_by_galaxy"),
+FLOWS_MODULES = [
+    ("sage16rate_infall", "process_rates"),
+    ("sage16rate_reincorporation", "process_rates"),
+    ("sage16rate_stripping", "process_rates"),
+    ("sage16rate_cooling", "process_rates"),
+    ("sage16rate_star_formation", "process_rates"),
+]
+
+DISK_INSTABILITY_MODULES = [
     ("sage16rate_disk_instability", "process_by_galaxy"),
     ("sage16rate_quasar_mode", "process_by_galaxy"),
     ("sage16rate_starburst_feedback", "process_by_galaxy"),
@@ -84,7 +82,8 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True):
 
     return {
         "pre_timestep": PRE_TIMESTEP_PHASE,
-        "galaxy_physics": GALAXY_PHYSICS_MODULES,
+        "flows": FLOWS_MODULES,
+        "disk_instability": DISK_INSTABILITY_MODULES,
         "satellite_mergers": satellite_mergers,
         "post_timestep": [],
     }
@@ -157,15 +156,27 @@ def test_quasar_consumer_receives_merger_events():
     )
 
     bh_delta = float(np.sum(base_bh - no_quasar_bh))
-    accretion_delta = float(np.sum(base_accretion - no_quasar_accretion))
+    only_with_consumer = int(np.sum((base_accretion > 0.0) & (no_quasar_accretion == 0.0)))
+    base_total = float(np.sum(base_accretion, dtype=np.float64))
+    no_quasar_total = float(np.sum(no_quasar_accretion, dtype=np.float64))
+    print(
+        f"  {only_with_consumer} remnants accrete only with the consumer; summed accretion "
+        f"{base_total:.3g} with it, {no_quasar_total:.3g} without"
+    )
 
     # ~0.05 M_sun/h total BH mass added across merger remnants in the test snapshot
     assert (
         bh_delta > 0.05
     ), "satellite_mergers quasar consumer should increase remnant BH mass via merger events"
-    # ~0.002 M_sun/h total accretion recorded across merger remnants
+    # Delivery, remnant by remnant: a merger in the last interval makes its remnant accrete, and
+    # without the consumer most such remnants record no accretion at all
     assert (
-        accretion_delta > 0.002
+        only_with_consumer >= 10
+    ), "merger events should make remnants accrete that do not accrete without the consumer"
+    # Delivery, in total: the disk instability feeds the quasar mode in both runs, so the accretion
+    # that merger events bring must dominate what is left without them
+    assert (
+        base_total >= 5.0 * no_quasar_total
     ), "satellite_mergers quasar consumer should record merger-driven BH accretion"
 
 

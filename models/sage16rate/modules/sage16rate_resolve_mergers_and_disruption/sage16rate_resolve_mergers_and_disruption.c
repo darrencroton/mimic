@@ -1,11 +1,12 @@
 /**
  * @file    sage16rate_resolve_mergers_and_disruption.c
- * @brief   SAGE single-pass merger/disruption ordering parity handler
+ * @brief   Single-pass handler of satellite mergers and disruptions
  *
- * Reproduces SAGE's immediate in-loop merger handling:
- *   - decrement MergTime inside one satellite pass
+ * The satellites are handled in one pass in row order, as in SAGE; where the mass goes differs from
+ * SAGE in the two ways the module README states. For each satellite the pass will:
+ *   - decrement its MergTime
  *   - decide disruption vs merger from live substep state
- *   - resolve the current execution target with one-hop redirect
+ *   - resolve the live target: the FoF central when an orphan's own target has been consumed
  *   - mutate target state immediately before advancing to the next satellite
  *   - emit per-merger events immediately for downstream consumers
  */

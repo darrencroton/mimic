@@ -1,0 +1,38 @@
+module:
+  name: sage16rate_stripping
+  description: >-
+    Rate law that moves the hot gas a Type 1 satellite holds beyond its baryon fraction to the hot
+    gas of the FoF central
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    transfers:
+      - name: stripping   # internal, onto the central's record: specific rate
+        from: HotGas
+        to: HotGas
+        to_record: central
+
+  dependencies:
+    properties:
+      - Type
+      - dT
+      - Mvir
+      - HaloBaryonFraction
+      - HotGas
+      - ColdGas
+      - EjectedGas
+      - StellarMass
+      - BlackHoleMass
+      - ICS
+    parameters:
+      - GlobalBaryonFraction
+
+  tests:
+    unit: _tests/test_unit_sage16rate_stripping.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

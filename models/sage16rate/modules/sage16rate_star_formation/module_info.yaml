@@ -1,0 +1,60 @@
+module:
+  name: sage16rate_star_formation
+  description: >-
+    Rate laws that turn a galaxy's cold gas into stars, and let the supernovae reheat more of it
+    into the FoF central's hot gas and eject that hot gas from the central's halo
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    # The potential, the hot gas and the clock of the central set the ejection
+    reads_central: true
+
+    transfers:
+      - name: stars        # internal: specific rate
+        from: ColdGas
+        to: StellarMass
+      - name: reheating    # internal, onto the central's record: specific rate
+        from: ColdGas
+        to: HotGas
+        to_record: central
+      - name: ejection     # internal, on the central's record and clock: specific rate
+        from: HotGas
+        to: EjectedGas
+        from_record: central
+        to_record: central
+
+    # sage16rate_record_rates turns the amounts moved into StarFormationRate and SupernovaOutflowRate
+    observers:
+      - property: DiscStarsFormed
+        transfer: stars
+      - property: ReheatedGas
+        transfer: reheating
+
+  dependencies:
+    properties:
+      - dT
+      - Vvir
+      - Rvir
+      - DiskScaleRadius
+      - ColdGas
+      - StellarMass
+      - HotGas
+      - EjectedGas
+      - DiscStarsFormed
+      - ReheatedGas
+    parameters:
+      - SfrEfficiency
+      - StarFormingDiskFactor
+      - RecycleFraction
+      - FeedbackReheatingEpsilon
+      - FeedbackEjectionEfficiency
+
+  tests:
+    unit: _tests/test_unit_sage16rate_star_formation.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

@@ -32,40 +32,31 @@ modules:
   # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
   phases:
 
-    galaxy_physics:
-      # Baryon supply (central-only, full-halo)
-      - sage16rate_apply_infall:              process_full_halo
-      - sage16rate_reincorporation:           process_full_halo
+    # The rate phase: these laws are integrated together, so their order here does not matter
+    flows:
+      - sage16rate_infall:                    process_rates
+      - sage16rate_reincorporation:           process_rates
+      - sage16rate_stripping:                 process_rates
+      - sage16rate_cooling:                   process_rates   # with the radio mode
+      - sage16rate_star_formation:            process_rates   # with supernova feedback
+      - sage16rate_metal_yield:               process_rates
 
-      # Satellite stripping
-      - sage16rate_satellite_stripping:       process_by_galaxy
-
-      # Cooling and AGN suppression
-      - sage16rate_calculate_cooling_budget:  process_by_galaxy
-      - sage16rate_radio_mode_heating:        process_by_galaxy
-      - sage16rate_apply_cooling:             process_by_galaxy
-
-      # Star formation and supernova feedback
-      - sage16rate_calculate_star_formation:          process_by_galaxy
-      - sage16rate_calculate_supernova_feedback:      process_by_galaxy
-      - sage16rate_apply_star_formation_supernova:    process_by_galaxy
-
-      # Disk instability
+    disk_instability:
+      # The instability, then the black hole growth and the starburst it triggers
       - sage16rate_disk_instability:          process_by_galaxy
       - sage16rate_quasar_mode:               process_by_galaxy
       - sage16rate_starburst_feedback:        process_by_galaxy
 
-      # Disk-SF metal yield — must follow the disk-instability chain (SAGE ordering)
-      - sage16rate_apply_metal_enrichment:    process_by_galaxy
-
     satellite_mergers:
-      # Mergers and disruption — runs after all galaxy physics for the current substep
+      # Mergers and disruption — runs after the laws and the disk instability of the current substep
       # sage16rate_resolve_mergers_and_disruption emits its merger event for downstream consumers
       - sage16rate_resolve_mergers_and_disruption: process_full_halo
       - sage16rate_quasar_mode:               process_per_event   # merger event consumer
       - sage16rate_starburst_feedback:        process_per_event   # merger event consumer
 
   post_timestep:
+    # The masses the rate laws moved, as output rates
+    - sage16rate_record_rates:              process_by_galaxy
 
   parameters:
     # Reionisation
@@ -83,7 +74,6 @@ modules:
     ReIncorporationFactor: 0.15          # Reincorporation timescale factor
 
     # Cooling & AGN Feedback
-    AGNrecipe: 2                        # AGN feedback mode (0=off, 1=empirical, 2=Bondi, 3=cold cloud)
     RadioModeEfficiency: 0.08           # Radio-mode AGN feedback efficiency
 
     # Black Hole Growth

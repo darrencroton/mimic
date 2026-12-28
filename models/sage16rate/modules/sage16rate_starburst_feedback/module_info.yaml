@@ -7,6 +7,10 @@ module:
 
   supported_processing_modes: [process_by_galaxy, process_per_event]
 
+  # The yield of a burst is new metal, and the quasar mode of the instability recheck puts metals
+  # into the black hole, which has no metal tracer
+  changes_totals: [metals]
+
   dependencies:
     properties:
       - Type
@@ -40,7 +44,6 @@ module:
       - BlackHoleGrowthRate
       - QuasarModeEfficiency
       - ThresholdMajorMerger
-      - AGNrecipe
 
   events:
     consumes:
