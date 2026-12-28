@@ -105,20 +105,19 @@ int sage26rate_apply_infall_process(struct ModuleContext *ctx, struct Halo *halo
   }
 
   // Mass loss removes from the ejected gas first, then from the selected (CGM or hot) reservoir.
-  // SAGE parity: when the ejected gas runs out, the residual passed on is the negative EjectedGas
-  // rounded to float, not the double sum.
-  if (infallingGas < 0.0 && galaxy->EjectedGas > 0.0f) {
-    const float metallicity = mimic_get_metallicity(galaxy->EjectedGas, galaxy->MetalsEjectedGas);
+  // When the ejected gas runs out, the residual passed on is the negative EjectedGas.
+  if (infallingGas < 0.0 && galaxy->EjectedGas > 0.0) {
+    const double metallicity = mimic_get_metallicity(galaxy->EjectedGas, galaxy->MetalsEjectedGas);
     galaxy->MetalsEjectedGas += infallingGas * metallicity;
-    if (galaxy->MetalsEjectedGas < 0.0f) {
-      galaxy->MetalsEjectedGas = 0.0f;
+    if (galaxy->MetalsEjectedGas < 0.0) {
+      galaxy->MetalsEjectedGas = 0.0;
     }
 
     galaxy->EjectedGas += infallingGas;
-    if (galaxy->EjectedGas < 0.0f) {
+    if (galaxy->EjectedGas < 0.0) {
       infallingGas = galaxy->EjectedGas;
-      galaxy->EjectedGas = 0.0f;
-      galaxy->MetalsEjectedGas = 0.0f;
+      galaxy->EjectedGas = 0.0;
+      galaxy->MetalsEjectedGas = 0.0;
     } else {
       infallingGas = 0.0;
     }
@@ -129,23 +128,23 @@ int sage26rate_apply_infall_process(struct ModuleContext *ctx, struct Halo *halo
   // signed gas added, and both selected fields cleared if the gas becomes negative.
   const int to_cgm =
       (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON && galaxy->Regime == MIMIC_SAGE_REGIME_CGM);
-  float *const gas = to_cgm ? &galaxy->CGMgas : &galaxy->HotGas;
-  float *const metals = to_cgm ? &galaxy->MetalsCGMgas : &galaxy->MetalsHotGas;
+  double *const gas = to_cgm ? &galaxy->CGMgas : &galaxy->HotGas;
+  double *const metals = to_cgm ? &galaxy->MetalsCGMgas : &galaxy->MetalsHotGas;
 
   // If the halo has lost mass, debit the selected metals first
-  if (infallingGas < 0.0 && *metals > 0.0f) {
-    const float metallicity = mimic_get_metallicity(*gas, *metals);
+  if (infallingGas < 0.0 && *metals > 0.0) {
+    const double metallicity = mimic_get_metallicity(*gas, *metals);
     *metals += infallingGas * metallicity;
-    if (*metals < 0.0f) {
-      *metals = 0.0f;
+    if (*metals < 0.0) {
+      *metals = 0.0;
     }
   }
 
   // Add (subtract) the infalling gas; a negative result clears both
   *gas += infallingGas;
-  if (*gas < 0.0f) {
-    *gas = 0.0f;
-    *metals = 0.0f;
+  if (*gas < 0.0) {
+    *gas = 0.0;
+    *metals = 0.0;
   }
 
   DEBUG_LOG("AddInfall: Mvir=%.3e, gas to reservoir=%.3e, %s=%.3e, substep=%d/%d", central->Mvir,

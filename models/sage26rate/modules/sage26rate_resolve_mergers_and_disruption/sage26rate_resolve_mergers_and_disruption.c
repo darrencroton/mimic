@@ -8,7 +8,7 @@
  *
  *   1. must hold a clock below 999 (where SAGE26 aborts);
  *   2. has its clock decremented by its substep interval deltaT / N, a float store;
- *   3. is eligible if its float StellarMass + ColdGas is exactly zero, or positive with
+ *   3. is eligible if its StellarMass + ColdGas is exactly zero, or positive with
  *      the interpolated Mvir - deltaMvir * (1 - (step + 1) / N), not floored, at most
  *      ThresholdSatDisruption times it;
  *   4. targets the FoF central (Type 1) or its subhalo's central (Type 2), or the FoF central
@@ -24,7 +24,7 @@
  * The merger transaction follows SAGE26's deal_with_galaxy_merger with BulgeSizeOn 0 or 3, in its
  * statement order:
  *
- *   1. the mass ratio from the float StellarMass + ColdGas sums;
+ *   1. the mass ratio from the StellarMass + ColdGas sums;
  *   2. the target's pre-transfer morphology flag, carried with the event;
  *   3. with BulgeSizeOn 3, the remnant radius by energy conservation from the two progenitors
  *      as the merger finds them: the target's stored BulgeRadius and DiskScaleRadius, before
@@ -390,7 +390,6 @@ int sage26rate_resolve_mergers_and_disruption_pass(struct ModuleContext *ctx, st
      * contracts its expression */
     const double current_mvir =
         fma(-halos[i].deltaMvir, 1.0 - ((double)step + 1.0) / (double)num_substeps, halos[i].Mvir);
-    // The float sum of two float members, widened on assignment
     const double galaxy_baryons = satellite->StellarMass + satellite->ColdGas;
     const int gate_zero_baryons = (galaxy_baryons == 0.0);
     const int gate_passed =

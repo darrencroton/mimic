@@ -9,11 +9,10 @@
  * MetalsHotGas) otherwise. With CGMrecipeOn 0 every deposit goes to the hot pair, whatever Regime
  * holds. Also validates the required CGMrecipeOn and MShockMsun parameters.
  *
- * Each helper adds an already completed double to the selected float field, narrowing once on the
- * store, as SAGE26's helpers do. The caller chooses which galaxy's regime routes the deposit (the
- * FoF central for infall and reincorporation, the passed recipient for disruption). A merger's
- * addition routes the satellite's hot and CGM gas by the target's regime through
- * mimic_sage_cgm_reservoir_selected() (sage_merger_physics.h).
+ * Each helper adds an already completed double to the selected double field. The caller chooses
+ * which galaxy's regime routes the deposit (the FoF central for infall and reincorporation, the
+ * passed recipient for disruption). A merger's addition routes the satellite's hot and CGM gas by
+ * the target's regime through mimic_sage_cgm_reservoir_selected() (sage_merger_physics.h).
  *
  * @note This file is part of the model-local shared utilities system.
  *       Modules include it as #include "shared/sage_cgm_routing.h"
@@ -94,7 +93,7 @@ static inline int mimic_sage_cgm_reservoir_selected(const int cgm_recipe_on, con
  *
  * @param galaxy         The galaxy whose regime routes the deposit and which receives it
  * @param cgm_recipe_on  The module's CGMrecipeOn
- * @param metals         The completed double metal mass, added to the selected float field
+ * @param metals         The completed double metal mass, added to the selected field
  */
 static inline void mimic_sage_add_metals_to_hot_reservoir(struct GalaxyData *galaxy,
                                                           const int cgm_recipe_on,
@@ -109,7 +108,7 @@ static inline void mimic_sage_add_metals_to_hot_reservoir(struct GalaxyData *gal
 /**
  * @brief SAGE26's add_gas_to_hot_reservoir
  *
- * The gas is added before the metals, each a double sum narrowed once into its float field.
+ * The gas is added before the metals, each a double sum added to its field.
  *
  * @param galaxy         The galaxy whose regime routes the deposit and which receives it
  * @param cgm_recipe_on  The module's CGMrecipeOn

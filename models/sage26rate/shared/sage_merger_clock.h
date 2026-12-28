@@ -106,7 +106,7 @@ mimic_sage_estimate_merging_time(const struct Halo *satellite, const struct Halo
   const double coulomb = log1p(mother->Len / ((double)satellite->Len));
 
   const double sat_virial_mass = satellite->Mvir;
-  // Double + widened float + widened float, left to right
+  // Mvir + StellarMass + ColdGas, all double, left to right
   const double satellite_mass =
       sat_virial_mass + satellite->galaxy->StellarMass + satellite->galaxy->ColdGas;
   const double satellite_radius = virial_radius_for_mass(mother->Mvir, redshift);

@@ -29,8 +29,8 @@
  * assertion that the reheated mass is not negative guards a state it does not produce and is not
  * mirrored.
  *
- * Every local is a double; Vvir and ColdGas are SAGE26's floats, widened at each read; only
- * MassLoading is a float store, made on every call.
+ * Every local is a double; Vvir is SAGE26's float, widened at each read; only MassLoading is a
+ * float store, made on every call.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -69,8 +69,7 @@ struct MimicSageFfbFeedbackLocals {
  * @param vvir                          The forming galaxy's own Vvir, as SAGE26's float
  * @param redshift                      ZZ of the snapshot being evolved to, from
  *                                      mimic_sage_fire_snapshot_redshift
- * @param cold_gas                      Its ColdGas before the star-formation commit, as the
- *                                      float it is
+ * @param cold_gas                      Its ColdGas before the star-formation commit
  * @param feedback_reheating_epsilon    FeedbackReheatingEpsilon
  * @param feedback_ejection_efficiency  FeedbackEjectionEfficiency
  * @param eta_sn_code                   SAGE26's EtaSNcode
@@ -83,7 +82,7 @@ struct MimicSageFfbFeedbackLocals {
  * @param locals                        Optional, may be NULL: receives the call's locals
  */
 static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double redshift,
-                                              const float cold_gas,
+                                              const double cold_gas,
                                               const double feedback_reheating_epsilon,
                                               const double feedback_ejection_efficiency,
                                               const double eta_sn_code, const double energy_sn_code,

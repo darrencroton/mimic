@@ -105,7 +105,8 @@ def _check_transitions(snapshots, first, last):
     Every Type 0 row is written with the five infall values 0. For a galaxy followed
     from snapshot s to s + 1 (by UniqueGalaxyID):
       0 -> 1, 0 -> 2: TimeOfInfall = s + 1; infallStellarMass, infallMvir and infallVmax
-              are the previous StellarMass, Mvir and Vmax as written; infallVvir is the
+              are the previous StellarMass, Mvir and Vmax as written (the float
+              infallStellarMass holding the double StellarMass narrowed); infallVvir is the
               previous Vvir where the previous halo grew (deltaMvir > 0), since the
               core stores Vvir only when a halo grows, as
               SAGE26 does, while it writes the current halo's Vvir for a Type 0 or 1 row
@@ -142,7 +143,7 @@ def _check_transitions(snapshots, first, last):
             p, n = prev[infall], new[infall]
             case = f"0->{new_type}"
             assert np.array_equal(
-                n["infallStellarMass"], p["StellarMass"]
+                n["infallStellarMass"], p["StellarMass"].astype(n["infallStellarMass"].dtype)
             ), f"{case} {at}: infallStellarMass should be the previous StellarMass"
             assert np.array_equal(
                 n["infallMvir"], p["Mvir"]

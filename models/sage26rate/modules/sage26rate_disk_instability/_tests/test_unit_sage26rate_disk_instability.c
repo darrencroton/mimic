@@ -10,7 +10,7 @@
  * - Stellar mass transfer to the bulge with metallicity preservation, and the unstable gas
  *   fraction handed to the downstream modules
  * - Edge cases (zero or negative disk mass, zero Vmax, zero radius), SAGE26's uncapped transfer
- *   and its clamp of BulgeMass to StellarMass (float bit patterns of SAGE26's own results)
+ *   and its clamp of BulgeMass to StellarMass (double results derived in exact arithmetic)
  *
  * Test cases:
  *   - test_module_initialization: module_system_init accepts the module's placement
@@ -19,8 +19,8 @@
  *     bytewise unchanged
  *   - test_unstable_disk_transfer: a table of unstable disks, each asserting the stars moved,
  *     their metals, the instability-bulge mass and the unstable gas fraction
- *   - test_sage26_transfer_bits: SAGE26's bit patterns for a full-disk transfer: no cap, a sum
- *     one float above StellarMass clamped to it, MetalsBulgeMass not clamped
+ *   - test_full_disk_transfer_bits: exact double results of a full-disk transfer: no cap, a sum
+ *     one double above StellarMass clamped to it, MetalsBulgeMass not clamped
  *   - test_unstable_disk_moves_history: the transfer moves the fraction
  *     unstable_stars / (StellarMass - BulgeMass), taken before BulgeMass grows, of every
  *     per-snapshot disk bin (mass and metals) into the bulge bin
@@ -311,8 +311,7 @@ int test_unstable_disk_transfer(void) {
         create_test_halo(r->vmax, r->cold_gas, r->stellar_mass, r->bulge_mass, r->disk_radius);
     struct GalaxyData *gal = test_halo.galaxy;
     const double bulge0 = gal->BulgeMass, metals_bulge0 = gal->MetalsBulgeMass;
-    /* the stellar disk's metallicity, from the fixture's float metals (no disk stars, no stars to
-     * move) */
+    // The stellar disk's metallicity, from the fixture's metals (no disk stars, no stars to move)
     const double disk_stars = (double)gal->StellarMass - (double)gal->BulgeMass;
     const double metallicity =
         disk_stars > 0.0
@@ -326,18 +325,17 @@ int test_unstable_disk_transfer(void) {
 
     ROW_ASSERT(sage26rate_disk_instability_process(&ctx, &test_halo, 1) == 0, r,
                "process succeeds");
-    /* the bulge fields are floats: a tolerance of a few float steps of the result */
-    ROW_ASSERT(fabs(gal->BulgeMass - (bulge0 + r->stars)) <=
-                   2.0 * FLT_EPSILON * (bulge0 + r->stars),
-               r, "BulgeMass gains the stars moved");
+    // The literals carry ten digits, which sets the tolerance
+    ROW_ASSERT(fabs(gal->BulgeMass - (bulge0 + r->stars)) <= 1e-9 * (bulge0 + r->stars), r,
+               "BulgeMass gains the stars moved");
+    // InstabilityBulgeMass is a float: a tolerance of a few float steps
     ROW_ASSERT(fabs(gal->InstabilityBulgeMass - r->stars) <= 2.0 * FLT_EPSILON * r->stars, r,
                "InstabilityBulgeMass gains the stars moved");
     const double metals_expected = metals_bulge0 + metallicity * r->stars;
-    ROW_ASSERT(fabs(gal->MetalsBulgeMass - metals_expected) <= 4.0 * FLT_EPSILON * metals_expected,
-               r, "MetalsBulgeMass gains the disk metallicity times the stars moved");
-    ROW_ASSERT(fabs(gal->UnstableDiskGasFraction - r->gas_fraction) <=
-                   2.0 * FLT_EPSILON * r->gas_fraction,
-               r, "UnstableDiskGasFraction");
+    ROW_ASSERT(fabs(gal->MetalsBulgeMass - metals_expected) <= 1e-9 * metals_expected, r,
+               "MetalsBulgeMass gains the disk metallicity times the stars moved");
+    ROW_ASSERT(fabs(gal->UnstableDiskGasFraction - r->gas_fraction) <= 1e-9 * r->gas_fraction, r,
+               "UnstableDiskGasFraction");
 
     free_test_halo(&test_halo);
     module_system_cleanup();
@@ -349,17 +347,13 @@ int test_unstable_disk_transfer(void) {
 /* ---------------------------------------------------------------------------
  * No cap on the transfer; BulgeMass clamped to StellarMass
  *
- * SAGE26 adds the double unstable_stars and its metallicity product straight into
- * the float bulge fields. With Vmax = 0 (Mcrit = 0) and ColdGas = 0 the whole float
- * disk difference is transferred, and the float stores can leave BulgeMass or
- * MetalsBulgeMass one rounding above StellarMass or MetalsStellarMass. SAGE26 then
- * clamps BulgeMass to StellarMass; the transfer has no cap, so MetalsBulgeMass keeps
- * its excess.
+ * With Vmax = 0 (Mcrit = 0) and ColdGas = 0 the whole stellar disk, StellarMass - BulgeMass, is
+ * transferred, and the two roundings can leave BulgeMass or MetalsBulgeMass one rounding above
+ * StellarMass or MetalsStellarMass. BulgeMass is then clamped to StellarMass; the transfer has no
+ * cap, so MetalsBulgeMass keeps its excess.
  *
- * The expected bit patterns below are SAGE26's own check_disk_instability results at exactly these
- * inputs, with G = 43007.1, AGNrecipeOn 2 and BulgeSizeOn 0. ColdGas = 0 keeps SAGE26's routine
- * from reaching its black-hole and burst calls, so its end state is the transfer alone. SAGE26
- * leaves the bulge radii (set to 0.25, 0.125 and 0.0625) unchanged.
+ * The expected values were derived from these inputs in exact rational arithmetic, rounding where
+ * the transfer rounds: the disk difference, the bulge sum, the metallicity and one fma.
  * --------------------------------------------------------------------------- */
 
 static uint32_t f32_bits(const float value) {
@@ -368,34 +362,39 @@ static uint32_t f32_bits(const float value) {
   return bits;
 }
 
-/** @brief Inputs (float bit patterns) and SAGE26's resulting bulge fields */
-struct sage26_transfer_case {
+static uint64_t f64_bits(const double value) {
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+/** @brief Inputs and the exact double results of a full-disk transfer */
+struct full_transfer_case {
   const char *name;
-  uint32_t stellar_mass;
-  uint32_t bulge_mass;
-  uint32_t metals_stellar_mass;
-  uint32_t metals_bulge_mass;
-  uint32_t bulge_sum; /* BulgeMass + unstable_stars as a float, unclamped */
-  uint32_t expected_bulge_mass;
-  uint32_t expected_metals_bulge_mass;
-  uint32_t expected_instability_bulge_mass; /* from InstabilityBulgeMass = 0 */
-  int bulge_above_stellar;                  /* the sum lies above StellarMass: the clamp binds */
-  int metals_above_stellar_metals;          /* the case leaves MetalsBulgeMass above its disk's */
+  double stellar_mass;
+  double bulge_mass;
+  double metals_stellar_mass;
+  double metals_bulge_mass;
+  double bulge_sum; /* BulgeMass + unstable_stars, unclamped */
+  double unstable_stars;
+  double expected_metals_bulge_mass;
+  int bulge_above_stellar;         /* the sum lies above StellarMass: the clamp binds */
+  int metals_above_stellar_metals; /* the case leaves MetalsBulgeMass above its disk's */
 };
 
 /**
- * @brief Run the module on a ColdGas = 0, Vmax = 0 galaxy and compare with SAGE26's bits
+ * @brief Run the module on a ColdGas = 0, Vmax = 0 galaxy and compare with the derived bits
  * @return TEST_PASS or TEST_FAIL
  */
-static int run_sage26_transfer_case(const struct sage26_transfer_case *c) {
+static int run_full_transfer_case(const struct full_transfer_case *c) {
   setup_module_for_physics_test(3.0);
 
-  struct Halo test_halo =
-      create_test_halo(0.0f, 0.0f, f32_from_bits(c->stellar_mass), f32_from_bits(c->bulge_mass),
-                       f32_from_bits(0x3c23d70au) /* 0.01 */);
+  struct Halo test_halo = create_test_halo(0.0f, 0.0f, 0.0f, 0.0f, 0.01f);
   struct GalaxyData *gal = test_halo.galaxy;
-  gal->MetalsStellarMass = f32_from_bits(c->metals_stellar_mass);
-  gal->MetalsBulgeMass = f32_from_bits(c->metals_bulge_mass);
+  gal->StellarMass = c->stellar_mass;
+  gal->BulgeMass = c->bulge_mass;
+  gal->MetalsStellarMass = c->metals_stellar_mass;
+  gal->MetalsBulgeMass = c->metals_bulge_mass;
   gal->InstabilityBulgeMass = 0.0f;
   gal->BulgeRadius = 0.25f;
   gal->MergerBulgeRadius = 0.125f;
@@ -408,13 +407,14 @@ static int run_sage26_transfer_case(const struct sage26_transfer_case *c) {
 
   int result = sage26rate_disk_instability_process(&ctx, &test_halo, 1);
 
+  const double expected_bulge = c->bulge_sum > c->stellar_mass ? c->stellar_mass : c->bulge_sum;
   ROW_ASSERT(result == 0, c, "Full disk transfer should complete");
-  ROW_ASSERT(f32_bits(gal->BulgeMass) == c->expected_bulge_mass, c,
-             "BulgeMass must equal SAGE26's clamped result bit for bit");
-  ROW_ASSERT(f32_bits(gal->MetalsBulgeMass) == c->expected_metals_bulge_mass, c,
-             "MetalsBulgeMass must equal SAGE26's uncapped, unclamped result bit for bit");
-  ROW_ASSERT(f32_bits(gal->InstabilityBulgeMass) == c->expected_instability_bulge_mass, c,
-             "InstabilityBulgeMass must receive SAGE26's unstable_stars bit for bit");
+  ROW_ASSERT(f64_bits(gal->BulgeMass) == f64_bits(expected_bulge), c,
+             "BulgeMass must equal the clamped sum bit for bit");
+  ROW_ASSERT(f64_bits(gal->MetalsBulgeMass) == f64_bits(c->expected_metals_bulge_mass), c,
+             "MetalsBulgeMass must equal the uncapped, unclamped result bit for bit");
+  ROW_ASSERT(gal->InstabilityBulgeMass == (float)c->unstable_stars, c,
+             "InstabilityBulgeMass must receive unstable_stars, narrowed by its float store");
   ROW_ASSERT(gal->UnstableDiskGasFraction == 0.0, c, "No cold gas: no unstable gas is handed on");
   ROW_ASSERT(gal->BulgeRadius == 0.25f && gal->MergerBulgeRadius == 0.125f &&
                  gal->InstabilityBulgeRadius == 0.0625f,
@@ -427,66 +427,54 @@ static int run_sage26_transfer_case(const struct sage26_transfer_case *c) {
 }
 
 /**
- * @test    test_sage26_transfer_bits
+ * @test    test_full_disk_transfer_bits
  * @brief   A full stellar-disk transfer is not capped to the disk's stars or metals; BulgeMass is
  *          clamped to StellarMass and MetalsBulgeMass is not clamped
  *
- * Expected: SAGE26's bits. In the first two rows BulgeMass + unstable_stars rounds to one float
+ * Expected: the derived bits. In the first two rows BulgeMass + unstable_stars rounds to one double
  *           above StellarMass, and the clamp sets BulgeMass to StellarMass; the third leaves
- *           MetalsBulgeMass one float above MetalsStellarMass.
- * Validates: the uncapped transfer (SAGE parity) and the bulge clamp
+ *           MetalsBulgeMass one double above MetalsStellarMass.
+ * Validates: the uncapped transfer and the bulge clamp
  */
-int test_sage26_transfer_bits(void) {
-  static const struct sage26_transfer_case rows[] = {
+int test_full_disk_transfer_bits(void) {
+  static const struct full_transfer_case rows[] = {
       {.name = "full_disk_transfer_is_not_capped",
-       .stellar_mass = 0x423aed91u,        /* 46.7320 */
-       .bulge_mass = 0x412b39deu,          /* 10.7016 */
-       .metals_stellar_mass = 0x3ee721fau, /* 0.451431 */
-       .metals_bulge_mass = 0x3ec7b2dcu,   /* 0.390036 */
-       .bulge_sum = 0x423aed92u,           /* one float above StellarMass */
-       .expected_bulge_mass = 0x423aed91u, /* clamped to StellarMass */
-       .expected_metals_bulge_mass = 0x3ee721fau,
-       .expected_instability_bulge_mass = 0x42101f1au,
+       .stellar_mass = 45.9562,
+       .bulge_mass = 13.7822,
+       .metals_stellar_mass = 0.18151,
+       .metals_bulge_mass = 0.112969,
+       .bulge_sum = 0x1.6fa64c2f837b6p+5, /* one double above StellarMass */
+       .unstable_stars = 0x1.01645a1cac084p+5,
+       .expected_metals_bulge_mass = 0x1.73bb83cf2cf96p-3,
        .bulge_above_stellar = 1},
       {.name = "bulge_mass_clamped_to_stellar_mass",
-       .stellar_mass = 0x4222b53fu,        /* 40.6770 */
-       .bulge_mass = 0x4102d136u,          /* 8.17607 */
-       .metals_stellar_mass = 0x3dc644fau, /* 0.0968112 */
-       .metals_bulge_mass = 0x3cb27148u,   /* 0.0217903 */
-       .bulge_sum = 0x4222b540u,           /* one float above StellarMass */
-       .expected_bulge_mass = 0x4222b53fu, /* clamped to StellarMass */
-       .expected_metals_bulge_mass = 0x3dc644fau,
-       .expected_instability_bulge_mass = 0x420200f2u,
+       .stellar_mass = 31.6349,
+       .bulge_mass = 9.5343,
+       .metals_stellar_mass = 0.455215,
+       .metals_bulge_mass = 0.239961,
+       .bulge_sum = 0x1.fa288ce703afcp+4, /* one double above StellarMass */
+       .unstable_stars = 0x1.619c0ebedfa44p+4,
+       .expected_metals_bulge_mass = 0x1.d223e18698351p-2,
        .bulge_above_stellar = 1},
       {.name = "metals_bulge_not_clamped_to_stellar_metals",
-       .stellar_mass = 0x42079893u,               /* 33.8990 */
-       .bulge_mass = 0x419b649du,                 /* 19.4241 */
-       .metals_stellar_mass = 0x3eb9b657u,        /* 0.362719 */
-       .metals_bulge_mass = 0x3db5ff7eu,          /* 0.0888662 */
-       .bulge_sum = 0x42079893u,                  /* equal to StellarMass: no clamp */
-       .expected_bulge_mass = 0x42079893u,        /* equal to StellarMass */
-       .expected_metals_bulge_mass = 0x3eb9b658u, /* one float above MetalsStellarMass */
-       .expected_instability_bulge_mass = 0x41679912u,
+       .stellar_mass = 32.6873,
+       .bulge_mass = 19.4064,
+       .metals_stellar_mass = 0.403148,
+       .metals_bulge_mass = 0.107446,
+       .bulge_sum = 0x1.057f972474539p+5, /* equal to StellarMass: no clamp */
+       .unstable_stars = 0x1.a8fd21ff2e48ep+3,
+       .expected_metals_bulge_mass = 0x1.9cd2d44dca8e4p-2, /* one double above MetalsStellarMass */
        .metals_above_stellar_metals = 1},
   };
   for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
-    const struct sage26_transfer_case *c = &rows[k];
-    /* SAGE26's sum before the clamp, written here: ColdGas 0 and Mcrit 0 make unstable_stars the
-     * float disk 0.0f + (StellarMass - BulgeMass), widened, added to the widened BulgeMass */
-    const float stellar = f32_from_bits(c->stellar_mass);
-    const float bulge = f32_from_bits(c->bulge_mass);
-    const double unstable_stars = (double)(0.0f + (stellar - bulge));
-    const float bulge_sum = (float)((double)bulge + unstable_stars);
-    ROW_ASSERT(f32_bits(bulge_sum) == c->bulge_sum, c,
-               "The unclamped sum must equal the row's literal bit for bit");
-    ROW_ASSERT((bulge_sum > stellar) == c->bulge_above_stellar, c,
+    const struct full_transfer_case *c = &rows[k];
+    ROW_ASSERT((c->bulge_sum > c->stellar_mass) == c->bulge_above_stellar, c,
                "The row's sum lies above StellarMass exactly when it says so");
     if (c->metals_above_stellar_metals) {
-      ROW_ASSERT(f32_from_bits(c->expected_metals_bulge_mass) >
-                     f32_from_bits(c->metals_stellar_mass),
-                 c, "This SAGE26 case leaves MetalsBulgeMass above MetalsStellarMass");
+      ROW_ASSERT(c->expected_metals_bulge_mass > c->metals_stellar_mass, c,
+                 "This case leaves MetalsBulgeMass above MetalsStellarMass");
     }
-    const int status = run_sage26_transfer_case(c);
+    const int status = run_full_transfer_case(c);
     if (status != TEST_PASS) {
       return status;
     }
@@ -507,7 +495,7 @@ int test_sage26_transfer_bits(void) {
  * far above Mcrit) with its own FoF central; with FFBRegime 1 both galaxy structs are compared
  * byte for byte with their inputs, so no stars move and UnstableDiskGasFraction keeps its reset
  * value 0. With FFBRegime 0 the trigger is SAGE26's check_disk_instability, written here with its
- * operand order and float sums.
+ * operand order.
  */
 int test_ffb_row_bypassed(void) {
   setup_module_for_physics_test(3.0);
@@ -561,13 +549,13 @@ int test_ffb_row_bypassed(void) {
  * @brief   The moved stars take their share of every per-snapshot disk bin to the bulge
  *
  * SAGE26's check_disk_instability, when unstable_stars > 0:
- *   disk_stars = StellarMass - BulgeMass;            (the float difference)
+ *   disk_stars = StellarMass - BulgeMass;
  *   if(disk_stars > 0.0) move_disk_sfh_to_bulge(p, unstable_stars / disk_stars);
  *   BulgeMass += unstable_stars; ...
  * so the fraction uses the bulge before it grows. The disk of test_unstable_disk_transfer's first
  * row (Vmax 200, ColdGas 5, StellarMass 10, BulgeMass 2, DiskScaleRadius 0.03, factor 3): its
- * unstable stars are formed here with SAGE26's expressions, and each bin moves
- * (float)(f * bin) with f = unstable_stars / 8. Taken after the bulge grows, the fraction would
+ * unstable stars are formed here with those expressions, and each float bin stores itself less
+ * (or plus) the double f * bin, f = unstable_stars / 8. Taken after the bulge grows, f would
  * exceed 1 and empty every disk bin.
  */
 int test_unstable_disk_moves_history(void) {
@@ -582,7 +570,7 @@ int test_unstable_disk_moves_history(void) {
   }
   const struct GalaxyData before = *gal;
 
-  /* SAGE26's locals, written out */
+  // The locals, written out
   const double diskmass = gal->ColdGas + (gal->StellarMass - gal->BulgeMass);
   double mcrit = test_halo.Vmax * test_halo.Vmax * (3.0 * gal->DiskScaleRadius) / MimicConfig.G;
   if (mcrit > diskmass) {
@@ -599,19 +587,19 @@ int test_unstable_disk_moves_history(void) {
   ctx.params = &MimicConfig;
   ctx.central_galaxy = &test_halo;
   TEST_ASSERT(sage26rate_disk_instability_process(&ctx, &test_halo, 1) == 0, "process succeeds");
-  TEST_ASSERT(fabs(gal->BulgeMass - (2.0 + unstable_stars)) <= 2.0 * FLT_EPSILON * 10.0,
+  TEST_ASSERT(fabs(gal->BulgeMass - (2.0 + unstable_stars)) <= 2.0 * DBL_EPSILON * 10.0,
               "the bulge grows by the unstable stars");
 
   for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
-    const float moved = (float)(f * before.SFHMassDisk[s]);
-    const float moved_metals = (float)(f * before.MHMetalsDisk[s]);
-    const float disk_expected = before.SFHMassDisk[s] - moved;
-    const float bulge_expected = before.SFHMassBulge[s] + moved;
-    const float metals_disk_expected = before.MHMetalsDisk[s] - moved_metals;
-    const float metals_bulge_expected = before.MHMetalsBulge[s] + moved_metals;
+    const double moved = f * before.SFHMassDisk[s];
+    const double moved_metals = f * before.MHMetalsDisk[s];
+    const float disk_expected = (float)(before.SFHMassDisk[s] - moved);
+    const float bulge_expected = (float)(before.SFHMassBulge[s] + moved);
+    const float metals_disk_expected = (float)(before.MHMetalsDisk[s] - moved_metals);
+    const float metals_bulge_expected = (float)(before.MHMetalsBulge[s] + moved_metals);
     TEST_ASSERT(f32_bits(gal->SFHMassDisk[s]) == f32_bits(disk_expected) &&
                     f32_bits(gal->SFHMassBulge[s]) == f32_bits(bulge_expected),
-                "each mass bin moves (float)(f * disk), f taken before the bulge grows");
+                "each mass bin moves f of the disk bin, f taken before the bulge grows");
     TEST_ASSERT(f32_bits(gal->MHMetalsDisk[s]) == f32_bits(metals_disk_expected) &&
                     f32_bits(gal->MHMetalsBulge[s]) == f32_bits(metals_bulge_expected),
                 "each metal bin moves the same fraction");
@@ -641,7 +629,7 @@ int main(void) {
   TEST_RUN(test_process_by_galaxy_mode);
   TEST_RUN(test_stable_disk_no_transfer);
   TEST_RUN(test_unstable_disk_transfer);
-  TEST_RUN(test_sage26_transfer_bits);
+  TEST_RUN(test_full_disk_transfer_bits);
   TEST_RUN(test_unstable_disk_moves_history);
   TEST_RUN(test_ffb_row_bypassed);
 

@@ -121,9 +121,9 @@ int sage26rate_ram_pressure_stripping_init(void) {
 }
 
 /**
- * Positions, velocities, the central's Rvir and the reservoirs are the floats SAGE26 holds: the
- * position and velocity differences and StellarMass - BulgeMass are float subtractions, the rest
- * is double arithmetic, and the reservoirs are stored as floats.
+ * Positions, velocities and the central's Rvir are the floats SAGE26 holds: the position and
+ * velocity differences are float subtractions. The reservoirs and the rest of the arithmetic are
+ * double precision.
  */
 int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct Halo *halos,
                                               int ngal) {
@@ -224,15 +224,15 @@ int sage26rate_ram_pressure_stripping_process(struct ModuleContext *ctx, struct 
 
   // The gas and its metals join the satellite's own hot-phase reservoir
   const int to_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, sat->Regime);
-  float *const hot_gas = to_cgm ? &sat->CGMgas : &sat->HotGas;
-  float *const hot_metals = to_cgm ? &sat->MetalsCGMgas : &sat->MetalsHotGas;
+  double *const hot_gas = to_cgm ? &sat->CGMgas : &sat->HotGas;
+  double *const hot_metals = to_cgm ? &sat->MetalsCGMgas : &sat->MetalsHotGas;
   if (stripped >= sat->ColdGas) {
-    sat->ColdGas = sat->MetalsColdGas = 0.0f;
+    sat->ColdGas = sat->MetalsColdGas = 0.0;
   } else {
     sat->ColdGas -= stripped;
     sat->MetalsColdGas -= metals;
-    if (sat->MetalsColdGas < 0.0f)
-      sat->MetalsColdGas = 0.0f;
+    if (sat->MetalsColdGas < 0.0)
+      sat->MetalsColdGas = 0.0;
   }
   *hot_gas += stripped;
   *hot_metals += metals;

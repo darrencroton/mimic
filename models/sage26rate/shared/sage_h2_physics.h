@@ -20,8 +20,8 @@
  *   annuli out to H2RadialRMaxFactor * r_s, each its BR06 molecular fraction times 0.74 of the
  *   annulus gas; bins below 1e-3 Msun/pc^2 are skipped and the truncated disk is not renormalised.
  *
- * SAGE parity: these fits are single precision where SAGE26's are (the BR06 constants, Hubble_h,
- * the accumulator, the annulus's 0.74f), apart from the double HYDROGEN_MASS_FRAC of the caps.
+ * The whole chain is double precision, from the reservoirs to the H2 mass that the float H2gas
+ * stores; SAGE26 computes these fits in single precision, so the results differ from SAGE26's.
  *
  * @note Used by sage26rate_calculate_star_formation for its BR06 branch (SFprescription 1).
  *
@@ -37,6 +37,7 @@
 
 #include "error.h"
 #include "types.h"
+#include "shared/sage_constants.h"
 #include "shared/sage_exp10.h"
 
 /** @brief SFprescription 0: Croton et al. (2006) critical-mass law */
@@ -144,13 +145,13 @@ static inline int mimic_sage_validate_starburst_cold_gas_on(const char *module_n
  * the call does not form it; each flag is -1 where the call does not evaluate it.
  */
 struct MimicSageBr06Locals {
-  float log_h_star;             /**< -0.23 + 0.8 * log10(R*), narrowed */
-  float h_star_pc;              /**< pow(10, log_h_star) narrowed */
-  float effective_sigma_stars;  /**< the stellar surface density after its floor */
-  float pressure;               /**< the midplane pressure, narrowed */
-  float pressure_ratio;         /**< pressure / P0 in float */
-  float R_mol;                  /**< pow(ratio, alpha) narrowed */
-  double f_mol;                 /**< R_mol / (1.0 + R_mol) in double */
+  double log_h_star;            /**< -0.23 + 0.8 * log10(R*) */
+  double h_star_pc;             /**< pow(10, log_h_star) */
+  double effective_sigma_stars; /**< the stellar surface density after its floor */
+  double pressure;              /**< the midplane pressure */
+  double pressure_ratio;        /**< pressure / P0 */
+  double R_mol;                 /**< pow(ratio, alpha) */
+  double f_mol;                 /**< R_mol / (1.0 + R_mol) */
   int scale_length_nonpositive; /**< the public routine's disk_scale_length_pc <= 0.0 */
   int pressure_branch;          /**< gas > 0.0 && h_star > 0.0 */
   int stellar_floor_binds;      /**< stellar surface density < 0.1 */
@@ -178,22 +179,21 @@ static inline void mimic_sage_br06_locals_reset(struct MimicSageBr06Locals *loca
 /**
  * @brief SAGE26's calculate_stellar_scale_height_BR06
  *
- * @param disk_scale_length_pc  R* in pc (float)
+ * @param disk_scale_length_pc  R* in pc
  * @param log_h_star_out        Optional: receives log_h_star (left unchanged where not formed)
- * @return h* in pc (float); 0 for a non-positive scale length
+ * @return h* in pc; 0 for a non-positive scale length
  */
-static inline float mimic_sage_br06_stellar_scale_height(const float disk_scale_length_pc,
-                                                         float *log_h_star_out) {
+static inline double mimic_sage_br06_stellar_scale_height(const double disk_scale_length_pc,
+                                                          double *log_h_star_out) {
   /* Neither public routine reaches this guard with a non-positive length, as each returns
    * first */
   if (disk_scale_length_pc <= 0.0) {
-    return 0.0f;
+    return 0.0;
   }
   /* SAGE parity: one fma, as SAGE26's build contracts -0.23 + 0.8 * log10(R*) (its comment
    * gives the slope as -0.8) */
-  const float log_h_star = (float)fma(0.8, log10((double)disk_scale_length_pc), -0.23);
-  /* SAGE26's double pow(10.0, ...) of the widened float, narrowed to float */
-  const float h_star_pc = (float)mimic_sage_exp10((double)log_h_star);
+  const double log_h_star = fma(0.8, log10(disk_scale_length_pc), -0.23);
+  const double h_star_pc = mimic_sage_exp10(log_h_star);
   if (log_h_star_out != NULL) {
     *log_h_star_out = log_h_star;
   }
@@ -203,32 +203,32 @@ static inline float mimic_sage_br06_stellar_scale_height(const float disk_scale_
 /**
  * @brief SAGE26's calculate_molecular_fraction_BR06_from_hstar
  *
- * @param gas_surface_density_msun_pc2      Sigma_gas, Msun/pc^2 (float)
- * @param stellar_surface_density_msun_pc2  Sigma_star, Msun/pc^2 (float)
- * @param h_star_pc                         The stellar scale height, pc (float)
+ * @param gas_surface_density_msun_pc2      Sigma_gas, Msun/pc^2
+ * @param stellar_surface_density_msun_pc2  Sigma_star, Msun/pc^2
+ * @param h_star_pc                         The stellar scale height, pc
  * @param locals                            Optional (NULL in production): receives the locals
- * @return The molecular fraction f_mol in [0, 1] (float)
+ * @return The molecular fraction f_mol in [0, 1]
  */
-static inline float mimic_sage_br06_molecular_fraction_from_hstar(
-    const float gas_surface_density_msun_pc2, const float stellar_surface_density_msun_pc2,
-    const float h_star_pc, struct MimicSageBr06Locals *locals) {
-  float pressure = 0.0f;
+static inline double mimic_sage_br06_molecular_fraction_from_hstar(
+    const double gas_surface_density_msun_pc2, const double stellar_surface_density_msun_pc2,
+    const double h_star_pc, struct MimicSageBr06Locals *locals) {
+  double pressure = 0.0;
   const int pressure_branch = gas_surface_density_msun_pc2 > 0.0 && h_star_pc > 0.0;
   if (locals != NULL) {
     locals->pressure_branch = pressure_branch;
   }
   if (pressure_branch) {
-    float effective_sigma_stars = stellar_surface_density_msun_pc2;
+    double effective_sigma_stars = stellar_surface_density_msun_pc2;
     /* The floor applies to any density below 0.1, zero and negative included, so a gas-only disk
      * still has a pressure */
     const int stellar_floor_binds = stellar_surface_density_msun_pc2 < 0.1;
     if (stellar_floor_binds) {
-      effective_sigma_stars = (float)0.1;
+      effective_sigma_stars = 0.1;
     }
-    const float v_g = (float)8.0; /* km/s, BR06's gas velocity dispersion */
-    /* BR06 eq. 5, in double, narrowed */
-    pressure = (float)(272.0 * gas_surface_density_msun_pc2 * sqrt(effective_sigma_stars) * v_g /
-                       sqrt(h_star_pc));
+    const double v_g = 8.0; /* km/s, BR06's gas velocity dispersion */
+    /* BR06 eq. 5 */
+    pressure =
+        272.0 * gas_surface_density_msun_pc2 * sqrt(effective_sigma_stars) * v_g / sqrt(h_star_pc);
     if (locals != NULL) {
       locals->stellar_floor_binds = stellar_floor_binds;
       locals->effective_sigma_stars = effective_sigma_stars;
@@ -243,17 +243,17 @@ static inline float mimic_sage_br06_molecular_fraction_from_hstar(
     locals->pressure_nonpositive = pressure_nonpositive;
   }
   if (pressure_nonpositive) {
-    return 0.0f;
+    return 0.0;
   }
 
-  const float P0 = (float)4.3e4;
-  const float alpha = (float)0.92;
+  const double P0 = 4.3e4;
+  const double alpha = 0.92;
 
-  /* BR06 eq. 11: a float ratio, then double pow of the widened floats, narrowed */
-  const float pressure_ratio = pressure / P0;
-  const float R_mol = (float)pow((double)pressure_ratio, (double)alpha);
+  /* BR06 eq. 11 */
+  const double pressure_ratio = pressure / P0;
+  const double R_mol = pow(pressure_ratio, alpha);
 
-  /* The molecular-to-atomic ratio as a fraction, in double, narrowed by the return */
+  /* The molecular-to-atomic ratio as a fraction */
   const double f_mol = R_mol / (1.0 + R_mol);
 
   if (locals != NULL) {
@@ -261,31 +261,30 @@ static inline float mimic_sage_br06_molecular_fraction_from_hstar(
     locals->R_mol = R_mol;
     locals->f_mol = f_mol;
   }
-  return (float)f_mol;
+  return f_mol;
 }
 
 /**
  * @brief SAGE26's calculate_molecular_fraction_BR06
  *
- * @param gas_surface_density_msun_pc2      Sigma_gas, Msun/pc^2 (float)
- * @param stellar_surface_density_msun_pc2  Sigma_star, Msun/pc^2 (float)
- * @param disk_scale_length_pc              r_s, pc (float); sets the stellar scale height
+ * @param gas_surface_density_msun_pc2      Sigma_gas, Msun/pc^2
+ * @param stellar_surface_density_msun_pc2  Sigma_star, Msun/pc^2
+ * @param disk_scale_length_pc              r_s, pc; sets the stellar scale height
  * @param locals                            Optional (NULL in production): receives the locals
- * @return The molecular fraction (float); 0 for a non-positive scale length
+ * @return The molecular fraction; 0 for a non-positive scale length
  */
-static inline float mimic_sage_br06_molecular_fraction(const float gas_surface_density_msun_pc2,
-                                                       const float stellar_surface_density_msun_pc2,
-                                                       const float disk_scale_length_pc,
-                                                       struct MimicSageBr06Locals *locals) {
+static inline double mimic_sage_br06_molecular_fraction(
+    const double gas_surface_density_msun_pc2, const double stellar_surface_density_msun_pc2,
+    const double disk_scale_length_pc, struct MimicSageBr06Locals *locals) {
   mimic_sage_br06_locals_reset(locals);
   const int scale_length_nonpositive = disk_scale_length_pc <= 0.0;
   if (locals != NULL) {
     locals->scale_length_nonpositive = scale_length_nonpositive;
   }
   if (scale_length_nonpositive) {
-    return 0.0f;
+    return 0.0;
   }
-  const float h_star_pc = mimic_sage_br06_stellar_scale_height(
+  const double h_star_pc = mimic_sage_br06_stellar_scale_height(
       disk_scale_length_pc, locals != NULL ? &locals->log_h_star : NULL);
   if (locals != NULL) {
     locals->h_star_pc = h_star_pc;
@@ -296,15 +295,15 @@ static inline float mimic_sage_br06_molecular_fraction(const float gas_surface_d
 
 /** @brief One annulus of the radial integration, for a caller to inspect */
 struct MimicSageH2RadialBin {
-  float r;                 /**< the bin centre, (i + 0.5f) * dr */
-  float exp_factor;        /**< expf(-r / rs_pc) */
-  float sigma_gas_r;       /**< sigma_gas_0 * exp_factor */
-  float sigma_star_r;      /**< sigma_star_0 * exp_factor */
-  int skipped;             /**< sigma_gas_r < 1e-3f: the bin adds nothing */
-  float f_mol_r;           /**< the bin's BR06 molecular fraction; NAN when skipped */
+  double r;                /**< the bin centre, (i + 0.5) * dr */
+  double exp_factor;       /**< exp(-r / rs_pc) */
+  double sigma_gas_r;      /**< sigma_gas_0 * exp_factor */
+  double sigma_star_r;     /**< sigma_star_0 * exp_factor */
+  int skipped;             /**< sigma_gas_r < 1e-3: the bin adds nothing */
+  double f_mol_r;          /**< the bin's BR06 molecular fraction; NAN when skipped */
   int stellar_floor_binds; /**< the bin's stellar floor; -1 when skipped */
-  float dM_H2;             /**< the annulus H2 mass; NAN when skipped */
-  float M_H2_total;        /**< the accumulator after the bin; NAN when skipped */
+  double dM_H2;            /**< the annulus H2 mass; NAN when skipped */
+  double M_H2_total;       /**< the accumulator after the bin; NAN when skipped */
 };
 
 /**
@@ -314,22 +313,22 @@ struct MimicSageH2RadialBin {
  * the call does not form it; each flag is -1 where the call does not evaluate it.
  */
 struct MimicSageH2RadialLocals {
-  float h;                 /**< Hubble_h narrowed */
-  float rs_pc;             /**< CODE_LENGTH_TO_PC(DiskScaleRadius, h) narrowed */
+  double h;                /**< Hubble_h */
+  double rs_pc;            /**< CODE_LENGTH_TO_PC(DiskScaleRadius, h) */
   int returned_early;      /**< rs_pc <= 0.0 || ColdGas <= 0.0 */
-  float M_gas_total;       /**< CODE_MASS_TO_MSUN(ColdGas, h) narrowed */
-  float M_disk_star;       /**< CODE_MASS_TO_MSUN(StellarMass - BulgeMass, h) narrowed */
-  float sigma_gas_0;       /**< the central gas surface density */
+  double M_gas_total;      /**< CODE_MASS_TO_MSUN(ColdGas, h) */
+  double M_disk_star;      /**< CODE_MASS_TO_MSUN(StellarMass - BulgeMass, h) */
+  double sigma_gas_0;      /**< the central gas surface density */
   int disk_stars_positive; /**< M_disk_star > 0.0 */
-  float sigma_star_0;      /**< the central stellar surface density, 0 without disk stars */
-  float R_MAX;             /**< (float)H2RadialRMaxFactor * rs_pc */
-  float dr;                /**< R_MAX / N_BINS in float */
-  float log_h_star;        /**< the height's log, once for every bin */
-  float h_star_br06;       /**< the stellar scale height */
+  double sigma_star_0;     /**< the central stellar surface density, 0 without disk stars */
+  double R_MAX;            /**< H2RadialRMaxFactor * rs_pc */
+  double dr;               /**< R_MAX / N_BINS */
+  double log_h_star;       /**< the height's log, once for every bin */
+  double h_star_br06;      /**< the stellar scale height */
   int bins_recorded; /**< bins written to bin[] (N_BINS, at most MIMIC_SAGE_H2_RADIAL_NBINS) */
   struct MimicSageH2RadialBin bin[MIMIC_SAGE_H2_RADIAL_NBINS];
-  float M_H2_total;    /**< the accumulator after the last bin */
-  float H2_code_units; /**< MSUN_TO_CODE_MASS(M_H2_total, h) narrowed */
+  double M_H2_total;    /**< the accumulator after the last bin */
+  double H2_code_units; /**< MSUN_TO_CODE_MASS(M_H2_total, h) */
 };
 
 /** @brief Mark every value of a radial locals record as not formed */
@@ -375,21 +374,21 @@ static inline void mimic_sage_h2_radial_locals_reset(struct MimicSageH2RadialLoc
  *
  * @param gal           The galaxy: reads DiskScaleRadius, ColdGas, StellarMass and BulgeMass;
  *                      writes H2gas
- * @param hubble_h      Hubble_h (double, narrowed to float as SAGE26 does)
+ * @param hubble_h      Hubble_h
  * @param n_bins        H2RadialNBins (25)
  * @param r_max_factor  H2RadialRMaxFactor (5.0)
  * @param locals        Optional (NULL in production): receives the locals
- * @return The H2 mass in 1e10 Msun/h (float); 0, with H2gas NOT written, for rs_pc <= 0 or
+ * @return The H2 mass in 1e10 Msun/h; 0, with H2gas NOT written, for rs_pc <= 0 or
  *         ColdGas <= 0
  */
-static inline float mimic_sage_h2_radial_integration(struct GalaxyData *gal, const double hubble_h,
-                                                     const int n_bins, const double r_max_factor,
-                                                     struct MimicSageH2RadialLocals *locals) {
+static inline double mimic_sage_h2_radial_integration(struct GalaxyData *gal, const double hubble_h,
+                                                      const int n_bins, const double r_max_factor,
+                                                      struct MimicSageH2RadialLocals *locals) {
   mimic_sage_h2_radial_locals_reset(locals);
 
-  // rs_pc is CODE_LENGTH_TO_PC's double DiskScaleRadius * 1e6 / h, narrowed
-  const float h = (float)hubble_h;
-  const float rs_pc = (float)(gal->DiskScaleRadius * 1.0e6 / h);
+  // rs_pc is CODE_LENGTH_TO_PC's DiskScaleRadius * 1e6 / h
+  const double h = hubble_h;
+  const double rs_pc = gal->DiskScaleRadius * 1.0e6 / h;
   if (locals != NULL) {
     locals->h = h;
     locals->rs_pc = rs_pc;
@@ -401,30 +400,28 @@ static inline float mimic_sage_h2_radial_integration(struct GalaxyData *gal, con
     locals->returned_early = returned_early;
   }
   if (returned_early) {
-    return 0.0f;
+    return 0.0;
   }
 
-  /* Total masses in Msun, CODE_MASS_TO_MSUN narrowed; the disk stars subtract the bulge in float
-   * first */
-  const float M_gas_total = (float)(gal->ColdGas * 1.0e10 / h);
-  const float M_disk_star = (float)((gal->StellarMass - gal->BulgeMass) * 1.0e10 / h);
+  /* Total masses in Msun (CODE_MASS_TO_MSUN); the disk stars subtract the bulge first */
+  const double M_gas_total = gal->ColdGas * 1.0e10 / h;
+  const double M_disk_star = (gal->StellarMass - gal->BulgeMass) * 1.0e10 / h;
 
-  /* Central surface densities of the exponential profiles, with the double denominator, narrowed;
-   * no disk stars give zero stellar density */
-  const float sigma_gas_0 = (float)(M_gas_total / (2.0 * M_PI * rs_pc * rs_pc));
+  /* Central surface densities of the exponential profiles; no disk stars give zero stellar
+   * density */
+  const double sigma_gas_0 = M_gas_total / (2.0 * M_PI * rs_pc * rs_pc);
   const int disk_stars_positive = M_disk_star > 0.0;
-  const float sigma_star_0 =
-      (float)(disk_stars_positive ? M_disk_star / (2.0 * M_PI * rs_pc * rs_pc) : 0.0);
+  const double sigma_star_0 =
+      disk_stars_positive ? M_disk_star / (2.0 * M_PI * rs_pc * rs_pc) : 0.0;
 
-  /* The radial grid: the factor narrowed to float times rs_pc, divided by the bin
-   * count converted to float */
+  // The radial grid: the factor times rs_pc, divided by the bin count
   const int N_BINS = n_bins;
-  const float R_MAX = (float)r_max_factor * rs_pc;
-  const float dr = R_MAX / N_BINS;
+  const double R_MAX = r_max_factor * rs_pc;
+  const double dr = R_MAX / N_BINS;
 
   /* The stellar scale height depends only on rs_pc: once, before the loop */
-  float log_h_star = NAN;
-  const float h_star_br06 = mimic_sage_br06_stellar_scale_height(rs_pc, &log_h_star);
+  double log_h_star = NAN;
+  const double h_star_br06 = mimic_sage_br06_stellar_scale_height(rs_pc, &log_h_star);
 
   if (locals != NULL) {
     locals->M_gas_total = M_gas_total;
@@ -439,17 +436,17 @@ static inline float mimic_sage_h2_radial_integration(struct GalaxyData *gal, con
   }
 
   // Summed in increasing-bin order; the truncated disk is not renormalised for the gas beyond R_MAX
-  float M_H2_total = 0.0f;
+  double M_H2_total = 0.0;
   for (int i = 0; i < N_BINS; i++) {
     struct MimicSageH2RadialBin *b =
         (locals != NULL && i < MIMIC_SAGE_H2_RADIAL_NBINS) ? &locals->bin[i] : NULL;
 
-    /* Bin centre and the exponential profiles, all float */
-    const float r = (i + 0.5f) * dr;
-    const float exp_factor = expf(-r / rs_pc);
-    const float sigma_gas_r = sigma_gas_0 * exp_factor;
-    const float sigma_star_r = sigma_star_0 * exp_factor;
-    const int skipped = sigma_gas_r < 1e-3f;
+    // Bin centre and the exponential profiles
+    const double r = (i + 0.5) * dr;
+    const double exp_factor = exp(-r / rs_pc);
+    const double sigma_gas_r = sigma_gas_0 * exp_factor;
+    const double sigma_star_r = sigma_star_0 * exp_factor;
+    const int skipped = sigma_gas_r < 1e-3;
     if (b != NULL) {
       b->r = r;
       b->exp_factor = exp_factor;
@@ -465,10 +462,10 @@ static inline float mimic_sage_h2_radial_integration(struct GalaxyData *gal, con
 
     struct MimicSageBr06Locals bin_locals;
     mimic_sage_br06_locals_reset(&bin_locals);
-    const float f_mol_r = mimic_sage_br06_molecular_fraction_from_hstar(
+    const double f_mol_r = mimic_sage_br06_molecular_fraction_from_hstar(
         sigma_gas_r, sigma_star_r, h_star_br06, b != NULL ? &bin_locals : NULL);
 
-    const float dM_H2 = 2.0f * (float)M_PI * r * sigma_gas_r * 0.74f * f_mol_r * dr;
+    const double dM_H2 = 2.0 * M_PI * r * sigma_gas_r * SAGE_HYDROGEN_MASS_FRAC * f_mol_r * dr;
     M_H2_total += dM_H2;
     if (b != NULL) {
       b->f_mol_r = f_mol_r;
@@ -478,8 +475,8 @@ static inline float mimic_sage_h2_radial_integration(struct GalaxyData *gal, con
     }
   }
 
-  // MSUN_TO_CODE_MASS: the float product M_H2_total * h over the double 1e10, narrowed
-  const float H2_code_units = (float)(M_H2_total * h / 1.0e10);
+  // MSUN_TO_CODE_MASS: M_H2_total * h over 1e10; the store into the float H2gas narrows it
+  const double H2_code_units = M_H2_total * h / 1.0e10;
 
   if (locals != NULL) {
     locals->bins_recorded =

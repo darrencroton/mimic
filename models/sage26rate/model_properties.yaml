@@ -3,8 +3,9 @@
 # This file defines galaxy baryonic physics properties used in Mimic.
 # These properties are created and modified by physics modules.
 #
-# SAGE parity: a field holding a SAGE26 value has SAGE26's precision (the reservoirs are `float`
-# only for that reason; docs/DEVELOPER-GUIDE.md#property-precision); new models prefer `double`.
+# The reservoirs, their metals and the bulge pair are `double`, and the reservoirs and their metals
+# are declared as conserved quantities. SAGE parity: the other fields holding a SAGE26 value keep
+# SAGE26's precision (docs/DEVELOPER-GUIDE.md#property-precision); new models prefer `double`.
 #
 # See: docs/DEVELOPER-GUIDE.md for complete schema documentation
 
@@ -54,7 +55,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can legitimately be zero (no cooling)
 
   - name: ColdGas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Cold gas mass available for star formation
     output: true
@@ -65,7 +67,8 @@ galaxy_properties:
     sentinels: [0.0]  # Legitimate to have no cold gas
 
   - name: HotGas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Hot gas mass in halo atmosphere
     output: true
@@ -76,7 +79,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can legitimately be zero (all gas cooled or ejected)
 
   - name: EjectedGas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Mass of gas ejected from galaxy by feedback
     output: true
@@ -91,7 +95,8 @@ galaxy_properties:
   # =============================================================================
 
   - name: StellarMass
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Total stellar mass
     output: true
@@ -102,7 +107,7 @@ galaxy_properties:
     sentinels: [0.0]  # Legitimate to have no stars yet
 
   - name: BulgeMass
-    type: float
+    type: double
     units: 1e10 Msun/h
     description: Stellar mass in bulge component
     output: true
@@ -113,7 +118,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can be zero for pure disk galaxies
 
   - name: ICS
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Intracluster stellar mass
     notes: sage26rate_prepare_infall_budget gathers each FoF group's ICS and MetalsICS onto the central once per snapshot in pre_timestep (satellites' values zeroed, MetalsICS capped at ICS, negatives zeroed), as SAGE26's infall_recipe does. In the satellite_mergers phase sage26rate_resolve_mergers_and_disruption adds a merging satellite's ICS to the target, and a disruption adds the satellite's ICS and stellar mass and zeroes its ICS; ICS_disrupt and ICS_accrete book each transfer by channel
@@ -155,7 +161,8 @@ galaxy_properties:
   # =============================================================================
 
   - name: MetalsStellarMass
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: StellarMass}
     units: 1e10 Msun/h
     description: Metal mass in stellar component
     output: true
@@ -166,7 +173,7 @@ galaxy_properties:
     sentinels: [0.0]  # Primordial stars (Pop III) would have zero metals
 
   - name: MetalsBulgeMass
-    type: float
+    type: double
     units: 1e10 Msun/h
     description: Metal mass in bulge component
     output: true
@@ -177,7 +184,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can be zero
 
   - name: MetalsColdGas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: ColdGas}
     units: 1e10 Msun/h
     description: Metal mass in cold gas reservoir
     output: true
@@ -188,7 +196,8 @@ galaxy_properties:
     sentinels: [0.0]  # Primordial gas has zero metals
 
   - name: MetalsHotGas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: HotGas}
     units: 1e10 Msun/h
     description: Metal mass in hot gas reservoir
     output: true
@@ -199,7 +208,8 @@ galaxy_properties:
     sentinels: [0.0]  # Primordial gas has zero metals
 
   - name: MetalsICS
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: ICS}
     units: 1e10 Msun/h
     description: Metal mass in intracluster stars
     output: true
@@ -210,7 +220,8 @@ galaxy_properties:
     sentinels: [0.0]  # Can be zero
 
   - name: MetalsEjectedGas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: EjectedGas}
     units: 1e10 Msun/h
     description: Metal mass in ejected gas reservoir
     output: true
@@ -225,7 +236,8 @@ galaxy_properties:
   # =============================================================================
 
   - name: BlackHoleMass
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Central supermassive black hole mass
     output: true
@@ -513,7 +525,7 @@ galaxy_properties:
   - name: MergerDiskDominated
     type: int
     units: dimensionless
-    description: The merger target's morphology before the satellite was added, 1 if disk-dominated (its float disk mass above half its StellarMass), else 0
+    description: The merger target's morphology before the satellite was added, 1 if disk-dominated (its disk mass above half its StellarMass), else 0
     notes: Transport field of the merger event, whose payload holds only the ratio and the satellite's dt. sage26rate_resolve_mergers_and_disruption writes the target's pre-addition flag immediately before each merger event, and sage26rate_starburst_feedback's merger consumer reads it to select the burst's bulge channel. Each merger rewrites it before its event, so a stale value is never read; reset at each snapshot's inheritance (init_repeat)
     output: false
     init_source: default
@@ -588,7 +600,8 @@ galaxy_properties:
     sentinels: [-1]  # -1 = not yet drawn; documentation only, as the property is not output
 
   - name: CGMgas
-    type: float
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
     units: 1e10 Msun/h
     description: Gas mass in the circumgalactic medium (CGM), the hot-phase reservoir of CGM-regime halos
     notes: Filled only with CGMrecipeOn 1 (the run files' value); with CGMrecipeOn 0 nothing adds to it and it stays 0. The central's migration in sage26rate_prepare_infall_budget, infall, stripping, reincorporation, the supernova commits (ordinary, burst and feedback-free-burst), the quasar wind and disruption deposit into or take from it by Regime, and sage26rate_regime_aware_cooling cools it, with no radio-mode accretion from it. A merger in sage26rate_resolve_mergers_and_disruption sends the satellite's HotGas and CGMgas, with their metals, to the target's CGMgas and MetalsCGMgas when the target's Regime is 0, and to its hot pair otherwise; with CGMrecipeOn 0 it adds CGM to CGM, both 0
@@ -598,7 +611,8 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
 
   - name: MetalsCGMgas
-    type: float
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: CGMgas}
     units: 1e10 Msun/h
     description: Metal mass in the circumgalactic medium (CGM) gas
     notes: With CGMrecipeOn 1 (the run files' value) it moves with CGMgas in each transfer listed under CGMgas, and the escaping metals of the disk yield (sage26rate_apply_metal_enrichment and, on an FFBRegime 1 row, sage26rate_ffb_star_formation, both through shared/sage_metal_yield_physics.h) and of the burst yield reach it when the FoF central's Regime is 0; with CGMrecipeOn 0 it stays 0
@@ -671,7 +685,7 @@ galaxy_properties:
   - name: mdot_cool_raw
     type: float
     units: Internal
-    description: SAGE26's raw float mdot_cool, the float hot_halo_cooling / dt of the cold-stream recipe multiplied in double by the applied over the pre-cap cooling mass (after the reservoir cap and AGN) and narrowed to float, as SAGE26 holds it
+    description: SAGE26's raw float mdot_cool, the hot_halo_cooling / dt of the cold-stream recipe multiplied by the applied over the pre-cap cooling mass (after the reservoir cap and AGN), in double and narrowed to float when stored
     notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26rate_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied hot_halo_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26rate_finalize_cooling_heating converts it to mdot_cool. Never written to output
     output: false
     init_source: default
@@ -680,7 +694,7 @@ galaxy_properties:
   - name: mdot_stream_raw
     type: float
     units: Internal
-    description: SAGE26's raw float mdot_stream, the float cold_stream_cooling / dt of the cold-stream recipe multiplied in double by the applied over the pre-cap cooling mass (after the reservoir cap and AGN) and narrowed to float, as SAGE26 holds it
+    description: SAGE26's raw float mdot_stream, the cold_stream_cooling / dt of the cold-stream recipe multiplied by the applied over the pre-cap cooling mass (after the reservoir cap and AGN), in double and narrowed to float when stored
     notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26rate_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied cold_stream_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26rate_finalize_cooling_heating converts it to mdot_stream. Never written to output
     output: false
     init_source: default

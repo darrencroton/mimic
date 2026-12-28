@@ -96,7 +96,7 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
     if (i != central_idx) {
       // Satellites surrender ejected gas and ICS (and CGM only with CGMrecipeOn 0); hot gas is
       // not consolidated
-      gal->EjectedGas = gal->MetalsEjectedGas = 0.0f;
+      gal->EjectedGas = gal->MetalsEjectedGas = 0.0;
 
       // A satellite carrying ICS was a former group central: its ICS and its assembly history go
       // to the central's ex-situ (accreted) channel.
@@ -110,12 +110,12 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
         gal->ICS_accrete = 0.0f;
         gal->ICS_sum_mt = 0.0f;
       }
-      gal->ICS = gal->MetalsICS = 0.0f;
+      gal->ICS = gal->MetalsICS = 0.0;
 
       // With CGMrecipeOn 1 a satellite keeps its CGM, neither zeroed nor given to the central;
       // otherwise it is zeroed here
       if (CGM_RECIPE_ON != MIMIC_SAGE_CGM_RECIPE_ON) {
-        gal->CGMgas = gal->MetalsCGMgas = 0.0f;
+        gal->CGMgas = gal->MetalsCGMgas = 0.0;
       }
     }
   }
@@ -136,11 +136,11 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
   }
 
   if (central->EjectedGas < 0.0) {
-    central->EjectedGas = central->MetalsEjectedGas = 0.0f;
+    central->EjectedGas = central->MetalsEjectedGas = 0.0;
   }
 
   if (central->MetalsEjectedGas < 0.0) {
-    central->MetalsEjectedGas = 0.0f;
+    central->MetalsEjectedGas = 0.0;
   }
 
   if (CGM_RECIPE_ON == MIMIC_SAGE_CGM_RECIPE_ON) {
@@ -149,14 +149,14 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
       // CGM-regime central: its hot gas folds into its CGM
       central->CGMgas += central->HotGas;
       central->MetalsCGMgas += central->MetalsHotGas;
-      central->HotGas = 0.0f;
-      central->MetalsHotGas = 0.0f;
+      central->HotGas = 0.0;
+      central->MetalsHotGas = 0.0;
     } else {
       // Hot-regime central: its CGM folds into its hot gas
       central->HotGas += central->CGMgas;
       central->MetalsHotGas += central->MetalsCGMgas;
-      central->CGMgas = 0.0f;
-      central->MetalsCGMgas = 0.0f;
+      central->CGMgas = 0.0;
+      central->MetalsCGMgas = 0.0;
     }
   } else {
     // With CGMrecipeOn 0 the group's CGM totals go to the central's hot gas and its CGMgas is not
@@ -172,11 +172,11 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
   }
 
   if (central->CGMgas < 0.0) {
-    central->CGMgas = central->MetalsCGMgas = 0.0f;
+    central->CGMgas = central->MetalsCGMgas = 0.0;
   }
 
   if (central->MetalsCGMgas < 0.0) {
-    central->MetalsCGMgas = 0.0f;
+    central->MetalsCGMgas = 0.0;
   }
 
   // The central galaxy keeps all the ICS, mostly for numerical convenience,
@@ -189,11 +189,11 @@ static double infall_recipe(struct Halo *halos, int ngal, int central_idx) {
   }
 
   if (central->ICS < 0.0) {
-    central->ICS = central->MetalsICS = 0.0f;
+    central->ICS = central->MetalsICS = 0.0;
   }
 
   if (central->MetalsICS < 0.0) {
-    central->MetalsICS = 0.0f;
+    central->MetalsICS = 0.0;
   }
 
   return infallingMass;

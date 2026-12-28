@@ -56,6 +56,7 @@
 #include "module_system/generated/event_contracts.h"
 #include "modules/sage26rate_resolve_mergers_and_disruption/sage_merger_ops.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -326,17 +327,17 @@ int test_pass_selection(void) {
  *
  * A ratio strictly above ThresholdMajorMerger makes the whole stellar mass a merger bulge and
  * stamps TimeOfLastMajorMerger; anything else stamps TimeOfLastMinorMerger. The ratio rows sit at
- * one float either side of 1 / 4 (the satellite's 1 - 2^-24 or 1 + 2^-23 against 4), where the
- * float sums round to the same target state. The satellite's disk stars join the instability
- * bulge when the target was disk-dominated before the merger, SAGE26's (StellarMass - BulgeMass)
- * > 0.5 * StellarMass of the target read before any addition, else the merger bulge: the same
- * test as the carried flag (MergerDiskDominated). The central of 4 stars with 1.5 of bulge is
- * disk-dominated (2.5 > 2), so the satellite's disk star joins its instability bulge, though once
- * the satellite is added its disk fraction is 2.5 / 5, not above one half; with 2 of bulge it is
- * not (2 > 2 fails), and the disk star joins the merger bulge. A positive satellite ICS is booked
- * as accreted (0.25) with its accumulator (ICS_sum_mt 2 + 1). Every merger moves the satellite's
- * history bin 3 (0.25 + 0.5) into the target's bulge history, clears the satellite's ICS history
- * and zeroes the target's three bulge radii.
+ * one float either side of 1 / 4 (the satellite's 1 - 2^-24 or 1 + 2^-23 against 4); the double
+ * reservoir sums keep that difference, the float MergerBulgeMass rounds it away. The satellite's
+ * disk stars join the instability bulge when the target was disk-dominated before the merger,
+ * SAGE26's (StellarMass - BulgeMass) > 0.5 * StellarMass of the target read before any addition,
+ * else the merger bulge: the same test as the carried flag (MergerDiskDominated). The central of 4
+ * stars with 1.5 of bulge is disk-dominated (2.5 > 2), so the satellite's disk star joins its
+ * instability bulge, though once the satellite is added its disk fraction is 2.5 / 5, not above one
+ * half; with 2 of bulge it is not (2 > 2 fails), and the disk star joins the merger bulge. A
+ * positive satellite ICS is booked as accreted (0.25) with its accumulator (ICS_sum_mt 2 + 1).
+ * Every merger moves the satellite's history bin 3 (0.25 + 0.5) into the target's bulge history,
+ * clears the satellite's ICS history and zeroes the target's three bulge radii.
  */
 int test_merger_split_and_transfer(void) {
   const struct {
@@ -344,15 +345,16 @@ int test_merger_split_and_transfer(void) {
     double threshold_major;
     struct Body central, satellite;
     double ratio;
-    float stellar, bulge, merger_bulge, inst_bulge, ics_accrete, ics_sum_mt, major, minor;
+    double stellar, bulge;
+    float merger_bulge, inst_bulge, ics_accrete, ics_sum_mt, major, minor;
     int disk_dominated;
   } rows[] = {
       {"ratio just below the threshold: minor", 0.25, CENTRAL(1.0f), BULGE_SAT(0x1.fffffep-1f),
-       0x1.fffffep-3, 5.0f, 2.0f, 2.0f, 0.0f, 0.25f, 3.0f, NEVER, EVENT_TIME, 1},
+       0x1.fffffep-3, 5.0 - 0x1p-24, 2.0 - 0x1p-24, 2.0f, 0.0f, 0.25f, 3.0f, NEVER, EVENT_TIME, 1},
       {"ratio equal to the threshold: minor", 0.25, CENTRAL(1.0f), BULGE_SAT(1.0f), 0.25, 5.0f,
        2.0f, 2.0f, 0.0f, 0.25f, 3.0f, NEVER, EVENT_TIME, 1},
       {"ratio just above the threshold: major", 0.25, CENTRAL(1.0f), BULGE_SAT(0x1.000002p+0f),
-       0x1.000002p-2, 5.0f, 5.0f, 5.0f, 0.0f, 0.25f, 3.0f, EVENT_TIME, NEVER, 1},
+       0x1.000002p-2, 5.0 + 0x1p-23, 5.0 + 0x1p-23, 5.0f, 0.0f, 0.25f, 3.0f, EVENT_TIME, NEVER, 1},
       {"equal masses at threshold 1: minor", 1.0, CENTRAL(1.0f), BULGE_SAT(4.0f), 1.0, 8.0f, 5.0f,
        5.0f, 0.0f, 0.25f, 3.0f, NEVER, EVENT_TIME, 1},
       {"disk-dominated target (disk 3 of 4 stars): satellite disk to the instability bulge", 0.3,
@@ -551,14 +553,14 @@ int test_mode3_bulge_radii(void) {
 }
 
 /**
- * @brief SAGE26's clamp_phases_to_hydrogen written in the test: H2gas capped at the float
- *        hydrogen bound, then H1gas at the float remainder the capped H2gas leaves, floored at 0
+ * @brief The hydrogen clamp written in the test: H2gas capped at the double hydrogen bound, then
+ *        H1gas at the remainder the stored float H2gas leaves, floored at 0
  */
-static void clamp_expected(const float bound, const float h2, const float h1, float *want_h2,
+static void clamp_expected(const double bound, const float h2, const float h1, float *want_h2,
                            float *want_h1) {
-  *want_h2 = h2 > bound ? bound : h2;
-  const float remainder = bound - *want_h2;
-  *want_h1 = h1 > remainder ? (remainder > 0.0f ? remainder : 0.0f) : h1;
+  *want_h2 = h2 > bound ? (float)bound : h2;
+  const double remainder = bound - *want_h2;
+  *want_h1 = h1 > remainder ? (remainder > 0.0 ? (float)remainder : 0.0f) : h1;
 }
 
 /**
@@ -566,11 +568,12 @@ static void clamp_expected(const float bound, const float h2, const float h1, fl
  * @brief   A merger adds the satellite's H2gas and H1gas to the target's; under SFprescription 1
  *          the sums are then fitted into the hydrogen of the merged cold gas
  *
- * The bound is the float 0.74 of the merged float cold gas. Row one fits (H2gas 1 + 0.5,
+ * The bound is 0.74 of the merged cold gas. Row one fits (H2gas 1 + 0.5,
  * H1gas 1.5 + 0.5 within 0.74 x 6), so both sums are kept exactly: omitting either addition
  * fails it. Row two trims H1gas to what H2gas leaves of 0.74 x 2; row three caps H2gas at
  * 0.74 x 1.5 and leaves H1gas nothing. Under SFprescription 0 the sums are kept even above the
- * bound. Every clamped row's H2gas + H1gas is at most the bound.
+ * bound. Every clamped row's H2gas + H1gas is at most the bound, within the rounding of the float
+ * phase stores.
  */
 int test_merger_hydrogen_phases(void) {
   const struct {
@@ -597,8 +600,8 @@ int test_merger_hydrogen_phases(void) {
     s.satellite.cold = rows[r].s_cold;
     s.satellite.h2 = rows[r].s_h2;
     s.satellite.h1 = rows[r].s_h1;
-    const float cold = rows[r].t_cold + rows[r].s_cold;
-    const float bound = (float)(cold * 0.74);
+    const double cold = (double)rows[r].t_cold + rows[r].s_cold;
+    const double bound = cold * 0.74;
     float want_h2 = rows[r].t_h2 + rows[r].s_h2;
     float want_h1 = rows[r].t_h1 + rows[r].s_h1;
     if (rows[r].sf_prescription == 1) {
@@ -611,8 +614,8 @@ int test_merger_hydrogen_phases(void) {
     int rc = -1;
     TEST_ASSERT(run_scenario(&s, halos, gal, &rc) == 0, "init must accept the fixture");
     const struct GalaxyData *t = &gal[0];
-    const int fits =
-        rows[r].sf_prescription == 0 || (double)t->H2gas + (double)t->H1gas <= (double)bound;
+    const int fits = rows[r].sf_prescription == 0 ||
+                     (double)t->H2gas + (double)t->H1gas <= bound * (1.0 + FLT_EPSILON);
     const int row_ok = rc == 0 && events.count == 1 && t->ColdGas == cold && t->H2gas == want_h2 &&
                        t->H1gas == want_h1 && fits;
     if (!row_ok) {

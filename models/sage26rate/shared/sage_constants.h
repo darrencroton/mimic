@@ -41,8 +41,8 @@
 #define SAGE_METAL_EJECTION_MVIR_SCALE 30.0
 
 /* SAGE26's HYDROGEN_MASS_FRAC, the primordial hydrogen mass fraction, as the double 0.74.
- * Used by the H I diagnostic, sfr_br06's H2 cap and the star-formation commits' hydrogen caps.
- * SAGE parity: the radial H2 annulus (shared/sage_h2_physics.h) uses the float 0.74f instead. */
+ * Used by the H I diagnostic, the radial H2 annulus, sfr_br06's H2 cap and the star-formation
+ * commits' hydrogen caps. */
 #define SAGE_HYDROGEN_MASS_FRAC 0.74
 
 /* Virial temperature coefficient: T_vir[K] = 35.9 * (Vvir[km/s])^2,

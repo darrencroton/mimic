@@ -69,7 +69,7 @@ struct Sage26rateRegimeAwareCoolingTrace {
  * Heating and Rheat), the diagnostic reset or restoration, the CGM application capped to CGMgas
  * then the hot application capped to the HotGas the hot AGN left, each with its own metallicity
  * (all of the reservoir's metals when the transfer empties it), and the final CoolingRate. The raw
- * float mdot rates, scaled to the applied rate, go to mdot_cool_raw and mdot_stream_raw. The
+ * mdot rates, scaled to the applied rate, go to mdot_cool_raw and mdot_stream_raw. The
  * cooling tables must be loaded (sage26rate_calculate_cooling_budget_init).
  *
  * @param halo      Halo whose galaxy cools (galaxy not NULL)

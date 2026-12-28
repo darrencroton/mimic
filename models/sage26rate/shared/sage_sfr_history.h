@@ -447,8 +447,9 @@ static inline int mimic_sage_add_satellite_histories(struct GalaxyData *target,
  * moved stars carry that fraction of every disk bin, and of every disk metal bin. A major merger
  * moves fraction 1 (deal_with_galaxy_merger, before make_bulge_from_burst); a disk instability
  * moves unstable_stars / (StellarMass - BulgeMass) before BulgeMass grows (check_disk_instability).
- * The moved mass is the double product rounded to float, subtracted and added in float; since
- * f <= 1 it is at most the bin, so no disk bin goes negative.
+ * f comes from the double reservoirs, so the moved mass is the double product (SAGE26 rounds it
+ * to float); each float bin rounds when it is stored. Since f <= 1 it is at most the bin, so no
+ * disk bin goes negative.
  *
  * @param gal       The galaxy whose disk stars join its bulge
  * @param fraction  The fraction of the disk moved; at most 1 is used, and nothing moves for a
@@ -461,12 +462,12 @@ static inline void mimic_sage_move_disk_histories_to_bulge(struct GalaxyData *ga
   }
   const double f = (fraction > 1.0) ? 1.0 : fraction;
   for (int snap = 0; snap < MIMIC_SNAPSHOT_ARRAY_LENGTH; snap++) {
-    const float moved = (float)(f * gal->SFHMassDisk[snap]);
+    const double moved = f * gal->SFHMassDisk[snap];
     gal->SFHMassDisk[snap] -= moved;
     gal->SFHMassBulge[snap] += moved;
   }
   for (int snap = 0; snap < MIMIC_SNAPSHOT_ARRAY_LENGTH; snap++) {
-    const float moved_metals = (float)(f * gal->MHMetalsDisk[snap]);
+    const double moved_metals = f * gal->MHMetalsDisk[snap];
     gal->MHMetalsDisk[snap] -= moved_metals;
     gal->MHMetalsBulge[snap] += moved_metals;
   }

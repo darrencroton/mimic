@@ -68,8 +68,8 @@ int sage26rate_satellite_stripping_init(void) {
 }
 
 /**
- * SAGE parity: Mvir, Rvir, Vvir and the satellite's baryon sum (its CGM term included) are float
- * values and float arithmetic, as SAGE26 holds them; the sum and Rvir / Vvir are widened to double.
+ * SAGE parity: Mvir, Rvir and Vvir are float values, as SAGE26 holds them, and Rvir / Vvir is
+ * widened to double. The reservoirs and their sum are double precision.
  */
 int sage26rate_satellite_stripping_process(struct ModuleContext *ctx, struct Halo *halos,
                                            int ngal) {
@@ -118,7 +118,6 @@ int sage26rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
   const double halo_baryon_frac =
       (sat_gal->HaloBaryonFraction == -1.0) ? GLOBAL_BARYON_FRAC : sat_gal->HaloBaryonFraction;
 
-  /* The baryon sum is float arithmetic, rounded once to double */
   const double sat_baryons = sat_gal->StellarMass + sat_gal->ColdGas + sat_gal->HotGas +
                              sat_gal->CGMgas + sat_gal->EjectedGas + sat_gal->BlackHoleMass +
                              sat_gal->ICS;
@@ -145,8 +144,8 @@ int sage26rate_satellite_stripping_process(struct ModuleContext *ctx, struct Hal
     const int take_from_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, sat_gal->Regime);
     const int give_to_cgm = mimic_sage_cgm_reservoir_selected(CGM_RECIPE_ON, cen_gal->Regime);
 
-    float *const sat_gas = take_from_cgm ? &sat_gal->CGMgas : &sat_gal->HotGas;
-    float *const sat_metals = take_from_cgm ? &sat_gal->MetalsCGMgas : &sat_gal->MetalsHotGas;
+    double *const sat_gas = take_from_cgm ? &sat_gal->CGMgas : &sat_gal->HotGas;
+    double *const sat_metals = take_from_cgm ? &sat_gal->MetalsCGMgas : &sat_gal->MetalsHotGas;
 
     // The double metallicity of the source pair, and the metals of the uncapped gas, formed
     // before the gas cap

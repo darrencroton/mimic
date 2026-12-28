@@ -20,13 +20,14 @@
  * (sage26rate_calculate_cooling_budget_init) before they run: unloaded tables return 0, which reads
  * as lambda <= 0. That include is the one coupling of this shared file to a module.
  *
- * No helper writes the galaxy's mdot_cool or mdot_stream: the float rates are returned in struct
+ * No helper writes the galaxy's mdot_cool or mdot_stream: the rates are returned in struct
  * MimicSageColdStreamLocals, scaled to the applied rate by mimic_sage_cooling_recipe_hot, and
  * sage26rate_regime_aware_cooling stores them in mdot_cool_raw and mdot_stream_raw, from which
  * sage26rate_finalize_cooling_heating writes the output fields.
  *
- * SAGE parity: Mvir, Rvir, Vvir and the reservoirs are read as SAGE26's floats, and float-only
- * operations (Rvir / Vvir, the metallicities, HotGas / Rvir, Rvir * Rvir) stay float.
+ * SAGE parity: Mvir, Rvir and Vvir are read as SAGE26's floats, and operations on those alone
+ * (Rvir / Vvir, Rvir * Rvir) stay float. The reservoirs, and everything formed from them, are
+ * double precision.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -195,9 +196,9 @@ struct MimicSageColdStreamLocals {
   int cutoff;                 /**< 1 when fMstar >= M_shock && mass_ratio > 1 */
   double f_stream;            /**< after the cutoff and the clamps */
   double cold_stream_cooling; /**< f_stream * HotGas / tcool * dt */
-  double hot_halo_cooling;    /**< (1 - f_stream) * float(HotGas / Rvir) * ... */
-  float mdot_cool;   /**< float(hot_halo_cooling / dt); scaled to the applied rate by the recipe */
-  float mdot_stream; /**< float(cold_stream_cooling / dt); scaled likewise */
+  double hot_halo_cooling;    /**< (1 - f_stream) * (HotGas / Rvir) * ... */
+  double mdot_cool;   /**< hot_halo_cooling / dt; scaled to the applied rate by the recipe */
+  double mdot_stream; /**< cold_stream_cooling / dt; scaled likewise */
 };
 
 /**
@@ -208,8 +209,8 @@ struct MimicSageColdStreamLocals {
  * f M_* reaches it. A galaxy with Mvir <= 0 (an orphan, which keeps the regime it had at infall)
  * has no halo to accrete through and gets no streams. Reads the redshift of the snapshot being
  * evolved to, ZZ[snapshot], never the galaxy's stored SnapNum; a snapshot outside the run's
- * redshift table is refused with an error naming it. HotGas, Rvir and Mvir are SAGE26's floats. The
- * float mdot rates, before the reservoir cap and the AGN suppression, are returned in s->mdot_cool
+ * redshift table is refused with an error naming it. Rvir and Mvir are SAGE26's floats. The
+ * mdot rates, before the reservoir cap and the AGN suppression, are returned in s->mdot_cool
  * and s->mdot_stream (mimic_sage_cooling_recipe_hot scales them to the applied rate); no galaxy
  * field is written.
  *
@@ -228,8 +229,8 @@ struct MimicSageColdStreamLocals {
  */
 static inline int mimic_sage_cold_stream_cooling(
     const struct MimicConfig *params, const int snapshot, const double mshock_msun,
-    const float mvir, const float hot_gas, const float rvir, const double tcool, const double rcool,
-    const double dt, struct MimicSageColdStreamLocals *s, double *cooling_out) {
+    const float mvir, const double hot_gas, const float rvir, const double tcool,
+    const double rcool, const double dt, struct MimicSageColdStreamLocals *s, double *cooling_out) {
   double z;
   if (mimic_sage_fire_snapshot_redshift(params, snapshot, &z) != 0) {
     ERROR_LOG("Cold streams: the snapshot being evolved to, %d, has no redshift", snapshot);
@@ -296,14 +297,13 @@ static inline int mimic_sage_cold_stream_cooling(
     f_stream = 0.0;
   s->f_stream = f_stream;
 
-  /* HotGas / Rvir is a float division */
   const double cold_stream_cooling = f_stream * hot_gas / tcool * dt;
   const double hot_halo_cooling =
       (1.0 - f_stream) * (hot_gas / rvir) * (rcool / (2.0 * tcool)) * dt;
 
-  // The float rates before the cap and the AGN suppression; the recipe scales them once both apply
-  s->mdot_cool = (float)(hot_halo_cooling / dt);
-  s->mdot_stream = (float)(cold_stream_cooling / dt);
+  // The rates before the cap and the AGN suppression; the recipe scales them once both apply
+  s->mdot_cool = hot_halo_cooling / dt;
+  s->mdot_stream = cold_stream_cooling / dt;
   s->cold_stream_cooling = cold_stream_cooling;
   s->hot_halo_cooling = hot_halo_cooling;
 
@@ -333,7 +333,7 @@ struct MimicSageHotCoolingLocals {
  * Hubble_h, the density whose cooling time is the code-unit tcool. Mvir, Rvir and Vvir are read
  * as SAGE26's floats. With CGMrecipeOn 0 the cooling mass is the rapid or static branch of an
  * isothermal hot halo; with 1 it is the cold streams, which read the redshift of the snapshot
- * being evolved to and can refuse it. The streams' float mdot rates, before the cap and the AGN
+ * being evolved to and can refuse it. The streams' mdot rates, before the cap and the AGN
  * suppression, are returned in l->stream, never written to the galaxy. On the -1 return l->path is
  * SAGE_COOLING_PATH_NOT_EVALUATED and the stream locals are zero (the refusal is the streams' first
  * step).
@@ -389,7 +389,6 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
 
   const double temp = SAGE_TVIR_K_PER_SQKMS * vvir * vvir; // T_vir in Kelvin
 
-  // The float MetalsHotGas / HotGas is a float division, as in SAGE26
   double logZ = -10.0;
   if (galaxy->MetalsHotGas > 0) {
     logZ = log10(galaxy->MetalsHotGas / galaxy->HotGas);
@@ -432,7 +431,6 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
       coolingGas = galaxy->HotGas / tcool * dt;
       l->branch = MIMIC_SAGE_HOT_BRANCH_RAPID;
     } else {
-      // HotGas / Rvir is a float division, as in SAGE26
       coolingGas = (galaxy->HotGas / rvir) * (rcool / (2.0 * tcool)) * dt;
       l->branch = MIMIC_SAGE_HOT_BRANCH_STATIC;
     }
@@ -474,15 +472,15 @@ static inline int mimic_sage_hot_cooling_budget(struct Halo *halo, const struct 
  * The Carr et al. (2023) profile the CGM cooling recipe assumes, rho0 (r / r0)^-alpha with
  * r0 = 0.1 Rvir, normalised so CGMgas fills r0 < r < Rvir: rho0 = CGMgas / (4 pi r0^3 I_M) with
  * I_M = ((Rvir / r0)^(3 - alpha) - 1) / (3 - alpha). The density is rho0 at r <= r0 and 0 beyond
- * Rvir, and 0 when CGMgas or Rvir is not positive. The float Rvir and CGMgas are widened to double.
+ * Rvir, and 0 when CGMgas or Rvir is not positive. The float Rvir is widened to double.
  *
  * @param r        Radius (the units of Rvir)
  * @param rvir     The halo's Rvir, as SAGE26's float
- * @param cgm_gas  The halo's CGMgas, as SAGE26's float
+ * @param cgm_gas  The halo's CGMgas
  * @return The density (CGMgas units per Rvir units cubed)
  */
 static inline double mimic_sage_cgm_gas_density(const double r, const float rvir,
-                                                const float cgm_gas) {
+                                                const double cgm_gas) {
   if (cgm_gas <= 0.0 || rvir <= 0.0 || r > rvir) {
     return 0.0;
   }
@@ -555,7 +553,6 @@ static inline double mimic_sage_cgm_cooling_budget(struct Halo *halo,
     l->entered = 1;
     const double temp = SAGE_TVIR_K_PER_SQKMS * vvir * vvir; // T_vir in Kelvin
 
-    // The float MetalsCGMgas / CGMgas is a float division, as in SAGE26
     double logZ = -10.0;
     if (galaxy->MetalsCGMgas > 0) {
       logZ = log10(galaxy->MetalsCGMgas / galaxy->CGMgas);
@@ -834,15 +831,14 @@ static inline void mimic_sage_cooling_energy(struct GalaxyData *galaxy, const fl
 /**
  * @brief CoolingRate from a cooled mass, in Msun/Gyr
  *
- * (mass / dt) * 1.0e10 * SEC_PER_GIGAYEAR / UnitTime_in_s narrowed to float, SAGE26's
- * cooling_rate_msun_per_gyr: the mass unit is 1e10 Msun/h and the time unit UnitTime_in_s / h, so
- * the factors of h cancel and the rate is the true Msun/Gyr rate; 0 for a non-positive dt.
+ * (mass / dt) * 1.0e10 * SEC_PER_GIGAYEAR / UnitTime_in_s, SAGE26's cooling_rate_msun_per_gyr:
+ * the mass unit is 1e10 Msun/h and the time unit UnitTime_in_s / h, so the factors of h cancel
+ * and the rate is the true Msun/Gyr rate; 0 for a non-positive dt.
  */
-static inline float mimic_sage_cooling_rate(const double coolingGas, const double dt,
-                                            const struct MimicConfig *params) {
-  return (dt > 0.0)
-             ? (float)((coolingGas / dt) * 1.0e10 * SAGE_SEC_PER_GIGAYEAR / params->UnitTime_in_s)
-             : 0.0f;
+static inline double mimic_sage_cooling_rate(const double coolingGas, const double dt,
+                                             const struct MimicConfig *params) {
+  return (dt > 0.0) ? (coolingGas / dt) * 1.0e10 * SAGE_SEC_PER_GIGAYEAR / params->UnitTime_in_s
+                    : 0.0;
 }
 
 /**
@@ -885,11 +881,10 @@ struct MimicSageAgnConfig {
  * The budget, do_AGN_heating when AGNrecipe > 0 and the post-cap mass is positive, the Cooling
  * energy, the cold-stream rates scaled to the applied rate, and CoolingRate on the paths that reach
  * the tail (the normal tail and the outer guard; the two early returns leave it). The one exception
- * to SAGE26's routine: its galaxy writes of mdot_cool and mdot_stream are not made; their float
+ * to SAGE26's routine: its galaxy writes of mdot_cool and mdot_stream are not made; their
  * values are returned in l->stream for the caller. On the cold-stream branch with a positive
  * pre-cap mass both are multiplied by the applied mass over the pre-cap mass, after the reservoir
- * cap and the AGN suppression, each widened to double and narrowed back to float; the rapid and
- * static branches leave them 0.
+ * cap and the AGN suppression; the rapid and static branches leave them 0.
  *
  * On the -1 return *cooling_out is 0 and the galaxy holds the budget's partial writes made before
  * the refusal (tcool, tff and RcoolToRvir; mimic_sage_hot_cooling_budget); the caller fails the
@@ -930,8 +925,8 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
     // the AGN suppression applied to their sum
     if (l->branch == MIMIC_SAGE_HOT_BRANCH_STREAMS && l->cooling_precap > 0.0) {
       const double applied = coolingGas / l->cooling_precap;
-      l->stream.mdot_cool = (float)(l->stream.mdot_cool * applied);
-      l->stream.mdot_stream = (float)(l->stream.mdot_stream * applied);
+      l->stream.mdot_cool *= applied;
+      l->stream.mdot_stream *= applied;
     }
   }
   halo->galaxy->CoolingRate = mimic_sage_cooling_rate(coolingGas, dt, params);

@@ -103,7 +103,7 @@ struct MimicSagePassRecord {
   int action;            /**< 0 none, 1 merger, 4 disruption */
   double deltaT;         /**< the row's snapshot interval */
   double currentMvir;    /**< the interpolated virial mass */
-  double galaxyBaryons;  /**< float StellarMass + ColdGas, widened */
+  double galaxyBaryons;  /**< StellarMass + ColdGas */
   int gate_zero_baryons; /**< galaxyBaryons == 0.0 */
   int gate_passed;       /**< the disruption-threshold eligibility gate */
   int merger_centralgal; /**< the target row */

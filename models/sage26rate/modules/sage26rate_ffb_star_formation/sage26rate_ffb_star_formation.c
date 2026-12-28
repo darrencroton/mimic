@@ -204,7 +204,7 @@ static int check_dispatch(void) {
 /**
  * @brief SAGE26's star formation of starformation_ffb from the cold gas
  *
- * @param cold_gas  The float ColdGas after the H I block (unchanged by it)
+ * @param cold_gas  The ColdGas after the H I block (unchanged by it)
  * @param vvir      The row's own float Vvir
  * @param reff      The star-forming radius
  * @param tdyn      The dynamical time reff / Vvir, or 0
@@ -212,7 +212,7 @@ static int check_dispatch(void) {
  * @param t         Receives the branch flags, strdot and the uncapped stars
  * @return The stars formed (double)
  */
-static double ffb_stars(const float cold_gas, const float vvir, const double reff,
+static double ffb_stars(const double cold_gas, const float vvir, const double reff,
                         const double tdyn, const double dt,
                         struct Sage26rateFfbStarFormationTrace *t) {
   /* SAGE26 forms stars from the cold gas, not H2 */
@@ -237,7 +237,7 @@ static double ffb_stars(const float cold_gas, const float vvir, const double ref
     } else {
       stars = strdot * dt;
       t->stars_uncapped = stars;
-      // The stars are capped at the float cold gas, then rejected if NaN, infinite or negative
+      // The stars are capped at the cold gas, then rejected if NaN, infinite or negative
       t->stars_cap_binds = stars > cold_gas;
       if (stars > cold_gas) {
         stars = cold_gas;

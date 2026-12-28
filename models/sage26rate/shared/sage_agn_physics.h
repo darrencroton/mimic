@@ -30,8 +30,8 @@
  * energy exceeds their binding energies (see mimic_apply_quasar_mode_wind). The host is the
  * galaxy that grew the black hole, never the FoF central as such.
  *
- * SAGE parity: reservoirs and Vvir are floats and SAGE26's locals doubles, so each update widens,
- * operates in double and narrows; each explicit fma is one SAGE26's build contracts.
+ * SAGE parity: Vvir is SAGE26's float. The reservoirs are double precision; the explicit fma calls
+ * are kept from the multiply-adds SAGE26's build contracts.
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -289,7 +289,7 @@ mimic_apply_black_hole_growth(struct Halo *halo, const double mass_ratio, const 
   gal->BlackHoleMass += bh_accrete;
   gal->ColdGas -= bh_accrete;
   // The metal debit; a negative result is floored at zero
-  gal->MetalsColdGas = (float)fma(-metallicity, bh_accrete, (double)gal->MetalsColdGas);
+  gal->MetalsColdGas = fma(-metallicity, bh_accrete, gal->MetalsColdGas);
   const int metals_floor_binds = gal->MetalsColdGas < 0.0;
   if (metals_floor_binds) {
     gal->MetalsColdGas = 0.0;

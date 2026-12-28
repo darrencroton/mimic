@@ -79,7 +79,7 @@ static void calculate_h1gas(struct GalaxyData *gal, const double hubble_h) {
 /**
  * @brief SAGE26's sfr_br06 with radial integration, the SFprescription 1 law
  *
- * reff and tdyn are doubles, h and rs_pc floats, as SAGE26 has them. The radial integration
+ * reff, tdyn, h and rs_pc are doubles. The radial integration
  * writes H2gas, except when the cold gas is not positive, when H2gas keeps its value for the
  * cap; the cap compares the float H2gas with the double ColdGas * 0.74 and stores that product
  * narrowed. There is no critical-mass threshold, and H2DepletionTime_Gyr is not written.
@@ -99,10 +99,9 @@ static double sfr_br06(struct GalaxyData *gal, const float vvir, const double hu
   }
   const double tdyn = reff / vvir;
 
-  /* The float h and the float rs_pc of CODE_LENGTH_TO_PC; a non-positive one sets H2gas to 0 and
+  /* h and the rs_pc of CODE_LENGTH_TO_PC; a non-positive one sets H2gas to 0 and
    * forms no stars */
-  const float h = (float)hubble_h;
-  const float rs_pc = (float)(gal->DiskScaleRadius * 1.0e6 / h);
+  const double rs_pc = gal->DiskScaleRadius * 1.0e6 / hubble_h;
   if (rs_pc <= 0.0) {
     gal->H2gas = 0.0f;
     return strdot;

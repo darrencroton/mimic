@@ -67,7 +67,7 @@ int sage26rate_reincorporation_init(void) {
 
 /**
  * SAGE parity: Vvir and Rvir are narrowed to the floats SAGE26's galaxy struct holds, so
- * Rvir / Vvir is a float division, kept to reproduce SAGE26's results bit for bit.
+ * Rvir / Vvir is a float division, as SAGE26 forms it from those two halo values.
  *
  * The EjectedGas <= 0 guard is the module's own and also gates the CGM destination; SAGE26 has no
  * such guard. For EjectedGas +0.0 SAGE26 adds +0.0 to the destination, which turns a -0.0
@@ -104,7 +104,7 @@ int sage26rate_reincorporation_process(struct ModuleContext *ctx, struct Halo *h
   gal = central_halo->galaxy;
 
   // No ejected gas to reincorporate: skip (the function comment gives the one sign-bit difference)
-  if (gal->EjectedGas <= 0.0f) {
+  if (gal->EjectedGas <= 0.0) {
     return 0;
   }
 

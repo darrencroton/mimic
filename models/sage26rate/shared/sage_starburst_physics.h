@@ -305,8 +305,7 @@ static inline void mimic_sage_starburst_locals_reset(struct MimicSageStarburstLo
  *         current snapshot; this burst then writes nothing (the recheck's refusal comes after this
  *         burst's commits)
  *
- * SAGE parity: each explicit fma but the bulge-metal update's is a multiply-add SAGE26's build
- * contracts into one rounding.
+ * SAGE parity: each explicit fma is a multiply-add SAGE26's build contracts into one rounding.
  */
 static inline int mimic_apply_collisional_starburst(
     const double mass_ratio, struct Halo *host_halo, struct Halo *central_halo, const int mode,
@@ -443,16 +442,13 @@ static inline int mimic_apply_collisional_starburst(
    * follows at once, the merger channel writes no radius here. */
   const double recycled_stars = (1.0 - p->recycle_fraction) * stars;
   gal->BulgeMass += recycled_stars;
-  /* StellarMass took the same increment in the commit, so the bulge exceeds it only by float
+  /* StellarMass took the same increment in the commit, so the bulge exceeds it only by
    * rounding; it is clamped to it */
   const int bulge_clamp_binds = gal->BulgeMass > gal->StellarMass;
   if (bulge_clamp_binds) {
     gal->BulgeMass = gal->StellarMass;
   }
-  /* SAGE parity: SAGE26's metallicity * recycled_stars + locked_dust is one fma with a +0 addend,
-   * then added to the bulge metals in a second rounding (as mimic_sage_record_history_stars) */
-  const double locked_metals = fma(metallicity_sf, recycled_stars, 0.0);
-  gal->MetalsBulgeMass = (float)((double)gal->MetalsBulgeMass + locked_metals);
+  gal->MetalsBulgeMass += metallicity_sf * recycled_stars;
   if (burst_to_merger_bulge) {
     gal->MergerBulgeMass += recycled_stars;
   } else {
@@ -549,8 +545,7 @@ static inline int mimic_apply_collisional_starburst(
     const float central_mvir = (float)central_halo->Mvir;
     frac_z_leave_disk_val =
         p->frac_z_leave_disk * exp(-1.0 * central_mvir / SAGE_METAL_EJECTION_MVIR_SCALE);
-    gal->MetalsColdGas =
-        (float)fma(p->yield * (1.0 - frac_z_leave_disk_val), stars, (double)gal->MetalsColdGas);
+    gal->MetalsColdGas = fma(p->yield * (1.0 - frac_z_leave_disk_val), stars, gal->MetalsColdGas);
     yield_metals_to_hot = p->yield * frac_z_leave_disk_val * stars;
   } else {
     yield_metals_to_hot = p->yield * stars;

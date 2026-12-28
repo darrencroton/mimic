@@ -13,8 +13,8 @@
  * continuations are sage26rate_quasar_mode and sage26rate_starburst_feedback, which read the
  * fraction through the UnstableDiskGasFraction transport property.
  *
- * SAGE parity: arithmetic on float members rounds in float before any widening, as SAGE26's
- * expressions do, and the bulge-metal update is one fma, as its build contracts it.
+ * The reservoir arithmetic is double precision; the bulge-metal update is one fma, kept from the
+ * multiply-add SAGE26's build contracts.
  *
  * @note Used by sage26rate_disk_instability (every substep) and by the minor-merger
  *       instability recheck in sage_starburst_physics.h.
@@ -42,7 +42,7 @@
  * form (the routine returns before it, or its branch is not taken) is left as NaN.
  */
 struct MimicSageInstabilityLocals {
-  double diskmass;              /**< ColdGas + (StellarMass - BulgeMass), formed in float */
+  double diskmass;              /**< ColdGas + (StellarMass - BulgeMass) */
   double mcrit;                 /**< Critical mass after its cap at diskmass */
   double unstable_gas;          /**< gas_fraction * (diskmass - Mcrit) */
   double unstable_stars;        /**< star_fraction * (diskmass - Mcrit) */
@@ -129,16 +129,16 @@ static inline double mimic_sage_check_disk_instability_with_sizes(
         mimic_sage_move_disk_histories_to_bulge(gal, unstable_stars / disk_stars);
       }
 
-      /* SAGE parity: no cap on the transfer, so MetalsBulgeMass can end one float rounding above
+      /* SAGE parity: no cap on the transfer, so MetalsBulgeMass can end one rounding above
        * MetalsStellarMass */
       gal->BulgeMass += unstable_stars;
       gal->InstabilityBulgeMass += unstable_stars;
-      /* unstable_stars is at most the disk's stars, so the bulge exceeds StellarMass only by float
+      /* unstable_stars is at most the disk's stars, so the bulge exceeds StellarMass only by
        * rounding; it is clamped to it */
       if (gal->BulgeMass > gal->StellarMass) {
         gal->BulgeMass = gal->StellarMass;
       }
-      gal->MetalsBulgeMass = (float)fma(metallicity, unstable_stars, (double)gal->MetalsBulgeMass);
+      gal->MetalsBulgeMass = fma(metallicity, unstable_stars, gal->MetalsBulgeMass);
 
       /* The instability-bulge radius follows the three stores; with BulgeSizeOn 0 it
        * returns at once and every bulge radius keeps its value */

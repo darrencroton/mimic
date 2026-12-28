@@ -412,11 +412,11 @@ int test_add_satellite_histories(void) {
 
 /**
  * @test    test_move_disk_histories
- * @brief   move_disk_sfh_to_bulge: (float)(f * disk) of every bin moves to the bulge bin
+ * @brief   f of every disk bin moves to the bulge bin
  *
- * SAGE26: fraction <= 0 returns; f = min(fraction, 1);
- *   moved = (float)(f * SFHMassDisk[i]); SFHMassDisk[i] -= moved; SFHMassBulge[i] += moved;
- * and the same for the MH pair, the subtraction and addition in float.
+ * A fraction <= 0 moves nothing; f = min(fraction, 1); moved = f * SFHMassDisk[i] is a double,
+ * and each float bin stores its old value less (disk) or plus (bulge) it, rounded once. The same
+ * for the MH pair.
  */
 int test_move_disk_histories(void) {
   const double fractions[] = {0.3, 1.0, 1.7, 0.0, -0.5};
@@ -434,14 +434,15 @@ int test_move_disk_histories(void) {
     }
     const double f = (fraction > 1.0) ? 1.0 : fraction;
     for (int s = 0; s < MIMIC_SNAPSHOT_ARRAY_LENGTH; s++) {
-      const float moved = (float)(f * before.SFHMassDisk[s]);
-      const float moved_metals = (float)(f * before.MHMetalsDisk[s]);
-      TEST_ASSERT(same_bits(gal.SFHMassDisk[s], before.SFHMassDisk[s] - moved) &&
-                      same_bits(gal.SFHMassBulge[s], before.SFHMassBulge[s] + moved),
-                  "the mass bin moves (float)(f * disk) from the disk to the bulge");
-      TEST_ASSERT(same_bits(gal.MHMetalsDisk[s], before.MHMetalsDisk[s] - moved_metals) &&
-                      same_bits(gal.MHMetalsBulge[s], before.MHMetalsBulge[s] + moved_metals),
-                  "the metal bin moves the same fraction");
+      const double moved = f * before.SFHMassDisk[s];
+      const double moved_metals = f * before.MHMetalsDisk[s];
+      TEST_ASSERT(same_bits(gal.SFHMassDisk[s], (float)(before.SFHMassDisk[s] - moved)) &&
+                      same_bits(gal.SFHMassBulge[s], (float)(before.SFHMassBulge[s] + moved)),
+                  "the mass bin moves f of the disk bin to the bulge");
+      TEST_ASSERT(
+          same_bits(gal.MHMetalsDisk[s], (float)(before.MHMetalsDisk[s] - moved_metals)) &&
+              same_bits(gal.MHMetalsBulge[s], (float)(before.MHMetalsBulge[s] + moved_metals)),
+          "the metal bin moves the same fraction");
       TEST_ASSERT(gal.SFHMassDisk[s] >= 0.0f && gal.MHMetalsDisk[s] >= 0.0f,
                   "no disk bin goes negative");
       if (f == 1.0) {

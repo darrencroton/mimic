@@ -24,7 +24,7 @@
  * radio-mode AGN call; the CGM recipe, in either regime, leaves the black hole, Heating and Rheat
  * as they are. Cooling and Heating accumulate inside the recipes, before the application caps.
  * Every wrapper local is local to the call; nothing is carried between modules. The hot recipe's
- * float mdot stores, scaled to the applied rate after the reservoir cap and the AGN suppression, go
+ * mdot rates, scaled to the applied rate after the reservoir cap and the AGN suppression, go
  * to the raw state properties mdot_cool_raw and mdot_stream_raw, which
  * sage26rate_finalize_cooling_heating converts to the output mdot fields.
  *
@@ -178,9 +178,9 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
   float hot_tcool = -1.0f;
   int hot_diagnostics_valid = 0;
 
-  // The float mdot rates are reset on every call and assigned only on the hot recipe's cold-stream
-  // path below; here they are the raw state properties. RcoolToRvir is reset too: only the hot
-  // recipe forms a cooling radius, so it stays -1 in Regime 0 and without hot gas
+  // The raw mdot properties are reset on every call and assigned only on the hot recipe's
+  // cold-stream path below; here they are the raw state properties. RcoolToRvir is reset too: only
+  // the hot recipe forms a cooling radius, so it stays -1 in Regime 0 and without hot gas
   galaxy->mdot_cool_raw = 0.0f;
   galaxy->mdot_stream_raw = 0.0f;
   galaxy->RcoolToRvir = -1.0f;
@@ -205,7 +205,7 @@ int sage26rate_regime_aware_cooling_run(struct Halo *halo, const struct MimicCon
       }
       t->hot_called = 1;
       if (t->hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS) {
-        /* The streams' float stores, scaled to the applied rate after the cap and the AGN */
+        /* The streams' rates, scaled to the applied rate after the cap and the AGN */
         galaxy->mdot_cool_raw = t->hot.stream.mdot_cool;
         galaxy->mdot_stream_raw = t->hot.stream.mdot_stream;
       }

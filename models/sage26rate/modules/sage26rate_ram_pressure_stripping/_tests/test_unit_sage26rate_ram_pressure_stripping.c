@@ -25,10 +25,11 @@
  * 8.02124e10 and x_s = 0.5 ln(P0 / P_ram) = 4.1401066. The disc mass inside x_s is
  * 1 - (1 + x_s) exp(-x_s) = 0.9181636, so 0.0818364 of the cold gas is stripped, with
  * 0.02 * 0.0818364 = 0.00163673 of metals, into the satellite's hot gas; H1gas is then capped at
- * 0.74 * 0.9181635 - 0.3, 0.9181635 being the float ColdGas left. The expected floats below carry
- * the full digits of that arithmetic, done in double with float stores as SAGE26 does it. The
- * tolerance, 1e-6 relative (about eight float roundings of a stored value), admits the rounding of
- * the float stores and of a compiler's contraction of the double arithmetic; it also admits any
+ * 0.74 * 0.9181635 - 0.3, 0.9181635 being the ColdGas left. The expected values below carry the
+ * full digits of that arithmetic as worked with float stores. The tolerance, 1e-6 relative (about
+ * eight float roundings of a stored value), admits the rounding of the float H2gas, H1gas and
+ * RamPressureRadius stores, the sub-1e-7 difference of double reservoirs from those literals and a
+ * compiler's contraction of the double arithmetic; it also admits any
  * changed expression whose effect on the result is below 1e-6, as reading the central's Rvir in
  * double instead of float is in the densities (1.5e-8 relative), so
  * test_central_rvir_narrowed_to_float pins that narrowing where it decides the outcome, at the
@@ -76,6 +77,7 @@
  *     central or central galaxy is an error and strips nothing
  */
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -230,16 +232,16 @@ static struct ModuleContext context_for(struct Halo *central) {
   return ctx;
 }
 
-/** @brief Whether a float field equals its expected value to TEST_RELATIVE_TOLERANCE */
-static int close_to(const float value, const double expected) {
-  return fabs((double)value - expected) <= TEST_RELATIVE_TOLERANCE * fabs(expected);
+/** @brief Whether a field equals its expected value to TEST_RELATIVE_TOLERANCE */
+static int close_to(const double value, const double expected) {
+  return fabs(value - expected) <= TEST_RELATIVE_TOLERANCE * fabs(expected);
 }
 
 /** @brief Assert every written field of `gal` against `e`, naming the case and the field */
 static int check_fields(const struct GalaxyData *gal, const struct expected *e, const char *what) {
   const struct {
     const char *name;
-    float value;
+    double value;
     double expected;
   } fields[] = {
       {"ColdGas", gal->ColdGas, e->cold_gas},
@@ -255,7 +257,7 @@ static int check_fields(const struct GalaxyData *gal, const struct expected *e, 
   for (size_t i = 0; i < COUNT(fields); i++) {
     char message[200];
     snprintf(message, sizeof(message), "%s: %s is %.9g, expected %.9g", what, fields[i].name,
-             (double)fields[i].value, fields[i].expected);
+             fields[i].value, fields[i].expected);
     TEST_ASSERT(close_to(fields[i].value, fields[i].expected), message);
   }
   return TEST_PASS;
@@ -662,11 +664,12 @@ static int test_destination(void) {
 
 /**
  * @test    test_hydrogen_clamp
- * @brief   H2gas and H1gas are fitted into the float hydrogen 0.74 ColdGas of the gas left
+ * @brief   H2gas and H1gas are fitted into the hydrogen 0.74 ColdGas of the gas left
  *
  * After the reference strip the hydrogen is 0.74 * 0.9181635 = 0.6794410. H2gas 0.7 is capped
- * there and H1gas 0.02 then has nothing left (0); H2gas 0.3 fits and H1gas 0.4 is capped at
- * 0.3794410 (the reference); H2gas 0.1 and H1gas 0.1 both fit.
+ * there and H1gas 0.02 then has nothing left but what the float H2gas store rounds away; H2gas
+ * 0.3 fits and H1gas 0.4 is capped at 0.3794410 (the reference); H2gas 0.1 and H1gas 0.1 both
+ * fit.
  */
 static int test_hydrogen_clamp(void) {
   static const struct {
@@ -694,6 +697,13 @@ static int test_hydrogen_clamp(void) {
     struct expected e = REFERENCE;
     e.h2_gas = rows[k].h2_after;
     e.h1_gas = rows[k].h1_after;
+    if (k == 0) {
+      // H1gas is left the double bound less the float H2gas: at most one float rounding of H2gas
+      const double bound = 0.74 * sat_gal.ColdGas;
+      const double left = fmax(0.0, bound - (double)sat_gal.H2gas);
+      TEST_ASSERT(left <= FLT_EPSILON * bound, "H1gas should be left only a float rounding");
+      e.h1_gas = left;
+    }
     if (check_fields(&sat_gal, &e, rows[k].what) != TEST_PASS) {
       return TEST_FAIL;
     }
@@ -960,8 +970,8 @@ static int test_strip_reads_central_after_its_update(void) {
 
     snprintf(message, sizeof(message), "%s: the central's hot gas is %.9g and CGM %.9g",
              rows[k].what, (double)galaxies[0].HotGas, (double)galaxies[0].CGMgas);
-    TEST_ASSERT(galaxies[0].HotGas == (float)rows[k].central_hot &&
-                    galaxies[0].CGMgas == (float)rows[k].central_cgm,
+    TEST_ASSERT(galaxies[0].HotGas == rows[k].central_hot &&
+                    galaxies[0].CGMgas == rows[k].central_cgm,
                 message);
     snprintf(message, sizeof(message), "%s: the central's RamPressureRadius should be reset",
              rows[k].what);

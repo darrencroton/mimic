@@ -8,12 +8,12 @@
  * bulge star-formation history, FIRE, hydrogen and CGM routing wiring.
  *
  * Expected values are hand-computed from SAGE26's expressions (or written inline in the test with
- * SAGE26's operand order), never obtained by calling the module's own helpers. The StellarMass bit
- * patterns of test_burst_clamps_bulge_to_stellar are SAGE26's results at the inputs its comment
+ * SAGE26's operand order), never obtained by calling the module's own helpers. The values of
+ * test_burst_clamps_bulge_to_stellar were worked in exact arithmetic from the inputs its comment
  * states.
- * Reservoirs are floats, so exact-arithmetic expectations are compared with close_to(): within 1e-6
- * of the expected value's magnitude, or an absolute 1e-6 where that magnitude is below 1;
- * bit-pattern comparisons are exact.
+ * Exact-arithmetic expectations are compared with close_to(): within 1e-6 of the expected value's
+ * magnitude, or an absolute 1e-6 where that magnitude is below 1, which admits the float fields;
+ * the values of test_burst_clamps_bulge_to_stellar are compared exactly.
  *
  * Test cases:
  *   - test_disk_instability_starburst: a disk-instability burst of four galaxies (feedback
@@ -54,9 +54,9 @@
  *     bin with the satellite's substep dt carried in the event (value1)
  *   - test_post_merger_recheck_samples_with_event_dt: the post-merger instability burst
  *     samples the same bin with the same dt
- *   - test_burst_clamps_bulge_to_stellar: three consecutive instability bursts whose float
- *     BulgeMass sum ends above StellarMass by rounding: BulgeMass is clamped to StellarMass, bit
- *     for bit as SAGE26's expression gives it
+ *   - test_burst_clamps_bulge_to_stellar: three consecutive instability bursts whose
+ *     BulgeMass sum ends above StellarMass by rounding: BulgeMass is clamped to StellarMass,
+ *     exactly
  *   - test_hydrogen_refresh_module_wiring: initialised with SFprescription 1 the module wires the
  *     prescription into the burst (the hydrogen refresh runs), and with SFprescription 0 it does
  *     not; the commits cap H2gas under both
@@ -358,10 +358,10 @@ static void setup_test_context(struct ModuleContext *ctx, struct Halo *central_h
   } while (0)
 
 /**
- * @brief Whether a float reservoir equals its exact-arithmetic expectation
+ * @brief Whether a field equals its exact-arithmetic expectation
  *
- * The module narrows every reservoir to float (one part in 1.7e7), so a hand-computed expectation
- * is matched to one part in 1e6 of its value, and to 1e-6 absolute for a value below 1.
+ * The callers include float fields (one part in 1.7e7), so a hand-computed expectation is matched
+ * to one part in 1e6 of its value, and to 1e-6 absolute for a value below 1.
  */
 static int close_to(const double actual, const double expected) {
   return fabs(actual - expected) <= 1e-6 * fmax(1.0, fabs(expected));
@@ -1576,19 +1576,18 @@ int test_post_merger_recheck_samples_with_event_dt(void) {
  * @test    test_burst_clamps_bulge_to_stellar
  * @brief   A burst that leaves BulgeMass above StellarMass by rounding clamps it to StellarMass
  *
- * SAGE26 adds the rounded double recycled_stars = (1 - RecycleFraction) * stars to the float
- * BulgeMass, then clamps: if (BulgeMass > StellarMass) BulgeMass = StellarMass. StellarMass takes
- * the same product through a fused multiply-add, so the two can round differently. With SAGE26's
- * default parameters, ColdGas 1, StellarMass = BulgeMass = 0x3f800001 and three mode-1 bursts of
- * the ratios below, each fed the previous output (stars = ratio * ColdGas, no renormalisation,
- * ColdGas then losing the locked stars by a fused multiply-add and the reheated 2.9 * stars), the
- * bits worked from those expressions outside the module are:
- *   - StellarMass 0x3f800001, 0x3f800002, 0x3f800002;
- *   - the unclamped float sum 0x3f800002, 0x3f800002, 0x3f800002, so the first burst's sum lies
- *     one float above StellarMass and is clamped (flags 1, 0, 0);
- *   - BulgeMass 0x3f800001, 0x3f800002, 0x3f800002.
- * The StellarMass and BulgeMass bits are compared exactly, and BulgeMass never ends above
- * StellarMass.
+ * BulgeMass adds the rounded double recycled_stars = (1 - RecycleFraction) * stars and is then
+ * clamped to StellarMass, which takes the same product through a fused multiply-add, so the two
+ * can round differently. With the default parameters, ColdGas 1, StellarMass = BulgeMass one
+ * double above 1 and three mode-1 bursts of the ratios below, each fed the previous output
+ * (stars = ratio * ColdGas, no renormalisation, ColdGas then losing the locked stars by a fused
+ * multiply-add and the reheated 2.9 * stars), the values worked from those expressions in exact
+ * rational arithmetic, outside the module, are (in doubles above 1):
+ *   - StellarMass 3, 4, 4;
+ *   - the unclamped sum 4, 4, 4, so the first burst's sum lies one above StellarMass and is
+ *     clamped (flags 1, 0, 0);
+ *   - BulgeMass 3, 4, 4.
+ * StellarMass and BulgeMass are compared exactly, and BulgeMass never ends above StellarMass.
  */
 int test_burst_clamps_bulge_to_stellar(void) {
   struct GalaxyData gal;
@@ -1601,10 +1600,8 @@ int test_burst_clamps_bulge_to_stellar(void) {
   halo.Vvir = 200.0;
   halo.Vmax = 200.0;
 
-  uint32_t bits;
-  bits = 0x3f800001u;
-  memcpy(&gal.StellarMass, &bits, sizeof(bits));
-  memcpy(&gal.BulgeMass, &bits, sizeof(bits));
+  gal.StellarMass = 0x1.0000000000001p+0;
+  gal.BulgeMass = 0x1.0000000000001p+0;
   gal.ColdGas = 1.0f;
   gal.HotGas = 10.0f;
 
@@ -1614,7 +1611,7 @@ int test_burst_clamps_bulge_to_stellar(void) {
   MimicConfig.G = 43.00707785642063;
   MimicConfig.UnitVelocity_in_cm_per_s = 1.0e5;
 
-  /* SAGE26's default parameters, as exact bit patterns */
+  // The default parameters, as exact values
   const struct MimicStarburstParams params = {
       .feedback_reheating_epsilon = 0x1.7333333333333p+1,   /* 2.9 */
       .feedback_ejection_efficiency = 0x1.3333333333333p-2, /* 0.3 */
@@ -1631,23 +1628,20 @@ int test_burst_clamps_bulge_to_stellar(void) {
       .quasar_mode_efficiency = 0x1.47ae147ae147bp-8, /* 0.005 */
   };
 
-  const double ratios[3] = {0x1.c11f7039d3166p-24, 0x1.c11f7ace98f2cp-23, 0x1.c11f8fdc142f7p-24};
-  const uint32_t expected_stellar[3] = {0x3f800001u, 0x3f800002u, 0x3f800002u};
-  const uint32_t expected_bulge[3] = {0x3f800001u, 0x3f800002u, 0x3f800002u};
+  const double ratios[3] = {0x1.18b3a62ce98b3p-50, 0x1.c11f7047dbfa9p-52, 0x1.674c59d3165d9p-54};
+  const double expected_stellar[3] = {0x1.0000000000003p+0, 0x1.0000000000004p+0,
+                                      0x1.0000000000004p+0};
+  const double expected_bulge[3] = {0x1.0000000000003p+0, 0x1.0000000000004p+0,
+                                    0x1.0000000000004p+0};
   const int expected_clamp[3] = {1, 0, 0};
 
   for (int k = 0; k < 3; k++) {
     struct MimicSageStarburstLocals b;
     mimic_apply_collisional_starburst(ratios[k], &halo, &halo, 1, 0, (double)gal.DiskScaleRadius,
                                       0.0, 0, 0.01, NAN, &ctx, &params, &b);
-    uint32_t stellar_bits;
-    memcpy(&stellar_bits, &gal.StellarMass, sizeof(stellar_bits));
-    TEST_ASSERT(stellar_bits == expected_stellar[k],
-                "StellarMass must match SAGE26's own routine bit for bit");
-
-    uint32_t bulge_bits;
-    memcpy(&bulge_bits, &gal.BulgeMass, sizeof(bulge_bits));
-    TEST_ASSERT(bulge_bits == expected_bulge[k], "BulgeMass must be the clamped sum, bit for bit");
+    TEST_ASSERT(gal.StellarMass == expected_stellar[k],
+                "StellarMass must match the derived value exactly");
+    TEST_ASSERT(gal.BulgeMass == expected_bulge[k], "BulgeMass must be the clamped sum, exactly");
     TEST_ASSERT(b.bulge_clamp_binds == expected_clamp[k],
                 "the clamp must bind exactly where the sum exceeds StellarMass");
     TEST_ASSERT(gal.BulgeMass <= gal.StellarMass, "BulgeMass never ends above StellarMass");
@@ -2271,7 +2265,7 @@ int test_fire_burst_wiring_by_channel(void) {
                          (double)1.0f, sb_fire_module_esn());
     ROW_ASSERT(host_gal.SupernovaOutflowRate == (float)e.reheated, name,
                "the host's outflow is its own FIRE reheated mass");
-    ROW_ASSERT(central_gal.EjectedGas == (float)e.ejected, name,
+    ROW_ASSERT(central_gal.EjectedGas == e.ejected, name,
                "the central's ejected gas is the host's FIRE ejection");
     ROW_ASSERT((float)c.reheated != (float)e.reheated, name, "the central's values would differ");
     ROW_ASSERT(host_gal.MassLoading == 7.25f && central_gal.MassLoading == 3.5f, name,
@@ -2559,7 +2553,7 @@ int test_recheck_reaches_history_bins(void) {
 //   escaping; the central's selected pair 2 / 0.25 -> 2.25 / 0.375.
 //   merger (mode 0, ratio 0.5, a major merger: no recheck, and all the yield escapes):
 //   eburst = 0.56 * pow(0.5, 0.7), formed at run time below, stars = eburst * 1,
-//   reheated = stars; the selected pair -> (float)(2 + stars) / (float)(0.25 + 0.5 * stars).
+//   reheated = stars; the selected pair -> 2 + stars / 0.25 + 0.5 * stars.
 
 /** @brief SAGE26's merger burst stars from ColdGas 1 */
 static __attribute__((noinline)) double cgm_merger_burst_stars(double mass_ratio) {
@@ -2619,13 +2613,13 @@ int test_cgm_burst_module_channels(void) {
       ROW_ASSERT(sage26rate_starburst_feedback_process(&ctx, &host, 1) == 0, name,
                  "the burst must succeed");
 
-      const float gas_out = channel == 0 ? 2.25f : (float)(2.0 + merger_stars);
-      const float metals_out = channel == 0 ? 0.375f : (float)(0.25 + 0.5 * merger_stars);
-      const float *sel_gas = runs[r].to_cgm ? &central_gal.CGMgas : &central_gal.HotGas;
-      const float *sel_metals =
+      const double gas_out = channel == 0 ? 2.25 : 2.0 + merger_stars;
+      const double metals_out = channel == 0 ? 0.375 : 0.25 + 0.5 * merger_stars;
+      const double *sel_gas = runs[r].to_cgm ? &central_gal.CGMgas : &central_gal.HotGas;
+      const double *sel_metals =
           runs[r].to_cgm ? &central_gal.MetalsCGMgas : &central_gal.MetalsHotGas;
-      const float *oth_gas = runs[r].to_cgm ? &central_gal.HotGas : &central_gal.CGMgas;
-      const float *oth_metals =
+      const double *oth_gas = runs[r].to_cgm ? &central_gal.HotGas : &central_gal.CGMgas;
+      const double *oth_metals =
           runs[r].to_cgm ? &central_gal.MetalsHotGas : &central_gal.MetalsCGMgas;
       ROW_ASSERT(*sel_gas == gas_out && *sel_metals == metals_out, name,
                  "the central's selected pair receives the feedback and the yield");

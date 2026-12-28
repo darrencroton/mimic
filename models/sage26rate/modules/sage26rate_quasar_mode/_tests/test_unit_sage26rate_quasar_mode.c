@@ -32,8 +32,8 @@
  *     the target's MergerEventTime, each bit for bit against the expression written in the test
  *     with values for which a wrong dT or substep gives another float; a zero accretion leaves the
  *     earlier value
- *   - test_hydrogen_clamp_within_hydrogen: SFprescription 1 caps H2gas at the float 0.74 of the
- *     cold gas the accretion leaves and H1gas at what H2gas leaves of it, so their sum fits
+ *   - test_hydrogen_clamp_within_hydrogen: SFprescription 1 caps H2gas at 0.74 of the cold gas the
+ *     accretion leaves and H1gas at what the float H2gas leaves of it, so their sum fits
  *   - test_hydrogen_cap_off_prescription_zero: SFprescription 0 leaves H2gas and H1gas alone
  *   - test_emptying_wind_zeroes_hydrogen: a wind that ejects the whole cold gas sets H2gas and
  *     H1gas to 0 under SFprescription 0 and 1, including a case whose clamp leaves both positive
@@ -49,7 +49,7 @@
  *     grows it by the exact accretion in the same setup
  *   - test_module_initialization: module_system_init accepts the module in its by-galaxy phase
  *
- * The hydrogen-clamp cases write the clamp's expectation in the test from the float bound.
+ * The hydrogen-clamp cases write the clamp's expectation in the test from the double bound.
  *
  * @author  Mimic Development Team
  * @date    2025-12-23
@@ -69,6 +69,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <float.h>
 #include <math.h>
 
 /* Shared sage26rate test fixture boilerplate (counters, config reset, module registration) */
@@ -118,11 +119,11 @@ static void setup_test_galaxy(struct Halo *halo, struct GalaxyData *gal, int typ
   halo->SnapNum = 63;
   halo->galaxy = gal;
 
-  gal->ColdGas = (float)cold_gas;
-  gal->MetalsColdGas = (float)metals_cold;
-  gal->HotGas = (float)hot_gas;
-  gal->MetalsHotGas = (float)metals_hot;
-  gal->BlackHoleMass = (float)black_hole_mass;
+  gal->ColdGas = cold_gas;
+  gal->MetalsColdGas = metals_cold;
+  gal->HotGas = hot_gas;
+  gal->MetalsHotGas = metals_hot;
+  gal->BlackHoleMass = black_hole_mass;
   gal->EjectedGas = 0.0;
   gal->MetalsEjectedGas = 0.0;
   gal->QuasarModeBHaccretionMass = 0.0;
@@ -216,8 +217,8 @@ static int is_close(const double got, const double want, const double tol) {
  * 0.001 * 0.1 * 0.0267 * (C / UnitVelocity)^2 is about 2.4e5, below the cold binding energy
  * 0.5 * 9.97 * 300^2 of about 4.5e5, so nothing is ejected.
  *
- * The tolerances are the float storage of the reservoirs: about 1e-8 at the black-hole mass and
- * tracker (0.01 to 0.04), 1e-6 at ColdGas (10) and 1e-7 at the cold metals (0.2).
+ * The reservoirs are doubles, so their tolerances are a few roundings: 1e-15 at the black-hole
+ * mass, 1e-13 at ColdGas (10) and 1e-14 at the cold metals (0.2); 1e-8 at the float tracker.
  *
  * Expected: the exact accretion in BlackHoleMass, ColdGas, MetalsColdGas and the tracker; the
  *           trigger unchanged
@@ -250,17 +251,17 @@ int test_bh_growth_disk_instability(void) {
   /* ===== VALIDATE ===== */
   TEST_ASSERT(result == 0, "Process function should succeed");
 
-  TEST_ASSERT_DOUBLE_EQUAL(gal.BlackHoleMass - initial_bh_mass, want_accrete, 1e-8,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.BlackHoleMass - initial_bh_mass, want_accrete, 1e-15,
                            "BlackHoleMass should grow by the Kauffmann & Haehnelt accretion");
-  TEST_ASSERT_DOUBLE_EQUAL(gal.ColdGas, 10.0 - want_accrete, 1e-6,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.ColdGas, 10.0 - want_accrete, 1e-13,
                            "ColdGas should fall by exactly the accretion");
   TEST_ASSERT_DOUBLE_EQUAL(gal.BlackHoleMass - initial_bh_mass, initial_cold_gas - gal.ColdGas,
-                           1e-6, "Accreted mass should equal consumed cold gas");
+                           1e-13, "Accreted mass should equal consumed cold gas");
   TEST_ASSERT_DOUBLE_EQUAL(gal.QuasarModeBHaccretionMass, want_accrete, 1e-8,
                            "QuasarModeBHaccretionMass should track the accretion");
-  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas, 0.19946555819477435, 1e-7,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas, 0.19946555819477435, 1e-14,
                            "MetalsColdGas should fall by the cold metallicity times the accretion");
-  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas / gal.ColdGas, 0.02, 1e-7,
+  TEST_ASSERT_DOUBLE_EQUAL(gal.MetalsColdGas / gal.ColdGas, 0.02, 1e-15,
                            "The cold-gas metallicity should be preserved");
   TEST_ASSERT(gal.EjectedGas == 0.0f && gal.HotGas == 0.0f,
               "A wind below the cold binding energy ejects nothing");
@@ -291,12 +292,12 @@ int test_bh_growth_disk_instability(void) {
  *   rate 0.005 and 0.02 at Vvir 300: half and twice the first row
  *   cap:       0.5 * 4 / (1 + 0.28^2) * 10 = 18.5459940652819, above the ColdGas of 10, so the
  *              accretion is the whole 10, the cold gas and cold metals reach 0
- *   floor:     a cold-metal reservoir of -1e-9 (float cancellation) has metallicity 0, so the
+ *   floor:     a cold-metal reservoir of -1e-9 (a rounding residue) has metallicity 0, so the
  *              debit leaves it negative and the floor sets it to exactly 0
  * Cold metals fall by the cold metallicity 0.02 times the accretion: 0.2 * (1 - accretion / 10).
  *
- * The tolerances are the float storage of the reservoirs: 1e-5 relative at the accretion, 2e-6 at
- * ColdGas (10) and 1e-7 at the cold metals (0.2).
+ * The reservoirs are doubles: the accretion matches to 1e-13 relative (the float tracker to 1e-6),
+ * ColdGas (10) to 1e-13 and the cold metals (0.2) to 1e-14.
  *
  * Expected: every row's accretion, ColdGas and MetalsColdGas, and nothing ejected
  */
@@ -304,17 +305,17 @@ int test_accretion_formula(void) {
   const struct {
     const char *name;
     double rate, trigger, vvir;
-    float metals_cold;
+    double metals_cold;
     double want_accrete, want_metals, metals_tol;
   } rows[] = {
-      {"Vvir 300", 0.01, 0.5, 300.0, 0.2f, 0.02672209026128266, 0.19946555819477435, 1e-7},
-      {"Vvir 280", 0.01, 0.5, 280.0, 0.2f, 0.025, 0.1995, 1e-7},
-      {"Vvir 100", 0.01, 0.5, 100.0, 0.2f, 0.005656108597285069, 0.1998868778280543, 1e-7},
-      {"Vvir 400", 0.01, 0.5, 400.0, 0.2f, 0.03355704697986577, 0.19932885906040268, 1e-7},
-      {"rate 0.005", 0.005, 0.5, 300.0, 0.2f, 0.01336104513064133, 0.19973277909738718, 1e-7},
-      {"rate 0.02", 0.02, 0.5, 300.0, 0.2f, 0.05344418052256532, 0.19893111638954872, 1e-7},
-      {"cap at ColdGas", 0.5, 4.0, 1000.0, 0.2f, 10.0, 0.0, 1e-6},
-      {"metals floor", 0.01, 0.5, 300.0, -1.0e-9f, 0.02672209026128266, 0.0, 0.0},
+      {"Vvir 300", 0.01, 0.5, 300.0, 0.2, 0.02672209026128266, 0.19946555819477435, 1e-14},
+      {"Vvir 280", 0.01, 0.5, 280.0, 0.2, 0.025, 0.1995, 1e-14},
+      {"Vvir 100", 0.01, 0.5, 100.0, 0.2, 0.005656108597285069, 0.1998868778280543, 1e-14},
+      {"Vvir 400", 0.01, 0.5, 400.0, 0.2, 0.03355704697986577, 0.19932885906040268, 1e-14},
+      {"rate 0.005", 0.005, 0.5, 300.0, 0.2, 0.01336104513064133, 0.19973277909738718, 1e-14},
+      {"rate 0.02", 0.02, 0.5, 300.0, 0.2, 0.05344418052256532, 0.19893111638954872, 1e-14},
+      {"cap at ColdGas", 0.5, 4.0, 1000.0, 0.2, 10.0, 0.0, 1e-13},
+      {"metals floor", 0.01, 0.5, 300.0, -1.0e-9, 0.02672209026128266, 0.0, 0.0},
   };
   int ok = 1;
   init_memory_system(0);
@@ -334,11 +335,12 @@ int test_accretion_formula(void) {
 
     const int status = sage26rate_quasar_mode_process(&ctx, &halo, 1);
 
-    const double tol = 1e-5 * rows[r].want_accrete;
+    const double tol = 1e-13 * rows[r].want_accrete;
     const int row_ok = status == 0 &&
-                       is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tol) &&
+                       is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete,
+                                1e-6 * rows[r].want_accrete) &&
                        is_close(gal.BlackHoleMass - initial_bh_mass, rows[r].want_accrete, tol) &&
-                       is_close(gal.ColdGas, 10.0 - rows[r].want_accrete, 2e-6) &&
+                       is_close(gal.ColdGas, 10.0 - rows[r].want_accrete, 1e-13) &&
                        is_close(gal.MetalsColdGas, rows[r].want_metals, rows[r].metals_tol) &&
                        gal.EjectedGas == 0.0f;
     if (!row_ok) {
@@ -393,7 +395,7 @@ int test_per_event_zero_ratio_accretes_nothing(void) {
                               .value1 = 0.0};
   ctx.active_event = &event;
 
-  /* A tiny negative cold-metal reservoir, as float cancellation can leave */
+  /* A tiny negative cold-metal reservoir, as a rounding residue can leave */
   gal.MetalsColdGas = -1.0e-9f;
   const double initial_bh = gal.BlackHoleMass;
   const double initial_cold = gal.ColdGas;
@@ -715,7 +717,7 @@ int test_quasar_burst_time_channels(void) {
       gal.MergerEventTime = 2.0;
       gal.UnstableDiskGasFraction = rows[r].trigger;
     }
-    const float bh_before = gal.BlackHoleMass;
+    const double bh_before = gal.BlackHoleMass;
     const int status = sage26rate_quasar_mode_process(&ctx, &halo, 1);
     const int accreted = gal.BlackHoleMass > bh_before;
     const int row_ok = status == 0 && accreted == (rows[r].trigger > 0.0) &&
@@ -737,18 +739,18 @@ int test_quasar_burst_time_channels(void) {
 // HYDROGEN CAP (SFprescription 1)
 // ============================================================================
 
-/** @brief The float bound SAGE26 forms from the cold gas the accretion leaves */
-static float hydrogen_bound(const float cold_gas_after) {
-  return (float)((cold_gas_after > 0.0f) ? cold_gas_after * 0.74 : 0.0f);
+/** @brief The hydrogen of the cold gas the accretion leaves */
+static double hydrogen_bound(const double cold_gas_after) {
+  return (cold_gas_after > 0.0) ? cold_gas_after * 0.74 : 0.0;
 }
 
 /**
  * @brief Grow the black hole of a fresh galaxy with the given H2gas and H1gas
  * @return The cold gas the accretion left
  */
-static float grow_with_hydrogen(struct GalaxyData *gal, const double vvir, const float h2,
-                                const float h1, const int sf_prescription,
-                                struct MimicSageBlackHoleLocals *locals) {
+static double grow_with_hydrogen(struct GalaxyData *gal, const double vvir, const float h2,
+                                 const float h1, const int sf_prescription,
+                                 struct MimicSageBlackHoleLocals *locals) {
   struct Halo halo;
   setup_test_galaxy(&halo, gal, 0, 100.0, vvir, 10.0, 0.2, 0.0, 0.0, 0.01);
   gal->H2gas = h2;
@@ -761,48 +763,52 @@ static float grow_with_hydrogen(struct GalaxyData *gal, const double vvir, const
 }
 
 /**
- * @brief SAGE26's clamp_phases_to_hydrogen written in the test: H2gas capped at the float bound,
- *        then H1gas at the float remainder the capped H2gas leaves, floored at 0
+ * @brief The hydrogen clamp written in the test: H2gas capped at the double bound, then H1gas at
+ *        the remainder the stored float H2gas leaves, floored at 0
  */
-static void clamp_expected(const float bound, const float h2, const float h1, float *want_h2,
+static void clamp_expected(const double bound, const float h2, const float h1, float *want_h2,
                            float *want_h1) {
-  *want_h2 = h2 > bound ? bound : h2;
-  const float remainder = bound - *want_h2;
-  *want_h1 = h1 > remainder ? (remainder > 0.0f ? remainder : 0.0f) : h1;
+  *want_h2 = h2 > bound ? (float)bound : h2;
+  const double remainder = bound - *want_h2;
+  *want_h1 = h1 > remainder ? (remainder > 0.0 ? (float)remainder : 0.0f) : h1;
 }
 
 /**
  * @test    test_hydrogen_clamp_within_hydrogen
- * @brief   With SFprescription 1, H2gas is capped strictly at the float bound of the remaining cold
+ * @brief   With SFprescription 1, H2gas is capped strictly at the hydrogen of the remaining cold
  *          gas and H1gas at the hydrogen the capped H2gas leaves, so their sum fits within it
  *
- * Every remainder here is exact (Sterbenz: H2gas lies within a factor two of the bound or is the
- * bound itself), so the sum of the clamped pair is at most the bound in exact arithmetic. The row
- * of 0.6 of the bound each is the one where capping each phase on its own at the bound would leave
- * the sum at 1.2 of it.
+ * The phases are floats and the bound a double, so the cases sit on the floats either side of it
+ * and the sum of the clamped pair exceeds it by at most one rounding of a float phase store. The
+ * row of 0.6 of the bound each is the one where capping each phase on its own at the bound would
+ * leave the sum at 1.2 of it.
  */
 int test_hydrogen_clamp_within_hydrogen(void) {
   struct GalaxyData gal;
   struct MimicSageBlackHoleLocals bh;
   /* The bound depends only on the accretion, which does not read the hydrogen */
-  const float cold_after = grow_with_hydrogen(&gal, 300.0, 0.0f, 0.0f, 1, &bh);
-  const float bound = hydrogen_bound(cold_after);
+  const double cold_after = grow_with_hydrogen(&gal, 300.0, 0.0f, 0.0f, 1, &bh);
+  const double bound = hydrogen_bound(cold_after);
   TEST_ASSERT(bh.hydrogen_caps.clamp_ran == 1, "SFprescription 1 runs the clamp");
-  TEST_ASSERT(bh.hydrogen_caps.max_h == bound, "the recorded bound is the float 0.74 * ColdGas");
+  TEST_ASSERT(bh.hydrogen_caps.max_h == bound, "the recorded bound is 0.74 * ColdGas");
   TEST_ASSERT(bh.wind.ejects_cold == 0, "this galaxy's wind keeps its cold gas");
 
-  const float above = nextafterf(bound, INFINITY);
-  const float below = nextafterf(bound, -INFINITY);
+  // The largest float not above the bound, and the float above it
+  float below = (float)bound;
+  if (below > bound) {
+    below = nextafterf(below, -INFINITY);
+  }
+  const float above = nextafterf(below, INFINITY);
   const struct {
     float h2, h1;
     int binds_h2, binds_h1;
   } cases[] = {
-      {above, below, 1, 1},                /* H2gas takes the whole bound: H1gas 0 */
-      {below, above, 0, 1},                /* H1gas takes the one float H2gas leaves */
-      {bound, bound, 0, 1},                /* H2gas at the bound leaves nothing */
-      {above, above, 1, 1},                /* both above: H2gas the bound, H1gas 0 */
-      {0.6f * bound, 0.6f * bound, 0, 1},  /* each fits, the sum does not: H1gas trimmed */
-      {0.25f * bound, 0.5f * bound, 0, 0}, /* the sum fits: nothing changes */
+      {above, below, 1, 1},                /* H2gas takes the whole bound */
+      {below, above, 0, 1},                /* H1gas takes what H2gas leaves */
+      {below, below, 0, 1},                /* H2gas just under the bound leaves a rounding */
+      {above, above, 1, 1},                /* both above: H2gas the bound */
+      {0.6f * below, 0.6f * below, 0, 1},  /* each fits, the sum does not: H1gas trimmed */
+      {0.25f * below, 0.5f * below, 0, 0}, /* the sum fits: nothing changes */
       {0.0f, above, 0, 1},                 /* no H2gas: H1gas capped at the bound */
   };
   for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
@@ -811,7 +817,7 @@ int test_hydrogen_clamp_within_hydrogen(void) {
     (void)grow_with_hydrogen(&gal, 300.0, cases[k].h2, cases[k].h1, 1, &bh);
     TEST_ASSERT(gal.H2gas == want_h2, "H2gas is capped strictly at the bound");
     TEST_ASSERT(gal.H1gas == want_h1, "H1gas is capped at the hydrogen H2gas leaves");
-    TEST_ASSERT((double)gal.H2gas + (double)gal.H1gas <= (double)bound,
+    TEST_ASSERT((double)gal.H2gas + (double)gal.H1gas <= bound * (1.0 + FLT_EPSILON),
                 "H2gas + H1gas fits within the hydrogen of the remaining cold gas");
     TEST_ASSERT(bh.hydrogen_caps.h2_cap_binds == cases[k].binds_h2, "the H2 cap's flag");
     TEST_ASSERT(bh.hydrogen_caps.h1_cap_binds == cases[k].binds_h1, "the H1 cap's flag");
@@ -887,7 +893,7 @@ int test_emptying_wind_zeroes_hydrogen(void) {
  *          event) passes it on to the growth: 1 caps the hydrogen, 0 leaves it alone
  *
  * The growth (BlackHoleGrowthRate 0.01, trigger or ratio 0.5, Vvir 300, ColdGas 10) leaves
- * ColdGas about 9.97, so the float bound is about 7.38. The instability row holds H2gas above it
+ * ColdGas about 9.97, so the bound is about 7.38. The instability row holds H2gas above it
  * and H1gas below it; the merger row holds both above it. A 0 passed to the growth in place of the
  * module's SFprescription would leave the fields above the bound.
  *
@@ -933,7 +939,7 @@ int test_hydrogen_cap_module_wiring(void) {
 
     const int status = sage26rate_quasar_mode_process(&ctx, &halo, 1);
 
-    const float bound = hydrogen_bound(gal.ColdGas);
+    const double bound = hydrogen_bound(gal.ColdGas);
     const int accreted = gal.ColdGas < 10.0f && gal.ColdGas > 0.0f;
     const int binds_as_designed = (rows[r].h2 > bound) == rows[r].h2_above_bound &&
                                   (rows[r].h1 > bound) == rows[r].h1_above_bound;
@@ -991,9 +997,9 @@ static __attribute__((noinline)) double cgm_quasar_energy(double efficiency, dou
   return eff * 0.1 * acc * (c / unit_velocity) * (c / unit_velocity);
 }
 
-/** @brief SAGE26's binding energy 0.5 * gas * Vvir * Vvir with float members */
-static __attribute__((noinline)) double cgm_binding_energy(float gas, float vvir) {
-  volatile float g = gas;
+/** @brief The binding energy 0.5 * gas * Vvir * Vvir, the gas a double and Vvir a float */
+static __attribute__((noinline)) double cgm_binding_energy(double gas, float vvir) {
+  volatile double g = gas;
   volatile float v = vvir;
   return 0.5 * g * v * v;
 }
@@ -1071,17 +1077,17 @@ int test_cgm_wind_energy_tests(void) {
         }
         const int status = sage26rate_quasar_mode_process(&ctx, &host, 1);
 
-        const float *sel_gas = runs[r].to_cgm ? &host_gal.CGMgas : &host_gal.HotGas;
-        const float *sel_metals = runs[r].to_cgm ? &host_gal.MetalsCGMgas : &host_gal.MetalsHotGas;
-        const float *oth_gas = runs[r].to_cgm ? &host_gal.HotGas : &host_gal.CGMgas;
-        const float *oth_metals = runs[r].to_cgm ? &host_gal.MetalsHotGas : &host_gal.MetalsCGMgas;
-        const float cold_out = cases[c].ejects_cold ? 0.0f : 0.875f;
-        const float pair_out = cases[c].ejects_pair ? 0.0f : cases[c].pair_gas;
-        const float pair_metals_out = cases[c].ejects_pair ? 0.0f : cases[c].pair_metals;
-        const float ejected_out = 0.5f + (cases[c].ejects_cold ? 0.875f : 0.0f) +
-                                  (cases[c].ejects_pair ? cases[c].pair_gas : 0.0f);
-        const float ejected_metals_out =
-            0.0625f + (cases[c].ejects_pair ? cases[c].pair_metals : 0.0f);
+        const double *sel_gas = runs[r].to_cgm ? &host_gal.CGMgas : &host_gal.HotGas;
+        const double *sel_metals = runs[r].to_cgm ? &host_gal.MetalsCGMgas : &host_gal.MetalsHotGas;
+        const double *oth_gas = runs[r].to_cgm ? &host_gal.HotGas : &host_gal.CGMgas;
+        const double *oth_metals = runs[r].to_cgm ? &host_gal.MetalsHotGas : &host_gal.MetalsCGMgas;
+        const double cold_out = cases[c].ejects_cold ? 0.0 : 0.875;
+        const double pair_out = cases[c].ejects_pair ? 0.0 : cases[c].pair_gas;
+        const double pair_metals_out = cases[c].ejects_pair ? 0.0 : cases[c].pair_metals;
+        const double ejected_out = 0.5 + (cases[c].ejects_cold ? 0.875 : 0.0) +
+                                   (cases[c].ejects_pair ? cases[c].pair_gas : 0.0);
+        const double ejected_metals_out =
+            0.0625 + (cases[c].ejects_pair ? cases[c].pair_metals : 0.0);
         const int host_ok = host_gal.BlackHoleMass == 0.125f && host_gal.ColdGas == cold_out &&
                             *sel_gas == pair_out && *sel_metals == pair_metals_out &&
                             *oth_gas == cases[c].pair_gas && *oth_metals == cases[c].pair_metals &&
@@ -1155,9 +1161,9 @@ int test_agn_recipe_channels(void) {
     } else {
       gal.UnstableDiskGasFraction = 0.5;
     }
-    const float initial_bh = gal.BlackHoleMass;
-    const float initial_cold = gal.ColdGas;
-    const float initial_metals = gal.MetalsColdGas;
+    const double initial_bh = gal.BlackHoleMass;
+    const double initial_cold = gal.ColdGas;
+    const double initial_metals = gal.MetalsColdGas;
 
     const int status = sage26rate_quasar_mode_process(&ctx, &halo, 1);
 
@@ -1166,10 +1172,12 @@ int test_agn_recipe_channels(void) {
       row_ok = row_ok && gal.BlackHoleMass == initial_bh && gal.ColdGas == initial_cold &&
                gal.MetalsColdGas == initial_metals && gal.QuasarModeBHaccretionMass == 0.0f;
     } else {
-      const double tol = 1e-5 * rows[r].want_accrete;
-      row_ok = row_ok && is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete, tol) &&
+      const double tol = 1e-13 * rows[r].want_accrete;
+      row_ok = row_ok &&
+               is_close(gal.QuasarModeBHaccretionMass, rows[r].want_accrete,
+                        1e-6 * rows[r].want_accrete) &&
                is_close(gal.BlackHoleMass - initial_bh, rows[r].want_accrete, tol) &&
-               is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 2e-6);
+               is_close(gal.ColdGas, initial_cold - rows[r].want_accrete, 1e-13);
     }
     if (!row_ok) {
       printf("\n  %s: status %d, BlackHoleMass growth %.9g, ColdGas %.9g, MetalsColdGas %.9g, "

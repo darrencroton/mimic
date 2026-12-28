@@ -263,7 +263,8 @@ int test_streams_sigmoid_from_current_snapshot(void) {
   TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS, "CGMrecipeOn 1 takes the streams");
 
   /* SAGE26's stream chain, inline */
-  const float rvir = 0.1f, vvir = 200.0f, mvir = 100.0f, hot = 10.0f;
+  const float rvir = 0.1f, vvir = 200.0f, mvir = 100.0f;
+  const double hot = 10.0f;
   const double tcool = rvir / vvir;
   const double M_shock = 6.0e11 * 0.73 / 1.0e10;
   const double mass_ratio = mvir / M_shock;
@@ -283,7 +284,7 @@ int test_streams_sigmoid_from_current_snapshot(void) {
   TEST_ASSERT(l.stream.cutoff == 0 && l.stream.f_stream == f_stream, "the sigmoid f_stream");
   /* The hot recipe's x and rcool from the literal inputs */
   const double temp = 35.9 * vvir * vvir;
-  const double logZ = log10(0.1f / hot);
+  const double logZ = log10((double)0.1f / hot);
   const double lambda = get_metaldependent_cooling_rate(log10(temp), logZ);
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
   x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
@@ -295,9 +296,8 @@ int test_streams_sigmoid_from_current_snapshot(void) {
   const double hot_halo = (1.0 - f_stream) * (hot / rvir) * (rcool / (2.0 * tcool)) * dt;
   TEST_ASSERT(l.stream.cold_stream_cooling == cold && l.stream.hot_halo_cooling == hot_halo,
               "both components");
-  TEST_ASSERT(l.stream.mdot_cool == (float)(hot_halo / dt) &&
-                  l.stream.mdot_stream == (float)(cold / dt),
-              "the float mdot stores");
+  TEST_ASSERT(l.stream.mdot_cool == hot_halo / dt && l.stream.mdot_stream == cold / dt,
+              "the mdot rates");
   TEST_ASSERT(cooling == cold + hot_halo && l.cap == MIMIC_SAGE_CAP_NONE, "the uncapped total");
 
   cooling_tables_cleanup();
@@ -523,10 +523,11 @@ int test_streams_none_without_halo_mass(void) {
               "precondition: Mvir 100 at z = 3 has a positive stream fraction");
 
   /* The hot-halo component, inline, from the literal inputs of setup_stream_galaxy */
-  const float rvir = 0.1f, vvir = 200.0f, hot = 10.0f;
+  const float rvir = 0.1f, vvir = 200.0f;
+  const double hot = 10.0f;
   const double tcool = rvir / vvir;
   const double temp = 35.9 * vvir * vvir;
-  const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(0.1f / hot));
+  const double lambda = get_metaldependent_cooling_rate(log10(temp), log10((double)0.1f / hot));
   double x = PROTONMASS * BOLTZMANN * temp / lambda;
   x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
   const double rcool = sqrt((hot / (4 * M_PI * rvir)) / (x / tcool * (1.5 * 0.59) / 0.73));
@@ -542,7 +543,7 @@ int test_streams_none_without_halo_mass(void) {
                 "call succeeds");
     TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS, "the streams branch");
     TEST_ASSERT(l.stream.f_stream == 0.0 && l.stream.cold_stream_cooling == 0.0 &&
-                    l.stream.mdot_stream == 0.0f,
+                    l.stream.mdot_stream == 0.0,
                 "no cold stream");
     TEST_ASSERT(isfinite(cooling) && cooling == hot_halo && l.stream.hot_halo_cooling == hot_halo,
                 "the cooling mass is the finite hot-halo component");
@@ -666,10 +667,12 @@ int test_hot_budget_density_carries_one_h(void) {
                 "call succeeds");
 
     /* SAGE26's cooling_recipe_hot, inline, from the literal inputs */
-    const float rvir = 0.1f, vvir = 200.0f, hot = 0.01f;
+    const float rvir = 0.1f, vvir = 200.0f;
+    const double hot = 0.01f;
     const double tcool = rvir / vvir;
     const double temp = 35.9 * vvir * vvir;
-    const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(0.0001f / hot));
+    const double lambda =
+        get_metaldependent_cooling_rate(log10(temp), log10((double)0.0001f / hot));
     double x = PROTONMASS * BOLTZMANN * temp / lambda;
     x /= (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
     const double rho_rcool = x / tcool * (1.5 * 0.59) / hubble[k];
@@ -719,7 +722,8 @@ struct ExpectedCgmChain {
 
 /** @brief The chain written inline with SAGE26's operand order; the tables must be loaded */
 static struct ExpectedCgmChain expected_cgm_chain(const double dt, const double hubble_h) {
-  const float mvir = 100.0f, rvir = 0.1f, vvir = 200.0f, cgm = 5.0f, zcgm = 0.05f;
+  const float mvir = 100.0f, rvir = 0.1f, vvir = 200.0f;
+  const double cgm = 5.0f, zcgm = 0.05f;
   struct ExpectedCgmChain c;
   const double temp = 35.9 * vvir * vvir;
   c.lambda = get_metaldependent_cooling_rate(log10(temp), log10(zcgm / cgm));
@@ -817,7 +821,7 @@ int test_cgm_cooling_time_carries_one_h(void) {
  * @test    test_cgm_cooling_guard_cap_and_floor
  * @brief   The lambda > 0 guard, the cap to CGMgas and the floor at zero
  *
- * Expected: CGMgas and MetalsCGMgas +inf make the float metallicity inf / inf NaN, so lambda is
+ * Expected: CGMgas and MetalsCGMgas +inf make the metallicity inf / inf NaN, so lambda is
  * NaN and fails lambda > 0: nothing is written and the mass is 0; dt 10 makes the mass exceed
  * CGMgas, capped to it exactly; a negative dt makes it negative, floored at 0; Vvir 0 is not
  * entered and leaves the diagnostics.
@@ -991,7 +995,7 @@ int test_cgm_gas_density_profile_and_zeros(void) {
  * @test    test_cooling_rate_in_msun_per_gyr
  * @brief   CoolingRate is SAGE26's cooling_rate_msun_per_gyr: no factor of h
  *
- * Expected: float((m / dt) * 1e10 * 3.155e16 / UnitTime_in_s), the same at Hubble_h 0.73 and
+ * Expected: (m / dt) * 1e10 * 3.155e16 / UnitTime_in_s, the same at Hubble_h 0.73 and
  * 0.6774, and not the expression with a further / Hubble_h; 0 for dt 0 and a negative dt.
  */
 int test_cooling_rate_in_msun_per_gyr(void) {
@@ -999,15 +1003,15 @@ int test_cooling_rate_in_msun_per_gyr(void) {
   memset(&params, 0, sizeof(params));
   params.UnitTime_in_s = 3.08568e19;
   const double m = 0.0123, dt = 2.5e-4;
-  const float expected = (float)((m / dt) * 1.0e10 * 3.155e16 / 3.08568e19);
-  const float over_h = (float)((m / dt) * 1.0e10 / 0.73 * 3.155e16 / 3.08568e19);
+  const double expected = (m / dt) * 1.0e10 * 3.155e16 / 3.08568e19;
+  const double over_h = (m / dt) * 1.0e10 / 0.73 * 3.155e16 / 3.08568e19;
   TEST_ASSERT(expected != over_h, "precondition: a factor 1/h is visible");
   params.Hubble_h = 0.73;
   TEST_ASSERT(mimic_sage_cooling_rate(m, dt, &params) == expected, "Msun/Gyr at h 0.73");
   params.Hubble_h = 0.6774;
   TEST_ASSERT(mimic_sage_cooling_rate(m, dt, &params) == expected, "the same at h 0.6774");
-  TEST_ASSERT(mimic_sage_cooling_rate(m, 0.0, &params) == 0.0f &&
-                  mimic_sage_cooling_rate(m, -dt, &params) == 0.0f,
+  TEST_ASSERT(mimic_sage_cooling_rate(m, 0.0, &params) == 0.0 &&
+                  mimic_sage_cooling_rate(m, -dt, &params) == 0.0,
               "0 for a non-positive dt");
   return TEST_PASS;
 }
@@ -1160,7 +1164,8 @@ int test_hot_agn_radio_accretion_outputs(void) {
   const double uncapped = expected_uncapped_accretion(1.0, 1.0, dt, 10.0);
   const double capped = m / coeff;
   TEST_ASSERT(capped < uncapped, "precondition: the heating cap lowers the accretion");
-  float expected_capped = 1.0e-3f, expected_uncapped = 2.0e-3f, expected_bh = 1.0f;
+  float expected_capped = 1.0e-3f, expected_uncapped = 2.0e-3f;
+  double expected_bh = 1.0f;
   expected_capped += capped;
   expected_uncapped += uncapped;
   expected_bh += capped;
@@ -1196,12 +1201,11 @@ int test_hot_agn_radio_accretion_outputs(void) {
  *
  * The stream galaxy at z = 3 with a substep long enough that the pre-cap mass, cold + hot_halo,
  * exceeds HotGas 10, and Rheat half the recipe's rcool, so the AGN suppression keeps half the
- * capped mass. SAGE26 multiplies each float rate by coolingGas / uncapped_cooling, both in
- * double, and stores the float.
+ * capped mass. Each rate is multiplied by coolingGas / uncapped_cooling.
  *
- * Expected: the returned mass (1 - Rheat / rcool) * HotGas; mdot_cool =
- * float(float(hot_halo / dt) * applied) and mdot_stream = float(float(cold / dt) * applied), with
- * applied = that mass / (cold + hot_halo), below their pre-cap floats. With CGMrecipeOn 0 and dense
+ * Expected: the returned mass (1 - Rheat / rcool) * HotGas; mdot_cool = (hot_halo / dt) * applied
+ * and mdot_stream = (cold / dt) * applied, with applied = that mass / (cold + hot_halo), below
+ * their pre-cap values. With CGMrecipeOn 0 and dense
  * hot gas (rcool > Rvir, the rapid branch) both rates stay 0.
  */
 int test_hot_recipe_stream_rates_applied(void) {
@@ -1237,9 +1241,9 @@ int test_hot_recipe_stream_rates_applied(void) {
   const double applied_mass = (1.0 - rheat / l.rcool) * (double)10.0f;
   TEST_ASSERT(uncapped > 10.0 && cooling == applied_mass, "the capped, suppressed mass");
   const double applied = applied_mass / uncapped;
-  const float precap_cool = (float)(hot_halo / dt), precap_stream = (float)(cold / dt);
-  TEST_ASSERT(l.stream.mdot_cool == (float)(precap_cool * applied) &&
-                  l.stream.mdot_stream == (float)(precap_stream * applied),
+  const double precap_cool = hot_halo / dt, precap_stream = cold / dt;
+  TEST_ASSERT(l.stream.mdot_cool == precap_cool * applied &&
+                  l.stream.mdot_stream == precap_stream * applied,
               "the mdot rates are SAGE26's applied rates");
   TEST_ASSERT(l.stream.mdot_cool < precap_cool && l.stream.mdot_stream < precap_stream,
               "the applied rates are below the pre-cap rates");
@@ -1253,7 +1257,7 @@ int test_hot_recipe_stream_rates_applied(void) {
               "the CGMrecipeOn 0 recipe succeeds");
   TEST_ASSERT(l.branch == MIMIC_SAGE_HOT_BRANCH_RAPID && cooling > 0.0,
               "precondition: the rapid branch cools");
-  TEST_ASSERT(l.stream.mdot_cool == 0.0f && l.stream.mdot_stream == 0.0f,
+  TEST_ASSERT(l.stream.mdot_cool == 0.0 && l.stream.mdot_stream == 0.0,
               "the rapid branch leaves both rates 0");
 
   cooling_tables_cleanup();

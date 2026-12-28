@@ -12,7 +12,7 @@ The substep `dt` is the satellite's own `dT` divided by the substep count (`shar
 
 With `CGMrecipeOn 1` the source is the satellite's CGM if the satellite is in `Regime` 0 and its hot gas otherwise, and the destination is the central's CGM if the FoF central is in `Regime` 0 and its hot gas otherwise, chosen independently. A satellite keeps the `Regime` it had (`sage26rate_determine_regime` classifies centrals only), so its gas sits in the reservoir that regime names and stripping takes from that one. With `CGMrecipeOn 0` both are the hot gas.
 
-The float `Mvir`, `Rvir`, `Vvir` and baryon sum, and the `Rvir` and `Vvir` of the last growth, are marked `SAGE parity:` in the source.
+The float `Mvir`, `Rvir` and `Vvir`, and the `Rvir` and `Vvir` of the last growth, are marked `SAGE parity:` in the source.
 
 Because the FoF central is normally processed earlier in the galaxy loop, it has already cooled before its satellites strip, so the stripped gas reaches the central's selected reservoir (its hot gas, or its CGM with `CGMrecipeOn 1` and the central's `Regime` 0) and cools on the next substep, not the current one.
 

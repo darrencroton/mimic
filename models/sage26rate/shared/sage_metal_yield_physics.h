@@ -77,7 +77,7 @@ static inline void mimic_sage_apply_disk_yield(struct GalaxyData *gal,
 
     // SAGE parity: the retained metals are one fma, as SAGE26's build contracts the update
     const double yield_retained = yield * (1.0 - FracZleaveDiskVal);
-    gal->MetalsColdGas = (float)fma(yield_retained, stars, (double)gal->MetalsColdGas);
+    gal->MetalsColdGas = fma(yield_retained, stars, gal->MetalsColdGas);
 
     // The metals that leave the disk go to the FoF CENTRAL's selected metals by its Regime
     const double metals_leaving_disk = yield * FracZleaveDiskVal * stars;
