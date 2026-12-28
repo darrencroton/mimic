@@ -1,30 +1,100 @@
 # sage16rate Model Package
 
-**sage16rate** is a worked example of Mimic's rate mode built from [`sage16`](../sage16/README.md), not a published model. The modules carry the `sage16rate_` prefix and the default parameter values are the parent's. The flows of gas, stars and metals are written as rate laws, which the core integrates together with error control. What happens at a moment, a disc instability or a merger, is an event, as in the parent:
+**sage16rate** is a worked example of Mimic's rate mode, built from [`sage16`](../sage16/README.md). It is not a published model and it is not calibrated: its parameter values are those of `sage16`, its parent, which were chosen for the parent's equations. Use it to learn how a galaxy formation model is written as rate laws, or as the start of a model of your own.
 
-| Phase | What runs |
-|---|---|
-| `pre_timestep` | Reionisation, the infall budget, the disc radius and the merger clock, once per snapshot |
-| `flows`, the rate phase | [Infall](modules/sage16rate_infall/README.md), [reincorporation](modules/sage16rate_reincorporation/README.md), [stripping](modules/sage16rate_stripping/README.md), [cooling with the radio mode](modules/sage16rate_cooling/README.md), [star formation with supernovae](modules/sage16rate_star_formation/README.md) and [the metal yield](modules/sage16rate_metal_yield/README.md) |
-| `disk_instability` | Disc instability, with the quasar mode and starbursts it triggers |
-| `satellite_mergers` | Mergers and disruption, with the quasar mode and starbursts they trigger |
-| `post_timestep` | [The output rates](modules/sage16rate_record_rates/README.md) of star formation, supernova outflow, cooling and radio-mode heating, from the masses the laws moved |
+In a stepped model such as the parent, each process in turn moves a finite amount of gas in every time step. In the rate mode a process only says how fast gas flows, and Mimic's core follows all the flows together, with error control. [From a Stepped Model to a Rate Model](ADAPTING.md) takes one process from the first form to the second and shows how to add and check a law of your own. The rules a law must follow are in the Developer Guide's [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract).
 
-Each rate module does one process, and the comment at the top of its source file states its law as an equation. The laws share one function, `limited_rate` (`shared/limited_rate.h`), which bounds what a process may ask of a reservoir that is running empty. The recipes are the parent's, with one kept where the parent offers a choice of radio-mode accretion; the README of each module states where it departs from the parent.
+## What It Does
 
-Galaxies differ from the parent's for three reasons:
+The package follows the same reservoirs as the parent (hot, cold and ejected gas, stars, black holes and intracluster stars, with their metals) through the same processes. The interval between two snapshots is cut into `SubSteps` equal substeps, and the run file lists what happens in five phases:
 
-- **Rate laws.** The six rate modules act together through the interval instead of one after another in each substep, and none is cut off when a reservoir runs empty. The heat of the radio mode offsets cooling as it is released, where the parent keeps a heating radius that only grows.
-- **Corrected events.** A merger and a disruption conserve baryons and metals, where the parent loses a disrupted satellite's black hole and an orphan whose target has been consumed. The quasar and starburst events conserve baryons in the parent as they do here; what changes in a burst is that new metals go only where there is gas to carry them. The largest effect of these corrections is that of the black hole: on mini-Millennium at z = 0, with everything else stepped as in the parent, it raises the summed black hole mass by about a third and lowers the summed stellar mass by about 3%.
-- **Precision.** The baryon and metal reservoirs are `double`, where the parent holds them in `float`, which changes rounding.
+| Phase | When | What runs |
+|---|---|---|
+| `pre_timestep` | Once per snapshot | [Reionisation](modules/sage16rate_reionization/README.md), [the infall budget](modules/sage16rate_prepare_infall_budget/README.md), [the disc radius](modules/sage16rate_set_disk_scale_radius/README.md) and [the merger clock](modules/sage16rate_initialise_merger_clock/README.md) |
+| `flows`, the rate phase | Every substep | [Infall](modules/sage16rate_infall/README.md), [reincorporation](modules/sage16rate_reincorporation/README.md), [stripping](modules/sage16rate_stripping/README.md), [cooling with the radio mode](modules/sage16rate_cooling/README.md), [star formation with supernovae](modules/sage16rate_star_formation/README.md) and [the metal yield](modules/sage16rate_metal_yield/README.md) |
+| `disk_instability` | Every substep | [Disc instability](modules/sage16rate_disk_instability/README.md), with the [quasar mode](modules/sage16rate_quasar_mode/README.md) and the [starburst](modules/sage16rate_starburst_feedback/README.md) it triggers |
+| `satellite_mergers` | Every substep | [Mergers and disruption](modules/sage16rate_resolve_mergers_and_disruption/README.md), with the quasar mode and starbursts that mergers trigger |
+| `post_timestep` | Once per snapshot | [The output rates](modules/sage16rate_record_rates/README.md) of star formation, supernova outflow, cooling and radio-mode heating, from the masses the laws moved |
 
-The six baryon reservoirs are declared as the conserved total `baryons` and their metals as tracers in `metals`. The core checks both: the rate phase must close to rounding, no other module changes `baryons`, and the events that change `metals` (the yield of a starburst, and the quasar mode's gas that falls into a black hole, which has no metal tracer) declare it.
+What goes on through the interval is a rate law. What happens at a moment, an instability or a merger, is an event, as in the parent. The comment at the top of each rate module's source file states its law as an equation, with every symbol and its unit.
 
-Scientific scope, parameters and references are those of the parent `sage16`; the full documents of this package come later.
+The core checks conservation as the model runs. The six baryon reservoirs form the conserved total `baryons`, and their metals the total `metals`. A black hole keeps no record of metals, so those that fall into one leave the total, in the radio mode as in the quasar mode. In the rate phase each total must change by what comes in from outside or leaves it, to rounding, or the run stops. The core also sums the totals around the events, and stops if one changes undeclared. None of the events declares a change to `baryons`. Two declare one to `metals`: the quasar mode, because metals fall into the black hole, and the starbursts, because a burst makes new ones and because the disc instability that the module checks for after a minor merger can also feed the black hole. The check covers events in units, not one by one; [`ADAPTING.md`](ADAPTING.md#conservation) says what that leaves open.
 
-Build and run:
+## Build, Run and Plot
+
+Run these from the repository root. The first line puts Mimic's Python environment, which `./scripts/first_run.sh` creates, on your path.
+
+```bash
+export PATH="$PWD/mimic_venv/bin:$PATH"
+make MODEL=sage16rate SIMULATION=mini-millennium
+./mimic models/sage16rate/input/sage16rate_mini-millennium.yaml
+python plot/mimic-plot/mimic-plot.py --param-file=models/sage16rate/input/sage16rate_mini-millennium.yaml
+```
+
+The galaxies are written to `output/sage16rate-mini-millennium/` and the figures to `plots/` inside it.
+
+A build serves one simulation, so build again for the Millennium simulation:
+
+```bash
+make MODEL=sage16rate SIMULATION=millennium
+./mimic models/sage16rate/input/sage16rate_millennium.yaml
+python plot/mimic-plot/mimic-plot.py --param-file=models/sage16rate/input/sage16rate_millennium.yaml
+```
+
+That run file reads the first 16 of the simulation's 512 tree files; set `last_file: 511` for all of them. You need the Millennium trees in `simulations/millennium/snapshots`; see [that package's README](../../simulations/millennium/README.md).
+
+To check the package after a change, build it for mini-Millennium again first, because `check-generated` compares with the last build:
 
 ```bash
 make MODEL=sage16rate SIMULATION=mini-millennium
-./mimic models/sage16rate/input/sage16rate_mini-millennium.yaml
+make MODEL=sage16rate SIMULATION=mini-millennium validate-modules lint-parameters check-generated
+make MODEL=sage16rate SIMULATION=mini-millennium tests
 ```
+
+The tests leave a test build behind, so build again before the next run.
+
+## How It Differs from the Parent
+
+**Rate laws.** The six modules of the rate phase act together through each substep, where the parent runs its modules one after another. The parent limits each amount to what the reservoir holds at that moment. No law here has such a cap, for one of these reasons:
+
+- The flow fades as the reservoir empties: reincorporation, which is proportional to what is left, and cooling and the radio mode, which together never drain the hot gas faster than the halo's dynamical time.
+- The flow stops before the reservoir is empty: star formation and the gas it reheats, which vanish as the cold gas falls to the critical mass.
+- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which lets what is left drain on a chosen time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
+
+New metals have no reservoir to empty. The law limits them to what metal-free gas can carry.
+
+**The radio mode has no heating radius.** The parent keeps a radius that only grows and suppresses cooling for as long as it stands. Here the heat released by accretion offsets cooling at the moment it is released, and past heating is not remembered. The cooling rate also rises steadily to free fall, where the parent's doubles suddenly when the cooling radius passes the virial radius.
+
+**Three corrections to the events:**
+
+- A disrupted satellite's black hole goes to the galaxy that receives the rest of the satellite. In the parent its mass vanishes.
+- An orphan whose target galaxy has itself been consumed goes to the group's central, which is never consumed. The parent can add it to the consumed galaxy, where it is lost.
+- A starburst's new metals go only where metal-free gas can carry them. The parent can add them to hot gas that the same burst has just removed.
+
+**Double precision.** The mass reservoirs and their metals are `double`, where the parent's are `float`.
+
+**One parameter fewer.** `AGNrecipe` is gone. The parent uses it to choose between three recipes for radio-mode accretion, or to turn off black hole growth and feedback in both modes. This package has the Bondi recipe, which the parent's run files select, and the quasar mode acts wherever its module is listed.
+
+**Three values are refused** that the parent accepts, each because a law divides by it or by what it leaves: `ReIncorporationFactor: 0`, `RecycleFraction: 1` and `StarFormingDiskFactor: 0`.
+
+Each module's README lists its own differences in full.
+
+**What they amount to.** Summed over all galaxies of mini-Millennium at z = 0, with both packages run from their shipped run files, the stellar mass is 1.29 times the parent's and the black hole mass 1.85 times. Nothing was tuned to bring the two together, and the ratios are the effect of all the differences at once.
+
+## What the Package Contains
+
+- `model_properties.yaml`: the galaxy properties, with the `reservoir:` entries that tell the core what is conserved
+- `input/`: run files for mini-Millennium, for Millennium, and for mini-Millennium in horizontal form, the same trees stored snapshot by snapshot (build with `SIMULATION=mini-millennium-horizontal`)
+- `modules/`: the fifteen modules of the table above, each with its source, `module_info.yaml`, README and tests; `modules/_tests/` holds the tests of the model as a whole
+- [`shared/`](shared/README.md): functions and constants that several modules use
+- `parameter_ranges.yaml`: a range for each parameter, for Mimic's [calibration bench](../../bench/mimic-bench/README.md)
+- `plots/`: the figures, their profiles and their tests
+- [`ADAPTING.md`](ADAPTING.md): the guide to writing and checking rate laws
+
+The scientific scope, the parameters and the papers to cite are those of the parent; see [its README](../sage16/README.md).
+
+## What It Does Not Claim
+
+- The model is not calibrated, and nothing is claimed about its agreement with observations. The parent's parameter values give different masses here.
+- That a run conserves mass says that the bookkeeping is right, not that the physics is.
+- How the results depend on `SubSteps` and how long a run takes are not stated here. `ADAPTING.md` shows how to look at the first for the quantity you care about.
