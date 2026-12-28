@@ -123,7 +123,9 @@ def test_quasar_physics_correctness():
       magnitude exceeds it (the largest value here is about 5e-5)
     - Quasar accretion never exceeds the black-hole mass it is part of (the module adds the
       accretion to both). The black-hole mass is a double and the accretion accumulator a float,
-      which can round up by one part in 2^24 on its single addition (SubSteps 1, no mergers)
+      so the two are compared at the accumulator's precision: it takes a single addition here
+      (SubSteps 1, no mergers), rounding is monotonic and the double mass is at least the double
+      accretion, so the bound is exact
     - The run exits 0 and its own leak report is clean
     """
     run, halos = gas_run("gas_mid", GAS_MID)
@@ -148,7 +150,7 @@ def test_quasar_physics_correctness():
     assert max_fraction < 1e-3, f"M_BH / M_halo should stay below 1e-3 (largest {max_fraction:.2e})"
 
     assert np.all(
-        quasar_accretion.astype(np.float64) <= bh_mass * (1.0 + 2.0**-24)
+        quasar_accretion <= bh_mass.astype(quasar_accretion.dtype)
     ), "Quasar accretion should not exceed the black-hole mass"
 
 

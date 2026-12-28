@@ -95,10 +95,10 @@ def test_full_pipeline_burst():
 
     Every written reservoir is held to 0 except MetalsEjectedGas, which may be negative only on a
     row with EjectedGas at most EJECTED_RESIDUE_CEILING and down to METALS_EJECTED_RESIDUE_FLOOR.
-    sage16rate_reincorporation subtracts Z * reincorporated after clamping reincorporated to EjectedGas,
-    which leaves float-cancellation residue in MetalsEjectedGas (a SAGE-parity behaviour).
-    Measured on micro-Uchuu: 17 of 309,156 rows, minimum -1.22e-18; mini-Millennium is too small
-    to show it.
+    The subtraction in sage16rate_reincorporation (Z * reincorporated, after reincorporated is
+    clamped to EjectedGas) can leave a rounding residue in MetalsEjectedGas (a SAGE-parity
+    behaviour). The figures quoted were measured on the float parent: on micro-Uchuu 17 of 309,156
+    rows, minimum -1.22e-18; mini-Millennium is too small to show it.
     """
     if not MIMIC_EXE.exists():
         raise TestSkipped("Mimic not built")

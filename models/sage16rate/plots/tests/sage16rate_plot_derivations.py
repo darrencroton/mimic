@@ -14,7 +14,7 @@ out to six decimals: ``log10(2.4e10) = 10.380211``.
 
 from framework.plot_derivations import Derivation
 
-# Fields that hold integers; every other field of a hand-built record is a float32, as in the output
+# Fields that hold integers; every other field of a hand-built record is built as a float32
 INTEGER_FIELDS = frozenset({"Type", "Len", "SnapNum", "UniqueGalaxyID", "UniqueCentralGalaxyID"})
 
 # The mass function of one galaxy per 0.1 dex bin at h = 0.5 and volume 1000: 1 / 1000 * h^3 / 0.1

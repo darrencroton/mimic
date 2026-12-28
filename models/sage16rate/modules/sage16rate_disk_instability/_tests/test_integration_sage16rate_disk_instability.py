@@ -89,11 +89,19 @@ def test_property_values_physical():
     The module clamps the bulge to the stellar total after the transfer (BulgeMass and
     MetalsBulgeMass each at most StellarMass and MetalsStellarMass), so the bounds are exact and
     carry no rounding allowance. The run's own leak report is clean.
+
+    MetalsHotGas is not negative on any row. sage16rate_apply_star_formation_supernova ejects all
+    of a central's hot gas on some rows here, and no yield reaches the hot gas (FracZleaveDisk 0),
+    so its clamp is what holds this. The residue it removes arises where the compiler fuses the
+    multiply and subtract (as on arm64).
     """
     run = supply_run()
     assert check_no_memory_leaks(run.stdout, run.stderr), "Should not have memory leaks"
     halos, _metadata = load_binary_halos(run.output_dir / "model_z0.000_0")
     assert len(halos) > 0, "Should have output halos"
+
+    assert (halos["EjectedGas"] > 0).any(), "supernova feedback should eject gas on some rows"
+    assert (halos["MetalsHotGas"] >= 0).all(), "MetalsHotGas should be >= 0"
 
     bulge = halos["BulgeMass"]
     metals_bulge = halos["MetalsBulgeMass"]

@@ -33,6 +33,7 @@
  *   - test_no_burst_leaves_state: no trigger, or a trigger with no cold gas, leaves the galaxy
  *     bit for bit unchanged
  *   - test_zero_vvir: a burst on a zero-Vvir host forms stars and ejects nothing
+ *   - test_ejection_of_all_hot_gas: ejecting all the central's hot gas leaves no negative metals
  *   - test_module_initialization: module_system_init accepts the module's placement
  *
  * @author  Mimic Development Team
@@ -878,6 +879,39 @@ int test_no_burst_leaves_state(void) {
 }
 
 /**
+ * @test    test_ejection_of_all_hot_gas
+ * @brief   A burst that ejects all the central's hot gas leaves MetalsHotGas not negative
+ *
+ * The cold gas holds no metals and there is no yield, so the reheating of 7.5 adds mass alone to
+ * the hot gas and nothing reaches it after the ejection. The ejection then sees HotGas 11 with
+ * MetalsHotGas 0.1, a pair for which M - (M / H) * H is below zero when the compiler fuses the
+ * multiply and subtract (as on arm64); unfused it is exactly zero, so only a fused build
+ * exercises the module's clamp.
+ */
+int test_ejection_of_all_hot_gas(void) {
+  init_memory_system(0);
+  reset_config();
+  setup_test_parameters(3.0, 0.5, 0.43, 0.0, 0.0, 0.3);
+  TEST_ASSERT(sage16rate_starburst_feedback_init() == 0, "Module init should succeed");
+
+  struct Halo halo;
+  struct GalaxyData gal;
+  setup_test_galaxy(&halo, &gal, 0, 100.0, 100.0, 10.0, 0.0, 5.0, 1.0, 3.5, 0.1);
+  gal.UnstableDiskGasFraction = 0.5;
+  struct ModuleContext ctx;
+  setup_test_context(&ctx, &halo);
+
+  TEST_ASSERT(sage16rate_starburst_feedback_process(&ctx, &halo, 1) == 0,
+              "Process function should succeed");
+  TEST_ASSERT(gal.HotGas == 0.0 && gal.EjectedGas == 11.0, "all the hot gas should be ejected");
+  TEST_ASSERT(gal.MetalsHotGas >= 0.0, "MetalsHotGas should not be negative");
+
+  sage16rate_starburst_feedback_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
  * @test    test_zero_vvir
  * @brief   Test ejection = 0 when Vvir = 0
  *
@@ -996,6 +1030,7 @@ int main(void) {
   TEST_RUN(test_process_guards);
   TEST_RUN(test_no_burst_leaves_state);
   TEST_RUN(test_zero_vvir);
+  TEST_RUN(test_ejection_of_all_hot_gas);
 
   /* Infrastructure */
   TEST_RUN(test_module_initialization);
