@@ -14,7 +14,7 @@
  *   - test_coefficients_are_finite: degenerate rows give finite coefficients of at least 0
  *   - test_metals_made: through the rate phase, the metals made are Yield times the gross mass of
  *     stars formed while the gas is nearly metal-free and the yield that escapes is within its
- * limit
+ *     limit
  *   - test_metals_never_exceed_their_gas: with every limit at work, from metal-free, half metal
  *     and wholly metal gas, no tracer exceeds its parent, also in discs that are drained
  *   - test_nearly_empty_central: nor does it where the central has next to no diffuse gas while a
@@ -229,8 +229,9 @@ int test_metals_made(void) {
  *     Yield (1 - f) / (1 - R + eta) = 0.04 / (0.4 + 0.58 * 60 / 3000) = 0.097
  *
  * The burst is such a drain, and leaves nothing. Star formation from molecular gas is not: its
- * specific rate changes with the gas and the stars, and the limit does not cover it. It falls with
- * the gas here, so the drain slows down and leaves a little. */
+ * specific rate changes with the gas and the stars, and the limit does not cover it. Here it rises
+ * at first, as the new stars raise the molecular fraction, and slows only when the gas is scarce,
+ * so it leaves a little. */
 int test_metals_never_exceed_their_gas(void) {
   enum { MAX_OVERRIDES = 6 };
   static const struct {
