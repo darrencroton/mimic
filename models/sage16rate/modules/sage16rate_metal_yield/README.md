@@ -13,9 +13,9 @@ Rate laws of the metal yield. The stars that form in the disc make new metals. M
 | `to_cold_gas`: outside to `MetalsColdGas` | Source slaved to `sage16rate_star_formation.stars` | `Yield * (1 - f) * max(0, 1 - Z) / (1 - R)` |
 | `to_central`: outside to the central's `MetalsHotGas` | Source slaved to `sage16rate_star_formation.stars` | `min(Yield * f, eps * max(0, 1 - Z)) / (1 - R)` |
 
-**Slaved** means that the core multiplies the coefficient by the mass that moves into stars per unit time. That is `(1 - R)` times the mass of stars formed, so the division by `1 - R` gives metals per unit of stars formed.
+**Slaved** means that the core multiplies the coefficient by the mass that moves into stars per unit time. The coefficient is therefore metals per unit of mass that stays in stars. `Yield` is per unit of mass formed, of which only `1 - R` stays, and the division by `1 - R` turns the one into the other.
 
-**New metals need gas to carry them**, because the metals of a reservoir are part of its gas. In the cold gas the carrier is what is not metal already, the fraction `1 - Z`. What leaves the disc rides on the reheated gas and is never more than its metal-free part, so metals cannot reach a central without gas. With these factors no yield raises the metals of a reservoir above its gas.
+**New metals need gas to carry them**, because the metals of a reservoir are part of its gas. In the cold gas the carrier is what is not metal already, the fraction `1 - Z`. What leaves the disc rides on the reheated gas and is never more than its metal-free part, so metals cannot reach a central without gas. `Yield` is what is made per unit of stars formed when the gas can carry it, and these limits can lower it. With them no yield raises the metals of a reservoir above its gas.
 
 Both are 0 where there is no cold gas.
 
@@ -32,7 +32,7 @@ Both are 0 where there is no cold gas.
 
 ## Parameters
 
-- `Yield`, from 0 to 1: metals made per unit of stars formed
+- `Yield`, from 0 to 1: metals made per unit of stars formed when the gas can carry them all
 - `FracZleaveDisk`, from 0 to 1: fraction of the new metals that leaves the disc of a galaxy in a halo of low mass
 - `RecycleFraction`, from 0 to below 1; `init()` refuses 1
 - `FeedbackReheatingEpsilon`, from 0 to 100

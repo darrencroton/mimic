@@ -15,10 +15,12 @@
  *
  * Symbols, in internal units:
  *     DiscStarsFormed        mass that star formation in the disc added to the stars in the
- * interval [1e10 Msun/h] R                      RecycleFraction, the fraction of the mass of stars
- * formed that returns to the cold gas [dimensionless, below 1] ReheatedGas            cold gas that
- * its supernovae reheated in it [1e10 Msun/h] CooledGas              hot gas that cooled in the
- * interval [1e10 Msun/h] RadioModeAccretedGas   hot gas the black hole accreted in it [1e10 Msun/h]
+ *                            interval, after recycling [1e10 Msun/h]
+ *     R                      RecycleFraction, the fraction of the mass of stars formed that
+ *                            returns to the cold gas [dimensionless, below 1]
+ *     ReheatedGas            cold gas that its supernovae reheated in the interval [1e10 Msun/h]
+ *     CooledGas              hot gas that cooled in the interval [1e10 Msun/h]
+ *     RadioModeAccretedGas   hot gas the black hole accreted in the interval [1e10 Msun/h]
  *     Vvir                   virial velocity of the galaxy's halo [km/s]
  *     dT                     time between the galaxy's previous snapshot and this one
  *                            [(Mpc/h) / (km/s)]

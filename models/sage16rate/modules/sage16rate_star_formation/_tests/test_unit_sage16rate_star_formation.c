@@ -21,6 +21,8 @@
  *     potentials; no ejection efficiency
  *   - test_coefficients_are_finite: every kind of degenerate row or central gives finite
  *     coefficients of at least 0
+ *   - test_ejected_mass_across_two_clocks: through the rate phase, a satellite whose interval is
+ *     half, equal to and twice the central's ejects the mass its own stars call for
  *   - test_startup_checks_the_parameters: module_system_init() refuses a RecycleFraction of 1 and
  *     a StarFormingDiskFactor of 0, or values outside their ranges, and names the parameter
  */
@@ -220,6 +222,57 @@ int test_coefficients_are_finite(void) {
   return TEST_PASS;
 }
 
+/* The central holds the hot gas and forms no stars; the satellite's supernovae eject that gas over
+ * the central's interval. With hot gas to spare the satellite ejects
+ * energy / Vvir_c^2 - eps = 7.54147812971 - 3 units per unit of stars it forms, whatever the ratio
+ * of the intervals.
+ *
+ * Tolerance. limited_rate lowers the flux by the fraction x / (1 + x), with x = r * D * t_wind /
+ * Hot_c. At the start D = 4.5415 * 640 * (5 - 0.59375) = 12807, its largest value, so that for
+ * r = 2, t_wind = 2e-4 and Hot_c = 1e6 the deficit is at most 5.2e-6. The integrator adds rounding
+ * only: it forms both amounts from the same stages with the same weights, so its error in the stars
+ * is also its error in the ejected gas and leaves their ratio alone. */
+int test_ejected_mass_across_two_clocks(void) {
+  enum { ROWS = 3 };
+  static const double interval_ratios[ROWS] = {0.5, 1.0, 2.0};
+  const double tolerance = 6.0e-6;
+  const double central_dT = 0.0004;
+  double ejected[ROWS], expected[ROWS];
+
+  for (int i = 0; i < ROWS; i++) {
+    configure("0.3");
+    test_phase_add("flows", "sage16rate_star_formation", PROCESSING_MODE_RATES);
+    TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
+    struct RateGroup group;
+    rate_group_create(&group, 2, 4);
+    struct Halo *central = &group.ws.halos[0], *satellite = &group.ws.halos[1];
+    central->dT = central_dT;
+    central->Vvir = 100.0;
+    central->Rvir = 0.126;
+    central->galaxy->HotGas = 1.0e6;
+    satellite->dT = interval_ratios[i] * central_dT;
+    satellite->Vvir = 200.0;
+    satellite->Rvir = 0.252;
+    satellite->galaxy->DiskScaleRadius = SCALE_RADIUS;
+    satellite->galaxy->ColdGas = 5.0;
+    rate_group_run_snapshot(&group);
+
+    const double formed = satellite->galaxy->StellarMass / 0.6;
+    ejected[i] = central->galaxy->EjectedGas;
+    expected[i] = 4.54147812971 * formed;
+    printf("  dT / dT_c = %.1f: formed %.6f, ejected %.6f, over expected %.9f\n",
+           interval_ratios[i], formed, ejected[i], ejected[i] / expected[i]);
+    TEST_ASSERT(formed > 0.1, "the satellite should form stars");
+    rate_group_destroy(&group);
+    check_memory_leaks();
+  }
+  for (int i = 0; i < ROWS; i++) {
+    TEST_ASSERT(fabs(ejected[i] - expected[i]) <= tolerance * expected[i],
+                "the mass ejected should be what the satellite's own stars call for");
+  }
+  return TEST_PASS;
+}
+
 int test_startup_checks_the_parameters(void) {
   static const struct {
     const char *name, *value, *range; /* range NULL where the value is accepted */
@@ -265,6 +318,7 @@ int main(void) {
 
   TEST_RUN(test_law_values);
   TEST_RUN(test_coefficients_are_finite);
+  TEST_RUN(test_ejected_mass_across_two_clocks);
   TEST_RUN(test_startup_checks_the_parameters);
 
   TEST_SUMMARY();

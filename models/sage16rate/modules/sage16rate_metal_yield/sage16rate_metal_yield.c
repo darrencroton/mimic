@@ -3,8 +3,9 @@
  * @brief   Rate laws of the metal yield: the stars that form make new metals, some of which leave
  *          the disc with the reheated gas
  *
- * Every unit of stars formed makes Yield units of metals. A fraction f of them leaves the disc for
- * the hot gas of the FoF central, and the rest stays in the cold gas.
+ * Every unit of stars formed makes Yield units of metals when the gas can carry them, and fewer
+ * when it cannot. A fraction f leaves the disc for the hot gas of the FoF central, and the rest
+ * stays in the cold gas.
  *
  *     to the cold gas:      dZcold/dt  = Yield * (1 - f) * max(0, 1 - Z) * SFR
  *     to the central:       dZhot_c/dt = min(Yield * f, eps * max(0, 1 - Z)) * SFR
@@ -17,8 +18,9 @@
  * units per unit of stars formed, and is never more than its metal-free part.
  *
  * Both are slaved to star formation: the core multiplies the coefficient by the mass moving into
- * stars per unit time, dStars/dt = (1 - R) * SFR (sage16rate_star_formation). The coefficients are
- * therefore the factors of SFR above over 1 - R:
+ * stars per unit time, dStars/dt = (1 - R) * SFR (sage16rate_star_formation). A coefficient is thus
+ * metals per unit of mass that stays in stars. The factors of SFR above are metals per unit of
+ * mass formed, and the division by 1 - R turns the one into the other:
  *
  *     to the cold gas:      Yield * (1 - f) * max(0, 1 - Z) / (1 - R)
  *     to the central:       min(Yield * f, eps * max(0, 1 - Z)) / (1 - R)
@@ -30,7 +32,8 @@
  *     Z                 metal fraction of the galaxy's cold gas [dimensionless]
  *     SFR               mass of stars formed per unit time, before any is returned
  *                       [1e10 Msun/h per time]
- *     Yield             metals made per unit of stars formed [dimensionless]
+ *     Yield             metals made per unit of stars formed when the gas can carry them all; the
+ *                       limits above can lower it [dimensionless]
  *     f                 fraction of the new metals that leaves the disc [dimensionless]
  *     FracZleaveDisk    that fraction in a halo of low mass [dimensionless]
  *     Mvir_c            virial mass of the central's halo [1e10 Msun/h]
