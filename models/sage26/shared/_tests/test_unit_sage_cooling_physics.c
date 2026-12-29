@@ -481,7 +481,7 @@ int test_streams_refuse_snapshot_outside_table(void) {
   /* The composed recipe returns 0 on the refusal */
   setup_stream_galaxy(&halo, &gal, 1.0);
   halo.dT = 0.01;
-  const struct MimicSageAgnConfig agn_off = {0, 0.08};
+  const struct MimicSageAgnConfig agn_off = {0, 0.08, 0};
   cooling = -5.0;
   TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, 64, &agn_off, 1, 6.0e11, 1.0e-4,
                                             &l, NULL, &cooling) == -1 &&
@@ -1227,7 +1227,7 @@ int test_hot_recipe_stream_rates_applied(void) {
   MimicConfig.UnitEnergy_in_cgs = 1.989e53;
   gal.BlackHoleMass = 1.0e-6f;
   gal.Rheat = rheat;
-  const struct MimicSageAgnConfig agn = {2, 0.08};
+  const struct MimicSageAgnConfig agn = {2, 0.08, 0};
   TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, &agn, 1,
                                             6.0e11, dt, &l, &al, &cooling) == 0,
               "the recipe succeeds");
@@ -1249,7 +1249,7 @@ int test_hot_recipe_stream_rates_applied(void) {
   setup_stream_galaxy(&halo, &gal, 3.0);
   gal.HotGas = 1.0e4f;
   gal.MetalsHotGas = 1.0e2f;
-  const struct MimicSageAgnConfig no_agn = {0, 0.0};
+  const struct MimicSageAgnConfig no_agn = {0, 0.0, 0};
   TEST_ASSERT(mimic_sage_cooling_recipe_hot(&halo, &MimicConfig, TEST_CURRENT_SNAPSHOT, &no_agn, 0,
                                             0.0, 1.0e-4, &l, &al, &cooling) == 0,
               "the CGMrecipeOn 0 recipe succeeds");

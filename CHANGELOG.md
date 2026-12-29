@@ -8,14 +8,18 @@ Versions are git tags; `RunProperties/Version` in every HDF5 output and `metadat
 
 ## Unreleased
 
-This section records what has been added since v1.8 by the `sage16rate` model package, a worked example of the rate mode.
+This section records changes since v1.8 to the `sage16rate` model package, a worked example of the rate mode, and optional corrections to `sage16` and `sage26`, with the calibration bench files that switch them on.
 
 ### New capabilities
 
 - **`sage16rate` is a model package written in the rate mode.** It is built from `sage16`: the continuous processes are six rate modules that the core integrates together, and instabilities and mergers stay events. It has run files for mini-Millennium, Millennium and mini-Millennium in horizontal form, figures, parameter ranges for the calibration bench, module and package tests, a [README](models/sage16rate/README.md) that lists how it differs from `sage16`, and [From a Stepped Model to a Rate Model](models/sage16rate/ADAPTING.md), which takes one process from the parent's code to a rate law and shows how to add and check one.
+- **`sage16` and `sage26` have an optional published radio-mode heating, `PublishedRadioHeating`.** At 1 the heating radius follows Croton et al. (2016), equations 16 to 20: the heating is measured against the full cooling, not against the cooling already reduced by the radius, and the radius acts at once. In `sage26`, following SAGE26 Paper I (equations 19, 20 and 23), it reduces the radiative cooling only and the cold streams flow whatever the heating. `RadioModeEfficiency` may then be up to 10. It needs `AGNrecipe` 2, and in `sage26` also `CGMrecipeOn` 1.
+- **`sage26` has an optional limit on the supernova mass loading of a feedback-free burst, `FFBMaxMassLoading`.** It is an addition to the published model, not a correction of it, after Li et al. (2024), equations 23 to 25. It needs `EnhancedStarFormationOn` 1.
+- **The calibration bench has specs for the two models with these switched on**, `sage16-corrected-calibration.yaml` and `sage26-corrected-calibration.yaml` (the second with `FFBMaxMassLoading` 4.0), with a wider range of `RadioModeEfficiency` and their own run-file templates.
 
 ### Claims and limits
 
+- **Both parameters are optional and no shipped run file names them.** Without them the packages run the heating and the burst feedback they ran before. No calibration or comparison with observations is claimed for either.
 - **`sage16rate` is an example, not a published or calibrated model.** Its parameter values are those of `sage16`, chosen for the parent's equations, its galaxies differ from the parent's, and it has not been compared with observations.
 - **What has been shown for it is what its tests assert.** On one mini-Millennium tree file under the vertical driver and the explicit scheme: rate module order and the purity probe change no bit of any galaxy field, the summed stellar and cold mass at the last output snapshot settle as the tolerance tightens, reservoirs and tracers stay in bounds and baryons are conserved. Nothing is claimed about identity across drivers, MPI task or chunk counts, about convergence with `SubSteps` or about run time.
 

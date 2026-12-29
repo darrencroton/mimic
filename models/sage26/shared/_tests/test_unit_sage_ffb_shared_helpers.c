@@ -26,6 +26,11 @@
  *   reheated mass against the cold gas would give other values
  * - test_ffb_feedback_no_balance: stars below the cold gas but stars + reheated above it: neither
  *   the stars nor the reheated mass is reduced
+ * - test_ffb_loading_limit: with a largest mass loading given, hand-worked cases of a loading
+ *   above, below and equal to it, and with the energy cap, the coupling cap, the cap of the stars
+ *   and an ejection that vanishes: the reheated mass, the ejected mass and MassLoading
+ * - test_ffb_loading_limit_energy: over velocities, redshifts and limits, the energy that
+ *   reheating and ejection use together stays within what the budget without a limit allows
  * H I block (SAGE26's calculate_h1gas and ionized_gas_fraction):
  * - test_hi_paths: a table of cold gas, H2 and radius rows, each H1gas equal to SAGE26's
  *   expression written here and nothing but H1gas written: the ionisation cut's general
@@ -149,7 +154,7 @@ static int run_and_compare(const float vvir, const double z, const float cold_ga
   float mass_loading = SEEDED_MASS_LOADING;
   double stars = stars_in, reheated = -1.0, ejected = -1.0;
   mimic_sage_ffb_sn_feedback(vvir, z, cold_gas, TEST_EPSILON, TEST_EJECTION_EFFICIENCY,
-                             TEST_ETA_SN_CODE, energy_sn, &stars, &reheated, &ejected,
+                             TEST_ETA_SN_CODE, energy_sn, NULL, &stars, &reheated, &ejected,
                              &mass_loading, l);
   const struct ffb_expected e =
       expected_ffb(vvir, z, cold_gas, stars_in, SEEDED_MASS_LOADING, energy_sn);
@@ -279,6 +284,126 @@ static int test_ffb_feedback_no_balance(void) {
   TEST_ASSERT(l.stars_cap_binds == 0 && same_f64(got.stars, 0.5) &&
                   same_f64(got.reheated, l.fire.eta * 0.5),
               "neither the stars nor the reheated mass is reduced");
+  return TEST_PASS;
+}
+
+/**
+ * @brief Hand-worked budgets with a largest mass loading
+ *
+ * Every row has Vvir 60 km/s and z 0, where the FIRE scaling is exactly 1, and a supernova energy
+ * EtaSNcode * EnergySNcode = 0.5 * 72000 = 36000 = 10 Vvir^2 per unit mass of stars. So
+ *
+ *   eta     = FeedbackReheatingEpsilon, at most 2 * 10 = 20, then at most the limit
+ *   E_FB    = 0.5 * coupling * stars_c * 36000, coupling = FeedbackEjectionEfficiency, at most 2
+ *   E_lift  = 0.5 * reheated * 3600
+ *   ejected = max(0, 10 * coupling * stars_c - reheated)
+ *
+ * with 0.5 of stars formed and stars_c those stars capped at the cold gas. Every value is exact in
+ * binary, so the comparison is bit for bit.
+ */
+static int test_ffb_loading_limit(void) {
+  static const struct {
+    const char *name;
+    double epsilon, ejection_efficiency;
+    double limit; /* 0: no limit given */
+    float cold_gas;
+    double stars, reheated, ejected;
+    float mass_loading;
+  } rows[] = {
+      {"loading 8, no limit", 8.0, 1.0, 0.0, 1000.0f, 0.5, 4.0, 1.0, 8.0f},
+      {"loading 8 above the limit 4", 8.0, 1.0, 4.0, 1000.0f, 0.5, 2.0, 3.0, 4.0f},
+      {"loading 8 above the limit 0.5", 8.0, 1.0, 0.5, 1000.0f, 0.5, 0.25, 4.75, 0.5f},
+      {"loading 8 equal to the limit", 8.0, 1.0, 8.0, 1000.0f, 0.5, 4.0, 1.0, 8.0f},
+      {"loading 8 below the limit 16", 8.0, 1.0, 16.0, 1000.0f, 0.5, 4.0, 1.0, 8.0f},
+      {"energy-capped loading 20 above the limit 4", 100.0, 1.0, 4.0, 1000.0f, 0.5, 2.0, 3.0, 4.0f},
+      {"energy-capped loading 20 below the limit 32", 100.0, 1.0, 32.0, 1000.0f, 0.5, 10.0, 0.0,
+       20.0f},
+      {"limited reheating that uses all the energy", 8.0, 0.25, 4.0, 1000.0f, 0.5, 2.0, 0.0, 4.0f},
+      {"limited reheating that leaves energy", 8.0, 0.25, 2.0, 1000.0f, 0.5, 1.0, 0.25, 2.0f},
+      {"coupling capped at 2", 8.0, 3.0, 4.0, 1000.0f, 0.5, 2.0, 8.0, 4.0f},
+      /* The reheated mass is formed from the 0.5 formed, the ejection from the 0.25 there is */
+      {"stars capped at the cold gas 0.25", 8.0, 1.0, 4.0, 0.25f, 0.25, 2.0, 0.5, 4.0f},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    float mass_loading = SEEDED_MASS_LOADING;
+    double stars = 0.5, reheated = -1.0, ejected = -1.0;
+    struct MimicSageFfbFeedbackLocals l;
+    mimic_sage_ffb_sn_feedback(60.0f, 0.0, rows[i].cold_gas, rows[i].epsilon,
+                               rows[i].ejection_efficiency, 0.5, 72000.0,
+                               rows[i].limit > 0.0 ? &rows[i].limit : NULL, &stars, &reheated,
+                               &ejected, &mass_loading, &l);
+    printf("\n  %s: reheated %g, ejected %g, MassLoading %g", rows[i].name, reheated, ejected,
+           (double)mass_loading);
+    TEST_ASSERT(same_f64(l.fire.scaling, 1.0), "the FIRE scaling is exactly 1 at 60 km/s, z 0");
+    TEST_ASSERT(same_f64(stars, rows[i].stars), rows[i].name);
+    TEST_ASSERT(same_f64(reheated, rows[i].reheated), rows[i].name);
+    TEST_ASSERT(same_f64(ejected, rows[i].ejected), rows[i].name);
+    TEST_ASSERT(same_f32(mass_loading, rows[i].mass_loading), rows[i].name);
+    TEST_ASSERT(same_f64(l.fire.eta, (double)rows[i].mass_loading),
+                "the locals' loading is the one used");
+  }
+
+  /* An invalid scaling reheats nothing whatever the limit */
+  const double limit = 4.0;
+  float mass_loading = SEEDED_MASS_LOADING;
+  double stars = 0.5, reheated = -1.0, ejected = -1.0;
+  mimic_sage_ffb_sn_feedback(0.0f, 0.0, 1000.0f, 8.0, 1.0, 0.5, 72000.0, &limit, &stars, &reheated,
+                             &ejected, &mass_loading, NULL);
+  TEST_ASSERT(same_f32(mass_loading, 0.0f) && same_f64(reheated, 0.0) && same_f64(ejected, 0.0),
+              "Vvir 0 with a limit: MassLoading +0.0f, no reheating, no ejection");
+  return TEST_PASS;
+}
+
+/**
+ * @brief The energy used with a limit, 0.5 * (reheated + ejected) * Vvir^2, against what the budget
+ *        without a limit allows
+ *
+ * Without a limit the ejection takes what reheating leaves of the coupled energy E_FB, or nothing
+ * when the reheating alone uses more, so the budget allows max(E_FB, E_lift without the limit),
+ * which its two caps hold within the stars' own supernova energy, 0.5 * 2 * stars * esn. With a
+ * limit the use is max(E_FB, E_lift with it), written out here from the inputs.
+ */
+static int test_ffb_loading_limit_energy(void) {
+  static const float velocities[] = {5.0f, 30.0f, 59.0f, 60.0f, 100.0f, 250.0f, 700.0f};
+  static const double redshifts[] = {0.0, 2.0, 7.0, 15.0};
+  static const double limits[] = {0.1, 4.0, 50.0};
+  const double esn = TEST_ETA_SN_CODE * TEST_ENERGY_SN_CODE_HIGH;
+  const double stars_in = 0.5;
+  int limited = 0;
+  int ejecting = 0;
+  for (size_t v = 0; v < sizeof(velocities) / sizeof(velocities[0]); v++) {
+    for (size_t r = 0; r < sizeof(redshifts) / sizeof(redshifts[0]); r++) {
+      const double half_v2 = 0.5 * (double)velocities[v] * (double)velocities[v];
+      const struct ffb_expected free_budget = expected_ffb(
+          velocities[v], redshifts[r], 1000.0f, stars_in, 0.0f, TEST_ENERGY_SN_CODE_HIGH);
+      const double v60 = (double)velocities[v] / 60.0;
+      const double scaling =
+          pow(1.0 + redshifts[r], 1.25) * (v60 < 1.0 ? pow(v60, -3.2) : 1.0 / v60);
+      const double e_fb = 0.5 * fmin(TEST_EJECTION_EFFICIENCY * scaling, 2.0) * stars_in * esn;
+      const double allowed = fmax(e_fb, half_v2 * free_budget.reheated);
+      for (size_t k = 0; k < sizeof(limits) / sizeof(limits[0]); k++) {
+        float mass_loading = SEEDED_MASS_LOADING;
+        double stars = stars_in, reheated = -1.0, ejected = -1.0;
+        mimic_sage_ffb_sn_feedback(velocities[v], redshifts[r], 1000.0f, TEST_EPSILON,
+                                   TEST_EJECTION_EFFICIENCY, TEST_ETA_SN_CODE,
+                                   TEST_ENERGY_SN_CODE_HIGH, &limits[k], &stars, &reheated,
+                                   &ejected, &mass_loading, NULL);
+        const double used = half_v2 * (reheated + ejected);
+        const double expected_used = fmax(e_fb, half_v2 * reheated);
+        TEST_ASSERT(used <= allowed * (1.0 + 1.0e-12),
+                    "reheating and ejection use no more energy than the budget without a limit");
+        TEST_ASSERT(allowed <= stars_in * esn * (1.0 + 1.0e-12),
+                    "which is within the supernova energy of the stars");
+        TEST_ASSERT(fabs(used - expected_used) <= 1.0e-12 * expected_used,
+                    "the ejection takes exactly the coupled energy the reheating leaves");
+        TEST_ASSERT(reheated <= limits[k] * stars_in, "the reheating is within the limit");
+        limited += reheated < free_budget.reheated;
+        ejecting += ejected > 0.0;
+      }
+    }
+  }
+  printf("\n  %d budgets limited, %d with an ejection", limited, ejecting);
+  TEST_ASSERT(limited > 20 && ejecting > 20, "the sweep reaches limited and ejecting budgets");
   return TEST_PASS;
 }
 
@@ -503,6 +628,8 @@ int main(void) {
   TEST_RUN(test_ffb_feedback_invalid_redshift);
   TEST_RUN(test_ffb_feedback_stars_capped);
   TEST_RUN(test_ffb_feedback_no_balance);
+  TEST_RUN(test_ffb_loading_limit);
+  TEST_RUN(test_ffb_loading_limit_energy);
   TEST_RUN(test_hi_paths);
   TEST_RUN(test_yield_above_floor_routing);
   TEST_RUN(test_yield_below_floor);
