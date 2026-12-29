@@ -35,8 +35,8 @@
  *
  * The gas in the halo starts to go when the ejected gas can no longer meet the loss, which is
  * before the ejected gas is all gone. Once less than L * dT of the three is left they give less
- * than L, so a loss of more than half of the gas is not met in full. The gas that enters carries no
- * metals; the gas that leaves takes its metals with it.
+ * than L, so with no other flow a loss of more than half of the gas is not met in full. The gas
+ * that enters carries no metals; the gas that leaves takes its metals with it.
  *
  * Reference: Croton et al. (2006, 2016)
  *

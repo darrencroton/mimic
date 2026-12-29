@@ -1,6 +1,6 @@
 /**
  * @file limited_rate.h
- * @brief The specific rate that meets a demand on a reservoir until the reservoir runs out
+ * @brief The specific rate that meets a demand on a reservoir while the reservoir can sustain it
  *
  * A process may ask a reservoir for more gas than it holds. The rate laws bound such a demand with
  * the function below:

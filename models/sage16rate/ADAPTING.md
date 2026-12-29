@@ -160,7 +160,7 @@ static inline double limited_rate(double demand, double content, double time) {
 }
 ```
 
-While the reservoir holds more than `demand * time`, the flow is the demand. Below that the specific rate stays at `1 / time`, so what is left drains on that time. The two meet without a jump. You choose `time` for a physical reason, and it matters: a steady demand that goes on for exactly that long is met in full only by a reservoir that held at least twice what it asks for. Stripping takes the interval, and the law ends like this, from `models/sage16rate/modules/sage16rate_stripping/sage16rate_stripping.c`:
+While the reservoir holds more than `demand * time`, the flow is the demand. Below that the specific rate stays at `1 / time`, so what is left drains on that time. The two meet without a jump. You choose `time` for a physical reason, and it matters: a steady demand on a reservoir that nothing refills is met in full over that time only if the reservoir held at least twice what is asked for. The demand of stripping is not steady: it shrinks as the excess leaves. Stripping takes the interval, and the law ends like this, from `models/sage16rate/modules/sage16rate_stripping/sage16rate_stripping.c`:
 
 ```c
   coefficients[SAGE16RATE_STRIPPING_TRANSFER_STRIPPING] =
@@ -206,7 +206,7 @@ This is a jump set off by a merger or a disc instability, so `sage16rate_quasar_
 
 Some processes depend on the past. In the radio mode the black hole keeps the gas inside a radius hot, and that gas stays hot when the black hole later heats less. So the galaxy needs the largest radius it has ever reached. A law cannot keep that number: it is pure, it writes nothing, and the core calls it at trial states that may be thrown away.
 
-The work is divided instead. A **held property** carries the memory, the law reads it, and a discrete module brings it up to date between the rate phases. The property is an ordinary galaxy property, without a `reservoir:` entry. From `models/sage16rate/model_properties.yaml`, some of its lines left out:
+The work is divided instead. A **held property** carries the memory, the law reads it, and a discrete module brings it up to date before and after the rate phase of each substep. The property is an ordinary galaxy property, without a `reservoir:` entry. From `models/sage16rate/model_properties.yaml`, some of its lines left out:
 
 ```yaml
   - name: Rheat

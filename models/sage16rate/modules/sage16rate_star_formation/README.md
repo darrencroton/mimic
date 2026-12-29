@@ -56,7 +56,7 @@ The top of `sage16rate_star_formation.c` gives every symbol with its unit. The m
 ## Differences from the Parent
 
 - **There is no cap on the cold gas.** The parent scales star formation and reheating down together when a step asks for more cold gas than there is. Here both vanish as the cold gas falls to the critical mass, so they cannot use it up.
-- **Ejection slows when the hot gas runs out.** The parent ejects what the supernovae ask for until the central has no hot gas left. Here what is left when the hot gas runs short drains on the time a wind needs to cross the halo, and no faster.
+- **Ejection slows before the hot gas is gone.** The parent ejects what the supernovae ask for until the central has no hot gas left. Here, once the hot gas could no longer meet a galaxy's demand for the time a wind needs to cross the halo, that galaxy's supernovae eject what is left on that time.
 - **A satellite's ejection is counted on the central's clock.** The parent removes the amount directly in each step, so it needs no ratio of intervals; the amount asked for in an interval is the same.
 - **`RecycleFraction` may not be 1 and `StarFormingDiskFactor` may not be 0.** The parent accepts both.
 
