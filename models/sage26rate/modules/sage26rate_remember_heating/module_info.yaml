@@ -1,0 +1,27 @@
+module:
+  name: sage26rate_remember_heating
+  description: >-
+    Keeps the largest radius that a galaxy's radio mode has kept hot, which sage26rate_cooling holds
+    the cooling back with
+
+  supported_processing_modes: [process_by_galaxy]
+
+  dependencies:
+    properties:
+      # Read by the law of sage26rate_cooling, whose function gives the radius
+      - Mvir                    # for the cold streams, which leave the rest to cool
+      - Rvir
+      - Vvir
+      - HotGas
+      - MetalsHotGas
+      - BlackHoleMass
+      - Rheat                   # read and written
+    parameters: []
+
+  tests:
+    unit: _tests/test_unit_sage26rate_remember_heating.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

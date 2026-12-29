@@ -1,12 +1,13 @@
 /**
  * @file    sage26rate_cooling.h
- * @brief   The cooling law and the quantities it is made of, for the module that records them
+ * @brief   The cooling law and the quantities it is made of, for the modules that use them
  *
- * sage26rate_record_rates writes the cooling rate, the cooling times and the cooling radius of a
- * galaxy as the law has them at the end of the interval, so it calls the functions the law uses.
- * They are defined, with their equations, in sage26rate_cooling.c. They read their arguments and
- * the parameters that sage26rate_cooling_init() loaded, and change nothing, so they need that
- * module in the run.
+ * sage26rate_remember_heating keeps the largest heating radius a galaxy has reached, so it needs
+ * the radius that the law gives. sage26rate_record_rates writes the cooling rate and its parts, the
+ * cooling times and the cooling radius of a galaxy as the law has them at the end of the interval.
+ * The functions are defined, with their equations, in sage26rate_cooling.c. They read their
+ * arguments and what sage26rate_cooling_init() loaded, and change nothing, so they need that module
+ * in the run.
  */
 
 #ifndef SAGE26RATE_COOLING_H
@@ -25,34 +26,27 @@ int sage26rate_cooling_hot_law_runs(const struct Halo *halo);
 /** @brief Whether the law of the CGM runs: there is CGM, and Mvir, Rvir and Vvir are positive */
 int sage26rate_cooling_cgm_law_runs(const struct Halo *halo);
 
-/**
- * @brief x = m_p k T / Lambda(T, Z) at the virial temperature
- * @param gas     Mass of the reservoir (1e10 Msun/h), positive
- * @param metals  Mass of its metals (1e10 Msun/h)
- * @param Vvir    Virial velocity (km/s), positive
- * @param config  Run configuration (units)
- * @return        x in internal density times internal time
- */
-double sage26rate_cooling_x(double gas, double metals, double Vvir,
-                            const struct MimicConfig *config);
-
-/** @brief rcool, the cooling radius of the hot gas (Mpc/h), for its x; needs the hot law to run */
-double sage26rate_cooling_radius(const struct Halo *halo, double x,
-                                 const struct MimicConfig *config);
+/** The law of the hot gas at one state of a galaxy; all 0 where it does not run */
+struct HotGasLaw {
+  double streams;        /**< Hot gas to cold gas in cold streams, specific rate
+                              (1 / internal time); heating does not reduce it */
+  double radiative;      /**< Hot gas to cold gas by radiative cooling, heating included, specific
+                              rate (1 / internal time) */
+  double accretion;      /**< Hot gas to the black hole, specific rate (1 / internal time) */
+  double heating_radius; /**< s, the radius that the present heating supports (Mpc/h); it does not
+                              depend on Rheat */
+  double cooling_radius; /**< rcool (Mpc/h) */
+};
 
 /**
- * @brief c, the specific rate at which the hot gas would cool without heating
- * @param halo          The galaxy's halo; the law of the hot gas must run
- * @param rcool         Cooling radius of the hot gas (Mpc/h)
- * @param redshift      Redshift of the snapshot
- * @param config        Run configuration
- * @param stream_share  Output: the part of c that is the cold streams', from 0 to 1 (may be NULL)
- * @param inner_share   Output: the part of c from inside the cooling radius, likewise (may be NULL)
- * @return              c (1 / internal time)
+ * @brief The law of the hot gas at the state a galaxy is in
+ * @param halo      The galaxy and its halo, with the heating radius Rheat it remembers
+ * @param redshift  Redshift of the snapshot, for the cold streams
+ * @param config    Run configuration (units, cosmology)
+ * @return          The three specific rates and the two radii
  */
-double sage26rate_cooling_unheated_rate(const struct Halo *halo, double rcool, double redshift,
-                                        const struct MimicConfig *config, double *stream_share,
-                                        double *inner_share);
+struct HotGasLaw sage26rate_cooling_hot_gas_law(const struct Halo *halo, double redshift,
+                                                const struct MimicConfig *config);
 
 /** @brief t_cool, the cooling time of the CGM (internal time); needs the CGM's law to run */
 double sage26rate_cooling_cgm_time(const struct Halo *halo, const struct MimicConfig *config);

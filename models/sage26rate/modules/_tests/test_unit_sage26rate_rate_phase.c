@@ -201,7 +201,9 @@ int test_cooling(void) {
   set_test_units(0.73);
   sage26rate_test_append_model_parameter("MShockMsun", "6.0e11");
   sage26rate_test_append_model_parameter("RadioModeEfficiency", "0.08");
+  test_phase_add("before", "sage26rate_remember_heating", PROCESSING_MODE_BY_GALAXY);
   test_phase_add("flows", "sage26rate_cooling", PROCESSING_MODE_RATES);
+  test_phase_add("after", "sage26rate_remember_heating", PROCESSING_MODE_BY_GALAXY);
   TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
   struct RateGroup group;
   rate_group_create(&group, 2, 2);

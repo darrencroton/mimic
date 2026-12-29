@@ -6,7 +6,8 @@ Ram pressure can only strip cold gas a satellite already has, from a disc with a
 a central that has hot or CGM gas. So the module runs in a small pipeline that supplies all three:
 sage26rate_determine_regime, sage26rate_reionization, sage26rate_prepare_infall_budget and
 sage26rate_set_disk_scale_radius in pre_timestep, then sage26rate_infall and sage26rate_cooling in
-the rate phase flows, and the module in galaxy_physics. A central's hot-phase gas cools into its
+the rate phase flows between the two entries of sage26rate_remember_heating that the cooling law
+requires, and the module in galaxy_physics. A central's hot-phase gas cools into its
 disc, and a central that becomes a satellite keeps its disc and its scale radius. The pipeline is
 run on the trees of the simulation package the tier is built for (mini-Millennium has the bound
 below) twice, without the module and with it, and the z = 0 outputs are compared. The stripping
@@ -45,6 +46,7 @@ PRE_TIMESTEP = [
     ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ("sage26rate_set_disk_scale_radius", "process_full_halo"),
 ]
+HEATING_RADIUS = [("sage26rate_remember_heating", "process_by_galaxy")]
 FLOWS = [("sage26rate_infall", "process_rates"), ("sage26rate_cooling", "process_rates")]
 STRIPPING = [("sage26rate_ram_pressure_stripping", "process_by_galaxy")]
 PARAMETERS = {
@@ -60,7 +62,9 @@ def run_config(galaxy_physics):
     return {
         "phase_config": {
             "pre_timestep": PRE_TIMESTEP,
+            "heating_before_flows": HEATING_RADIUS,
             "flows": FLOWS,
+            "heating_after_flows": HEATING_RADIUS,
             "galaxy_physics": galaxy_physics,
             "satellite_mergers": [],
             "post_timestep": [],
@@ -78,8 +82,8 @@ WITH_RUN = run_config(STRIPPING)
 #: of a negative infall budget (sage26rate_infall takes a loss from a FoF central's hot, CGM and
 #: ejected gas), which gas held as cold is not, and the budget rebalances each FoF group's total. So
 #: the sum is not conserved. Measured at z = 0:
-#:   - mini-millennium: the module falls 2.98e-4 short, and a module that deletes the stripped gas
-#:     1.57e-3; 6e-4 is 2.0 times the first and 2.6 times below the second. The sum does not change
+#:   - mini-millennium: the module falls 3.47e-4 short, and a module that deletes the stripped gas
+#:     1.27e-3; 6e-4 is 1.7 times the first and 2.1 times below the second. The sum does not change
 #:     when sage26rate_infall is kept from taking a loss from the hot gas and the CGM, so the
 #:     shortfall is that loss acting on stripped gas.
 GAS_TOLERANCES = {

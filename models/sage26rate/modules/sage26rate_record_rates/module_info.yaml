@@ -21,6 +21,7 @@ module:
       - CGMgas
       - MetalsCGMgas
       - BlackHoleMass
+      - Rheat                     # read, through the law of cooling
       - ColdGas
       - StellarMass
       - BulgeMass

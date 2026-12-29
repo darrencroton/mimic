@@ -311,6 +311,17 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
     sentinels: [0.0]  # Zero without a black hole or cooling hot gas
 
+  - name: Rheat
+    type: double
+    units: Mpc/h
+    description: Heating radius, the largest radius inside which the radio mode has kept the hot gas from cooling
+    notes: Raised by sage26rate_remember_heating before and after the rate phase, and never lowered; read by sage26rate_cooling, where it holds back the radiative cooling and not the cold streams. It is kept across snapshots, through a period in the CGM regime too, and stays with the galaxy when it becomes a satellite
+    output: false
+    init_source: default
+    init_value: 0.0
+    range: [0.0, 10.0]  # Up to the cooling radius, which can exceed the virial radius
+    sentinels: [0.0]  # Zero while the black hole has heated nothing
+
   # =============================================================================
   # ENERGY & FEEDBACK
   # =============================================================================
@@ -639,8 +650,8 @@ galaxy_properties:
   - name: mdot_cool
     type: float
     units: Msun/yr
-    description: The hot gas's part of CoolingRate, heating included, that comes from inside the cooling radius at the end of the interval, in Msun/yr
-    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The hot gas's flux is split between the two terms of its rate without heating, cold streams and the gas inside the cooling radius, in the proportion they have there; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
+    description: The part of CoolingRate that the hot gas gives by radiative cooling, radio-mode heating included, at the end of the interval, in Msun/yr
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. mdot_cool and mdot_stream are the two parts of the hot gas's flux in the law, radiative cooling and cold streams; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: 0.0
@@ -648,8 +659,8 @@ galaxy_properties:
   - name: mdot_stream
     type: float
     units: Msun/yr
-    description: The hot gas's part of CoolingRate, heating included, that comes from the cold streams at the end of the interval, in Msun/yr
-    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. The hot gas's flux is split between the two terms of its rate without heating, cold streams and the gas inside the cooling radius, in the proportion they have there; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
+    description: The part of CoolingRate that the hot gas gives in cold streams, which the radio mode does not reduce, at the end of the interval, in Msun/yr
+    notes: Set by sage26rate_record_rates once per snapshot from the state at the end of the interval, with the functions of the cooling law. mdot_cool and mdot_stream are the two parts of the hot gas's flux in the law, radiative cooling and cold streams; the CGM's flux is in neither. The module converts it to Msun/yr, so no output_convert is declared. It uses the Rvir and Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written columns are calculated again from the catalogue, so the value need not reproduce from them
     output: true
     init_source: default
     init_value: 0.0

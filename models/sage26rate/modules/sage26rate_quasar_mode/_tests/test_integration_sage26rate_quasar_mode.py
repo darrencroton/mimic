@@ -63,11 +63,13 @@ GAS_PHASES = {
         ("sage26rate_determine_regime", "process_full_halo"),
         ("sage26rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "heating_before_flows": [("sage26rate_remember_heating", "process_by_galaxy")],
     "flows": [
         ("sage26rate_infall", "process_rates"),
         ("sage26rate_cooling", "process_rates"),
         ("sage26rate_star_formation", "process_rates"),
     ],
+    "heating_after_flows": [("sage26rate_remember_heating", "process_by_galaxy")],
     "galaxy_physics": [
         ("sage26rate_disk_instability", "process_by_galaxy"),
         ("sage26rate_quasar_mode", "process_by_galaxy"),

@@ -4,22 +4,26 @@
 
 ## The Rate Phase
 
-The run files put these modules in the rate phase `flows`, which runs first in each of ten substeps of fixed length. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used.
+The run files put these modules in the rate phase `flows`, which runs in each of ten substeps of fixed length, before any event. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used.
 
 - [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas, the ejected gas first
 - [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
 - [`sage26rate_stripping`](modules/sage26rate_stripping/README.md): the excess diffuse gas of a Type 1 satellite to the central's
-- [`sage26rate_cooling`](modules/sage26rate_cooling/README.md): a galaxy's hot gas and CGM to its cold gas, and a little of the hot gas to its black hole, whose heat offsets part of the cooling
+- [`sage26rate_cooling`](modules/sage26rate_cooling/README.md): a galaxy's hot gas and CGM to its cold gas, and a little of the hot gas to its black hole, whose heat holds back the radiative cooling and not the cold streams
 - [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md): a galaxy's cold gas to stars, in feedback-free bursts too, and the gas their supernovae reheat and eject
 - [`sage26rate_metal_yield`](modules/sage26rate_metal_yield/README.md): the metals those stars make
 
 A central's diffuse gas is its CGM where its `Regime` is 0 and its hot gas otherwise. The README of each module gives its law and how it differs from `sage26`.
 
-Two small modules sample the star formation histories of the disc: [`sage26rate_note_segment_start`](modules/sage26rate_note_segment_start/README.md) directly before the rate phase and [`sage26rate_sample_disk_history`](modules/sage26rate_sample_disk_history/README.md) directly after it.
+Three small modules stand around the rate phase, each entry in a phase of its own. [`sage26rate_remember_heating`](modules/sage26rate_remember_heating/README.md) comes first and last, and keeps the [heating radius](#the-heating-radius). Two sample the star formation histories of the disc: [`sage26rate_note_segment_start`](modules/sage26rate_note_segment_start/README.md) directly before the rate phase and [`sage26rate_sample_disk_history`](modules/sage26rate_sample_disk_history/README.md) directly after it.
 
 The other modules of the substep are discrete events and run after that, ram-pressure stripping first. No discrete module changes the summed baryons of a FoF group. Those that make metals, or feed them to a black hole, which has no metal reservoir, declare `metals` in `changes_totals` of their `module_info.yaml`. The core stops a run in which a total changes undeclared. It judges a whole pass at once, all the galaxy-by-galaxy modules of a phase or one full-halo module with the consumers of its events, and lets the change through when any module of the pass declares the total, so it does not guard each module.
 
 After the last substep [`sage26rate_record_rates`](modules/sage26rate_record_rates/README.md) turns the masses the laws and the bursts moved into the output rates, and writes the mass loading, the phases of the cold gas and the state of the cooling at the end of the snapshot.
+
+## The Heating Radius
+
+The black hole's accretion of hot gas keeps the gas inside a radius hot. The radius `Rheat` never shrinks, so past heating goes on holding the cooling back. The package follows equations 16 to 20 of Croton et al. (2016), with the cold streams of equations 19, 20 and 23 of Bradley et al. (2026): the heating is measured against the full radiative cooling, the black hole goes on accreting while the radius holds that cooling back, and the cold streams flow whatever the heating. By default `sage26` measures the heating against the whole cooling, streams included, that its radius has already reduced, holds the streams back too, and stops the accretion when the radius holds back all the cooling. Its option `PublishedRadioHeating` 1 gives the physics of this package. The README of [`sage26rate_cooling`](modules/sage26rate_cooling/README.md) gives the equations.
 
 ## The Mass Loading of a Feedback-Free Burst
 
