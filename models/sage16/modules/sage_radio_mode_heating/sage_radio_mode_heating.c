@@ -5,6 +5,10 @@
  * Implements AGN radio-mode feedback that suppresses cooling via black hole
  * accretion and heating. Three accretion modes: empirical, Bondi-Hoyle, cold cloud.
  *
+ * The heating follows SAGE's code by default. With PublishedRadioHeating 1 it follows equations
+ * 16 to 20 of Croton et al. (2016) instead, which measure the heating radius against the full
+ * cooling rate (apply_published_radio_heating).
+ *
  * Reference: Croton et al. (2006, 2016)
  */
 
@@ -29,6 +33,7 @@
 
 static double RADIO_MODE_EFFICIENCY;
 static int AGN_RECIPE_ON;
+static int PUBLISHED_RADIO_HEATING;
 
 // ============================================================================
 // AGN ACCRETION MODE FUNCTIONS
@@ -94,6 +99,17 @@ static double calculate_agn_rate_cold_cloud(const double black_hole_mass, const 
   }
 }
 
+/**
+ * @brief Eddington accretion rate: L_edd = 1.3e38 * M_BH erg/s, divided by the radiative energy
+ *        per unit mass
+ */
+static double calculate_eddington_rate(const double black_hole_mass,
+                                       const struct MimicConfig *run_params) {
+  return (1.3e38 * black_hole_mass * 1e10 / run_params->Hubble_h) /
+         (run_params->UnitEnergy_in_cgs / run_params->UnitTime_in_s) /
+         (0.1 * 9e10); // 0.1 = radiative efficiency, 9e10 = c^2 in (km/s)^2
+}
+
 // ============================================================================
 // HELPER FUNCTIONS
 // ============================================================================
@@ -145,10 +161,7 @@ static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const d
       AGNrate = calculate_agn_rate_empirical(black_hole_mass, mvir, vvir, hot_gas, ctx->params);
     }
 
-    // Eddington limit: L_edd = 1.3e38 * M_BH erg/s
-    EDDrate = (1.3e38 * black_hole_mass * 1e10 / ctx->params->Hubble_h) /
-              (ctx->params->UnitEnergy_in_cgs / ctx->params->UnitTime_in_s) /
-              (0.1 * 9e10); // 0.1 = radiative efficiency, 9e10 = c^2 in (km/s)^2
+    EDDrate = calculate_eddington_rate(black_hole_mass, ctx->params);
 
     // Accretion limited by Eddington rate
     if (AGNrate > EDDrate) {
@@ -199,15 +212,109 @@ static void do_AGN_heating(struct Halo *halo, struct ModuleContext *ctx, const d
   halo->galaxy->CoolingGas = coolingGas;
 }
 
+/**
+ * @brief Whether the galaxy has the four quantities the published heating is formed from
+ */
+static bool has_hot_halo_cooling(const struct Halo *halo) {
+  return halo->galaxy->HotGas > 0.0 && halo->Rvir > 0.0 && halo->Vvir > 0.0 &&
+         halo->galaxy->Rcool > 0.0;
+}
+
+/**
+ * @brief Radio-mode heating as published: Croton et al. (2016), equations 16 to 20
+ *
+ * The heating is measured against the cooling rate of their equation 6, not against the cooling
+ * already reduced by the heating radius, and the radius acts in the substep it is formed in. All
+ * rates are taken from the galaxy as the module receives it:
+ *
+ *   C        = HotGas / t_dyn                           when Rcool > Rvir
+ *            = (HotGas / Rvir) * Rcool / (2 t_dyn)      otherwise
+ *   A        = min(Bondi, Eddington, C / b)
+ *   Rheat    = max(Rheat, Rcool * b A / C)
+ *   accreted = min(A dt, HotGas)
+ *   cooled   = min(HotGas - accreted, C dt * max(0, 1 - Rheat / Rcool)), with the new Rheat
+ *
+ *   HotGas           hot gas mass [1e10 Msun/h]
+ *   Rvir, Rcool      virial radius and cooling radius [Mpc/h]
+ *   Rheat            heating radius, which never shrinks [Mpc/h]
+ *   t_dyn            halo dynamical time Rvir / Vvir, Vvir in km/s [code time, (Mpc/h)/(km/s)]
+ *   C                cooling rate, without the budget's limit to the hot gas [code mass / code
+ * time] b                mass kept hot per mass accreted, (1.34e5 km/s / Vvir)^2 [dimensionless];
+ *                    1.34e5 km/s = sqrt(2 * 0.1) c, for a radiative efficiency of 0.1
+ *   A                black hole accretion rate; RadioModeEfficiency scales the Bondi rate
+ *                    [code mass / code time]
+ *   dt               the galaxy's substep [code time]
+ *   accreted, cooled masses added to the black hole and left in CoolingGas [1e10 Msun/h]
+ *
+ * The limit C / b on A is this package's assumption, not the paper's: heating beyond it would put
+ * Rheat outside Rcool. The limits to the gas available act on the masses only, so Rheat / Rcool
+ * does not depend on dt.
+ */
+static void apply_published_radio_heating(struct Halo *halo, const struct ModuleContext *ctx,
+                                          const double dt) {
+  struct GalaxyData *galaxy = halo->galaxy;
+  const double hot_gas = galaxy->HotGas;
+  const double black_hole_mass = galaxy->BlackHoleMass;
+  const double rcool = galaxy->Rcool;
+  const double vvir = halo->Vvir;
+  const double t_dyn = halo->Rvir / vvir;
+
+  const double cooling_rate =
+      (rcool > halo->Rvir) ? hot_gas / t_dyn : (hot_gas / halo->Rvir) * rcool / (2.0 * t_dyn);
+  const double heating_coeff = (1.34e5 / vvir) * (1.34e5 / vvir);
+
+  double accretion_rate =
+      fmin(calculate_agn_rate_bondi(black_hole_mass, vvir, galaxy->CoolingLambda, ctx->params),
+           calculate_eddington_rate(black_hole_mass, ctx->params));
+  double heating_rate = heating_coeff * accretion_rate;
+  if (heating_rate > cooling_rate) {
+    // Set to C itself, not b * (C / b), so that the ratio below is exactly 1
+    heating_rate = cooling_rate;
+    accretion_rate = cooling_rate / heating_coeff;
+  }
+
+  // Kept in double for the cooling below: the float store may round to either side of Rcool
+  const double rheat = fmax(galaxy->Rheat, rcool * (heating_rate / cooling_rate));
+
+  const double accreted = fmin(accretion_rate * dt, hot_gas);
+  const double cooled =
+      fmin(hot_gas - accreted, cooling_rate * dt * fmax(0.0, 1.0 - rheat / rcool));
+
+  // Accreting the whole of the hot gas takes all its metals, where metallicity * accreted could
+  // round to more than there are
+  const double metals_hot_gas = galaxy->MetalsHotGas;
+  const double metallicity = mimic_get_metallicity(hot_gas, metals_hot_gas);
+  galaxy->BlackHoleMass += accreted;
+  galaxy->HotGas -= accreted;
+  galaxy->MetalsHotGas -= (accreted < hot_gas) ? metallicity * accreted : metals_hot_gas;
+  galaxy->Rheat = rheat;
+  galaxy->Heating += (0.5 * heating_coeff * accreted * vvir * vvir) / halo->dT;
+  galaxy->CoolingGas = cooled;
+}
+
 // ============================================================================
 // MODULE LIFECYCLE FUNCTIONS
 // ============================================================================
 
 int sage_radio_mode_heating_init(void) {
-  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0, 1.0,
-                                    "AGN radio mode heating efficiency");
+  // Optional: absent means 0, SAGE's heating
+  PUBLISHED_RADIO_HEATING = 0;
+  if (model_has_param("PublishedRadioHeating")) {
+    LOAD_AND_VALIDATE_OPTION("PublishedRadioHeating", PUBLISHED_RADIO_HEATING, 1,
+                             "0=SAGE's heating, 1=Croton et al. (2016) equations 16 to 20");
+  }
+
+  // Against the full cooling rate the same efficiency suppresses less, so the range is wider
+  const double max_efficiency = PUBLISHED_RADIO_HEATING ? 10.0 : 1.0;
+  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0,
+                                    max_efficiency, "AGN radio mode heating efficiency");
   LOAD_AND_VALIDATE_OPTION("AGNrecipe", AGN_RECIPE_ON, 3,
                            "0=off, 1=empirical, 2=Bondi, 3=cold cloud");
+  if (PUBLISHED_RADIO_HEATING && AGN_RECIPE_ON != 2) {
+    ERROR_LOG("PublishedRadioHeating = 1 requires AGNrecipe = 2 (Bondi), got AGNrecipe = %d",
+              AGN_RECIPE_ON);
+    return -1;
+  }
 
   /* Placement, checked in every substep phase that holds this module when the partner is
    * configured: the budget, whose cooling values this module reads, before it, and the apply
@@ -244,6 +351,9 @@ int sage_radio_mode_heating_init(void) {
   VERBOSE_LOG("SAGE radio-mode AGN heating module initialized");
   VERBOSE_LOG("  RadioModeEfficiency = %.4f", RADIO_MODE_EFFICIENCY);
   VERBOSE_LOG("  AGNrecipe = %d (0=off, 1=empirical, 2=Bondi, 3=cold cloud)", AGN_RECIPE_ON);
+  VERBOSE_LOG("  PublishedRadioHeating = %d (0=SAGE's heating, 1=Croton et al. (2016) equations 16 "
+              "to 20)",
+              PUBLISHED_RADIO_HEATING);
   return 0;
 }
 
@@ -265,20 +375,33 @@ int sage_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *halo
     return 0;
   }
 
-  // Only apply AGN heating if cooling is occurring and AGN is enabled
-  // (SAGE parity: cooling_recipe gates do_AGN_heating on coolingGas > 0.0)
-  if (halo->galaxy->CoolingGas > 0.0 && AGN_RECIPE_ON > 0) {
-    dt_status = mimic_object_substep_dt(halo, ctx, &dt_obj);
-    if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+  if (PUBLISHED_RADIO_HEATING) {
+    // Without hot gas, a halo or a cooling radius nothing is accreted or cooled; Rheat is kept
+    if (!has_hot_halo_cooling(halo)) {
+      halo->galaxy->CoolingGas = 0.0;
       return 0;
     }
-    if (dt_status != MIMIC_OBJECT_TIME_OK) {
-      ERROR_LOG(
-          "Invalid radio-mode dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, status=%s)",
-          halo->HaloNr, halo->SnapNum, halo->dT, (ctx != NULL) ? ctx->num_substeps : -1,
-          mimic_object_time_status_str(dt_status));
-      return -1;
-    }
+  } else if (!(halo->galaxy->CoolingGas > 0.0 && AGN_RECIPE_ON > 0)) {
+    // Only apply AGN heating if cooling is occurring and AGN is enabled
+    // (SAGE parity: cooling_recipe gates do_AGN_heating on coolingGas > 0.0)
+    return 0;
+  }
+
+  dt_status = mimic_object_substep_dt(halo, ctx, &dt_obj);
+  if (dt_status == MIMIC_OBJECT_TIME_SKIP_INITIAL) {
+    return 0;
+  }
+  if (dt_status != MIMIC_OBJECT_TIME_OK) {
+    ERROR_LOG(
+        "Invalid radio-mode dt for halo %lld (SnapNum=%d, dT=%.3e, num_substeps=%d, status=%s)",
+        halo->HaloNr, halo->SnapNum, halo->dT, (ctx != NULL) ? ctx->num_substeps : -1,
+        mimic_object_time_status_str(dt_status));
+    return -1;
+  }
+
+  if (PUBLISHED_RADIO_HEATING) {
+    apply_published_radio_heating(halo, ctx, dt_obj);
+  } else {
     do_AGN_heating(halo, ctx, dt_obj);
   }
 

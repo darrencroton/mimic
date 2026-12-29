@@ -17,6 +17,14 @@
  *     (partial, complete, held ratchet), the efficiency, AGNrecipe 0 and the zero cooling, hot gas
  *     and black hole guards, each asserting the black hole, hot pair, cooling mass, Rheat and
  *     Heating
+ *   - test_published_heating_rows: PublishedRadioHeating 1 on hand-worked cases at three substep
+ *     lengths, each asserting the gas cooled, Rheat, the black hole, the hot pair and Heating
+ *   - test_published_heating_needs_all_four_quantities: HotGas, Rvir, Vvir and Rcool each at 0
+ *   - test_steady_heating_radius: over 1000 calls the published radius stays, the default one grows
+ *   - test_published_heating_long_substep: C dt above the hot gas limits the masses, not Rheat
+ *   - test_published_heating_time_and_type_rules: orphans, the first snapshot, an invalid interval
+ *   - test_published_heating_parameter_rules: accepted values and refusals by name
+ *   - test_published_heating_zero_is_the_default: 0 and an absent key agree bit for bit
  *   - test_orphan_galaxy_processed: Type 2 galaxies are processed like centrals (SAGE parity)
  *   - test_module_initialization: module_system_init accepts the module's placement
  *
@@ -48,6 +56,7 @@ extern int AGN_RECIPE_ON;
 extern int sage_radio_mode_heating_init(void);
 extern int sage_radio_mode_heating_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
 extern int sage_radio_mode_heating_cleanup(void);
+extern int sage_apply_cooling_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
 
 // ============================================================================
 // TEST FIXTURES
@@ -414,6 +423,429 @@ int test_radio_accretion_rows(void) {
 }
 
 // ============================================================================
+// THE PUBLISHED HEATING (PublishedRadioHeating 1)
+// ============================================================================
+
+/**
+ * @brief Set the three parameters the module reads and initialise it
+ *
+ * @param   published   PublishedRadioHeating as written in a run file, NULL to leave the key out
+ * @param   efficiency  RadioModeEfficiency
+ * @param   recipe      AGNrecipe
+ * @return  what the module's init() returns
+ */
+static int init_with_published(const char *published, double efficiency, int recipe) {
+  reset_config();
+  setup_test_parameters(efficiency, recipe);
+  if (published != NULL) {
+    const int idx = MimicConfig.NumModelParams++;
+    snprintf(MimicConfig.ModelParams[idx].param_name, MAX_STRING_LEN, "PublishedRadioHeating");
+    snprintf(MimicConfig.ModelParams[idx].value, MAX_STRING_LEN, "%s", published);
+  }
+  return sage_radio_mode_heating_init();
+}
+
+/* The halo of the published-heating tests, in numbers a float holds exactly: Rvir 0.25 and Vvir 200
+ * give t_dyn = 1.25e-3, HotGas 10 with Rcool 0.0625 gives C = (10 / 0.25) 0.0625 / 2.5e-3 = 1000,
+ * and b = (1.34e5 / 200)^2 = 448900. With the tests' units the Bondi rate at Vvir 200 is
+ * 12.06404962 BH eff (1e-28 / Lambda) and the Eddington rate 30.69686931 BH, so at the black hole
+ * mass 2^-13 the heating b A / C is 0.6610781095 (1e-28 / Lambda) eff by Bondi and 1.682 by
+ * Eddington */
+#define PUB_RVIR 0.25
+#define PUB_VVIR 200.0
+#define PUB_HOT_GAS 10.0
+#define PUB_RCOOL 0.0625
+#define PUB_B 448900.0
+#define PUB_BLACK_HOLE (1.0 / 8192.0)
+#define PUB_LAMBDA_QUARTER 2.644312438e-28 /* b A / C = 0.25 at C = 1000 and efficiency 1 */
+
+/** @brief The halo above over an interval dT cut into num_substeps substeps */
+static void setup_published_galaxy(struct Halo *halo, struct GalaxyData *gal,
+                                   struct ModuleContext *ctx, double black_hole_mass, double rcool,
+                                   double rheat, double lambda, double dT, int num_substeps) {
+  setup_test_galaxy(halo, gal, 100.0, PUB_VVIR, PUB_RVIR, PUB_HOT_GAS, black_hole_mass, 1.0, rcool,
+                    rheat);
+  gal->Rcool = rcool; /* a double property: the fixture's float cast is undone */
+  gal->CoolingLambda = lambda;
+  halo->dT = dT;
+  setup_test_context(ctx, dT / num_substeps);
+  ctx->num_substeps = num_substeps;
+}
+
+/**
+ * @brief One case of the published heating, asserted at three substep lengths
+ *
+ * With C the cooling rate and f = b A / C the heating as a fraction of it, both worked by hand from
+ * the row's inputs, a substep dt must give accreted = f C dt / b, cooled = kept C dt with
+ * kept = max(0, 1 - Rheat / Rcool) at the new Rheat, and Heating = 0.5 f C dt Vvir^2 / dT.
+ */
+struct published_row {
+  const char *name;
+  /* the call */
+  double efficiency; /**< RadioModeEfficiency */
+  double black_hole_mass;
+  double rcool;
+  double rheat;
+  double lambda; /**< the carried cooling function, which sets the Bondi rate */
+  /* the galaxy afterwards */
+  double cooling_rate;  /**< C */
+  double heating_ratio; /**< f */
+  double rheat_after;
+  double kept; /**< the fraction of C dt left in CoolingGas */
+};
+
+/**
+ * @test    test_published_heating_rows
+ * @brief   The published heating on hand-worked cases, each at three substep lengths
+ *
+ * Validates: the cooling rate in both regimes, the Bondi and Eddington rates and the limit C / b,
+ *            the heating radius (raised, held, equal to and beyond Rcool), and the masses and
+ *            energy that follow from them
+ */
+int test_published_heating_rows(void) {
+  static const struct published_row rows[] = {
+      /* Heating at a quarter of the cooling: Rheat = 0.25 Rcool, three quarters still cools */
+      {"heating_below_cooling", 1.0, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, PUB_LAMBDA_QUARTER, 1000.0,
+       0.25, 0.015625, 0.75},
+      /* An efficiency above 1, with Lambda doubled: the same rate */
+      {"efficiency_two", 2.0, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, 2.0 * PUB_LAMBDA_QUARTER, 1000.0,
+       0.25, 0.015625, 0.75},
+      /* The earlier radius, half of Rcool, is held and halves the cooling; the black hole still
+       * accretes at the present rate */
+      {"earlier_radius_larger", 1.0, PUB_BLACK_HOLE, PUB_RCOOL, 0.03125, PUB_LAMBDA_QUARTER, 1000.0,
+       0.25, 0.03125, 0.5},
+      /* The present radius replaces an earlier one of Rcool / 8, which has no other effect */
+      {"present_radius_larger", 1.0, PUB_BLACK_HOLE, PUB_RCOOL, 0.0078125, PUB_LAMBDA_QUARTER,
+       1000.0, 0.25, 0.015625, 0.75},
+      /* Bondi (6.61 C / b) and Eddington (1.50 and 1.75 C / b) both above the limit C / b: f is
+       * exactly 1. The float Rheat rounds to above the double Rcool 0.07 and to below 0.06; C is
+       * 40 Rcool / 2.5e-3 */
+      {"heating_above_cooling_rounded_up", 1.0, PUB_BLACK_HOLE, 0.07, 0.0, 1.0e-29, 1120.0, 1.0,
+       0.07, 0.0},
+      {"heating_above_cooling_rounded_down", 1.0, PUB_BLACK_HOLE, 0.06, 0.0, 1.0e-29, 960.0, 1.0,
+       0.06, 0.0},
+      /* An earlier radius beyond Rcool stops the cooling and is kept */
+      {"earlier_radius_beyond_rcool", 1.0, PUB_BLACK_HOLE, PUB_RCOOL, 0.125, PUB_LAMBDA_QUARTER,
+       1000.0, 0.25, 0.125, 0.0},
+      /* No black hole: no heating, and an earlier radius of Rcool / 4 acts alone */
+      {"no_black_hole", 1.0, 0.0, PUB_RCOOL, 0.015625, PUB_LAMBDA_QUARTER, 1000.0, 0.0, 0.015625,
+       0.75},
+      /* Rcool = 2 Rvir: C = HotGas / t_dyn = 8000, and Bondi at an eighth of it */
+      {"rcool_above_rvir", 1.0, PUB_BLACK_HOLE, 0.5, 0.0, 6.610781095e-29, 8000.0, 0.125, 0.0625,
+       0.875},
+      /* A black hole of 2^-16, whose Bondi rate (0.826 C / b) is above its Eddington rate */
+      {"eddington_limit", 1.0, 1.0 / 65536.0, PUB_RCOOL, 0.0, 1.0e-29, 1000.0, 0.2102634374,
+       0.01314146484, 0.7897365626},
+  };
+  static const int substeps[] = {10, 100, 1000};
+  const double dT = 0.01;
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const struct published_row *r = &rows[k];
+    TEST_ASSERT(init_with_published("1", r->efficiency, 2) == 0, "init must accept the row");
+
+    for (size_t n = 0; n < sizeof(substeps) / sizeof(substeps[0]); n++) {
+      const double dt = dT / substeps[n];
+      struct Halo halo;
+      struct GalaxyData gal;
+      struct ModuleContext ctx;
+      setup_published_galaxy(&halo, &gal, &ctx, r->black_hole_mass, r->rcool, r->rheat, r->lambda,
+                             dT, substeps[n]);
+      const double metals0 = gal.MetalsHotGas;
+      ROW_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0, r, "process succeeds");
+
+      const double heated = r->heating_ratio * r->cooling_rate * dt;
+      const double accreted = heated / PUB_B;
+      const double cooled = r->kept * r->cooling_rate * dt;
+      const double heating = 0.5 * heated * PUB_VVIR * PUB_VVIR / dT;
+
+      /* The literals carry ten digits; the reservoirs are floats, held to one float step. A cooled
+       * mass or a Heating of 0 is exact */
+      ROW_ASSERT(fabs(gal.CoolingGas - cooled) <= 1.0e-8 * cooled, r, "gas cooled");
+      ROW_ASSERT(gal.Rheat == (float)r->rheat_after, r, "heating radius");
+      ROW_ASSERT(fabs((gal.BlackHoleMass - r->black_hole_mass) - accreted) <=
+                     FLT_EPSILON * (r->black_hole_mass + accreted),
+                 r, "black hole growth");
+      ROW_ASSERT(fabs(gal.HotGas - (PUB_HOT_GAS - accreted)) <= FLT_EPSILON * PUB_HOT_GAS, r,
+                 "hot gas drawn");
+      ROW_ASSERT(fabs(gal.MetalsHotGas - metals0 * (1.0 - accreted / PUB_HOT_GAS)) <=
+                     FLT_EPSILON * metals0,
+                 r, "hot gas metals drawn at its metallicity");
+      ROW_ASSERT(fabs(gal.Heating - heating) <= 1.0e-8 * heating, r, "Heating energy");
+    }
+    sage_radio_mode_heating_cleanup();
+  }
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_needs_all_four_quantities
+ * @brief   With HotGas, Rvir, Vvir or Rcool at 0, nothing is accreted or cooled and Rheat is kept
+ *
+ * Validates: each guard on its own, at two substep lengths, with the cooling budget set to 1 so
+ *            that it must be cleared
+ */
+int test_published_heating_needs_all_four_quantities(void) {
+  static const struct {
+    const char *name;
+  } rows[] = {{"HotGas 0"}, {"Rvir 0"}, {"Vvir 0"}, {"Rcool 0"}};
+  static const int substeps[] = {1, 100};
+
+  init_memory_system(0);
+  TEST_ASSERT(init_with_published("1", 1.0, 2) == 0, "init must accept the parameters");
+  for (size_t k = 0; k < 4; k++) {
+    for (size_t n = 0; n < 2; n++) {
+      struct Halo halo;
+      struct GalaxyData gal;
+      struct ModuleContext ctx;
+      setup_published_galaxy(&halo, &gal, &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.015625,
+                             PUB_LAMBDA_QUARTER, 0.01, substeps[n]);
+      gal.HotGas = k == 0 ? 0.0f : gal.HotGas;
+      halo.Rvir = k == 1 ? 0.0 : halo.Rvir;
+      halo.Vvir = k == 2 ? 0.0 : halo.Vvir;
+      gal.Rcool = k == 3 ? 0.0 : gal.Rcool;
+
+      struct GalaxyData expected = gal;
+      expected.CoolingGas = 0.0;
+      ROW_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0, &rows[k],
+                 "process succeeds");
+      ROW_ASSERT(memcmp(&gal, &expected, sizeof(gal)) == 0, &rows[k],
+                 "only CoolingGas may change, to 0");
+    }
+  }
+  sage_radio_mode_heating_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @brief Call the module 1000 times on one galaxy, restored before each call except for Rheat
+ *
+ * @param   first   Output: Rheat after the first call
+ * @return  Rheat after the last call
+ */
+static float rheat_after_1000_calls(float *first) {
+  struct Halo halo;
+  struct GalaxyData gal;
+  struct ModuleContext ctx;
+  /* Heating at 0.3 of the cooling, in a budget of C dt = 1000 * 1e-3 = 1 */
+  setup_published_galaxy(&halo, &gal, &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, 2.203593698e-28, 0.01,
+                         10);
+  const struct GalaxyData initial = gal;
+  for (int call = 0; call < 1000; call++) {
+    const float rheat = gal.Rheat;
+    gal = initial;
+    gal.Rheat = rheat;
+    if (sage_radio_mode_heating_process(&ctx, &halo, 1) != 0) {
+      return -1.0f;
+    }
+    if (call == 0) {
+      *first = gal.Rheat;
+    }
+  }
+  return gal.Rheat;
+}
+
+/**
+ * @test    test_steady_heating_radius
+ * @brief   Under steady heating the published radius is reached in one call and stays
+ *
+ * Validates: Rheat = 0.3 Rcool after the first and after the 1000th call with PublishedRadioHeating
+ *            1; without it the first call gives the same radius, and the radius then grows until it
+ *            reaches Rcool, since each call measures the heating against the cooling already
+ * reduced
+ */
+int test_steady_heating_radius(void) {
+  float first = 0.0f;
+  init_memory_system(0);
+
+  TEST_ASSERT(init_with_published("1", 1.0, 2) == 0, "init must accept the parameters");
+  float last = rheat_after_1000_calls(&first);
+  TEST_ASSERT(first == 0.01875f, "The published radius is 0.3 Rcool after one call");
+  TEST_ASSERT(last == first, "The published radius must not move under steady heating");
+
+  TEST_ASSERT(init_with_published(NULL, 1.0, 2) == 0, "init must accept the default");
+  last = rheat_after_1000_calls(&first);
+  TEST_ASSERT(first == 0.01875f, "The default radius is 0.3 Rcool after one call");
+  TEST_ASSERT(last == (float)PUB_RCOOL, "The default radius grows to Rcool under steady heating");
+
+  sage_radio_mode_heating_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_long_substep
+ * @brief   A substep whose C dt exceeds the hot gas limits the masses, never the heating radius
+ *
+ * Validates: with heating at 0.25 of the cooling, Rheat = 0.25 Rcool whatever dt; the cooled mass
+ * is the hot gas left by the accretion; and after sage_apply_cooling no reservoir is negative and
+ * hot gas, cold gas and black hole keep their sum to 1e-6
+ */
+int test_published_heating_long_substep(void) {
+  /* C dt = 20, 1e3, 1e6 and 1e8 against a hot gas of 10; the accretion 250 dt / 448900 takes 0.557
+   * of it at dt = 1e3 and would take 55.7 at 1e5 */
+  static const struct {
+    const char *name;
+    double dt;
+    double accreted;
+  } rows[] = {{"dt 0.02", 0.02, 1.113833816e-5},
+              {"dt 1", 1.0, 5.569169080e-4},
+              {"dt 1e3", 1.0e3, 0.5569169080},
+              {"dt 1e5", 1.0e5, 10.0}};
+
+  init_memory_system(0);
+  TEST_ASSERT(init_with_published("1", 1.0, 2) == 0, "init must accept the parameters");
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    struct Halo halo;
+    struct GalaxyData gal;
+    struct ModuleContext ctx;
+    setup_published_galaxy(&halo, &gal, &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, PUB_LAMBDA_QUARTER,
+                           rows[k].dt, 1);
+    gal.ColdGas = 1.0f;
+    gal.MetalsColdGas = 0.02f;
+    const double gas0 = (double)gal.HotGas + gal.ColdGas + gal.BlackHoleMass;
+
+    ROW_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0, &rows[k], "process succeeds");
+    ROW_ASSERT(gal.Rheat == 0.015625f, &rows[k], "Rheat must not depend on dt");
+    ROW_ASSERT(fabs((gal.BlackHoleMass - PUB_BLACK_HOLE) - rows[k].accreted) <=
+                   FLT_EPSILON * (PUB_BLACK_HOLE + rows[k].accreted),
+               &rows[k], "black hole growth");
+    ROW_ASSERT(fabs(gal.CoolingGas - (PUB_HOT_GAS - rows[k].accreted)) <= 1.0e-8 * PUB_HOT_GAS,
+               &rows[k], "the cooled mass is the hot gas the accretion leaves");
+
+    ROW_ASSERT(sage_apply_cooling_process(&ctx, &halo, 1) == 0, &rows[k], "cooling is applied");
+    ROW_ASSERT(gal.HotGas >= 0.0f && gal.MetalsHotGas >= 0.0f && gal.ColdGas >= 0.0f &&
+                   gal.MetalsColdGas >= 0.0f && gal.BlackHoleMass >= 0.0f && gal.CoolingGas >= 0.0,
+               &rows[k], "no reservoir may be negative");
+    const double gas1 = (double)gal.HotGas + gal.ColdGas + gal.BlackHoleMass;
+    ROW_ASSERT(fabs(gas1 - gas0) <= 1.0e-6 * gas0, &rows[k], "gas must be conserved");
+  }
+  sage_radio_mode_heating_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_time_and_type_rules
+ * @brief   The published heating treats orphans and object time as the default heating does
+ *
+ * Validates: a Type 2 with Mvir 0 is heated as a central is; a galaxy of the first snapshot
+ *            (SnapNum < 0, dT <= 0) is left alone; any other dT <= 0 is an error
+ */
+int test_published_heating_time_and_type_rules(void) {
+  struct Halo halo;
+  struct GalaxyData gal, central, before;
+  struct ModuleContext ctx;
+
+  init_memory_system(0);
+  TEST_ASSERT(init_with_published("1", 1.0, 2) == 0, "init must accept the parameters");
+
+  setup_published_galaxy(&halo, &central, &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, PUB_LAMBDA_QUARTER,
+                         0.01, 10);
+  TEST_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0, "A central is processed");
+  setup_published_galaxy(&halo, &gal, &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, PUB_LAMBDA_QUARTER,
+                         0.01, 10);
+  halo.Type = 2;
+  halo.Mvir = 0.0;
+  TEST_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0, "An orphan is processed");
+  TEST_ASSERT(gal.Rheat > 0.0f && memcmp(&gal, &central, sizeof(gal)) == 0,
+              "An orphan must be heated as a central is");
+
+  setup_published_galaxy(&halo, &gal, &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.0, PUB_LAMBDA_QUARTER,
+                         -1.0, 10);
+  halo.SnapNum = -1;
+  before = gal;
+  TEST_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0,
+              "A first-snapshot galaxy is accepted");
+  TEST_ASSERT(memcmp(&gal, &before, sizeof(gal)) == 0, "A first-snapshot galaxy is left alone");
+
+  halo.SnapNum = 63;
+  TEST_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == -1,
+              "A later galaxy without an interval is an error");
+
+  sage_radio_mode_heating_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_parameter_rules
+ * @brief   The values PublishedRadioHeating takes, the recipe it needs and the efficiency's range
+ *
+ * Validates: each refusal names its parameter, and each accepted edge initialises the module
+ */
+int test_published_heating_parameter_rules(void) {
+  static const struct {
+    const char *name;
+    const char *published; /* NULL leaves the key out */
+    double efficiency;
+    int recipe;
+    const char *refused; /* the parameter the error names; NULL when init must succeed */
+  } rows[] = {
+      {"absent", NULL, 1.0, 1, NULL},
+      {"0", "0", 1.0, 3, NULL},
+      {"1", "1", 0.0, 2, NULL},
+      {"1, efficiency 2", "1", 2.0, 2, NULL},
+      {"1, efficiency 10", "1", 10.0, 2, NULL},
+      {"2", "2", 0.08, 2, "PublishedRadioHeating = 2"},
+      {"-1", "-1", 0.08, 2, "PublishedRadioHeating = -1"},
+      {"1, recipe 0", "1", 0.08, 0, "AGNrecipe = 0"},
+      {"1, recipe 1", "1", 0.08, 1, "AGNrecipe = 1"},
+      {"1, recipe 3", "1", 0.08, 3, "AGNrecipe = 3"},
+      {"absent, efficiency above 1", NULL, 1.001, 2, "RadioModeEfficiency = 1.001"},
+      {"0, efficiency above 1", "0", 1.001, 2, "RadioModeEfficiency = 1.001"},
+      {"1, efficiency above 10", "1", 10.001, 2, "RadioModeEfficiency = 10.001"},
+      {"1, efficiency below 0", "1", -0.001, 2, "RadioModeEfficiency = -0.001"},
+  };
+
+  init_memory_system(0);
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    FILE *capture = tmpfile();
+    TEST_ASSERT(capture != NULL, "a temporary file captures the log");
+    FILE *old_out = set_log_output(capture);
+    const int status = init_with_published(rows[k].published, rows[k].efficiency, rows[k].recipe);
+    set_log_output(old_out);
+    const char *log = read_captured_log(capture);
+    fclose(capture);
+
+    ROW_ASSERT(status == (rows[k].refused != NULL ? -1 : 0), &rows[k], "init's return value");
+    ROW_ASSERT(rows[k].refused == NULL || strstr(log, rows[k].refused) != NULL, &rows[k],
+               "the error must name the parameter and its value");
+  }
+  sage_radio_mode_heating_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_zero_is_the_default
+ * @brief   PublishedRadioHeating 0 leaves the galaxy that leaving the key out does, bit for bit
+ */
+int test_published_heating_zero_is_the_default(void) {
+  struct GalaxyData gal[2];
+  static const char *const published[] = {NULL, "0"};
+
+  init_memory_system(0);
+  for (int k = 0; k < 2; k++) {
+    struct Halo halo;
+    struct ModuleContext ctx;
+    TEST_ASSERT(init_with_published(published[k], 1.0, 2) == 0, "init must accept the value");
+    setup_published_galaxy(&halo, &gal[k], &ctx, PUB_BLACK_HOLE, PUB_RCOOL, 0.0078125,
+                           PUB_LAMBDA_QUARTER, 0.01, 10);
+    TEST_ASSERT(sage_radio_mode_heating_process(&ctx, &halo, 1) == 0, "process succeeds");
+  }
+  TEST_ASSERT(gal[0].Heating > 0.0 && memcmp(&gal[0], &gal[1], sizeof(gal[0])) == 0,
+              "0 and an absent key must give one galaxy");
+
+  sage_radio_mode_heating_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+// ============================================================================
 // EDGE CASE TESTS
 // ============================================================================
 
@@ -528,6 +960,15 @@ int main(void) {
   TEST_RUN(test_cold_cloud_agn_rate_below_threshold);
   TEST_RUN(test_eddington_limit);
   TEST_RUN(test_radio_accretion_rows);
+
+  /* Run the published heating's tests */
+  TEST_RUN(test_published_heating_rows);
+  TEST_RUN(test_published_heating_needs_all_four_quantities);
+  TEST_RUN(test_steady_heating_radius);
+  TEST_RUN(test_published_heating_long_substep);
+  TEST_RUN(test_published_heating_time_and_type_rules);
+  TEST_RUN(test_published_heating_parameter_rules);
+  TEST_RUN(test_published_heating_zero_is_the_default);
 
   /* Run edge case tests */
   TEST_RUN(test_orphan_galaxy_processed);
