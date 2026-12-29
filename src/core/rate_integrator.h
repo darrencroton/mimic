@@ -67,10 +67,12 @@
  * (no such entry: no cap). The step is capped at sigma * C / K_max before the
  * first stage, and an attempt is rejected when step * K_max at any stage
  * exceeds C or when any stage or final entry is below zero (or not a number).
- * No law is evaluated at such a state and nothing is clamped. After a
- * positivity rejection the step is the smaller of half the step and sigma * C
- * over the largest K_max seen. K_max also feeds the step statistics under the
- * implicit scheme, which has no cap.
+ * No law is evaluated at such a state and nothing is clamped. Under either
+ * scheme an adaptive step that takes a tracer above its parent is a positivity
+ * rejection too ("Tracer bound"). After a positivity rejection the step is the
+ * smaller of half the step and, under the explicit scheme, sigma * C over the
+ * largest K_max seen. K_max also feeds the step statistics under the implicit
+ * scheme, which has no cap.
  *
  * Error control. Weight w_i = absolute_tolerance * S_i + relative_tolerance *
  * max(|x_i| at step start, |x_i| at the trial end), where S_i is the largest of
@@ -83,9 +85,10 @@
  * fraction of its row's total is held to that absolute accuracy, not to the
  * relative tolerance. err is the largest |e_i| / w_i, a zero error contributing
  * 0 and a zero weight under a non-zero error, or a NaN, contributing +infinity;
- * a step is accepted when err <= 1. Under the explicit scheme e is the embedded
- * (b - bhat) estimate and the next step is the step times 0.9 * err^(-1/3),
- * clamped to [0.2, 5], with no growth on a step that follows a rejection.
+ * a step is accepted when err <= 1 and no tracer breaks its bound ("Tracer
+ * bound"). Under the explicit scheme e is the embedded (b - bhat) estimate and
+ * the next step is the step times 0.9 * err^(-1/3), clamped to [0.2, 5], with no
+ * growth on a step that follows a rejection.
  *
  * Starting step and landing. Every segment starts with a step of min(1,
  * cap(x0)) under the explicit scheme, cap(x0) being the positivity cap sigma *
@@ -149,27 +152,44 @@
  * steps and are summed per total once at segment end, in entry order, so the
  * rounding of the per-total amounts stays inside the closure tolerance however
  * many external fluxes a total has; the segment then fails with
- * RATE_CAUSE_LEDGER when a total does not close (rate_check_closure()). It then
- * fails with RATE_CAUSE_TRACER_BOUND when a tracer z of parent p ends with
- * z - p > e0 + 8u (L + 2) N_acc (Theta_p + e0), u = 2^-53, where e0 = max(0,
- * z - p) at the segment start and Theta_p, the parent's gross throughput, is
- * p's segment-start content plus the inflow amounts into p over the accepted
- * steps (accumulated per entry, like the external amounts). The bound limits
- * the growth of a tracer's excess over its parent, not its level: a tracer a
- * rounding error above its parent at the segment start (a residue a discrete
- * phase left) passes a segment that does not add to that excess, and a segment
- * that takes no step (N_acc = 0) passes its unchanged state. The scheme
- * preserves the bound when every inflow to a tracer is matched by a parent
- * inflow at least as large; a source or slaved source into the tracer can
- * break that premise in the exact solution, so a tracer with sources of its
- * own that overtakes its parent fails, and the failure's detail says whether
- * the tracer has sources of its own. L is the largest number of inflow plus
- * outflow terms on one entry; under the implicit scheme it is at least the
- * number of reservoir and tracer entries on one row (one galaxy's block), which
- * covers the block solve's rounding. L is a maximum over the whole component,
- * so a central receiving or giving one transfer per satellite has an L of about
- * the satellite count, and the closure tolerance of every total in that component
- * grows, and its sensitivity to an imbalance falls, in proportion.
+ * RATE_CAUSE_LEDGER when a total does not close (rate_check_closure()), and
+ * then with RATE_CAUSE_TRACER_BOUND when a tracer breaks the tracer bound,
+ * below, over the whole segment. In both checks L is the largest number of
+ * inflow plus outflow terms on one entry; under the implicit scheme it is at
+ * least the number of reservoir and tracer entries on one row (the row's
+ * blocks), which covers the block solve's rounding. L is a maximum over the whole
+ * component, so a central receiving or giving one transfer per satellite has an L
+ * of about the satellite count, and the closure tolerance of every total in that
+ * component grows, and its sensitivity to an imbalance falls, in proportion.
+ *
+ * Tracer bound. Over N accepted steps a tracer z of parent p may end with z - p
+ * at most e0 + 8u (L + 2) N (Theta_p + e0), u = 2^-53, where e0 = max(0, z - p)
+ * at their start and Theta_p, the parent's gross throughput, is p's content at
+ * their start plus the inflow amounts into p over them (accumulated per entry,
+ * like the external amounts). The bound limits the growth of a tracer's excess
+ * over its parent, not its level: a tracer a rounding error above its parent at
+ * the start (a residue a discrete phase left) passes steps that do not add to
+ * that excess, and a segment that takes no step passes its unchanged state.
+ *   An adaptive step is held to the bound on its own, N = 1: one that would
+ * otherwise be accepted is a positivity rejection when it breaks it, and a
+ * shorter step is tried, so a tracer that only a too long step takes past its
+ * parent does not fail the segment. The segment is held to it at its end, over
+ * all its accepted steps; a fixed step cannot be retried, so under fixed steps
+ * that is the only check.
+ *   The schemes preserve the bound when every inflow to a tracer is matched by a
+ * parent inflow at least as large; a source or slaved source into the tracer can
+ * break that premise in the exact solution. No step is then short enough, and the
+ * retries end at the minimum step, at the rejection budget or, for a law that
+ * takes the tracer past its parent so slowly that short steps stay within the
+ * bound, at the step budget. Each is reported as RATE_CAUSE_TRACER_BOUND, at the
+ * tau and with the step that could not be taken, when the latest rejection was a
+ * tracer's and no accepted step since has left that tracer at or below its
+ * parent; otherwise the cause is the budget's or the minimum step's own. So an
+ * adaptive segment also fails when a tracer would pass its parent within it and
+ * fall back by its end. Each step is allowed its own rounding error, so a law that
+ * takes a tracer past its parent by no more than the accepted steps' rounding
+ * together succeeds. The failure's detail says whether the tracer has sources of
+ * its own.
  *
  * Fixed steps. With settings.fixed_steps = n > 0 the segment is n equal steps
  * with the controller off and no error estimate, under either scheme. The
@@ -315,8 +335,7 @@ enum RateRejection { RATE_REJECTION_NONE, RATE_REJECTION_POSITIVITY, RATE_REJECT
  * committed amount, in the component's flux order, after an accepted step (zero
  * for a flux whose two ends are one entry, which moves nothing), and NULL after
  * a rejection. Both are valid only during the call. `error_norm` and
- * `min_weight` are negative when the attempt ended before its error estimate (a
- * positivity rejection, or any fixed step).
+ * `min_weight` are negative for a positivity rejection and for any fixed step.
  */
 struct RateAttempt {
   double tau;  /* segment time at the step start */
@@ -351,7 +370,7 @@ enum RateCause {
                                   or any rejection of a fixed step */
   RATE_CAUSE_STEP_UNDERFLOW,   /* the step fell below the minimum step, 2^-46 */
   RATE_CAUSE_LEDGER,           /* a conserved total failed the segment closure */
-  RATE_CAUSE_TRACER_BOUND      /* a tracer ended above its parent beyond the rounding bound */
+  RATE_CAUSE_TRACER_BOUND      /* a tracer went above its parent beyond the rounding bound */
 };
 
 /**
@@ -375,6 +394,8 @@ enum RateCause {
  *   - a rejection because an entry went below zero (under the implicit scheme,
  *     a solved entry that is not finite and non-negative): the first such entry
  *     in entry order and its outflow with the largest amount there;
+ *   - a rejection because a tracer broke its bound: the tracer and its first
+ *     source or slaved source, as for tracer_bound;
  *   - an attempt whose error estimate ran with a non-zero error: the entry with
  *     the largest weighted error and its flux, outflow or inflow, with the
  *     largest error amount (outflows first, canonical order, on ties);
@@ -388,7 +409,8 @@ enum RateCause {
  * - ledger: `total` names the total and both are -1.
  * - tracer_bound: the first failing tracer in entry order, its total, and its
  *   first source or slaved source in canonical order (-1 when it has none);
- *   `detail` says whether the tracer has sources of its own.
+ *   `detail` says whether the tracer has sources of its own. `tau` and `step` are
+ *   those of the step that could not be taken, or 1 and 0 at the segment end.
  */
 struct RateFailure {
   enum RateCause cause;
