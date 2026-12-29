@@ -49,12 +49,14 @@ SUPPLY_PHASES = {
         ("sage16rate_reionization", "process_full_halo"),
         ("sage16rate_prepare_infall_budget", "process_full_halo"),
     ],
+    "heating_before_flows": [("sage16rate_remember_heating", "process_by_galaxy")],
     "flows": [
         ("sage16rate_infall", "process_rates"),
         ("sage16rate_cooling", "process_rates"),
         ("sage16rate_star_formation", "process_rates"),
         ("sage16rate_metal_yield", "process_rates"),
     ],
+    "heating_after_flows": [("sage16rate_remember_heating", "process_by_galaxy")],
     "disk_instability": [
         ("sage16rate_disk_instability", "process_by_galaxy"),
     ],

@@ -1,8 +1,9 @@
 module:
   name: sage26rate_cooling
   description: >-
-    Rate laws that cool a galaxy's hot gas and CGM onto its cold gas, the hot gas with cold streams
-    and held back by the heat its black hole releases as it accretes the same gas in the radio mode
+    Rate laws that cool a galaxy's hot gas and CGM onto its cold gas, the hot gas in cold streams
+    and by radiative cooling, which is held back by the heat its black hole releases, and has
+    released in the past, as it accretes the same gas in the radio mode
 
   additional_files:
     - cooling_tables.c
@@ -45,6 +46,7 @@ module:
       - MetalsCGMgas
       - ColdGas
       - BlackHoleMass
+      - Rheat                   # read: kept by sage26rate_remember_heating
       - CooledGas
       - RadioModeAccretedGas
     parameters:

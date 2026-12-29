@@ -24,16 +24,16 @@
  *     H2gas       = M_H2
  *     H1gas       = max(0, 0.74 * Cold - M_H2) * (1 - f_ion)
  *
- * Values at the end of the interval, from the law of sage26rate_cooling at that state. k, c, a, b,
+ * Values at the end of the interval, from the law of sage26rate_cooling at that state. S, R, k,
  * rcool, t_dyn, t_cool and t_ff are the symbols of that module's file comment:
  *
- *     CoolingRate = F + k * CGM                      with  F = (c - b * a) * Hot
- *     mdot_stream = F * s
- *     mdot_cool   = F * i
+ *     CoolingRate = S + R + k * CGM
+ *     mdot_stream = S
+ *     mdot_cool   = R
  *
- * s and i are the shares in c, the rate without heating, of the cold streams and of the gas inside
- * the cooling radius, which the law's own function gives with c. The next three describe one
- * reservoir: the one the galaxy's Regime names if the law runs there, otherwise the other.
+ * S is the flux of the cold streams, which heating does not reduce, and R that of the radiative
+ * cooling of the hot gas, heating included. The next three describe one reservoir: the one the
+ * galaxy's Regime names if the law runs there, otherwise the other.
  *
  *                      hot gas        CGM      neither law runs
  *     tcool            t_dyn          t_cool   0
@@ -49,8 +49,9 @@
  *                            [1e10 Msun/h]
  *     CooledGas              hot gas and CGM that cooled in the interval [1e10 Msun/h]
  *     RadioModeAccretedGas   hot gas the black hole accreted in the interval [1e10 Msun/h]
- *     Hot, CGM, Cold         HotGas, CGMgas and ColdGas at the end of the interval [1e10 Msun/h]
- *     eta                    gas reheated per unit of stars formed [dimensionless]
+ *     CGM, Cold              CGMgas and ColdGas at the end of the interval [1e10 Msun/h]
+ *     eta                    gas reheated per unit of stars formed, in a feedback-free burst at
+ *                            most FFBMaxMassLoading [dimensionless]
  *     M_H2                   molecular part of the cold gas (shared/sage_h2_physics.h)
  *                            [1e10 Msun/h]
  *     0.74                   hydrogen fraction of the cold gas [dimensionless]
@@ -61,12 +62,13 @@
  *                            [(Mpc/h) / (km/s)]
  *     1.34e5 km/s            the velocity whose square is twice the energy a unit of accreted mass
  *                            releases
- *     F                      flux of the hot gas into the cold gas [1e10 Msun/h per time]
+ *     S, R                   the two parts of the flux of the hot gas into the cold gas
+ *                            [1e10 Msun/h per time]
  *
  * The two rates of the first group, mdot_cool and mdot_stream are written in Msun/yr, CoolingRate
  * in Msun/Gyr, tcool and tff in Gyr/h.
  *
- * Reference: Croton et al. (2006, 2016)
+ * Reference: Croton et al. (2006, 2016), Bradley et al. (2026)
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -129,15 +131,10 @@ static int record_cooling_state(const struct ModuleContext *ctx, const struct Ha
   const double hot_flux = coefficients[SAGE26RATE_COOLING_TRANSFER_HOT_COOLING] * galaxy->HotGas;
   const double cgm_flux = coefficients[SAGE26RATE_COOLING_TRANSFER_CGM_COOLING] * galaxy->CGMgas;
 
-  double rcool_to_rvir = 0.0;
-  double stream_share = 0.0;
-  double inner_share = 0.0;
+  /* The two parts of hot_flux, and the cooling radius */
+  struct HotGasLaw hot_law = {0};
   if (hot_runs) {
-    const double x = sage26rate_cooling_x(galaxy->HotGas, galaxy->MetalsHotGas, halo->Vvir, config);
-    const double rcool = sage26rate_cooling_radius(halo, x, config);
-    rcool_to_rvir = rcool / halo->Rvir;
-    (void)sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, &stream_share,
-                                           &inner_share);
+    hot_law = sage26rate_cooling_hot_gas_law(halo, ctx->redshift, config);
   }
 
   /* From 1e10 Msun/h per internal time; h is in the mass and in the time, and cancels */
@@ -147,8 +144,8 @@ static int record_cooling_state(const struct ModuleContext *ctx, const struct Ha
   const double to_gyr_per_h = config->UnitTime_in_s / SAGE_SEC_PER_GIGAYEAR;
 
   galaxy->CoolingRate = (float)((hot_flux + cgm_flux) * to_msun_per_gyr);
-  galaxy->mdot_stream = (float)(hot_flux * stream_share * to_msun_per_yr);
-  galaxy->mdot_cool = (float)(hot_flux * inner_share * to_msun_per_yr);
+  galaxy->mdot_stream = (float)(hot_law.streams * galaxy->HotGas * to_msun_per_yr);
+  galaxy->mdot_cool = (float)(hot_law.radiative * galaxy->HotGas * to_msun_per_yr);
 
   const int names_cgm = galaxy->Regime == MIMIC_SAGE_REGIME_CGM;
   if (cgm_runs && (names_cgm || !hot_runs)) {
@@ -158,7 +155,7 @@ static int record_cooling_state(const struct ModuleContext *ctx, const struct Ha
   } else if (hot_runs) {
     galaxy->tcool = (float)(halo->Rvir / halo->Vvir * to_gyr_per_h);
     galaxy->tff = -1.0f;
-    galaxy->RcoolToRvir = (float)rcool_to_rvir;
+    galaxy->RcoolToRvir = (float)(hot_law.cooling_radius / halo->Rvir);
   } else {
     galaxy->tcool = 0.0f;
     galaxy->tff = -1.0f;

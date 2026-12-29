@@ -9,8 +9,9 @@
  *
  * Test cases:
  *   - test_law_values: no metals leave the disc; a share that falls with the central's halo mass;
- *     the yield that escapes limited by the reheated gas; gas that is part and wholly metal; each
- *     for a central labelled 0 and one labelled 1
+ *     the yield that escapes limited by the reheated gas, in a feedback-free burst by the reheated
+ *     gas that FFBMaxMassLoading, 4, leaves, for a loading below, above and at that limit; gas
+ *     that is part and wholly metal; each for a central labelled 0 and one labelled 1
  *   - test_coefficients_are_finite: degenerate rows give finite coefficients of at least 0
  *   - test_metals_made: through the rate phase, the metals made are Yield times the gross mass of
  *     stars formed while the gas is nearly metal-free and the yield that escapes is within its
@@ -91,34 +92,52 @@ int test_law_values(void) {
     const char *name;
     const char *yield, *leaving;
     double central_mvir, vvir, metallicity;
+    int burst;
     double to_cold, to_central;
+    const char *epsilon; /* FeedbackReheatingEpsilon; NULL for the run files' 2.9 */
   } rows[] = {
       /* 0.025 * 0.98 / 0.57 */
-      {"no metals leave the disc", "0.025", "0.0", 30.0, 100.0, 0.02, 0.042982456140351, 0.0},
+      {"no metals leave the disc", "0.025", "0.0", 30.0, 100.0, 0.02, 0, 0.042982456140351, 0.0,
+       NULL},
       /* f = 0.5 / e = 0.183939721: 0.025 * 0.816060279 * 0.98 / 0.57 and 0.025 * f / 0.57 */
-      {"half, in a halo of 30", "0.025", "0.5", 30.0, 100.0, 0.02, 0.035076275167807,
-       0.0080675316046369},
-      {"half, in a halo without mass", "0.025", "0.5", 0.0, 100.0, 0.0, 0.021929824561404,
-       0.021929824561404},
+      {"half, in a halo of 30", "0.025", "0.5", 30.0, 100.0, 0.02, 0, 0.035076275167807,
+       0.0080675316046369, NULL},
+      {"half, in a halo without mass", "0.025", "0.5", 0.0, 100.0, 0.0, 0, 0.021929824561404,
+       0.021929824561404, NULL},
       /* eta = 0.174 at 1000 km/s: 0.174 * 0.98 / 0.57, below 0.8 / 0.57 */
-      {"escape limited by the reheated gas", "0.8", "1.0", 0.0, 1000.0, 0.02, 0.0,
-       0.29915789473684},
+      {"escape limited by the reheated gas", "0.8", "1.0", 0.0, 1000.0, 0.02, 0, 0.0,
+       0.29915789473684, NULL},
       /* 0.0125 * 0.002 / 0.57, and 1.74 * 0.002 / 0.57, below 0.0125 / 0.57 */
-      {"gas that is nearly all metal", "0.025", "0.5", 0.0, 100.0, 0.998, 4.3859649122807e-5,
-       0.0061052631578947},
-      {"gas made wholly of metals", "0.025", "0.5", 0.0, 100.0, 1.0, 0.0, 0.0},
-      {"no reheated gas in a galaxy without Vvir", "0.025", "0.5", 0.0, 0.0, 0.0, 0.021929824561404,
-       0.0},
+      {"gas that is nearly all metal", "0.025", "0.5", 0.0, 100.0, 0.998, 0, 4.3859649122807e-5,
+       0.0061052631578947, NULL},
+      {"the same in a burst, its loading below the limit", "0.025", "0.5", 0.0, 100.0, 0.998, 1,
+       4.3859649122807e-5, 0.0061052631578947, NULL},
+      /* eta = 10.6 at 40 km/s could carry 0.0212, so all of 0.0125 / 0.57 leaves */
+      {"gas that is nearly all metal, at 40 km/s", "0.025", "0.5", 0.0, 40.0, 0.998, 0,
+       4.3859649122807e-5, 0.021929824561404, NULL},
+      /* and 4 * 0.002 / 0.57 where a burst reheats no more than 4 */
+      {"the same in a burst, its loading above the limit", "0.025", "0.5", 0.0, 40.0, 0.998, 1,
+       4.3859649122807e-5, 0.014035087719298, NULL},
+      /* At 60 km/s and redshift 0 eta is FeedbackReheatingEpsilon itself */
+      {"the same in a burst, its loading at the limit", "0.025", "0.5", 0.0, 60.0, 0.998, 1,
+       4.3859649122807e-5, 0.014035087719298, "4.0"},
+      {"gas made wholly of metals", "0.025", "0.5", 0.0, 100.0, 1.0, 0, 0.0, 0.0, NULL},
+      {"no reheated gas in a galaxy without Vvir", "0.025", "0.5", 0.0, 0.0, 0.0, 0,
+       0.021929824561404, 0.0, NULL},
   };
 
   for (size_t i = 0; i < 2 * sizeof(rows) / sizeof(rows[0]); i++) {
     const size_t k = i / 2;
     const int regime = (int)(i % 2);
-    configure(rows[k].yield, rows[k].leaving, "0.43");
+    const char *const overrides[][2] = {
+        {"Yield", rows[k].yield},
+        {"FracZleaveDisk", rows[k].leaving},
+        {"FeedbackReheatingEpsilon", rows[k].epsilon != NULL ? rows[k].epsilon : "2.9"}};
+    configure_with(overrides, 3);
     TEST_ASSERT(sage26rate_star_formation_init() == 0 && sage26rate_metal_yield_init() == 0,
                 "init should succeed");
     /* The satellite's own label, halo mass and diffuse metals play no part */
-    struct GalaxyData galaxy = {.ColdGas = 2.0, .Regime = 1 - regime};
+    struct GalaxyData galaxy = {.ColdGas = 2.0, .Regime = 1 - regime, .FFBRegime = rows[k].burst};
     struct GalaxyData central_galaxy = {.Regime = regime};
     galaxy.MetalsColdGas = rows[k].metallicity * galaxy.ColdGas;
     const struct Halo halo = {
@@ -223,15 +242,15 @@ int test_metals_made(void) {
  *
  * Those two take the ends of the ranges in parameter_ranges.yaml at which new metals fill the gas
  * fastest for the rate at which it drains: the largest Yield and R, no metals leaving the disc, and
- * the least gas reheated, in a deep potential. For a drain whose specific rate does not rise within
- * a step, the README of the module gives the limit on that ratio, 0.11:
+ * the least gas reheated, in a deep potential. The ratio of the two is there
  *
  *     Yield (1 - f) / (1 - R + eta) = 0.04 / (0.4 + 0.58 * 60 / 3000) = 0.097
  *
- * The burst is such a drain, and leaves nothing. Star formation from molecular gas is not: its
- * specific rate changes with the gas and the stars, and the limit does not cover it. Here it rises
- * at first, as the new stars raise the molecular fraction, and slows only when the gas is scarce,
- * so it leaves a little. */
+ * The specific rate of the burst does not change as the gas drains, and less than 1e-24 is left.
+ * That of star formation from molecular gas does. This disc starts without stars, below the floor
+ * of their surface density. The rate soon rises, once the new stars pass the floor and raise the
+ * molecular fraction, and then falls with the gas, so more is left. In a disc whose stars stay
+ * below the floor it only falls. */
 int test_metals_never_exceed_their_gas(void) {
   enum { MAX_OVERRIDES = 6 };
   static const struct {

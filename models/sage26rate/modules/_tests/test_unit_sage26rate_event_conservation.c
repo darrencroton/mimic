@@ -14,6 +14,9 @@
  * event (for a merger, once the satellite's cold gas has joined it). The stars formed are the
  * growth of the group's stellar mass over 1 - RecycleFraction.
  *
+ * Every galaxy that survives an event keeps its own heating radius Rheat, to the last bit: the one
+ * of a satellite consumed in a merger or a disruption, the larger here, is lost with it.
+ *
  * Test cases, each for a central of Regime 0 and 1 (the satellite holding the other), and those
  * that grow a black hole also with a wind too weak and one strong enough to eject the cold gas:
  *   - test_merger: a minor merger, whose burst rechecks the instability of the target's disk, and
@@ -63,6 +66,9 @@ extern int sage26rate_ram_pressure_stripping_cleanup(void);
 #define TEST_SNAPSHOT (MIMIC_SNAPSHOT_ARRAY_LENGTH - 1)
 #define RECYCLE_FRACTION 0.43
 #define YIELD 0.025
+
+/** Heating radii of the central and the satellite [Mpc/h] */
+static const double HEATING_RADII[] = {0.013, 0.029};
 
 /* QuasarModeEfficiency values: a wind that ejects nothing, and one that ejects the cold gas */
 static const char *const WIND_EFFICIENCIES[] = {"0.0", "1.0"};
@@ -166,6 +172,7 @@ static void build_group(struct Group *group, const int central_regime, const dou
     halo->Vvir = 200.0;
     halo->Vmax = 60.0;
     halo->galaxy = &group->galaxies[i];
+    halo->galaxy->Rheat = HEATING_RADII[i];
   }
   const float offset[3] = {0.375f, 0.5f, 0.0f};
   const float velocity[3] = {600.0f, 800.0f, 0.0f};
@@ -231,6 +238,8 @@ static int check_conserved(const struct Group *group, const struct Sums *before,
   for (int i = 0; i < 2; i++) {
     CASE_ASSERT(group->halos[i].Type == 3 || tracers_within_parents(&group->galaxies[i]), name,
                 "no tracer is above its parent");
+    CASE_ASSERT(group->halos[i].Type == 3 || group->galaxies[i].Rheat == HEATING_RADII[i], name,
+                "a surviving galaxy keeps its own heating radius");
   }
   return TEST_PASS;
 }

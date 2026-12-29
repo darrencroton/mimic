@@ -102,6 +102,21 @@ parameters:
       literature bound, not a face of a range set about the shipped value; the module enforces
       [0, 1].
 
+  # models/sage26/README.md domain: finite and above 0. Cut to one decade either side of 4.0. Held, so
+  # the bench never samples it.
+  - name: FFBMaxMassLoading
+    description: Largest supernova mass loading of a feedback-free burst
+    range: [0.4, 40.0]
+    scale: log
+    searched: false
+    reason: >-
+      held at the run file's 4.0, the outflow that a feedback-free burst entrains per unit of stars
+      formed in Li et al. (2024, A&A 690, A108, equations 23 to 25), (1 - epsilon) / epsilon, for a
+      star formation efficiency epsilon of 0.2. It is an addition to the published model, which does
+      not say what supernovae do in a burst (Bradley et al. 2026, arXiv:2610.09564), so it is an
+      assumption that is stated and not fitted. The module enforces a finite value above 0. The
+      range, a design choice about the shipped value, is not searched.
+
   - name: SfrEfficiency
     description: Star-formation efficiency
     range: [0.001, 0.25]
@@ -190,22 +205,25 @@ parameters:
 
   - name: RadioModeEfficiency
     description: >-
-      Scales the Bondi accretion rate of the radio mode, whose heating offsets the cooling of the
-      hot gas
+      Scales the Bondi accretion rate of the radio mode, whose heating holds back the radiative
+      cooling of the hot gas
     range: [0.001168, 1.46]
     scale: log
     searched: true
     reason: >-
       the range is a factor 25 above the run file's 0.0584 and a factor 50 below it. The upper end
-      is wider than sage16's factor 5 because heat offsets cooling as it happens and leaves no
-      memory: none of it carries over to hold back later cooling. The lower end lies a decade below
-      the factor-5 bound, 0.01168, as sage16's rule has it: sage16's lower bounds for this
-      parameter, `SfrEfficiency` and `QuasarModeEfficiency` lie a decade below the factor-5 bound,
-      so that a best point near that bound lies inside the search box, not on its face. The Bondi
-      rate carries a factor 1/h beside this parameter, so its normalisation is
-      `RadioModeEfficiency` / h, and the range is set about the run file's 0.0584, not SAGE26's
-      code default 0.08. The module enforces [0, 10]. This is a design choice about the shipped
-      value, not a literature bound.
+      is wider than sage16's factor 5 because the heating is measured against the full radiative
+      cooling, not against the cooling that the heating radius has already reduced, as sage26 does
+      by default. Under sustained heating the same efficiency then holds back less cooling, or as
+      much, so holding back as much may take a larger one. The radius keeps the largest value it
+      has reached, but at an unchanged state it does not climb from step to step, as it does in
+      sage26 by default. The lower end lies a decade below the factor-5 bound, 0.01168, as sage16's
+      rule has it: sage16's lower bounds for this parameter, `SfrEfficiency` and
+      `QuasarModeEfficiency` lie a decade below the factor-5 bound, so that a best point near that
+      bound lies inside the search box, not on its face. The Bondi rate carries a factor 1/h beside
+      this parameter, so its normalisation is `RadioModeEfficiency` / h, and the range is set about
+      the run file's 0.0584, not SAGE26's code default 0.08. The module enforces [0, 10]. This is a
+      design choice about the shipped value, not a literature bound.
 
   - name: BlackHoleGrowthRate
     description: Black-hole growth efficiency in mergers and instabilities

@@ -5,18 +5,24 @@
  * The law is called directly and its coefficients are compared with values worked out by hand from
  * the equations in the module's file comment. The parameters are those of the run files:
  * SfrEfficiency 0.05, EnhancedSFEfficiency 0.2, StarFormingDiskFactor 3, RecycleFraction 0.43,
- * FeedbackReheatingEpsilon 2.9 and FeedbackEjectionEfficiency 0.3, with h = 0.73.
+ * FeedbackReheatingEpsilon 2.9, FeedbackEjectionEfficiency 0.3 and FFBMaxMassLoading 4, with
+ * h = 0.73.
  *
  * V_w^2 = 5e-3 * 1e51 erg / 1.989e33 g = 251382.60432378 (km/s)^2, so V_w = 501.380697997 km/s, and
  * a central of Rvir = 0.25 Mpc/h drains on t_w = 0.25 / V_w = 1 / 2005.5227919873.
  *
  * Every galaxy has 1 unit of cold gas in a disc of DiskScaleRadius = 1/128 Mpc/h, most with 2 units
  * of stars outside the bulge: M_H2 = 0.026273876491782, or 0.0028194037514525 without stars. Then
- * SFR = 0.05 * M_H2 * Vvir * 128 / 3, or in a feedback-free burst 0.2 * Vvir * 128 / 3.
+ * SFR = 0.05 * M_H2 * Vvir * 128 / 3, or in a feedback-free burst 0.2 * Vvir * 128 / 3. The
+ * ejection is the demand r * D over the central's diffuse gas, and 1 / t_w at most.
  *
  * Test cases:
  *   - test_law_values: both efficiencies; Vvir below 1, between 1 and 60, at 60 and above; loading
  *     at its energy ceiling and below it; energy left over for ejection or none
+ *   - test_loading_limit_of_a_burst: a loading above, below and at FFBMaxMassLoading, with the
+ *     reheating and the ejection that follow
+ *   - test_limit_is_for_bursts_only: outside a burst no value of FFBMaxMassLoading changes a bit of
+ *     the loading or of any coefficient
  *   - test_central_and_satellite: which reservoirs move, for a central and a satellite and each
  *     label; intervals that differ; a central without diffuse gas
  *   - test_coefficients_are_finite: every kind of degenerate row or central gives finite
@@ -24,7 +30,8 @@
  *   - test_ejected_mass_across_two_clocks: through the rate phase, a satellite whose interval is
  *     half, equal to and twice the central's ejects the mass its own stars call for
  *   - test_startup_checks_the_parameters: module_system_init() refuses a RecycleFraction of 1, a
- *     StarFormingDiskFactor of 0 and other values outside their ranges, and names the parameter
+ *     StarFormingDiskFactor of 0, a FFBMaxMassLoading that is not above 0 and other values outside
+ *     their ranges, and a run without FFBMaxMassLoading, and names the parameter
  */
 
 #include "../../../../tests/framework/test_framework.h"
@@ -62,7 +69,7 @@ extern int sage26rate_star_formation_rates(const struct RateContext *ctx, const 
 /** 1 / t_w for a central of Rvir = 0.25 [1 / time] */
 static const double DRAIN_RATE = 2005.5227919873;
 
-/** The run files' parameters, but for one */
+/** The run files' parameters, but for one, which is left out where @p value is NULL */
 static void configure(const char *name, const char *value) {
   static const char *const names[] = {"SfrEfficiency",
                                       "EnhancedSFEfficiency",
@@ -71,14 +78,17 @@ static void configure(const char *name, const char *value) {
                                       "EnergySN",
                                       "EtaSN",
                                       "FeedbackReheatingEpsilon",
-                                      "FeedbackEjectionEfficiency"};
-  static const char *const values[] = {"0.05",   "0.2",    "3.0", "0.43",
-                                       "1.0e51", "5.0e-3", "2.9", "0.3"};
+                                      "FeedbackEjectionEfficiency",
+                                      "FFBMaxMassLoading"};
+  static const char *const values[] = {"0.05",   "0.2", "3.0", "0.43", "1.0e51",
+                                       "5.0e-3", "2.9", "0.3", "4.0"};
   rate_pipeline_reset();
   set_test_units(0.73);
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
     const int replaced = name != NULL && strcmp(names[i], name) == 0;
-    sage26rate_test_append_model_parameter(names[i], replaced ? value : values[i]);
+    if (!replaced || value != NULL) {
+      sage26rate_test_append_model_parameter(names[i], replaced ? value : values[i]);
+    }
   }
 }
 
@@ -87,7 +97,27 @@ static int near(const double value, const double expected) {
   return fabs(value - expected) <= 1e-9 * fabs(expected);
 }
 
+/** The law on a central of cold gas 1 and @p diffuse units of hot gas. The bulge holds 0.5 beside
+ * @p stars and does not press on the disc's gas. */
+static int form_stars(const int burst, const double vvir, const double redshift, const double stars,
+                      const double diffuse, double *loading, double *c) {
+  struct GalaxyData galaxy = {0};
+  galaxy.FFBRegime = burst;
+  galaxy.Regime = 1;
+  galaxy.ColdGas = 1.0;
+  galaxy.HotGas = diffuse;
+  galaxy.StellarMass = stars + 0.5;
+  galaxy.BulgeMass = 0.5;
+  galaxy.DiskScaleRadius = SCALE_RADIUS;
+  const struct Halo halo = {.Type = 0, .dT = 0.5, .Vvir = vvir, .Rvir = 0.25, .galaxy = &galaxy};
+  const struct RateContext ctx = {.redshift = redshift, .central = &halo, .params = &MimicConfig};
+  memset(c, 0, NUM_TRANSFERS * sizeof(double));
+  *loading = sage26rate_star_formation_mass_loading(&halo, redshift);
+  return sage26rate_star_formation_rates(&ctx, &halo, c);
+}
+
 int test_law_values(void) {
+  /* The central holds 100 units of hot gas, enough to meet the demand: the ejection is D / 100 */
   static const struct {
     const char *name;
     int burst;
@@ -95,50 +125,44 @@ int test_law_values(void) {
     double star_rate, reheating, ejection;
   } rows[] = {
       /* F = 0.6, eta = 1.74, e = 0.18, D = (0.18 * 25.1382604 - 1.74) * 5.60509365 = 15.6095518 */
-      {"above 60 km/s", 0, 100.0, 0.0, 2.0, 3.1949033814007, 9.7528629537494, 15.488996513665},
+      {"above 60 km/s", 0, 100.0, 0.0, 2.0, 3.1949033814007, 9.7528629537494, 0.15609551759283},
       /* F = 1, D = (0.3 * 69.8285012 - 2.9) * 3.36305619 */
-      {"at 60 km/s", 0, 60.0, 0.0, 2.0, 1.9169420288404, 9.7528629537494, 58.915187342063},
+      {"at 60 km/s", 0, 60.0, 0.0, 2.0, 1.9169420288404, 9.7528629537494, 0.60698289026896},
       /* F = (2/3)^-3.2 = 3.66009223, eta = 10.6142675, e = 1.09802767 */
-      {"below 60 km/s", 0, 40.0, 0.0, 2.0, 1.2779613525603, 23.797585263827, 307.35869269482},
+      {"below 60 km/s", 0, 40.0, 0.0, 2.0, 1.2779613525603, 23.797585263827, 3.6298898544123},
       /* F = 60^3.2, at 1 km/s; eta = 1420633.33 is below its ceiling of 2011060.83, and e is 2 */
-      {"below 1 km/s", 0, 0.5, 0.0, 2.0, 0.015974516907003, 39813.914252834, 1788.7263958963},
+      {"below 1 km/s", 0, 0.5, 0.0, 2.0, 0.015974516907003, 39813.914252834, 165.47007331682},
       /* F = 4^1.25 * 3.66009223 = 20.7046083, so 0.3 * F is above 2: D = (314.228255 - 60.043364)
        * * 2.24203746 */
       {"below 60 km/s at z = 3, e at its limit", 0, 40.0, 3.0, 2.0, 1.2779613525603,
-       134.61947132734, 443.78539497357},
+       134.61947132734, 5.6989204847912},
       /* e = 0.09 lifts 0.566 units, less than the 0.87 reheated */
       {"no energy left over", 0, 200.0, 0.0, 2.0, 6.3898067628013, 9.7528629537494, 0.0},
       /* 2.9 * F = 15.47 is above 2 V_w^2 / Vvir^2 = 12.5691302, which it takes */
       {"loading at its energy ceiling", 0, 200.0, 9.0, 2.0, 6.3898067628013, 140.90230396129, 0.0},
       /* M_H2 = 0.0028194037514525 */
       {"a disc of gas alone", 0, 100.0, 0.0, 0.0, 0.34283949617658, 1.0465626725390,
-       1.6736358706882},
+       0.016750337089534},
       /* SFR = 853.333333: 0.57 * 853.33, 1.74 * 853.33 and D = 2376.43680 */
-      {"burst above 60 km/s", 1, 100.0, 0.0, 2.0, 486.4, 1484.8, 1087.6408301545},
+      {"burst above 60 km/s", 1, 100.0, 0.0, 2.0, 486.4, 1484.8, 23.764368024133},
       /* The burst does not look at the stars */
-      {"burst in a disc of gas alone", 1, 100.0, 0.0, 0.0, 486.4, 1484.8, 1087.6408301545},
-      /* F = 9^1.25 * 3.66009223, eta = 165.460055, e = 2 */
-      {"burst below 60 km/s at z = 8", 1, 40.0, 8.0, 2.0, 194.56, 56477.032018575, 1929.3246970625},
-      {"burst with loading at its ceiling", 1, 200.0, 9.0, 2.0, 972.8, 21451.315568963, 0.0},
+      {"burst in a disc of gas alone", 1, 100.0, 0.0, 0.0, 486.4, 1484.8, 23.764368024133},
+      /* F = 9^1.25 * 3.66009223 would load 165.460055, and the burst takes 4; e = 2 and
+       * D = (314.228255 - 4) * 341.333333 */
+      {"burst below 60 km/s at z = 8", 1, 40.0, 8.0, 2.0, 194.56, 1365.3333333333, 1058.9124451148},
+      /* The energy ceiling, 12.5691302, is above 4 too: D = (1.60045147 * 6.28456511 - 4) *
+       * 1706.66667 */
+      {"burst with an energy ceiling above its limit", 1, 200.0, 9.0, 2.0, 972.8, 6826.6666666667,
+       103.39228090873},
   };
 
   configure(NULL, NULL);
   TEST_ASSERT(sage26rate_star_formation_init() == 0, "init should succeed");
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-    struct GalaxyData galaxy = {0};
-    galaxy.FFBRegime = rows[i].burst;
-    galaxy.Regime = 1;
-    galaxy.ColdGas = 1.0;
-    galaxy.HotGas = 1.0;
-    galaxy.StellarMass = rows[i].stars + 0.5;
-    galaxy.BulgeMass = 0.5; /* the bulge does not press on the disc's gas */
-    galaxy.DiskScaleRadius = SCALE_RADIUS;
-    const struct Halo halo = {
-        .Type = 0, .dT = 0.5, .Vvir = rows[i].vvir, .Rvir = 0.25, .galaxy = &galaxy};
-    const struct RateContext ctx = {
-        .redshift = rows[i].redshift, .central = &halo, .params = &MimicConfig};
-    double c[NUM_TRANSFERS] = {0.0};
-    TEST_ASSERT(sage26rate_star_formation_rates(&ctx, &halo, c) == 0, "the law should succeed");
+    double loading, c[NUM_TRANSFERS];
+    TEST_ASSERT(form_stars(rows[i].burst, rows[i].vvir, rows[i].redshift, rows[i].stars, 100.0,
+                           &loading, c) == 0,
+                "the law should succeed");
     CASE_ASSERT(near(c[STARS], rows[i].star_rate), rows[i].name, "stars");
     CASE_ASSERT(near(c[REHEATING_HOT], rows[i].reheating), rows[i].name, "reheating");
     CASE_ASSERT(near(c[EJECTION_HOT], rows[i].ejection), rows[i].name, "ejection");
@@ -148,8 +172,75 @@ int test_law_values(void) {
   return TEST_PASS;
 }
 
+/* The central holds 100 units of diffuse gas, so the ejection is D / 100. The rows are at redshift
+ * 0, and their comments give D = max(0, e V_w^2 / Vvir^2 - eta) * SFR. */
+int test_loading_limit_of_a_burst(void) {
+  static const struct {
+    const char *name, *limit;
+    double vvir;
+    double loading, reheating, ejection;
+  } rows[] = {
+      /* 10.6142675 without a limit; D = (172.515659 - 4) * 341.333333 */
+      {"above the limit", "4.0", 40.0, 4.0, 1365.3333333333, 575.20011709076},
+      /* D = (4.52488688 - 1.74) * 853.333333 */
+      {"below the limit", "4.0", 100.0, 1.74, 1484.8, 23.764368024133},
+      /* D = (20.9485504 - 2.9) * 512, then (20.9485504 - 2) * 512 */
+      {"at the limit", "2.9", 60.0, 2.9, 1484.8, 92.408577844813},
+      {"the same galaxy above a limit of 2", "2.0", 60.0, 2.0, 1024.0, 97.016577844813},
+      /* 0.565610860 units could be lifted: less than the 0.87 reheated, more than a limit of 0.5 */
+      {"no energy left over, below the limit", "4.0", 200.0, 0.87, 1484.8, 0.0},
+      {"energy left over by the limit", "0.5", 200.0, 0.5, 853.33333333333, 1.1197586726998},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    configure("FFBMaxMassLoading", rows[i].limit);
+    TEST_ASSERT(sage26rate_star_formation_init() == 0, "init should succeed");
+    double loading, c[NUM_TRANSFERS];
+    TEST_ASSERT(form_stars(1, rows[i].vvir, 0.0, 2.0, 100.0, &loading, c) == 0,
+                "the law should succeed");
+    CASE_ASSERT(near(loading, rows[i].loading), rows[i].name, "the loading");
+    CASE_ASSERT(near(c[STARS], 0.57 * 0.2 * rows[i].vvir * 128.0 / 3.0), rows[i].name,
+                "the limit does not touch the stars");
+    CASE_ASSERT(near(c[REHEATING_HOT], rows[i].reheating), rows[i].name, "reheating");
+    CASE_ASSERT(near(c[EJECTION_HOT], rows[i].ejection), rows[i].name, "ejection");
+    check_memory_leaks();
+  }
+  return TEST_PASS;
+}
+
+/* 1e-6 is below every loading here and 1e30 above every one */
+int test_limit_is_for_bursts_only(void) {
+  enum { VELOCITIES = 7, REDSHIFTS = 3, VALUES = NUM_TRANSFERS + 1 };
+  static const char *const limits[] = {"4.0", "1.0e-6", "1.0e30"};
+  static const double velocities[VELOCITIES] = {0.5, 20.0, 40.0, 60.0, 100.0, 200.0, 1000.0};
+  static const double redshifts[REDSHIFTS] = {0.0, 2.0, 8.0};
+  static double first[2][VELOCITIES][REDSHIFTS][VALUES];
+  int changed_bursts = 0;
+
+  for (int k = 0; k < 3; k++) {
+    configure("FFBMaxMassLoading", limits[k]);
+    TEST_ASSERT(sage26rate_star_formation_init() == 0, "init should succeed");
+    for (int n = 0; n < 2 * VELOCITIES * REDSHIFTS; n++) {
+      const int burst = n % 2, v = (n / 2) % VELOCITIES, z = n / (2 * VELOCITIES);
+      double values[VALUES];
+      TEST_ASSERT(form_stars(burst, velocities[v], redshifts[z], 2.0, 100.0, &values[NUM_TRANSFERS],
+                             values) == 0,
+                  "the law should succeed");
+      if (k == 0) {
+        memcpy(first[burst][v][z], values, sizeof(values));
+        continue;
+      }
+      const int same = memcmp(first[burst][v][z], values, sizeof(values)) == 0;
+      TEST_ASSERT(burst || same, "outside a burst the limit must change no bit");
+      changed_bursts += burst && !same;
+    }
+    check_memory_leaks();
+  }
+  TEST_ASSERT(changed_bursts > 0, "the limit should change some bursts");
+  return TEST_PASS;
+}
+
 /* The galaxy of "above 60 km/s", or its burst, with D = 15.609551759283 or 2376.4368024133. The
- * ejection is r D / (diffuse + r D / DRAIN_RATE). */
+ * ejection is r D / diffuse, and DRAIN_RATE at most. */
 int test_central_and_satellite(void) {
   static const struct {
     const char *name;
@@ -157,23 +248,23 @@ int test_central_and_satellite(void) {
     double dT, central_dT, diffuse;
     double ejection;
   } rows[] = {
-      {"a central", 0, 0, 0.5, 0.5, 1.0, 15.488996513665},
-      {"a satellite", 0, 1, 0.5, 0.5, 1.0, 15.488996513665},
-      {"an orphan", 0, 2, 0.5, 0.5, 1.0, 15.488996513665},
-      {"a central in a burst", 1, 0, 0.5, 0.5, 1.0, 1087.6408301545},
-      {"a satellite in a burst", 1, 1, 0.5, 0.5, 1.0, 1087.6408301545},
-      /* r stands inside the limit: the values are less than twice, and more than half, of those
-       * above */
-      {"a satellite of twice the interval", 0, 1, 0.5, 0.25, 1.0, 30.740578268678},
-      {"a satellite of half the interval", 0, 1, 0.25, 0.5, 1.0, 7.7745202334646},
-      {"a burst of twice the interval", 1, 1, 0.5, 0.25, 1.0, 1410.3932030989},
-      {"a burst of half the interval", 1, 1, 0.25, 0.5, 1.0, 746.14658525147},
+      {"a central", 0, 0, 0.5, 0.5, 1.0, 15.609551759283},
+      {"a satellite", 0, 1, 0.5, 0.5, 1.0, 15.609551759283},
+      {"an orphan", 0, 2, 0.5, 0.5, 1.0, 15.609551759283},
+      {"a central in a burst", 1, 0, 0.5, 0.5, 2.0, 1188.2184012066},
+      {"a satellite in a burst", 1, 1, 0.5, 0.5, 2.0, 1188.2184012066},
+      /* A burst asks more of 1 unit of gas than that can give on t_w */
+      {"a burst at the limit", 1, 1, 0.5, 0.5, 1.0, 2005.5227919873},
+      {"a satellite of twice the interval", 0, 1, 0.5, 0.25, 1.0, 31.219103518566},
+      {"a satellite of half the interval", 0, 1, 0.25, 0.5, 1.0, 7.8047758796415},
+      /* r stands inside the limit: outside it these would be twice and half the limit */
+      {"a burst of twice the interval", 1, 1, 0.5, 0.25, 1.0, 2005.5227919873},
+      {"a burst of half the interval", 1, 1, 0.25, 0.5, 1.0, 1188.2184012066},
       /* An empty central would drain on t_w, whatever the demand */
       {"a central without diffuse gas", 0, 1, 0.5, 0.5, 0.0, 2005.5227919873},
       {"a burst, and a central without diffuse gas", 1, 1, 0.5, 0.5, 0.0, 2005.5227919873},
-      /* Plenty of gas gives the demand */
-      {"a central with plenty", 0, 1, 0.5, 0.5, 1.0e6, 1.5609551637789e-5},
-      {"a burst, and a central with plenty", 1, 1, 0.5, 0.5, 1.0e6, 2.3764339864666e-3},
+      {"a central with plenty", 0, 1, 0.5, 0.5, 1.0e6, 1.5609551759283e-5},
+      {"a burst, and a central with plenty", 1, 1, 0.5, 0.5, 1.0e6, 2.3764368024133e-3},
   };
   configure(NULL, NULL);
   TEST_ASSERT(sage26rate_star_formation_init() == 0, "init should succeed");
@@ -282,15 +373,15 @@ int test_coefficients_are_finite(void) {
  * the central's interval. With gas to spare the satellite ejects 0.18 * 25.1382604323780 - 1.74 =
  * 2.78488687782804 units per unit of stars it forms, whatever the ratio of the intervals.
  *
- * Tolerance. limited_rate lowers the flux by less than x = r * D * t_w / diffuse. At the start the
- * satellite's SFR is a burst's, 0.2 * 100 * 128 / 3 * 5 = 4267, so D is at most 11883 and with r at
- * most 2, t_w = 5e-4 and diffuse gas of 1e6 x is at most 1.2e-5. The integrator adds rounding only:
- * it forms both amounts from the same stages with the same weights, so its error in the stars is
- * also its error in the ejected gas and leaves their ratio alone. */
+ * Tolerance. At the start the satellite's SFR is a burst's, 0.2 * 100 * 128 / 3 * 5 = 4267, so D is
+ * at most 11883, and over t_w = 5e-4 even twice that is far less than the 1e6 of diffuse gas: the
+ * ejection meets its demand in full. The integrator forms both amounts from the same stages with
+ * the same weights, so its error in the stars is also its error in the ejected gas and leaves their
+ * ratio alone. Rounding remains. */
 int test_ejected_mass_across_two_clocks(void) {
   enum { ROWS = 3 };
   static const double interval_ratios[ROWS] = {0.5, 1.0, 2.0};
-  const double tolerance = 1.2e-5;
+  const double tolerance = 1.0e-10;
   const double central_dT = 0.0004;
 
   for (int i = 0; i < ROWS; i++) {
@@ -331,7 +422,8 @@ int test_ejected_mass_across_two_clocks(void) {
 
 int test_startup_checks_the_parameters(void) {
   static const struct {
-    const char *name, *value, *message; /* message NULL where the value is accepted */
+    /* value NULL where the parameter is missing, message NULL where the value is accepted */
+    const char *name, *value, *message;
   } rows[] = {{"RecycleFraction", "1", "[0, 1)"},
               {"RecycleFraction", "1.5", "[0, 1)"},
               {"RecycleFraction", "-0.1", "[0, 1)"},
@@ -348,12 +440,21 @@ int test_startup_checks_the_parameters(void) {
               {"EnhancedSFEfficiency", "1", NULL},
               {"FeedbackReheatingEpsilon", "-1", "finite and >= 0"},
               {"FeedbackEjectionEfficiency", "10.5", "[0, 10]"},
+              {"FFBMaxMassLoading", NULL, "FFBMaxMassLoading"},
+              {"FFBMaxMassLoading", "0", "FFBMaxMassLoading = 0"},
+              {"FFBMaxMassLoading", "-4.0", "FFBMaxMassLoading = -4"},
+              {"FFBMaxMassLoading", "nan", "non-finite"},
+              {"FFBMaxMassLoading", "inf", "non-finite"},
+              {"FFBMaxMassLoading", "-inf", "non-finite"},
+              {"FFBMaxMassLoading", "1.0e-6", NULL},
+              {"FFBMaxMassLoading", "4.0", NULL},
               {"EnergySN", "0", "finite and > 0"},
               {"EtaSN", "0", "finite and > 0"}};
 
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     char name[64];
-    snprintf(name, sizeof(name), "%s %s", rows[i].name, rows[i].value);
+    snprintf(name, sizeof(name), "%s %s", rows[i].name,
+             rows[i].value != NULL ? rows[i].value : "missing");
     configure(rows[i].name, rows[i].value);
     test_phase_add("flows", "sage26rate_star_formation", PROCESSING_MODE_RATES);
 
@@ -386,6 +487,8 @@ int main(void) {
   printf("============================================================\n");
 
   TEST_RUN(test_law_values);
+  TEST_RUN(test_loading_limit_of_a_burst);
+  TEST_RUN(test_limit_is_for_bursts_only);
   TEST_RUN(test_central_and_satellite);
   TEST_RUN(test_coefficients_are_finite);
   TEST_RUN(test_ejected_mass_across_two_clocks);

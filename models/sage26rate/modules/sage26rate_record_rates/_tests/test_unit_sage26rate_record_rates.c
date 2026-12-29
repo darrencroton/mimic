@@ -11,8 +11,12 @@
  *     snapshot, and the observers hold the mass that moved
  *   - test_state_at_the_end: the six values that describe the end of the interval against values
  *     worked out by hand, in the units they are written in
- *   - test_state_at_full_suppression: where the radio mode stops the cooling of the hot gas, its
- *     rates are exactly 0, and a CGM beside it cools as if alone
+ *   - test_state_at_full_suppression: where the radio mode stops the radiative cooling of the hot
+ *     gas, mdot_cool is exactly 0 and mdot_stream the whole flux, and a CGM beside it cools as if
+ *     alone
+ *   - test_parts_of_the_flux: for no, some and only cold streams, with and without present and past
+ *     heating, the law's two parts sum to the flux of the hot gas to 1e-12, and mdot_cool and
+ *     mdot_stream equal them to 1e-6
  *   - test_state_without_the_cooling_law: without sage26rate_cooling, nothing cools
  *   - test_cold_gas_state: MassLoading, H2gas and H1gas against values worked out by hand, in a
  *     feedback-free burst and out of it, for galaxies that can form stars and that cannot, and in a
@@ -30,6 +34,7 @@
 #include "core/module_registry.h"
 #include "include/globals.h"
 #include "include/types.h"
+#include "module_system/generated/rate_contracts.h"
 #include "util/error.h"
 #include "util/memory.h"
 
@@ -40,6 +45,7 @@
 #include "modules/_tests/conservation_fixture.h"
 #include "modules/_tests/sage_test_fixtures.h"
 #include "modules/_tests/rate_group_fixture.h"
+#include "modules/sage26rate_cooling/sage26rate_cooling.h"
 
 extern int sage26rate_record_rates_init(void);
 extern int sage26rate_record_rates_process(struct ModuleContext *ctx, struct Halo *halos, int ngal);
@@ -59,7 +65,9 @@ static void configure_with_cooling(void) {
   configure();
   sage26rate_test_append_model_parameter("MShockMsun", "6.0e11");
   sage26rate_test_append_model_parameter("RadioModeEfficiency", "0.08");
+  test_phase_add("before", "sage26rate_remember_heating", PROCESSING_MODE_BY_GALAXY);
   test_phase_add("flows", "sage26rate_cooling", PROCESSING_MODE_RATES);
+  test_phase_add("after", "sage26rate_remember_heating", PROCESSING_MODE_BY_GALAXY);
 }
 
 int test_formulas(void) {
@@ -188,36 +196,39 @@ int test_rates_of_an_integrated_snapshot(void) {
  * efficiency of 0.08 and h = 0.73.
  *
  *     hot gas:  t_dyn = 0.001, rcool / (2 Rvir) = 0.252718399, f_s = 0.595776990,
- *               c = 697.931583, b * a = 621314.879 * 4.35580778e-7 = 0.270632763,
- *               F = 2 * 697.660949 = 1395.32190, share of the streams = 0.595776990 / 0.697931583
+ *               S = 2 * 595.776990 = 1191.55398, C = 2 * 0.404223010 * 252.718399 = 204.309184,
+ *               b A = 621314.879 * 8.71161557e-7 = 0.541265526, R = C - b A = 203.767919
  *     CGM:      t_cool = 0.0123081228, t_ff = 0.00151153571, flux = 3 * 72.3606879 = 217.082064
  *
  * A flux of 1 is 1e10 * 3.155e16 / 3.08568e19 = 1.02246506e7 Msun/Gyr, and 0.0102246506 Msun/yr. An
  * internal time of 1 is 3.08568e19 / 3.155e16 = 978.028526 Gyr/h. An orphan has no halo mass, so no
- * streams: F = 2 * (252.718399 - 0.270632763) = 504.895532. */
+ * streams: R = 2 * 252.718399 - 0.541265526 = 504.895532. */
 int test_state_at_the_end(void) {
   static const double T_HOT = 0.97802852614897, RATIO = 0.50543679884838;
   static const double T_CGM = 12.037695241896, T_FF = 1.4783250443644;
   static const double HOT_RATE = 1.4266678947346e10, CGM_RATE = 2.2195882637506e9;
-  static const double STREAM = 12.178498950319, INNER = 2.0881799970274;
-  static const double ORPHAN_RATE = 5.1623804389342e9, ORPHAN_INNER = 5.1623804389342;
+  static const double STREAM = 12.183223167005, RADIATED = 2.0834557803409;
+  static const double ORPHAN_RATE = 5.1623804389342e9, ORPHAN_RADIATED = 5.1623804389342;
   const struct {
     const char *name;
     int regime;
     double mvir, hot, cgm;
     double cooling_rate, mdot_cool, mdot_stream, tcool, tff, ratio;
   } rows[] = {
-      {"hot gas only, Regime 1", 1, 100.0, 2.0, 0.0, HOT_RATE, INNER, STREAM, T_HOT, -1.0, RATIO},
-      {"hot gas only, Regime 0", 0, 100.0, 2.0, 0.0, HOT_RATE, INNER, STREAM, T_HOT, -1.0, RATIO},
+      {"hot gas only, Regime 1", 1, 100.0, 2.0, 0.0, HOT_RATE, RADIATED, STREAM, T_HOT, -1.0,
+       RATIO},
+      {"hot gas only, Regime 0", 0, 100.0, 2.0, 0.0, HOT_RATE, RADIATED, STREAM, T_HOT, -1.0,
+       RATIO},
       {"CGM only, Regime 0", 0, 100.0, 0.0, 3.0, CGM_RATE, 0.0, 0.0, T_CGM, T_FF, -1.0},
       {"CGM only, Regime 1", 1, 100.0, 0.0, 3.0, CGM_RATE, 0.0, 0.0, T_CGM, T_FF, -1.0},
-      {"both, Regime 0", 0, 100.0, 2.0, 3.0, HOT_RATE + CGM_RATE, INNER, STREAM, T_CGM, T_FF, -1.0},
-      {"both, Regime 1", 1, 100.0, 2.0, 3.0, HOT_RATE + CGM_RATE, INNER, STREAM, T_HOT, -1.0,
+      {"both, Regime 0", 0, 100.0, 2.0, 3.0, HOT_RATE + CGM_RATE, RADIATED, STREAM, T_CGM, T_FF,
+       -1.0},
+      {"both, Regime 1", 1, 100.0, 2.0, 3.0, HOT_RATE + CGM_RATE, RADIATED, STREAM, T_HOT, -1.0,
        RATIO},
-      {"both, no Regime set", -1, 100.0, 2.0, 3.0, HOT_RATE + CGM_RATE, INNER, STREAM, T_HOT, -1.0,
-       RATIO},
-      {"both, Regime 0, an orphan", 0, 0.0, 2.0, 3.0, ORPHAN_RATE, ORPHAN_INNER, 0.0, T_HOT, -1.0,
-       RATIO},
+      {"both, no Regime set", -1, 100.0, 2.0, 3.0, HOT_RATE + CGM_RATE, RADIATED, STREAM, T_HOT,
+       -1.0, RATIO},
+      {"both, Regime 0, an orphan", 0, 0.0, 2.0, 3.0, ORPHAN_RATE, ORPHAN_RADIATED, 0.0, T_HOT,
+       -1.0, RATIO},
       {"neither, Regime 0", 0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0},
       {"neither, Regime 1", 1, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0},
       {"CGM only, an orphan", 0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0},
@@ -264,16 +275,19 @@ int test_state_at_the_end(void) {
   return TEST_PASS;
 }
 
-/* A black hole of 1 could accrete far more than it takes to stop the cooling at every content here.
- * The rates are compared with 0 and with those of the CGM alone, exactly. */
+/* A black hole of 1 could accrete far more than it takes to stop the radiative cooling at every
+ * content here. Of the hot gas only the streams are left, f_s / t_dyn * Hot with f_s = 0.595776990
+ * at z = 1.5 and 0 at z = 1. The rates of the CGM are compared with those of the CGM alone. */
 int test_state_at_full_suppression(void) {
+  static const double TO_MSUN_PER_YR = 0.010224650644266;
   configure_with_cooling();
   TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
 
   for (int i = 0; i < 400; i++) {
     const double hot = 1.0e-3 * pow(10.0, i * 0.0125); /* 1e-3 to 1e2 */
-    /* At z = 1.5 the halo has cold streams, at z = 1 none */
-    struct ModuleContext ctx = {.redshift = i % 2 == 0 ? 1.0 : 1.5, .params = &MimicConfig};
+    const double redshift = i % 2 == 0 ? 1.0 : 1.5;
+    const double streams = i % 2 == 0 ? 0.0 : 595.7769898885 * hot * TO_MSUN_PER_YR;
+    struct ModuleContext ctx = {.redshift = redshift, .params = &MimicConfig};
     struct GalaxyData galaxies[3] = {{0}};
     galaxies[0].HotGas = galaxies[1].HotGas = hot;
     galaxies[1].CGMgas = galaxies[2].CGMgas = 3.0;
@@ -285,14 +299,68 @@ int test_state_at_full_suppression(void) {
       struct Halo halo = {
           .Mvir = 100.0, .Rvir = 0.17, .Vvir = 170.0, .dT = 0.001, .galaxy = galaxy};
       TEST_ASSERT(sage26rate_record_rates_process(&ctx, &halo, 1) == 0, "process should succeed");
-      TEST_ASSERT(galaxy->mdot_cool == 0.0f && galaxy->mdot_stream == 0.0f,
-                  "no hot gas cools, in streams or otherwise");
+      TEST_ASSERT(galaxy->mdot_cool == 0.0f, "no hot gas cools by radiation");
+      const double wanted = k < 2 ? streams : 0.0;
+      TEST_ASSERT(fabs(galaxy->mdot_stream - wanted) <= 1e-6 * wanted, "the streams flow");
     }
-    TEST_ASSERT(galaxies[0].CoolingRate == 0.0f, "hot gas alone: nothing cools");
+    /* mdot_stream is in Msun/yr and CoolingRate in Msun/Gyr */
+    TEST_ASSERT(fabs(galaxies[0].CoolingRate - 1e9 * galaxies[0].mdot_stream) <=
+                    1e-6 * galaxies[0].CoolingRate,
+                "hot gas alone: the streams are the whole flux");
     TEST_ASSERT(galaxies[2].CoolingRate > 0.0f, "the CGM cools");
-    TEST_ASSERT(galaxies[1].CoolingRate == galaxies[2].CoolingRate,
-                "hot gas and CGM: only the CGM cools");
+    const double sum = (double)galaxies[0].CoolingRate + galaxies[2].CoolingRate;
+    TEST_ASSERT(fabs(galaxies[1].CoolingRate - sum) <= 1e-6 * sum,
+                "hot gas and CGM: the streams, and the CGM as if alone");
   }
+  module_system_cleanup();
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
+/* A halo of 100 has no cold streams at z = 1, f_s = 0.595776990 at z = 1.5 and only streams at
+ * z = 15. An internal flux of 1 is 1e10 * 3.155e16 / 3.08568e19 Msun/Gyr. */
+int test_parts_of_the_flux(void) {
+  static const double TO_MSUN_PER_YR = 0.010224650644266;
+  static const double redshifts[] = {1.0, 1.5, 15.0};
+  static const double fractions[] = {0.0, 0.5957769898885, 1.0};
+  static const double contents[] = {1.0e-3, 0.7, 60.0};
+  static const double black_holes[] = {0.0, 1.0e-7, 1.0e-6, 1.0};
+  static const double remembered[] = {0.0, 0.004, 1.0};
+  int held_by_streams = 0;
+  configure_with_cooling();
+  TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
+  for (int n = 0; n < 3 * 3 * 4 * 3; n++) {
+    const double redshift = redshifts[n % 3], f_s = fractions[n % 3];
+    struct GalaxyData galaxy = {0};
+    galaxy.HotGas = contents[(n / 3) % 3];
+    galaxy.MetalsHotGas = 0.01 * galaxy.HotGas;
+    galaxy.BlackHoleMass = black_holes[(n / 9) % 4];
+    galaxy.Rheat = remembered[n / 36];
+    struct Halo halo = {.Mvir = 100.0, .Rvir = 0.17, .Vvir = 170.0, .dT = 0.001, .galaxy = &galaxy};
+    const struct RateContext rate_ctx = {.redshift = redshift, .params = &MimicConfig};
+    struct ModuleContext ctx = {.redshift = redshift, .params = &MimicConfig};
+
+    double c[SAGE26RATE_COOLING_NUM_TRANSFERS] = {0.0};
+    TEST_ASSERT(sage26rate_cooling_rates(&rate_ctx, &halo, c) == 0, "the law should succeed");
+    const struct HotGasLaw law = sage26rate_cooling_hot_gas_law(&halo, redshift, &MimicConfig);
+    const double flux = c[SAGE26RATE_COOLING_TRANSFER_HOT_COOLING] * galaxy.HotGas;
+    const double streams = law.streams * galaxy.HotGas, radiative = law.radiative * galaxy.HotGas;
+    TEST_ASSERT(fabs(streams + radiative - flux) <= 1e-12 * flux,
+                "the two parts should sum to the flux of the hot gas");
+    TEST_ASSERT(fabs(law.streams - 1000.0 * f_s) <= 1e-12 * 1000.0 * f_s,
+                "the streams should be f_s / t_dyn, whatever the heating");
+    TEST_ASSERT(f_s < 1.0 || radiative == 0.0, "with only streams nothing else cools");
+
+    TEST_ASSERT(sage26rate_record_rates_process(&ctx, &halo, 1) == 0, "process should succeed");
+    const double wanted_stream = streams * TO_MSUN_PER_YR, wanted_cool = radiative * TO_MSUN_PER_YR;
+    TEST_ASSERT(fabs(galaxy.mdot_stream - wanted_stream) <= 1e-6 * wanted_stream, "mdot_stream");
+    TEST_ASSERT(fabs(galaxy.mdot_cool - wanted_cool) <= 1e-6 * wanted_cool, "mdot_cool");
+    if (galaxy.Rheat == 1.0 || galaxy.BlackHoleMass == 1.0) {
+      TEST_ASSERT(galaxy.mdot_cool == 0.0f, "past or present heating should stop the rest");
+      held_by_streams += streams > 0.0;
+    }
+  }
+  TEST_ASSERT(held_by_streams > 0, "streams should flow through full heating somewhere");
   module_system_cleanup();
   check_memory_leaks();
   return TEST_PASS;
@@ -369,7 +437,9 @@ int test_cold_gas_state(void) {
       char name[128];
       snprintf(name, sizeof(name), "%s, FFBRegime %d%s", rows[k].name, galaxy.FFBRegime,
                with_law ? "" : ", without the law");
-      const double loading = with_law ? rows[k].loading : 0.0;
+      /* In a burst at most FFBMaxMassLoading, 4 */
+      const double eta = galaxy.FFBRegime == 1 ? fmin(rows[k].loading, 4.0) : rows[k].loading;
+      const double loading = with_law ? eta : 0.0;
       /* The outputs are floats */
       CASE_ASSERT(fabs(galaxy.MassLoading - loading) <= 1e-7 * loading, name, "MassLoading");
       CASE_ASSERT(fabs(galaxy.H2gas - rows[k].h2) <= 1e-7 * rows[k].h2, name, "H2gas");
@@ -558,6 +628,7 @@ int main(void) {
   TEST_RUN(test_rates_of_an_integrated_snapshot);
   TEST_RUN(test_state_at_the_end);
   TEST_RUN(test_state_at_full_suppression);
+  TEST_RUN(test_parts_of_the_flux);
   TEST_RUN(test_state_without_the_cooling_law);
   TEST_RUN(test_cold_gas_state);
   TEST_RUN(test_star_formation_of_a_disc);

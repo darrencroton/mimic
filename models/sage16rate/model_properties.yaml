@@ -319,6 +319,17 @@ galaxy_properties:
     range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
     sentinels: [0.0]  # Zero without a black hole or cooling gas
 
+  - name: Rheat
+    type: double
+    units: Mpc/h
+    description: Heating radius, the largest radius inside which the radio mode has kept the hot gas from cooling
+    notes: Raised by sage16rate_remember_heating before and after the rate phase, and never lowered; read by sage16rate_cooling. It is kept across snapshots, and stays with the galaxy when it becomes a satellite
+    output: false
+    init_source: default
+    init_value: 0.0
+    range: [0.0, 10.0]  # Comparable to virial radius
+    sentinels: [0.0]  # Zero while the black hole has heated nothing
+
   - name: SupernovaOutflowRate
     type: float
     units: Msun/yr

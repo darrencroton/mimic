@@ -54,7 +54,7 @@ The directory must hold `snapshot_000.h5` … `snapshot_063.h5` and `forests.h5`
 
 ## Running this package
 
-Shipped run files pair this package with `halos-only`, `sage16`, `sage26` and `sham` (halo histories only), and `make generate`/`make validate-modules` pass for all four:
+Shipped run files pair this package with `halos-only`, `sage16`, `sage16rate`, `sage26`, `sage26rate` and `sham` (halo histories only), and `make generate`/`make validate-modules` pass for all six:
 
 ```bash
 make MODEL=halos-only SIMULATION=mini-millennium-horizontal

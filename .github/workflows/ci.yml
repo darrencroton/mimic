@@ -345,6 +345,56 @@ jobs:
       run: |
         make MODEL=sage16rate SIMULATION=mini-millennium tests-scientific
 
+  sage26rate:
+    name: sage26rate model package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version-file: .python-version
+        cache: pip
+        cache-dependency-path: requirements.txt
+
+    - name: Install system dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libhdf5-dev libyaml-dev pkg-config
+
+    - name: Install Python dependencies
+      run: |
+        pip install -r requirements.txt
+
+    - name: Report toolchain
+      run: |
+        make MODEL=sage26rate SIMULATION=mini-millennium info
+
+    - name: Build sage26rate on mini-millennium
+      run: |
+        make MODEL=sage26rate SIMULATION=mini-millennium
+
+    - name: Check generated code and module metadata
+      run: |
+        make MODEL=sage26rate SIMULATION=mini-millennium check-generated
+        make MODEL=sage26rate SIMULATION=mini-millennium validate-modules
+
+    - name: Run unit tests
+      run: |
+        make MODEL=sage26rate SIMULATION=mini-millennium tests-unit
+
+    - name: Run integration tests
+      run: |
+        make MODEL=sage26rate SIMULATION=mini-millennium tests-integration
+
+    - name: Run scientific tests
+      run: |
+        make MODEL=sage26rate SIMULATION=mini-millennium tests-scientific
+
   # The Python suites on the next candidate Python, so moving .python-version is planned with
   # evidence. Mimic is tested on the version in .python-version; a failure here is reported but
   # does not fail the workflow.

@@ -367,7 +367,7 @@ A **design set** is a scrambled Sobol sample over the searched parameters in met
 
 ## Parameter ranges
 
-The searched parameters come from the model package: `models/<model>/parameter_ranges.yaml` lists, for each run-file parameter the bench may vary, its range, its scale and whether it is searched. `sage16`, `sage26` and `sham` ship one. Each entry holds exactly these keys, in this order:
+The searched parameters come from the model package: `models/<model>/parameter_ranges.yaml` lists, for each run-file parameter the bench may vary, its range, its scale and whether it is searched. `sage16`, `sage16rate`, `sage26`, `sage26rate` and `sham` ship one. Each entry holds exactly these keys, in this order:
 
 ```yaml
 parameters:

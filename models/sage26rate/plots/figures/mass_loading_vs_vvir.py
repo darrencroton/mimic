@@ -4,7 +4,7 @@
 SAGE26 Mass Loading Against Virial Velocity Plot
 
 The supernova mass-loading factor of galaxies with stellar mass and a positive mass loading
-against the virial velocity.
+against the virial velocity. In a feedback-free burst it is at most FFBMaxMassLoading.
 
 Requires: StellarMass, MassLoading, Vvir
 

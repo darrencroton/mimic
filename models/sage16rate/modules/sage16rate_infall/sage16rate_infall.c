@@ -6,11 +6,17 @@
  * over the interval dT. A halo that grew gains gas; one that lost mass gives gas back.
  *
  *     gain:          dHot/dt     = max(0, I) / dT
- *     hot loss:      dHot/dt     = -k * Hot
- *     ejected loss:  dEjected/dt = -k * Ejected
+ *     ejected loss:  dEjected/dt = -k_E * Ejected
+ *     hot loss:      dHot/dt     = -k_D * Hot
  *
- *     with  k = limited_rate(L, Hot + Ejected, dT) = L / (Hot + Ejected + L * dT)
- *     and   L = max(0, -I) / dT
+ *     with  L    = max(0, -I) / dT
+ *           k_E  = limited_rate(L, Ejected, dT)
+ *           rest = 0                            when L * dT < Ejected
+ *                = max(0, L - k_E * Ejected)    otherwise
+ *           k_D  = limited_rate(rest, Hot, dT)
+ *
+ * The function limited_rate(demand, content, time) is demand / content, but no more than 1 / time,
+ * and 0 without a demand (shared/limited_rate.h).
  *
  * Symbols, in internal units:
  *     I         InfallingGas, the gas the halo should gain, negative to lose [1e10 Msun/h]
@@ -18,10 +24,14 @@
  *     Hot       HotGas of the central [1e10 Msun/h]
  *     Ejected   EjectedGas of the central [1e10 Msun/h]
  *     L         gas the halo should lose per unit time [1e10 Msun/h per time]
- *     k         specific rate of loss, the same for both reservoirs [1 / time]
+ *     k_E       specific rate of loss from the ejected gas [1 / time]
+ *     rest      part of L that the ejected gas cannot meet [1e10 Msun/h per time]
+ *     k_D       specific rate of loss from the hot gas [1 / time]
  *
- * Because k is shared, the two reservoirs give in proportion to what they hold. The gas that enters
- * carries no metals; the gas that leaves takes its metals with it.
+ * The ejected gas goes first. The hot gas starts to go when the ejected gas can no longer meet the
+ * loss, which is before the ejected gas is all gone. Once less than L * dT of the two is left they
+ * give less than L, so with no other flow a loss of more than half of the gas is not met in full.
+ * The gas that enters carries no metals; the gas that leaves takes its metals with it.
  *
  * Reference: Croton et al. (2006, 2016)
  */
@@ -62,11 +72,17 @@ int sage16rate_infall_rates(const struct RateContext *ctx, const struct Halo *ha
 
   const double gain = fmax(0.0, galaxy->InfallingGas) / dT;
   const double loss = fmax(0.0, -galaxy->InfallingGas) / dT;
-  const double loss_rate = limited_rate(loss, galaxy->HotGas + galaxy->EjectedGas, dT);
+  const double ejected_loss_rate = limited_rate(loss, galaxy->EjectedGas, dT);
+
+  /* 0, not computed, where the ejected gas meets the loss: rounding must demand no hot gas */
+  double rest = 0.0;
+  if (loss * dT >= galaxy->EjectedGas) {
+    rest = fmax(0.0, loss - ejected_loss_rate * galaxy->EjectedGas);
+  }
 
   coefficients[SAGE16RATE_INFALL_TRANSFER_GAIN] = gain;
-  coefficients[SAGE16RATE_INFALL_TRANSFER_HOT_LOSS] = loss_rate;
-  coefficients[SAGE16RATE_INFALL_TRANSFER_EJECTED_LOSS] = loss_rate;
+  coefficients[SAGE16RATE_INFALL_TRANSFER_HOT_LOSS] = limited_rate(rest, galaxy->HotGas, dT);
+  coefficients[SAGE16RATE_INFALL_TRANSFER_EJECTED_LOSS] = ejected_loss_rate;
   return 0;
 }
 

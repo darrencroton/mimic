@@ -3,14 +3,17 @@
  * @file    sage26rate_cooling.c
  * @brief   Rate laws of cooling and the radio mode: hot gas and CGM cool, a black hole resists
  *
- * Gas around a galaxy radiates and settles into the disc. The CGM cools in bulk. The hot gas cools
- * from the inside out, and in part falls in as cold streams; the black hole at its centre accretes
- * a little of it, and the energy that releases keeps some of the rest from cooling.
+ * Gas around a galaxy settles into the disc. The CGM cools in bulk. Part of the hot gas falls in as
+ * cold streams, and the rest radiates and cools from the inside out. The black hole at the centre
+ * accretes a little of the hot gas, and the energy that releases keeps the gas inside a radius hot.
+ * That radius never shrinks, so heating in the past goes on holding the cooling back. It does not
+ * hold back the streams.
  *
  *     CGM:            dCGM/dt       = -k * CGM
- *     hot gas:        dHot/dt       = -(c - b * a) * Hot - a * Hot
- *     black hole:     dBlackHole/dt = a * Hot
- *     cold gas:       dCold/dt      = k * CGM + (c - b * a) * Hot
+ *     hot gas:        dHot/dt       = -(S + R) - A
+ *     black hole:     dBlackHole/dt = A
+ *     cold gas:       dCold/dt      = k * CGM + S + R
+ *     with            R             = C * max(0, 1 - max(Rheat, s) / rcool)
  *
  * CGM. It cools on its cooling time, and then has to fall:
  *
@@ -22,10 +25,13 @@
  *     I_M     = (10^1.6 - 1) / 1.6                   integral of (r / r_c)^(2 - 1.4)
  *     I_cool  = (10^0.2 - 1) / 0.2                   integral of (r / r_c)^(2 - 2.8)
  *
- * Hot gas without heating. A fraction f_s streams in on a dynamical time. The rest cools within
- * that time inside the cooling radius rcool, at a rate that rises with rcool up to rcool = 2 Rvir:
+ * Hot gas without heating. A fraction f_s streams in on a dynamical time, at S. The rest cools
+ * within that time inside the cooling radius rcool, at a rate C that rises with rcool up to
+ * rcool = 2 Rvir:
  *
- *     c        = (f_s + (1 - f_s) * min(1, rcool / (2 Rvir))) / t_dyn
+ *     S        = f_s / t_dyn * Hot
+ *     C        = c * Hot
+ *     c        = (1 - f_s) * min(1, rcool / (2 Rvir)) / t_dyn
  *     t_dyn    = Rvir / Vvir
  *     rcool    = sqrt(rho0 / rho_cool)
  *     rho0     = Hot / (4 pi Rvir)                   isothermal profile, rho(r) = rho0 / r^2
@@ -35,13 +41,17 @@
  *                f_s is 0 where Mvir is 0, or where Mvir > M_shock and 3 M_star >= M_shock
  *
  * Heating. A unit of gas accreted keeps b units from cooling. The black hole accretes at the Bondi
- * rate, but not above the Eddington rate, nor more than it takes to stop the cooling:
+ * rate, but not above the Eddington rate, nor more than it takes to stop the cooling C. The heat it
+ * releases now supports the radius s, inside which gas stays hot:
  *
- *     a = A / Hot
- *     A = min(Bondi, Eddington, c * Hot / b)
  *     b = (1.34e5 km/s / Vvir)^2
+ *     A = min(Bondi, Eddington, C / b)
+ *     s = rcool * b A / C
  *     Bondi     = RadioModeEfficiency * 2.5 pi G * (0.375 * 0.6 x / h) * BlackHole
  *     Eddington = 1.3e38 erg/s per Msun * BlackHole / (0.1 * 9e10 (km/s)^2)
+ *
+ * Memory. Rheat is the largest s the galaxy has reached. This law reads it, as it stands at the
+ * start of the rate segment, and does not write it; sage26rate_remember_heating raises it.
  *
  * x, for either gas at its own metal fraction:
  *
@@ -53,8 +63,11 @@
  *     Mvir            virial mass of its halo [1e10 Msun/h]
  *     Rvir, Vvir      virial radius [Mpc/h] and velocity [km/s] of its halo
  *     k               specific rate at which the CGM cools [1 / time]
- *     c               specific rate at which the hot gas would cool without heating [1 / time]
- *     a               specific rate at which the black hole accretes the hot gas [1 / time]
+ *     S               rate at which the hot gas falls in as cold streams [1e10 Msun/h per time]
+ *     C               rate at which the rest of it would cool without heating, by radiation
+ *                     [1e10 Msun/h per time]
+ *     c               C per unit of hot gas [1 / time]
+ *     R               rate at which that part cools, heating included [1e10 Msun/h per time]
  *     t_cool          cooling time of the CGM [(Mpc/h) / (km/s)]
  *     t_ff            free-fall time from Rvir [(Mpc/h) / (km/s)]
  *     g               gravitational acceleration at Rvir [(km/s)^2 / (Mpc/h)]
@@ -68,6 +81,8 @@
  *     rho0            normalisation of the hot gas profile [1e10 Msun/h per Mpc/h]
  *     rho_cool        density at which gas cools within t_dyn [1e10 Msun/h per (Mpc/h)^3]
  *     rcool           radius inside which the hot gas cools within t_dyn [Mpc/h]
+ *     s               radius that the present heating supports, at most rcool [Mpc/h]
+ *     Rheat           heating radius, the largest s so far [Mpc/h]
  *     f_s             fraction of the hot gas in cold streams [dimensionless]
  *     q               ratio that sets f_s [dimensionless]
  *     M_star          clustering mass at the snapshot's redshift [1e10 Msun/h]
@@ -94,12 +109,18 @@
  *                     [s g / cm^3, then internal density times internal time]
  *     0.885           3/2 of the mean molecular weight 0.59 of ionised gas [dimensionless]
  *
- * Both reservoirs cool wherever they hold gas, whatever the galaxy's Regime. The gas that cools
- * takes its metals with it. A black hole has no metal tracer, so the metals it accretes leave the
- * galaxy.
+ * When the third limit sets A, s is rcool and only the streams bring hot gas in. The limit is an
+ * assumption of this package: Croton et al. (2016) set none, and without it s could pass the
+ * cooling radius. Where rcool or C is not positive, as where f_s is 1, nothing is accreted and only
+ * the streams flow. Where Hot, Rvir or Vvir is not positive no hot gas moves.
  *
- * Reference: White & Frenk (1991), Croton et al. (2006, 2016), Dekel & Birnboim (2006),
- *            Carr et al. (2023)
+ * The black hole goes on accreting while past heating holds the cooling back. Both reservoirs cool
+ * wherever they hold gas, whatever the galaxy's Regime. The gas that cools takes its metals with
+ * it. A black hole has no metal tracer, so the metals it accretes leave the galaxy.
+ *
+ * Reference: White & Frenk (1991), Croton et al. (2006), Croton et al. (2016), equations 16 to 20,
+ *            Dekel & Birnboim (2006), Carr et al. (2023), Bradley et al. (2026), equations 19, 20
+ *            and 23
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
  * models/sage26rate/LICENSE-SAGE26.
@@ -112,6 +133,7 @@
 #include "error.h"
 #include "globals.h"
 #include "module_interface.h"
+#include "module_registry.h"
 #include "module_system/generated/rate_contracts.h"
 #include "module_system/parameter_helpers.h"
 #include "module_system/physical_constants.h"
@@ -139,6 +161,14 @@ static double MSHOCK_MSUN;
 static double RADIO_MODE_EFFICIENCY;
 
 int sage26rate_cooling_init(void) {
+  /* The law reads the radius that module keeps. It checks where its own two entries stand. */
+  if (!module_configured_anywhere("sage26rate_remember_heating")) {
+    ERROR_LOG("sage26rate_cooling requires sage26rate_remember_heating, as process_by_galaxy, "
+              "alone in a substep phase before the rate phase and alone in one after it: without "
+              "it Rheat stays 0 and past heating is forgotten");
+    return -1;
+  }
+
   LOAD_PARAM_DOUBLE("MShockMsun", MSHOCK_MSUN);
   if (mimic_sage_validate_mshock_msun("sage26rate_cooling", MSHOCK_MSUN) != 0) {
     return -1;
@@ -173,8 +203,8 @@ int sage26rate_cooling_cgm_law_runs(const struct Halo *halo) {
   return halo->galaxy->CGMgas > 0.0 && halo->Mvir > 0.0 && halo->Rvir > 0.0 && halo->Vvir > 0.0;
 }
 
-double sage26rate_cooling_x(double gas, double metals, double Vvir,
-                            const struct MimicConfig *config) {
+/** x = m_p k_B T / Lambda(T, Z) of a reservoir, in internal density times internal time */
+static double cooling_x(double gas, double metals, double Vvir, const struct MimicConfig *config) {
   const double T = SAGE_TVIR_K_PER_SQKMS * Vvir * Vvir;
   const double Z = mimic_get_metallicity(gas, metals);
   const double lambda =
@@ -183,33 +213,69 @@ double sage26rate_cooling_x(double gas, double metals, double Vvir,
   return x_cgs / (config->UnitDensity_in_cgs * config->UnitTime_in_s);
 }
 
-double sage26rate_cooling_radius(const struct Halo *halo, double x,
-                                 const struct MimicConfig *config) {
+/** rcool of the hot gas for its x */
+static double cooling_radius(const struct Halo *halo, double x, const struct MimicConfig *config) {
   const double t_dyn = halo->Rvir / halo->Vvir;
   const double rho0 = halo->galaxy->HotGas / (4.0 * M_PI * halo->Rvir);
   const double rho_cool = COOLING_TIME_FACTOR * x / (config->Hubble_h * t_dyn);
   return sqrt(rho0 / rho_cool);
 }
 
-double sage26rate_cooling_unheated_rate(const struct Halo *halo, double rcool, double redshift,
-                                        const struct MimicConfig *config, double *stream_share,
-                                        double *inner_share) {
-  const double t_dyn = halo->Rvir / halo->Vvir;
+struct HotGasLaw sage26rate_cooling_hot_gas_law(const struct Halo *halo, double redshift,
+                                                const struct MimicConfig *config) {
+  struct HotGasLaw law = {0};
+  if (!sage26rate_cooling_hot_law_runs(halo)) {
+    return law;
+  }
+  const double hot = halo->galaxy->HotGas;
+  const double black_hole = halo->galaxy->BlackHoleMass;
+  const double Rheat = halo->galaxy->Rheat;
+  const double Rvir = halo->Rvir;
+  const double Vvir = halo->Vvir;
+
+  /* The streams, and the cooling of the rest without heating */
+  const double t_dyn = Rvir / Vvir;
+  const double x = cooling_x(hot, halo->galaxy->MetalsHotGas, Vvir, config);
+  const double rcool = cooling_radius(halo, x, config);
   const double f_s = mimic_sage_cold_stream_fraction(halo->Mvir, redshift, MSHOCK_MSUN, config);
-  const double inner = (1.0 - f_s) * fmin(1.0, rcool / (2.0 * halo->Rvir));
-  const double c_t_dyn = f_s + inner;
-  if (stream_share != NULL) {
-    *stream_share = c_t_dyn > 0.0 ? f_s / c_t_dyn : 0.0;
+  const double c = (1.0 - f_s) * fmin(1.0, rcool / (2.0 * Rvir)) / t_dyn;
+  const double C = c * hot;
+  law.streams = f_s / t_dyn;
+  law.cooling_radius = rcool;
+  if (rcool <= 0.0 || C <= 0.0) { /* all streams, or a trace of gas too small for a product */
+    return law;
   }
-  if (inner_share != NULL) {
-    *inner_share = c_t_dyn > 0.0 ? inner / c_t_dyn : 0.0;
+
+  /* Accretion */
+  const double b = (SAGE_RADIO_MODE_VELOCITY / Vvir) * (SAGE_RADIO_MODE_VELOCITY / Vvir);
+  const double bondi = RADIO_MODE_EFFICIENCY * 2.5 * M_PI * config->G *
+                       (0.375 * 0.6 * x / config->Hubble_h) * black_hole;
+  const double black_hole_msun = black_hole * 1e10 / config->Hubble_h;
+  const double unit_luminosity = config->UnitEnergy_in_cgs / config->UnitTime_in_s; /* erg/s */
+  const double eddington = EDDINGTON_LUMINOSITY * black_hole_msun / unit_luminosity /
+                           (RADIATIVE_EFFICIENCY * LIGHT_SPEED_SQUARED);
+  const double A = fmin(bondi, eddington);
+
+  if (A > 0.0 && A >= C / b) { /* C / b can underflow to 0, which is no limit without accretion */
+    /* The third limit: A is C / b, which over Hot is c / b, s is rcool and the cooling exactly 0 */
+    law.accretion = c / b;
+    law.heating_radius = rcool;
+    return law;
   }
-  return c_t_dyn / t_dyn;
+
+  /* The cooling that the larger of the two radii leaves. For s, 1 - s / rcool is 1 - b A / C.
+   * A is below C / b here, so b * A does not round above C, nor s above rcool. */
+  const double a = A / hot;
+  const double s = rcool * (b * A / C);
+  law.radiative = Rheat > s ? c * fmax(0.0, 1.0 - Rheat / rcool) : fmax(0.0, c - b * a);
+  law.accretion = a;
+  law.heating_radius = s;
+  return law;
 }
 
 double sage26rate_cooling_cgm_time(const struct Halo *halo, const struct MimicConfig *config) {
   const struct GalaxyData *galaxy = halo->galaxy;
-  const double x = sage26rate_cooling_x(galaxy->CGMgas, galaxy->MetalsCGMgas, halo->Vvir, config);
+  const double x = cooling_x(galaxy->CGMgas, galaxy->MetalsCGMgas, halo->Vvir, config);
   const double rho_eff = mimic_sage_cgm_effective_density(halo->Rvir, galaxy->CGMgas);
   return COOLING_TIME_FACTOR * x / (config->Hubble_h * rho_eff);
 }
@@ -230,40 +296,9 @@ int sage26rate_cooling_rates(const struct RateContext *ctx, const struct Halo *h
     coefficients[SAGE26RATE_COOLING_TRANSFER_CGM_COOLING] = 1.0 / (t_cool + t_ff);
   }
 
-  if (!sage26rate_cooling_hot_law_runs(halo)) {
-    return 0;
-  }
-  const double hot = halo->galaxy->HotGas;
-  const double black_hole = halo->galaxy->BlackHoleMass;
-  const double Vvir = halo->Vvir;
-
-  /* Cooling without heating */
-  const double x = sage26rate_cooling_x(hot, halo->galaxy->MetalsHotGas, Vvir, config);
-  const double rcool = sage26rate_cooling_radius(halo, x, config);
-  const double c = sage26rate_cooling_unheated_rate(halo, rcool, ctx->redshift, config, NULL, NULL);
-
-  /* Accretion, and the cooling it offsets */
-  const double b = (SAGE_RADIO_MODE_VELOCITY / Vvir) * (SAGE_RADIO_MODE_VELOCITY / Vvir);
-  const double bondi = RADIO_MODE_EFFICIENCY * 2.5 * M_PI * config->G *
-                       (0.375 * 0.6 * x / config->Hubble_h) * black_hole;
-  const double black_hole_msun = black_hole * 1e10 / config->Hubble_h;
-  const double unit_luminosity = config->UnitEnergy_in_cgs / config->UnitTime_in_s; /* erg/s */
-  const double eddington = EDDINGTON_LUMINOSITY * black_hole_msun / unit_luminosity /
-                           (RADIATIVE_EFFICIENCY * LIGHT_SPEED_SQUARED);
-
-  /* A / Hot, and the cooling left. The third limit is compared as a mass rate and never divided by
-   * the hot gas, so the coefficient is at most c / b however little of the gas is left. Where it
-   * binds, c - b * a is 0 and is set so: computed, it would leave a rounding error of either sign.
-   */
-  const double accretion_limit = fmin(bondi, eddington);
-  double a = c / b;
-  double cooling = 0.0;
-  if (accretion_limit < c * hot / b) {
-    a = accretion_limit / hot;
-    cooling = fmax(0.0, c - b * a);
-  }
-  coefficients[SAGE26RATE_COOLING_TRANSFER_HOT_COOLING] = cooling;
-  coefficients[SAGE26RATE_COOLING_TRANSFER_ACCRETION] = a;
+  const struct HotGasLaw law = sage26rate_cooling_hot_gas_law(halo, ctx->redshift, config);
+  coefficients[SAGE26RATE_COOLING_TRANSFER_HOT_COOLING] = law.streams + law.radiative;
+  coefficients[SAGE26RATE_COOLING_TRANSFER_ACCRETION] = law.accretion;
   return 0;
 }
 

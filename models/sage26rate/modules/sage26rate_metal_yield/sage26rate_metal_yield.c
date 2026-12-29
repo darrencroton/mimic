@@ -42,8 +42,8 @@
  *     Mvir_c            virial mass of the central's halo [1e10 Msun/h]
  *     30                halo mass over which the share falls by a factor e, Krumholz & Dekel
  *                       (2012) [1e10 Msun/h]
- *     eta               mass loading, gas reheated per unit of stars formed
- *                       (sage26rate_star_formation) [dimensionless]
+ *     eta               mass loading, gas reheated per unit of stars formed, in a feedback-free
+ *                       burst at most FFBMaxMassLoading (sage26rate_star_formation) [dimensionless]
  *     R                 RecycleFraction, the fraction of the stars' mass returned to the cold gas
  *                       [dimensionless, below 1]
  *

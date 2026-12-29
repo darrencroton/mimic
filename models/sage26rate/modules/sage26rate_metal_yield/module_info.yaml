@@ -33,6 +33,7 @@ module:
       - Mvir
       - Vvir
       - Regime            # read on the central: selects its diffuse gas
+      - FFBRegime         # read, through the mass loading, which a feedback-free burst limits
       - ColdGas
       - MetalsColdGas
       - MetalsHotGas

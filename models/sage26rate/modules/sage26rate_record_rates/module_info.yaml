@@ -15,11 +15,13 @@ module:
       - Vvir
       - dT
       - Regime                    # read: selects the reservoir tcool, tff and RcoolToRvir describe
+      - FFBRegime                 # read, through the mass loading, which a feedback-free burst limits
       - HotGas
       - MetalsHotGas
       - CGMgas
       - MetalsCGMgas
       - BlackHoleMass
+      - Rheat                     # read, through the law of cooling
       - ColdGas
       - StellarMass
       - BulgeMass

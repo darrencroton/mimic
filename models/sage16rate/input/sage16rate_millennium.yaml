@@ -32,6 +32,10 @@ modules:
   # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
   phases:
 
+    # The heating radius is brought up to date directly before the laws, which read it
+    heating_before_flows:
+      - sage16rate_remember_heating:          process_by_galaxy
+
     # The rate phase: these laws are integrated together, so their order here does not matter
     flows:
       - sage16rate_infall:                    process_rates
@@ -40,6 +44,10 @@ modules:
       - sage16rate_cooling:                   process_rates   # with the radio mode
       - sage16rate_star_formation:            process_rates   # with supernova feedback
       - sage16rate_metal_yield:               process_rates
+
+    # and directly after them, before any event changes the galaxy
+    heating_after_flows:
+      - sage16rate_remember_heating:          process_by_galaxy
 
     disk_instability:
       # The instability, then the black hole growth and the starburst it triggers

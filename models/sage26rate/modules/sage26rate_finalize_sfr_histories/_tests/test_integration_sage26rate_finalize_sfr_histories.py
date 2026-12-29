@@ -72,9 +72,11 @@ RECORD_RATES = ("sage26rate_record_rates", "process_by_galaxy")
 # rate phase, and there is no burst module
 WITH_FINALISER = {
     "pre_timestep": PRE_TIMESTEP,
+    "heating_before_flows": [("sage26rate_remember_heating", "process_by_galaxy")],
     "segment_start": [("sage26rate_note_segment_start", "process_by_galaxy")],
     "flows": FLOWS,
     "disk_history": [("sage26rate_sample_disk_history", "process_by_galaxy")],
+    "heating_after_flows": [("sage26rate_remember_heating", "process_by_galaxy")],
     "post_timestep": [RECORD_RATES, ("sage26rate_finalize_sfr_histories", "process_full_halo")],
 }
 WITHOUT_FINALISER = {**WITH_FINALISER, "post_timestep": [RECORD_RATES]}
@@ -87,6 +89,7 @@ MODEL_PARAMS = {
     "RadioModeEfficiency": 0.0584,
     "SfrEfficiency": 0.05,
     "EnhancedSFEfficiency": 0.2,
+    "FFBMaxMassLoading": 4.0,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,

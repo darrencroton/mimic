@@ -25,7 +25,8 @@
  * Ejection. The energy of the supernovae could lift energy / Vvir_c^2 units of gas out of the
  * central's halo per unit of stars formed. The eps units already reheated count against that.
  *
- *     k      = limited_rate(r * D, Hot_c, t_wind) = r * D / (Hot_c + r * D * t_wind)
+ *     k      = limited_rate(r * D, Hot_c, t_wind), which is r * D / Hot_c, but no more than
+ *              1 / t_wind
  *     D      = max(0, energy / Vvir_c^2 - eps) * SFR
  *     energy = FeedbackEjectionEfficiency * 5e-3 * 1e51 erg / 1.989e33 g
  *     t_wind = Rvir_c / 630 km/s

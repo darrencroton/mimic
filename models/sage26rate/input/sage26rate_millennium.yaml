@@ -39,6 +39,10 @@ modules:
   # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
   phases:
 
+    # The heating radius of the radio mode is brought up to date before the laws, which read it
+    heating_before_flows:
+      - sage26rate_remember_heating:        process_by_galaxy
+
     # Notes the values the sample after the rate phase compares with
     segment_start:
       - sage26rate_note_segment_start:      process_by_galaxy
@@ -60,6 +64,10 @@ modules:
     # before any event. Each of the two stands alone in its phase, directly beside the rate phase.
     disk_history:
       - sage26rate_sample_disk_history:     process_by_galaxy
+
+    # The heating radius again, from what the laws have made, before any event changes the galaxy
+    heating_after_flows:
+      - sage26rate_remember_heating:        process_by_galaxy
 
     galaxy_physics:
       # Ram-pressure stripping of satellites' cold gas, the first event after the rate phase
@@ -99,6 +107,7 @@ modules:
 
     # Feedback-free bursts
     EnhancedSFEfficiency: 0.2           # Star-formation efficiency of a feedback-free burst
+    FFBMaxMassLoading: 4.0              # Largest supernova mass loading of a feedback-free burst
 
     # Star Formation
     SfrEfficiency: 0.05                 # Star formation efficiency

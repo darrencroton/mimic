@@ -8,7 +8,7 @@ Utility tests are registered in `shared/module_info.yaml`: `_tests/test_unit_lim
 
 ## Available Helpers
 
-- **`limited_rate.h`** — `limited_rate(demand, content, time)`: the specific rate on a reservoir that is asked for `demand`, `demand / (content + demand * time)`. A full reservoir gives the demand; one that empties drains on `time` and no faster. The rate laws use it.
+- **`limited_rate.h`** — `limited_rate(demand, content, time)`: the specific rate on a reservoir that is asked for `demand`: 0 when `demand <= 0`, `1 / time` when `demand * time >= content`, and `demand / content` otherwise. The flux is `min(demand, content / time)`: the reservoir gives the demand for as long as it could meet it for the length of `time`, and what is left after that drains on `time` and no faster. The rate laws of infall, stripping and ejection use it.
 - **`recycle_fraction.h`** — `mimic_validate_recycle_fraction(module_name, value)`: refuse a `RecycleFraction` outside [0, 1). The modules that divide by `1 - RecycleFraction` use it.
 - **`metallicity.h`** — `mimic_get_metallicity(gas, metals)`: safe metal mass fraction with zero/negative guards and a 1.0 cap (SAGE parity). `mimic_remove_gas(&gas, &metals, amount)`: take gas out of a reservoir with its share of the metals, leaving nothing negative. `mimic_add_carried_metals(gas, &metals, amount)`: add new metals as far as the metal-free gas can carry them, returning the rest.
 - **`central_link.h`** — FoF central index resolution: `mimic_find_fof_central_index`, `mimic_resolve_type2_target_index`, `mimic_resolve_immediate_target_index` for the live galaxy that receives a merging or disrupted satellite.

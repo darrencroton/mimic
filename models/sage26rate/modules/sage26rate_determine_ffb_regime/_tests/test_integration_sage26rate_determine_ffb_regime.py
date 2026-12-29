@@ -67,6 +67,7 @@ OUTPUT_FILES = {63: "model_z0.000_0", FFB_SNAPSHOT: "model_z7.272_0"}
 # The vertical run file's values for every key the configuration below reads
 PARAMETER_VALUES = {
     "EnhancedSFEfficiency": 0.2,
+    "FFBMaxMassLoading": 4.0,
     "StarFormingDiskFactor": 3.0,
     "RecycleFraction": 0.43,
     "EnergySN": 1.0e51,

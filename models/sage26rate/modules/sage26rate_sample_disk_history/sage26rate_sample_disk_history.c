@@ -69,7 +69,13 @@ static int holds_only(const int p, const char *name) {
          strcmp(phase->modules[0].module_name, name) == 0;
 }
 
-/** The number of by-galaxy entries of a module in the whole pipeline */
+/**
+ * @brief The number of entries of a module in the whole pipeline
+ *
+ * module_count_phase_entries() counts an entry whatever its mode; the mode it is given serves only
+ * a second count, not asked for here. post_snapshot is left out: it takes process_snapshot entries
+ * only, a mode neither module supports, so start-up refuses one there.
+ */
 static int entries_of(const char *name) {
   int entries =
       module_count_phase_entries(name, MimicConfig.pre_timestep, MimicConfig.num_pre_timestep,

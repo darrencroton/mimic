@@ -84,25 +84,24 @@ int test_law_values(void) {
   } rows[] = {
       {"below the critical mass", 1, "0.3", 0.5, 0.5, 100.0, 0.126, 1.0, 0.5, 0.0, 0.0, 0.0},
       {"at the critical mass", 1, "0.3", 0.59375, 0.5, 100.0, 0.126, 1.0, 0.5, 0.0, 0.0, 0.0},
-      /* 384 / 1.59375, 1920 / 1.59375, 2906.546003 / (1 + 2906.546003 * 2e-4) */
+      /* 384 / 1.59375, 1920 / 1.59375, 2906.546003 / 1, below the limit of 1 / t_wind = 5000 */
       {"above it", 1, "0.3", 1.59375, 0.5, 100.0, 0.126, 1.0, 0.5, 240.941176471, 1204.70588235,
-       1838.06304416},
-      /* the demand is doubled inside the limit: 5813.092006 / (1 + 5813.092006 * 2e-4), which is
-       * less than twice the row above */
+       2906.54600302},
+      /* the demand is doubled inside the limit: 5813.092006 / 1 is above 5000 */
       {"a satellite of twice the central's interval", 1, "0.3", 1.59375, 0.5, 100.0, 0.126, 1.0,
-       0.25, 240.941176471, 1204.70588235, 2687.98785897},
-      /* 1453.273001 / (1 + 1453.273001 * 2e-4) */
+       0.25, 240.941176471, 1204.70588235, 5000.0},
+      /* 1453.273001 / 1 */
       {"a satellite of half the central's interval", 1, "0.3", 1.59375, 0.25, 100.0, 0.126, 1.0,
-       0.5, 240.941176471, 1204.70588235, 1125.99684003},
+       0.5, 240.941176471, 1204.70588235, 1453.27300151},
       /* an orphan forms stars as any galaxy does */
       {"an orphan", 2, "0.3", 1.59375, 0.5, 100.0, 0.126, 1.0, 0.5, 240.941176471, 1204.70588235,
-       1838.06304416},
+       2906.54600302},
       /* what is left of the hot gas drains on t_wind */
       {"a central with no hot gas", 1, "0.3", 1.59375, 0.5, 100.0, 0.126, 0.0, 0.5, 240.941176471,
        1204.70588235, 5000.0},
-      /* 2906.546003 / (1e6 + 0.58) */
+      /* 2906.546003 / 1e6 */
       {"a central with plenty of hot gas", 1, "0.3", 1.59375, 0.5, 100.0, 0.126, 1.0e6, 0.5,
-       240.941176471, 1204.70588235, 0.00290654431342},
+       240.941176471, 1204.70588235, 0.00290654600302},
       /* 75414.7813 / 200^2 = 1.885 is less than the 3 units already reheated */
       {"a central of deep potential", 1, "0.3", 1.59375, 0.5, 200.0, 0.252, 1.0, 0.5, 240.941176471,
        1204.70588235, 0.0},
@@ -141,9 +140,9 @@ int test_law_values(void) {
     double stars, reheating, ejection;
   } centrals[] = {
       /* crit = 0.296875, t_disc = 1/6400, SFR = 320: 192 and 960 over 1.296875, and
-       * 1453.273001 / (1 + 1453.273001 * 2e-4) */
+       * 1453.273001 / 1 */
       {"a central of shallow potential", 100.0, 0.126, 1.296875, 148.048192771, 740.240963855,
-       1125.99684003},
+       1453.27300151},
       {"a central of shallow potential, at the critical mass", 100.0, 0.126, 0.296875, 0.0, 0.0,
        0.0},
       {"a central of deep potential", 200.0, 0.252, 1.59375, 240.941176471, 1204.70588235, 0.0},
@@ -227,15 +226,14 @@ int test_coefficients_are_finite(void) {
  * energy / Vvir_c^2 - eps = 7.54147812971 - 3 units per unit of stars it forms, whatever the ratio
  * of the intervals.
  *
- * Tolerance. limited_rate lowers the flux by the fraction x / (1 + x), with x = r * D * t_wind /
- * Hot_c. At the start D = 4.5415 * 640 * (5 - 0.59375) = 12807, its largest value, so that for
- * r = 2, t_wind = 2e-4 and Hot_c = 1e6 the deficit is at most 5.2e-6. The integrator adds rounding
- * only: it forms both amounts from the same stages with the same weights, so its error in the stars
- * is also its error in the ejected gas and leaves their ratio alone. */
+ * Tolerance. The demand r * D is at most 2 * 4.5415 * 640 * (5 - 0.59375) = 25614, far below
+ * Hot_c / t_wind = 5e9, so limited_rate meets it in full. The integrator adds rounding only: it
+ * forms both amounts from the same stages with the same weights, so its error in the stars is also
+ * its error in the ejected gas and leaves their ratio alone. */
 int test_ejected_mass_across_two_clocks(void) {
   enum { ROWS = 3 };
   static const double interval_ratios[ROWS] = {0.5, 1.0, 2.0};
-  const double tolerance = 6.0e-6;
+  const double tolerance = 1.0e-10;
   const double central_dT = 0.0004;
   double ejected[ROWS], expected[ROWS];
 

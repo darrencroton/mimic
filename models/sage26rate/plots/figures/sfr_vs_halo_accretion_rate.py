@@ -5,9 +5,9 @@ SAGE26 Star Formation Rate Against Gas Supply Rate Plot
 
 The star formation rate against the gas supply rate of central galaxies with both positive,
 coloured by stellar mass, with the line of star formation rate equal to supply rate. The supply rate
-is the rate at which the hot gas cools onto the disc at the end of the snapshot interval, from
-inside the cooling radius and in cold streams together, less what the radio mode offsets. A halo
-whose cooling is fully offset has no supply and is not drawn.
+is the rate at which the hot gas cools onto the disc at the end of the snapshot interval, by
+radiative cooling, less what the radio mode offsets, and in cold streams, which it does not offset.
+A halo without streams whose cooling is fully offset has no supply and is not drawn.
 
 Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass, Type
 
@@ -40,8 +40,8 @@ DILUTE = 100000
 
 def gas_supply_rate(mdot_cool, mdot_stream):
     """
-    Return the gas supply rate of each galaxy, the rate from inside the cooling radius plus the
-    cold-stream rate, both less what the radio mode offsets.
+    Return the gas supply rate of each galaxy, the radiative cooling rate, less what the radio mode
+    offsets, plus the cold-stream rate.
     """
     return mdot_cool + mdot_stream
 

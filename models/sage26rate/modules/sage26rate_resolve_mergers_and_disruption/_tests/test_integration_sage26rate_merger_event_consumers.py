@@ -47,6 +47,7 @@ MERGER_MODEL_PARAMS = {
     "Reionization_zr": 7.0,
     "SfrEfficiency": 0.05,
     "EnhancedSFEfficiency": 0.2,
+    "FFBMaxMassLoading": 4.0,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,
@@ -97,7 +98,9 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True, galaxy_phy
 
     return {
         "pre_timestep": PRE_TIMESTEP_PHASE,
+        "heating_before_flows": [("sage26rate_remember_heating", "process_by_galaxy")],
         "flows": FLOWS_PHASE,
+        "heating_after_flows": [("sage26rate_remember_heating", "process_by_galaxy")],
         "galaxy_physics": GALAXY_PHYSICS_MODULES if galaxy_physics is None else galaxy_physics,
         "satellite_mergers": satellite_mergers,
         "post_timestep": [],

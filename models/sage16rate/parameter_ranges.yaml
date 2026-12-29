@@ -74,13 +74,15 @@ parameters:
     scale: log
     searched: true
     reason: >-
-      the range is a factor 25 above the run file's 0.08 and a factor 50 below it. The heat of the
-      radio mode offsets cooling only as it is released, with no heating radius that accumulates
-      from step to step, so suppressing cooling completely needs the black hole to supply all of the
-      unsuppressed cooling rate, and may take a larger efficiency than in a model that keeps one;
-      the upper end allows for that. The lower end lies a decade below the factor-5 bound, 0.016,
-      so that a best point near that bound lies inside the search box, not on its face. This is a
-      design choice about the shipped value, not a literature bound.
+      the range is a factor 25 above the run file's 0.08 and a factor 50 below it. The heating is
+      measured against the full cooling, not against the cooling that the heating radius has already
+      reduced, as sage16 does by default. Under sustained heating the same efficiency then holds
+      back less cooling, or as much, so holding back as much may take a larger one; the upper end
+      allows for that. The radius keeps the largest value it has reached, but at an unchanged state
+      it does not climb from step to step, as it does in sage16 by default. The lower end lies
+      a decade below the factor-5 bound, 0.016, so that a best point near that bound lies inside
+      the search box, not on its face. This is a design choice about the shipped value, not a
+      literature bound.
 
   - name: BlackHoleGrowthRate
     description: BH growth efficiency during mergers

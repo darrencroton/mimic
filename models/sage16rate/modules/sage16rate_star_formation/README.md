@@ -26,7 +26,7 @@ with
 
 `energy` is the supernova energy that can eject gas per unit of stars formed: `FeedbackEjectionEfficiency` times 5e-3 supernovae per solar mass of 1e51 erg each, which is 2.51e5 (km/s)^2 times the efficiency. `D` is the gas that energy could lift out of the central's halo, less what is already reheated. At the shipped values it is 0 in haloes above 159 km/s.
 
-`limited_rate(demand, content, time) = demand / (content + demand * time)` (`shared/limited_rate.h`). While the central has plenty of hot gas the supernovae eject what they ask for; as it runs out, the gas leaves in the time a supernova wind of 630 km/s needs to cross the halo. That time bounds each galaxy's share: several galaxies that form stars at once can drain the central faster.
+`limited_rate(demand, content, time)` is `demand / content`, but no more than `1 / time`, and 0 when nothing is demanded (`shared/limited_rate.h`). The supernovae eject what they ask for until the hot gas could not meet that for the time a supernova wind of 630 km/s needs to cross the halo; what is left then leaves on that time. That time bounds each galaxy's share: several galaxies that form stars at once can drain the central faster.
 
 **Two clocks.** Gas leaves the central over the central's snapshot interval `dT_c`, and stars form over the galaxy's own `dT`. The ratio `r` turns the demand of a satellite into one on the central's clock, so that the amount ejected matches the stars formed.
 
@@ -56,7 +56,7 @@ The top of `sage16rate_star_formation.c` gives every symbol with its unit. The m
 ## Differences from the Parent
 
 - **There is no cap on the cold gas.** The parent scales star formation and reheating down together when a step asks for more cold gas than there is. Here both vanish as the cold gas falls to the critical mass, so they cannot use it up.
-- **Ejection slows as the hot gas runs out.** The parent ejects what the supernovae ask for until the central has no hot gas left. Here the hot gas drains on the time a wind needs to cross the halo.
+- **Ejection slows before the hot gas is gone.** The parent ejects what the supernovae ask for until the central has no hot gas left. Here, once the hot gas could no longer meet a galaxy's demand for the time a wind needs to cross the halo, that galaxy's supernovae eject what is left on that time.
 - **A satellite's ejection is counted on the central's clock.** The parent removes the amount directly in each step, so it needs no ratio of intervals; the amount asked for in an interval is the same.
 - **`RecycleFraction` may not be 1 and `StarFormingDiskFactor` may not be 0.** The parent accepts both.
 

@@ -3,9 +3,9 @@
  * @brief   Unit tests for the stripping rate law
  *
  * The law is called directly and every coefficient is compared with a value worked out by hand
- * from the law: (E / t_dyn) / (Hot + CGM + E), with E the satellite's seven reservoirs less
- * f_b * Mvir and t_dyn = Rvir / Vvir, on both of the satellite's diffuse reservoirs and into the
- * one the central's Regime names. GlobalBaryonFraction is 0.17.
+ * from the law: (E / t_dyn) / (Hot + CGM), or 1 / t_dyn where E >= Hot + CGM, with E the
+ * satellite's seven reservoirs less f_b * Mvir and t_dyn = Rvir / Vvir, on both of the satellite's
+ * diffuse reservoirs and into the one the central's Regime names. GlobalBaryonFraction is 0.17.
  *
  * Test cases:
  *   - test_law_values: for each Regime of the central, an excess smaller than, equal to and larger
@@ -68,21 +68,21 @@ int test_law_values(void) {
     double dt, mvir, rvir, vvir, baryon_fraction, hot, cgm;
     double expected;
   } rows[] = {
-      {"E = 13 - 0.1 * 100 = 3: 6 / (4 + 3)", 1, 0.2, 100.0, 0.5, 1.0, 0.1, 3.0, 1.0, 6.0 / 7.0},
-      {"E = 13 - 0.1 * 90 = 4, the diffuse gas: 8 / (4 + 4), half of (E / t_dyn) / 4", 1, 0.2, 90.0,
-       0.5, 1.0, 0.1, 3.0, 1.0, 1.0},
-      {"E = 13 - 0.1 * 50 = 8: 16 / (4 + 8)", 1, 0.2, 50.0, 0.5, 1.0, 0.1, 3.0, 1.0, 4.0 / 3.0},
-      {"t_dyn = 0.5 / 2, E = 3: 12 / (4 + 3)", 1, 0.2, 100.0, 0.5, 2.0, 0.1, 3.0, 1.0, 12.0 / 7.0},
+      {"E = 13 - 0.1 * 100 = 3: 6 / 4", 1, 0.2, 100.0, 0.5, 1.0, 0.1, 3.0, 1.0, 1.5},
+      {"E = 13 - 0.1 * 90 = 4, the diffuse gas: 8 / 4 = 1 / t_dyn", 1, 0.2, 90.0, 0.5, 1.0, 0.1,
+       3.0, 1.0, 2.0},
+      {"E = 13 - 0.1 * 50 = 8, above the diffuse gas: 1 / t_dyn", 1, 0.2, 50.0, 0.5, 1.0, 0.1, 3.0,
+       1.0, 2.0},
+      {"t_dyn = 0.5 / 2, E = 3: 12 / 4", 1, 0.2, 100.0, 0.5, 2.0, 0.1, 3.0, 1.0, 3.0},
       {"E = 13 - 0.1 * 200 below 0", 1, 0.2, 200.0, 0.5, 1.0, 0.1, 3.0, 1.0, 0.0},
-      {"unset fraction, E = 13 - 0.17 * 50 = 4.5: 9 / (4 + 4.5)", 1, 0.2, 50.0, 0.5, 1.0, -1.0, 3.0,
-       1.0, 18.0 / 17.0},
+      {"unset fraction, E = 13 - 0.17 * 60 = 2.8: 5.6 / 4", 1, 0.2, 60.0, 0.5, 1.0, -1.0, 3.0, 1.0,
+       1.4},
       {"unset fraction, E = 13 - 0.17 * 100 below 0", 1, 0.2, 100.0, 0.5, 1.0, -1.0, 3.0, 1.0, 0.0},
-      {"a fraction of 0 is used, E = 13: 26 / (4 + 13)", 1, 0.2, 50.0, 0.5, 1.0, 0.0, 3.0, 1.0,
-       26.0 / 17.0},
-      {"hot gas alone, E = 3: 6 / (4 + 3)", 1, 0.2, 100.0, 0.5, 1.0, 0.1, 4.0, 0.0, 6.0 / 7.0},
-      {"CGM alone, E = 3: 6 / (4 + 3)", 1, 0.2, 100.0, 0.5, 1.0, 0.1, 0.0, 4.0, 6.0 / 7.0},
+      {"a fraction of 0 is used, E = 13: 1 / t_dyn", 1, 0.2, 60.0, 0.5, 1.0, 0.0, 3.0, 1.0, 2.0},
+      {"hot gas alone, E = 3: 6 / 4", 1, 0.2, 100.0, 0.5, 1.0, 0.1, 4.0, 0.0, 1.5},
+      {"CGM alone, E = 3: 6 / 4", 1, 0.2, 100.0, 0.5, 1.0, 0.1, 0.0, 4.0, 1.5},
       {"no diffuse gas, E = 9 - 0.1 * 20: 1 / t_dyn", 1, 0.2, 20.0, 0.5, 1.0, 0.1, 0.0, 0.0, 2.0},
-      {"no halo mass, E = 13: 26 / (4 + 13)", 1, 0.2, 0.0, 0.5, 1.0, 0.1, 3.0, 1.0, 26.0 / 17.0},
+      {"no halo mass, E = 13: 1 / t_dyn", 1, 0.2, 0.0, 0.5, 1.0, 0.1, 3.0, 1.0, 2.0},
       {"no radius", 1, 0.2, 100.0, 0.0, 1.0, 0.1, 3.0, 1.0, 0.0},
       {"no velocity", 1, 0.2, 100.0, 0.5, 0.0, 0.1, 3.0, 1.0, 0.0},
       {"a central is not stripped", 0, 0.2, 100.0, 0.5, 1.0, 0.1, 3.0, 1.0, 0.0},
@@ -127,14 +127,14 @@ int test_law_values(void) {
   return TEST_PASS;
 }
 
-/* 1 of hot gas and 10 of halo at a fraction of 0.1 leave no excess, so 3 more in any reservoir is
- * the excess, with t_dyn = 0.5: 6 / (1 + 3) = 1.5, or 6 / (4 + 3) in the hot gas or the CGM, which
- * are the diffuse gas too. */
+/* 1 of hot gas and 10 of halo at a fraction of 0.1 leave no excess, so 0.5 more in any reservoir is
+ * the excess, with t_dyn = 0.5: 1 / 1, or 1 / 1.5 in the hot gas or the CGM, which are the diffuse
+ * gas too. */
 int test_every_reservoir_counts(void) {
   TEST_ASSERT(init_law() == 0, "init should succeed");
   static const char *names[] = {"no excess to start with", "ColdGas", "EjectedGas", "Stars",
                                 "BlackHoleMass",           "ICS",     "HotGas",     "CGMgas"};
-  static const double expected[] = {0.0, 1.5, 1.5, 1.5, 1.5, 1.5, 6.0 / 7.0, 6.0 / 7.0};
+  static const double expected[] = {0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0 / 3.0, 2.0 / 3.0};
   for (int i = 0; i < 8; i++) {
     struct GalaxyData galaxy = {0};
     galaxy.HaloBaryonFraction = 0.1;
@@ -148,7 +148,7 @@ int test_every_reservoir_counts(void) {
                                   &galaxy.HotGas,
                                   &galaxy.CGMgas};
     if (reservoirs[i] != NULL) {
-      *reservoirs[i] += 3.0;
+      *reservoirs[i] += 0.5;
     }
     const struct Halo halo = {
         .Type = 1, .dT = 0.2, .Mvir = 10.0, .Rvir = 0.5, .Vvir = 1.0, .galaxy = &galaxy};
