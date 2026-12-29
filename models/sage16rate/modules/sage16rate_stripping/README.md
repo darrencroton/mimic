@@ -10,7 +10,7 @@ Rate law of stripping. A Type 1 satellite that holds more baryons than its halo'
 |---|---|---|
 | `stripping`: `HotGas` to the central's `HotGas` | Internal, specific rate | `limited_rate(max(0, E) / dT, HotGas, dT)` |
 
-It is 0 on centrals and orphans, and where `dT` is not positive. The hot gas leaves at the rate `E / dT` while it is more than `E`, and at `HotGas / dT` otherwise. `E` is taken at the state being integrated, so it shrinks as the gas leaves. The gas takes its metals with it.
+It is 0 on centrals and orphans, and where `dT` is not positive. A positive excess leaves the hot gas at the rate `E / dT` while there is more hot gas than `E`, and at `HotGas / dT` otherwise. `E` is taken at the state being integrated, so it shrinks as the gas leaves. The gas takes its metals with it.
 
 ## Processing Contract
 

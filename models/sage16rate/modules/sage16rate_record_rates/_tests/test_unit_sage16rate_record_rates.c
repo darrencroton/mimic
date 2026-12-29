@@ -95,7 +95,9 @@ int test_rates_of_an_integrated_snapshot(void) {
   rate_pipeline_reset();
   set_test_parameter("RadioModeEfficiency", "0.08");
   set_test_parameter("RecycleFraction", "0.4");
+  test_phase_add("before", "sage16rate_remember_heating", PROCESSING_MODE_BY_GALAXY);
   test_phase_add("flows", "sage16rate_cooling", PROCESSING_MODE_RATES);
+  test_phase_add("after", "sage16rate_remember_heating", PROCESSING_MODE_BY_GALAXY);
   post_timestep_add(RECORD_RATES);
   TEST_ASSERT(module_system_init() == 0, "start-up should succeed");
 

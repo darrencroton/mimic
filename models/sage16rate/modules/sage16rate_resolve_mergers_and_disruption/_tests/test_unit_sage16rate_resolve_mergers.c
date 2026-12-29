@@ -19,7 +19,8 @@
  *     minor-merger time, and the major/minor split just below, at and just above
  *     ThresholdMajorMerger (equality is minor)
  *   - test_events_conserve_the_group: a minor merger, a major merger and a disruption of a
- *     satellite with a black hole keep the group's baryons and metals, and leave a valid state
+ *     satellite with a black hole keep the group's baryons and metals, and leave a valid state; the
+ *     receiving galaxy and the bystander keep their own heating radius
  *   - test_orphan_of_a_consumed_satellite: an orphan whose own satellite is consumed, in the same
  *     pass or in an earlier substep, reaches the central, by a merger and by a disruption
  *   - test_orphan_of_a_live_satellite: an orphan whose own satellite stays goes to that satellite,
@@ -303,6 +304,7 @@ static int conserved(double after, double before) {
  * The group is a central, a satellite with a black hole of 0.0037 that is consumed, and a second
  * satellite that stays. The black hole goes to the central in every case: 0.013 + 0.0037. The
  * mass ratio, (1.3 + 0.41) / (7.9 + 2.7) = 0.161, is minor at a threshold of 0.3 and major at 0.1.
+ * The consumed satellite's heating radius is the largest, and is lost with it.
  */
 int test_events_conserve_the_group(void) {
   const struct {
@@ -319,6 +321,9 @@ int test_events_conserve_the_group(void) {
     place_in_group(&halos[0], &gal[0], 0, 0, 0.0f, &GROUP_CENTRAL);
     place_in_group(&halos[1], &gal[1], 1, 1, rows[r].merg_time, &GROUP_SATELLITE);
     place_in_group(&halos[2], &gal[2], 1, 2, STAYS, &GROUP_BYSTANDER);
+    gal[0].Rheat = 0.013;
+    gal[1].Rheat = 0.029;
+    gal[2].Rheat = 0.007;
     const double baryons = live_baryons(halos, 3);
     const double metals = live_metals(halos, 3);
 
@@ -328,13 +333,14 @@ int test_events_conserve_the_group(void) {
                        conserved(live_baryons(halos, 3), baryons) &&
                        conserved(live_metals(halos, 3), metals) &&
                        fabs(gal[0].BlackHoleMass - 0.0167) <= 1e-15 && nothing_negative(&gal[0]) &&
-                       tracers_within_parents(&gal[0]) && bulge_within_stars(&gal[0]);
+                       tracers_within_parents(&gal[0]) && bulge_within_stars(&gal[0]) &&
+                       gal[0].Rheat == 0.013 && gal[2].Rheat == 0.007;
     if (!row_ok) {
       fprintf(stderr,
               "  row '%s': rc %d, Types %d %d, baryons %.17g -> %.17g, metals %.17g -> %.17g, "
-              "BlackHoleMass %.17g\n",
+              "BlackHoleMass %.17g, Rheat %.17g %.17g\n",
               rows[r].name, rc, halos[1].Type, halos[2].Type, baryons, live_baryons(halos, 3),
-              metals, live_metals(halos, 3), gal[0].BlackHoleMass);
+              metals, live_metals(halos, 3), gal[0].BlackHoleMass, gal[0].Rheat, gal[2].Rheat);
       ok = 0;
     }
   }

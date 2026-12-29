@@ -6,12 +6,14 @@ In a stepped model such as the parent, each process in turn moves a finite amoun
 
 ## What It Does
 
-The package follows the same reservoirs as the parent (hot, cold and ejected gas, stars, black holes and intracluster stars, with their metals) through the same processes. The interval between two snapshots is cut into `SubSteps` equal substeps, and the run file lists what happens in five phases:
+The package follows the same reservoirs as the parent (hot, cold and ejected gas, stars, black holes and intracluster stars, with their metals) through the same processes. The interval between two snapshots is cut into `SubSteps` equal substeps, and the run file lists what happens in seven phases:
 
 | Phase | When | What runs |
 |---|---|---|
 | `pre_timestep` | Once per snapshot | [Reionisation](modules/sage16rate_reionization/README.md), [the infall budget](modules/sage16rate_prepare_infall_budget/README.md), [the disc radius](modules/sage16rate_set_disk_scale_radius/README.md) and [the merger clock](modules/sage16rate_initialise_merger_clock/README.md) |
+| `heating_before_flows` | Every substep | [The heating radius](modules/sage16rate_remember_heating/README.md) of the radio mode, brought up to date for the laws |
 | `flows`, the rate phase | Every substep | [Infall](modules/sage16rate_infall/README.md), [reincorporation](modules/sage16rate_reincorporation/README.md), [stripping](modules/sage16rate_stripping/README.md), [cooling with the radio mode](modules/sage16rate_cooling/README.md), [star formation with supernovae](modules/sage16rate_star_formation/README.md) and [the metal yield](modules/sage16rate_metal_yield/README.md) |
+| `heating_after_flows` | Every substep | The heating radius again, from what the laws have made |
 | `disk_instability` | Every substep | [Disc instability](modules/sage16rate_disk_instability/README.md), with the [quasar mode](modules/sage16rate_quasar_mode/README.md) and the [starburst](modules/sage16rate_starburst_feedback/README.md) it triggers |
 | `satellite_mergers` | Every substep | [Mergers and disruption](modules/sage16rate_resolve_mergers_and_disruption/README.md), with the quasar mode and starbursts that mergers trigger |
 | `post_timestep` | Once per snapshot | [The output rates](modules/sage16rate_record_rates/README.md) of star formation, supernova outflow, cooling and radio-mode heating, from the masses the laws moved |
@@ -67,7 +69,7 @@ New metals have no reservoir to empty. The law limits them to what metal-free ga
 
 **Free fall sets in without a jump.** The parent's cooling rate doubles suddenly when the cooling radius passes the virial radius. Here it makes the same rise between 1 and 1.1 virial radii, so that the law is continuous; outside that range the two rates are the same.
 
-**The radio mode has no heating radius.** The parent keeps a radius that only grows and suppresses cooling for as long as it stands. Here the heat released by accretion offsets cooling at the moment it is released, and past heating is not remembered.
+**The radio mode follows the published heating.** Both packages keep a heating radius that only grows and holds the cooling back. By default the parent measures the heating against the cooling that this radius has already reduced, and the black hole stops accreting when the radius reaches the cooling radius. Here the heating is measured against the full cooling, as in equations 16 to 20 of Croton et al. (2016), and the black hole goes on accreting while the radius holds the cooling back. The parent does the same with its option `PublishedRadioHeating` 1.
 
 **Three corrections to the events:**
 
@@ -83,13 +85,13 @@ New metals have no reservoir to empty. The law limits them to what metal-free ga
 
 Each module's README lists its own differences in full.
 
-**What they amount to.** Summed over all galaxies of mini-Millennium at z = 0, with both packages run from their shipped run files, the stellar mass is 1.34 times the parent's and the black hole mass 2.17 times. Nothing was tuned to bring the two together, and the ratios are the effect of all the differences at once.
+**What they amount to.** Summed over all galaxies of mini-Millennium at z = 0, with both packages run from their shipped run files, the stellar mass is 1.29 times the parent's and the black hole mass 2.03 times. Nothing was tuned to bring the two together, and the ratios are the effect of all the differences at once.
 
 ## What the Package Contains
 
 - `model_properties.yaml`: the galaxy properties, with the `reservoir:` entries that tell the core what is conserved
 - `input/`: run files for mini-Millennium, for Millennium, and for mini-Millennium in horizontal form, the same trees stored snapshot by snapshot (build with `SIMULATION=mini-millennium-horizontal`)
-- `modules/`: the fifteen modules of the table above, each with its source, `module_info.yaml`, README and tests; `modules/_tests/` holds the tests of the model as a whole
+- `modules/`: the sixteen modules of the table above, each with its source, `module_info.yaml`, README and tests; `modules/_tests/` holds the tests of the model as a whole
 - [`shared/`](shared/README.md): functions and constants that several modules use
 - `parameter_ranges.yaml`: a range for each parameter, for Mimic's [calibration bench](../../bench/mimic-bench/README.md)
 - `plots/`: the figures, their profiles and their tests

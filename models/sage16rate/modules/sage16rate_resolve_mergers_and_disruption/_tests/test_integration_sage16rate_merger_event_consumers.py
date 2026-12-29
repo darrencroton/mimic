@@ -82,7 +82,9 @@ def build_phase_config(quasar_consumer=True, starburst_consumer=True):
 
     return {
         "pre_timestep": PRE_TIMESTEP_PHASE,
+        "heating_before_flows": [("sage16rate_remember_heating", "process_by_galaxy")],
         "flows": FLOWS_MODULES,
+        "heating_after_flows": [("sage16rate_remember_heating", "process_by_galaxy")],
         "disk_instability": DISK_INSTABILITY_MODULES,
         "satellite_mergers": satellite_mergers,
         "post_timestep": [],

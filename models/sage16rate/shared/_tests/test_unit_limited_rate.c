@@ -13,7 +13,7 @@
  *   - test_flux_is_the_smaller_of_demand_and_supply: coefficient * content is
  *     min(demand, content / time)
  *   - test_never_exceeds_one_over_time: over a grid of decades the coefficient is finite, positive
- *     and at most 1 / time, and falls as the content grows
+ *     and at most 1 / time, and does not rise as the content grows
  */
 
 #include "../../../../tests/framework/test_framework.h"
