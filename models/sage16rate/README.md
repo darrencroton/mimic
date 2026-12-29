@@ -1,6 +1,6 @@
 # sage16rate Model Package
 
-**sage16rate** is a worked example of Mimic's rate mode, built from [`sage16`](../sage16/README.md). It is not a published model and it is not calibrated: its parameter values are those of `sage16`, its parent, which were chosen for the parent's equations. Use it to learn how a galaxy formation model is written as rate laws, or as the start of a model of your own.
+**sage16rate** is a rate version of [`sage16`](../sage16/README.md), its parent, and a worked example of Mimic's rate mode. It is not a published model and it is not calibrated: its parameter values are those of `sage16`, which were chosen for that package's equations. Use it to learn how a galaxy formation model is written as rate laws, or as the start of a model of your own.
 
 In a stepped model such as the parent, each process in turn moves a finite amount of gas in every time step. In the rate mode a process only says how fast gas flows, and Mimic's core follows all the flows together, with error control. [From a Stepped Model to a Rate Model](ADAPTING.md) takes one process from the first form to the second and shows how to add and check a law of your own. The rules a law must follow are in the Developer Guide's [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract).
 

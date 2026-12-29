@@ -247,10 +247,10 @@ int test_metals_made(void) {
  *     Yield (1 - f) / (1 - R + eta) = 0.04 / (0.4 + 0.58 * 60 / 3000) = 0.097
  *
  * The specific rate of the burst does not change as the gas drains, and less than 1e-24 is left.
- * That of star formation from molecular gas does. In this disc, which starts without stars, it
- * first rises, as the new stars raise the molecular fraction, and then falls with the gas, so more
- * is left. In a disc whose stars stay below the floor of their surface density it falls from the
- * start. */
+ * That of star formation from molecular gas does. This disc starts without stars, below the floor
+ * of their surface density. The rate soon rises, once the new stars pass the floor and raise the
+ * molecular fraction, and then falls with the gas, so more is left. In a disc whose stars stay
+ * below the floor it only falls. */
 int test_metals_never_exceed_their_gas(void) {
   enum { MAX_OVERRIDES = 6 };
   static const struct {

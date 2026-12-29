@@ -146,7 +146,7 @@ A run has one rate phase, and every module in it uses `process_rates`. Its name 
 
 In reincorporation the cap is gone and nothing replaces it. The flow is proportional to the ejected gas, so it weakens as the gas runs out: left alone, the reservoir falls exponentially and never goes below zero.
 
-Other processes ask for an amount that does not depend on what is left. In stripping, a satellite that holds more baryons than its halo's share should lose the excess `E` over the interval `dT`, a demand of `E / dT`, even if its hot gas is less than that. Divided by the hot gas, such a demand gives a specific rate that grows without limit as the gas runs out, and the run would stop with an error. The function `limited_rate` bounds it. From `models/sage16rate/shared/limited_rate.h`:
+Other processes make a demand that does not vanish as the reservoir empties. In stripping, a satellite that holds more baryons than its halo's share should lose the excess `E` over the interval `dT`, a demand of `E / dT`, even if its hot gas is less than that. Divided by the hot gas, such a demand gives a specific rate that grows without limit as the gas runs out, and the run would stop with an error. The function `limited_rate` bounds it. From `models/sage16rate/shared/limited_rate.h`:
 
 ```c
 static inline double limited_rate(double demand, double content, double time) {
