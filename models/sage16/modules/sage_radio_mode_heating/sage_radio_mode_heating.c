@@ -246,7 +246,8 @@ static bool has_hot_halo_cooling(const struct Halo *halo) {
  *   BlackHoleMass          black hole mass [1e10 Msun/h]
  *   CoolingGas             gas the substep cools, for sage_apply_cooling [1e10 Msun/h]
  *   accreted, cooled       masses moved in the substep [1e10 Msun/h]
- *   Z                      hot gas metallicity, MetalsHotGas / HotGas, at most 1 [dimensionless]
+ *   Z                      hot gas metallicity as mimic_get_metallicity returns it [dimensionless]:
+ *                          MetalsHotGas / HotGas bounded to 0 to 1, 0 for metals not positive
  *   Rvir, Rcool            virial and cooling radius [Mpc/h]
  *   Rheat                  heating radius, which never shrinks [Mpc/h]
  *   Vvir                   virial velocity [km/s]
@@ -264,6 +265,8 @@ static bool has_hot_halo_cooling(const struct Halo *halo) {
  * The limit C / b on A is this package's assumption, not the paper's: heating beyond it would put
  * Rheat outside Rcool. The limits to the gas available act on the masses only, so Rheat / Rcool
  * does not depend on dt.
+ *
+ * Precondition: HotGas, Rvir, Vvir and Rcool are positive (has_hot_halo_cooling).
  */
 static void apply_published_radio_heating(struct Halo *halo, const struct ModuleContext *ctx,
                                           const double dt) {
@@ -319,8 +322,8 @@ int sage_radio_mode_heating_init(void) {
                              "0=SAGE's heating, 1=Croton et al. (2016) equations 16 to 20");
   }
 
-  // The published radius does not grow at every substep, so sustained heating of a given efficiency
-  // suppresses less cooling than SAGE's does: the range is wider
+  // Under sustained heating SAGE's radius moves out over successive substeps to a limit above the
+  // published one, so the published form suppresses less cooling or as much: the range is wider
   const double max_efficiency = PUBLISHED_RADIO_HEATING ? 10.0 : 1.0;
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0,
                                     max_efficiency, "AGN radio mode heating efficiency");

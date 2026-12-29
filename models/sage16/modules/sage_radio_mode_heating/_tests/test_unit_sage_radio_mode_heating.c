@@ -492,7 +492,7 @@ struct published_row {
   double rcool;
   double rheat;
   double lambda; /**< the carried cooling function, which sets the Bondi rate */
-  double dT;     /**< the interval; C dT is 0.7 to 0.9 of the hot gas */
+  double dT;     /**< the interval; C dT is about 0.8 to 0.9 of the hot gas */
   /* the galaxy afterwards */
   double cooling_rate;  /**< C */
   double heating_ratio; /**< f */
@@ -536,9 +536,10 @@ int test_published_heating_rows(void) {
       /* No black hole: no heating, and an earlier radius of Rcool / 4 acts alone */
       {"no_black_hole", 1.0, 0.0, PUB_RCOOL, 0.015625, PUB_LAMBDA_QUARTER, 6.0e-4, 13400.0, 0.0,
        0.015625, 0.75},
-      /* Rcool = 2 Rvir: C = HotGas / t_dyn = 107200, and the heating by Bondi an eighth of it */
-      {"rcool_above_rvir", 1.0, PUB_BLACK_HOLE, 0.5, 0.0, 1.010364155e-26, 8.0e-5, 107200.0, 0.125,
-       0.0625, 0.875},
+      /* Rcool = 1.5 Rvir: C = HotGas / t_dyn = 107200 (the formula for Rcool inside Rvir would give
+       * 80400), and the heating by Bondi an eighth of it */
+      {"rcool_above_rvir", 1.0, PUB_BLACK_HOLE, 0.375, 0.0, 1.010364155e-26, 8.0e-5, 107200.0,
+       0.125, 0.046875, 0.875},
       /* A black hole of 1/32, whose heating by Bondi (1.26 C) is above that by Eddington */
       {"eddington_limit", 1.0, 1.0 / 32.0, PUB_RCOOL, 0.0, 1.0e-27, 6.0e-4, 13400.0, 0.1789696205,
        0.01118560128, 0.8210303795},

@@ -8,7 +8,7 @@ The black hole accretes hot gas at the rate the recipe gives, limited to the Edd
 
 ### Default: SAGE's code
 
-In each substep the module first reduces the cooling mass by the factor `1 - Rheat / Rcool`, with the `Rheat` of earlier substeps, or to zero when `Rheat >= Rcool`. It then forms the heating, limits it to that reduced mass, and raises `Rheat` to `Rcool` times the ratio of the heating to the reduced mass when that is larger. Two consequences follow. The radius grows in every substep even when the heating is steady, by an amount that does not depend on the length of the substep, so the suppression depends on the number of substeps: heating above a quarter of the cooling ends in complete suppression. And a new radius acts only from the next substep.
+In each substep the module first reduces the cooling mass by the factor `1 - Rheat / Rcool`, with the `Rheat` of earlier substeps, or to zero when `Rheat >= Rcool`. It then forms the heating, limits it to that reduced mass, and raises `Rheat` to `Rcool` times the ratio of the heating to the reduced mass when that is larger. Two consequences follow. A new radius acts only from the next substep. And under steady heating the radius moves out over successive substeps, to a limit above the published radius: with `f` the heating as a fraction of the full cooling and `r = Rheat / Rcool`, each substep takes `r` to `f / (1 - r)`. For `f` up to 1/4 this converges to `(1 - sqrt(1 - 4 f)) / 2`, at most half of `Rcool`; above 1/4 it runs on to `Rcool`, where cooling stops. The pace is set by the number of substeps, not by their length, as long as the limits to the gas available do not bind.
 
 ### `PublishedRadioHeating` 1: Croton et al. (2016), equations 16 to 20
 
@@ -41,7 +41,7 @@ The upper limit `C / b` on `A` is this package's assumption, since the paper set
 
 ## Parameters
 
-- `RadioModeEfficiency`: scales the accretion rate of the empirical and Bondi recipes. `init()` accepts 0 to 1, and 0 to 10 with `PublishedRadioHeating` 1. Under sustained heating the published form suppresses less cooling at the same efficiency, because its radius does not grow at every substep; a first substep of heating suppresses more, because its radius acts at once.
+- `RadioModeEfficiency`: scales the accretion rate of the empirical and Bondi recipes. `init()` accepts 0 to 1, and 0 to 10 with `PublishedRadioHeating` 1. Under sustained heating the published form suppresses less cooling or as much at the same efficiency; a first substep of heating suppresses more, because its radius acts at once.
 - `AGNrecipe`: 0 off, 1 empirical, 2 Bondi, 3 cold cloud.
 - `PublishedRadioHeating` (optional): 0, the value when it is absent, is SAGE's heating; 1 is the published heating above, which needs `AGNrecipe` 2. `init()` refuses any other value, and 1 with any other recipe. No shipped run file sets it.
 
