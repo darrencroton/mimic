@@ -924,21 +924,25 @@ static struct Crossing build_crossing(struct System *system, double delta, doubl
  * @test    A law that takes a tracer past its parent within the segment fails tracer_bound
  *
  * z = start + rate Delta tau against a constant parent of 1 crosses it at tau =
- * (1 - start) / (rate Delta). Start 0.99, rates 0.02, 0.03 and 2, Delta 1 and 3,
- * under each scheme, and a tracer started at its parent. Expected of each:
- * tracer_bound within the budgets, naming the tracer, its row, its total, its source and
- * the detail, tau within 1e-6 of the crossing, a positive step, and the state
- * untouched. The retries end at the step budget (a rate of 0.03, whose shortest
- * steps add less than the rounding a step is allowed), at the minimum step (a
- * rate of 2 from 0.99) and at the rejection budget (from the parent itself).
+ * (1 - start) / (rate Delta). Start 0.99, seven rates from 0.013 to 2, Delta 1 and
+ * 3, under each scheme, and a tracer started at its parent. Expected of each:
+ * tracer_bound within the budgets, naming the tracer, its row, its total, its
+ * source and the detail, tau within 1e-6 of the crossing, a positive step, and the
+ * state untouched. The retries end at the step budget where the shortest steps
+ * add less than the rounding a step is allowed (the slower crossings, such as rate
+ * 0.02 at Delta 3), at the minimum step (the faster ones, such as rate 2 from
+ * 0.99), and at the rejection budget from a tracer at its parent, which rate 0.02
+ * at Delta 1 reaches in one step of 1/2.
  */
 static int test_crossing_law_fails_tracer_bound(void) {
   static const struct {
     double start;
     double rate;
     double delta;
-  } cases[] = {{0.99, 0.02, 1.0}, {0.99, 0.02, 3.0}, {0.99, 0.03, 1.0}, {0.99, 0.03, 3.0},
-               {0.99, 2.0, 1.0},  {0.99, 2.0, 3.0},  {1.0, 2.0, 1.0}};
+  } cases[] = {{0.99, 0.013, 1.0}, {0.99, 0.013, 3.0}, {0.99, 0.02, 1.0}, {0.99, 0.02, 3.0},
+               {0.99, 0.03, 1.0},  {0.99, 0.03, 3.0},  {0.99, 0.05, 1.0}, {0.99, 0.05, 3.0},
+               {0.99, 0.1, 1.0},   {0.99, 0.1, 3.0},   {0.99, 0.5, 1.0},  {0.99, 0.5, 3.0},
+               {0.99, 2.0, 1.0},   {0.99, 2.0, 3.0},   {1.0, 2.0, 1.0}};
   for (int j = 0; j < 2; j++) {
     const struct RateIntegratorSettings settings = scheme_settings(schemes[j]);
     int at_step_budget = 0;
@@ -957,7 +961,7 @@ static int test_crossing_law_fails_tracer_bound(void) {
       const struct RateFailure *failure = &run.outcome.failure;
       const struct RateStepStats *stats = &run.outcome.stats;
       const double expected = (1.0 - cases[i].start) / (cases[i].rate * cases[i].delta);
-      printf("  crossing, %s, start %.2f, rate %.2f, Delta %.0f: cause %s, tau %.10f (crossing "
+      printf("  crossing, %s, start %.2f, rate %.3f, Delta %.0f: cause %s, tau %.10f (crossing "
              "%.10f), step %.2e, %lld accepted, %lld rejected, %.1f ms\n",
              scheme_names[j], cases[i].start, cases[i].rate, cases[i].delta,
              rate_cause_name(run.cause), failure->tau, expected, failure->step,
@@ -1000,7 +1004,7 @@ static int late_growth_law(const struct Probe *probe, double tau, const double *
 }
 
 /**
- * @test    A tracer past its parent where a step ends fails adaptive steps, though it falls back
+ * @test    A crossing that adaptive steps cannot get past fails, though the tracer falls back
  *
  * z = 0.99 + 0.05 tau against p = 1 + 0.06 tau^3: z passes p before tau = 1/4,
  * and ends at 1.04 below 1.06. Expected: tracer_bound before tau = 1/4 under each
@@ -1029,6 +1033,53 @@ static int test_crossing_that_falls_back(void) {
                     "adaptive steps did not fail where the tracer passes its parent");
       }
     }
+  }
+  return 0;
+}
+
+/** Flux 0 is a source S (1 - z/p) into the tracer (entry 1) of entry 0, S its constant. */
+static int vanishing_law(const struct Probe *probe, double tau, const double *x, double *k) {
+  (void)probe;
+  (void)tau;
+  k[0] = (x[1] < x[0]) ? k[0] * (1.0 - x[1] / x[0]) : 0.0;
+  return 0;
+}
+
+/**
+ * @test    A step that adds nothing to a tracer's excess cures its rejection
+ *
+ * A trace parent of 1e-7 whose empty tracer has a source S (1 - z/p), beside a
+ * reservoir of 1 held by a source and a sink of 2e5, which needs more steps than
+ * the default budget allows. A step may leave the tracer a rounding error above its
+ * parent, where its source is zero and it stays. Expected, explicit scheme, S =
+ * 0.03, 0.1, 0.3, 1 and 3: at least one positivity rejection, then step_budget
+ * naming the stiff reservoir and its sink.
+ */
+static int test_step_that_adds_no_excess_cures(void) {
+  static const double strengths[] = {0.03, 0.1, 0.3, 1.0, 3.0};
+  const struct RateIntegratorSettings settings = scheme_settings(RATE_SCHEME_EXPLICIT);
+  for (size_t i = 0; i < sizeof(strengths) / sizeof(strengths[0]); i++) {
+    struct System system;
+    one_row_system(&system, 1.0, 2);
+    const int parent = add_reservoir(&system, 0, 1e-7);
+    const int tracer = add_tracer(&system, 1, parent, 0.0);
+    const int stiff = add_reservoir(&system, 0, 1.0);
+    add_flux(&system, RATE_FLUX_SOURCE, RATE_END_EXTERNAL, tracer, 0, -1, strengths[i]);
+    const int sink = add_flux(&system, RATE_FLUX_SINK, stiff, RATE_END_EXTERNAL, 1, -1, 2e5);
+    add_flux(&system, RATE_FLUX_SOURCE, RATE_END_EXTERNAL, stiff, 2, -1, 2e5);
+    struct Probe probe = law_probe(vanishing_law);
+    static struct Run run;
+    TEST_ASSERT(run_segment(&system, &probe, &settings, &run) == 0, "workspace too small");
+    const struct RateFailure *failure = &run.outcome.failure;
+    printf("  stiff neighbour, S = %.2f: cause %s, tau %.3f, entry %d, flux %d, %lld accepted, "
+           "%lld positivity rejections\n",
+           strengths[i], rate_cause_name(run.cause), failure->tau, failure->entry, failure->flux,
+           (long long)run.outcome.stats.accepted_steps,
+           (long long)run.outcome.stats.positivity_rejections);
+    TEST_ASSERT(run.outcome.stats.positivity_rejections > 0, "no step was retried");
+    TEST_ASSERT(run.cause == RATE_CAUSE_STEP_BUDGET, "a cured rejection took the budget's cause");
+    TEST_ASSERT(failure->entry == stiff && failure->flux == sink,
+                "the failure does not name the stiff reservoir and its sink");
   }
   return 0;
 }
@@ -1319,6 +1370,7 @@ int main(void) {
   TEST_RUN(test_overshooting_step_is_retried);
   TEST_RUN(test_crossing_law_fails_tracer_bound);
   TEST_RUN(test_crossing_that_falls_back);
+  TEST_RUN(test_step_that_adds_no_excess_cures);
   TEST_RUN(test_other_failures_keep_their_cause);
   TEST_RUN(test_start_excess_is_no_rejection);
   TEST_RUN(test_fixed_steps_fail_at_segment_end);

@@ -174,28 +174,28 @@
  * otherwise be accepted is a positivity rejection when it breaks it, and a
  * shorter step is tried. The segment is held to it at its end, over all its
  * accepted steps; a fixed step cannot be retried, so under fixed steps that is
- * the only check. The bound is looked at where a step ends, not inside it: a
- * crossing that begins and ends within one step is not seen, and one that an
- * adaptive step would end in fails even if the tracer would fall back below its
- * parent by the segment's end.
+ * the only check. The bound is looked at where a step ends, not inside it, so a
+ * crossing that a step spans is not seen; one that the retries cannot get past
+ * fails, even if the tracer would fall back by the segment's end.
  *   Each step is allowed its own rounding error, so a law that takes a tracer past
- * its parent by no more than the accepted steps' rounding together succeeds. When
- * the retries end at the minimum step, the rejection budget or the step budget,
- * the cause is RATE_CAUSE_TRACER_BOUND if the latest rejection was a tracer's and
- * no accepted step since has left that tracer at or below its parent, and the
- * minimum step's or the budget's own otherwise; tau is the start of the step that
- * could not be taken. The usual reason is a law that takes the tracer past its
- * parent: the schemes preserve the bound when every inflow to a tracer is matched
- * by a parent inflow at least as large, and a source or slaved source into the
- * tracer can break that premise in the exact solution. Two others need no such
- * law. A source that vanishes as the tracer reaches its parent can be too fast for
- * the steps the rejection budget reaches, as an absolute rate into a nearly empty
- * parent can be; a larger max_rejections_per_step may let it through. And a tracer
- * move can carry an excess in: a donor whose tracer starts above its parent by
- * more than about 8u (L + 2) of its content, feeding an empty or nearly empty
- * recipient, adds an excess that shrinks with the step just as the step's
- * allowance does, so no step is short enough and the segment fails at tau = 0. The
- * failure's detail says whether the tracer has sources of its own.
+ * its parent by no more than the accepted steps' rounding together succeeds. An
+ * accepted step cures a tracer's rejection when it adds nothing to the excess,
+ * ending with z - p <= max(0, z - p at its start). When the minimum step or a
+ * budget ends the segment, the cause is RATE_CAUSE_TRACER_BOUND if the latest
+ * rejection was a tracer's and is not cured, and the minimum step's or the
+ * budget's own otherwise; tau is the start of the step that could not be taken.
+ * The usual reason is a law that takes the tracer past its parent: the schemes
+ * preserve the bound when every inflow to a tracer is matched by a parent inflow
+ * at least as large, and a source or slaved source into the tracer can break that
+ * premise in the exact solution. Two others need no such law. A source that
+ * vanishes as the tracer reaches its parent can be too fast for the steps the
+ * rejection budget reaches, as an absolute rate into a nearly empty parent can be.
+ * And a donor whose tracer starts above its parent by more than about 8u (L + 2)
+ * of its content can carry an excess into a recipient: into an empty one no step
+ * is short enough, since excess and allowance shrink together, and into a nearly
+ * empty one with its tracer at its parent the step needed may be too short for the
+ * rejection budget. A larger max_rejections_per_step can help where that budget is
+ * the limit.
  *
  * Fixed steps. With settings.fixed_steps = n > 0 the segment is n equal steps
  * with the controller off and no error estimate, under either scheme. The

@@ -1790,9 +1790,12 @@ static enum AttemptResult attempt(struct Integration *in, double tau, double ste
     *min_weight = -1.0;
     return ATTEMPT_REJECTED_POSITIVITY;
   }
-  if (in->over_tracer >= 0 &&
-      s->trial[in->over_tracer] <= s->trial[in->c->entries[in->over_tracer].parent]) {
-    in->over_tracer = -1;
+  if (in->over_tracer >= 0) {
+    const int z = in->over_tracer;
+    const int p = in->c->entries[z].parent;
+    if (s->trial[z] - s->trial[p] <= fmax(0.0, s->x[z] - s->x[p])) {
+      in->over_tracer = -1; /* cured: the step adds nothing to the excess */
+    }
   }
   return ATTEMPT_ACCEPTED;
 }
