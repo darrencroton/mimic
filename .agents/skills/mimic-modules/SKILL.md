@@ -187,6 +187,8 @@ make generate && make
 # 4. Add the module + parameters to a run YAML (modules.phases + modules.parameters)
 ./mimic --debug models/sage16/input/sage16_mini-millennium.yaml > debug.log 2>&1
 rc=$?; tail -n 80 debug.log; echo "run_exit_code=$rc"
+# MODEL and SIMULATION choose the package; without them the default package is built,
+# and another package's test is reported as not found.
 tests/unit/run_tests.sh test_unit_my_module
 # Delegate this full-suite run unless you are the test subagent; unit/integration are long.
 mkdir -p archive/test-logs && make tests summary > archive/test-logs/tests.log 2>&1
