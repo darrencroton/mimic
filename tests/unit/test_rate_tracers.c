@@ -1104,9 +1104,20 @@ static int early_source_law(const struct Probe *probe, double tau, const double 
 }
 
 /**
+ * Flux 0 is a source of its constant times tau^3 into the tracer (entry 1), flux 1 a
+ * drain of 1e16 on entry 2 while z is within 1e-4 of 0.99 + 0.05 / 64, else none.
+ */
+static int state_drain_law(const struct Probe *probe, double tau, const double *x, double *k) {
+  (void)probe;
+  k[0] *= tau * tau * tau;
+  k[1] = (fabs(x[1] - (0.99 + 0.05 / 64.0)) < 1e-4) ? 1e16 : 0.0;
+  return 0;
+}
+
+/**
  * @test    A failure that a tracer's rejection does not cause keeps its own cause
  *
- * Three segments, explicit scheme, each with a tracer's rejection first. (a) The
+ * Four segments, explicit scheme, each with a tracer's rejection first. (a) The
  * crossing problem at a rate of 2 beside a reservoir whose drain only the second
  * attempt meets: the first attempt is a tracer's rejection, the second a rejection by the
  * drain, and two rejections are allowed. Expected: rejection_budget, naming the
@@ -1119,8 +1130,14 @@ static int early_source_law(const struct Probe *probe, double tau, const double 
  * reservoir drained at 18, which caps the first step at 0.1. Expected, with the
  * rejection budget out of the way: without the source the first attempt is
  * accepted, with it the first is rejected and the second, half as long, accepted;
- * then step_underflow near tau = 0.6, naming the emptied reservoir and its sink.
- * Only (b) isolates the cure: in (c) the emptied reservoir's own rejections follow it.
+ * then a failure by tau = 0.6 that is not tracer_bound and names the emptied
+ * reservoir and its sink. Rounding decides which cause it is, so none is asserted.
+ * (d) z = 0.99 + 0.05 tau^4 / 4 at tolerances of 0.1 beside a reservoir of 1: a step
+ * of 1 takes z past its parent, and a step of 1/2 ends at 0.99 + 0.05 / 64, which no
+ * stage meets and which turns on a drain whose step cap is below the minimum step.
+ * Expected: one rejection, one accepted step, then step_underflow at tau = 1/2,
+ * naming the drained reservoir and its drain. In (b) and (d) nothing but the
+ * accepted step clears the tracer's rejection.
  */
 static int test_other_failures_keep_their_cause(void) {
   struct System system;
@@ -1174,20 +1191,40 @@ static int test_other_failures_keep_their_cause(void) {
     attach_log(&settings, &log, &system);
     struct Probe early_source = law_probe(early_source_law);
     TEST_ASSERT(run_segment(&system, &early_source, &settings, &run) == 0, "workspace too small");
-    printf("  underflow, %s: cause %s, tau %.6f, entry %d, flux %d, first attempt of %.2g %s, "
-           "second of %.2g %s\n",
-           with_source ? "with the source" : "without the source", rate_cause_name(run.cause),
-           failure->tau, failure->entry, failure->flux, log.step[0],
-           log.accepted[0] ? "accepted" : "rejected", log.step[1],
-           log.accepted[1] ? "accepted" : "rejected");
+    printf(
+        "  emptied reservoir, %s: cause %s, tau %.6f, entry %d, flux %d, first attempt of %.2g %s, "
+        "second of %.2g %s\n",
+        with_source ? "with the source" : "without the source", rate_cause_name(run.cause),
+        failure->tau, failure->entry, failure->flux, log.step[0],
+        log.accepted[0] ? "accepted" : "rejected", log.step[1],
+        log.accepted[1] ? "accepted" : "rejected");
     TEST_ASSERT(log.accepted[0] == !with_source, "the source does not decide the first attempt");
     TEST_ASSERT(log.accepted[1], "the second attempt was not accepted");
+    TEST_ASSERT(run.cause != RATE_CAUSE_NONE && run.cause != RATE_CAUSE_TRACER_BOUND,
+                "an emptied reservoir did not fail with a cause of its own");
+    TEST_ASSERT(failure->entry == emptied && failure->flux == sink && failure->total == -1,
+                "the failure does not name the emptied reservoir and its sink");
+    TEST_ASSERT(failure->tau >= 0.0 && failure->tau <= 0.6,
+                "the failure is after the reservoir empties");
   }
-  TEST_ASSERT(run.cause == RATE_CAUSE_STEP_UNDERFLOW,
+
+  build_crossing(&system, 1.0, 0.99, 0.05);
+  const int capped = add_reservoir(&system, 0, 1.0);
+  const int state_drain = add_flux(&system, RATE_FLUX_SINK, capped, RATE_END_EXTERNAL, 1, -1, 0.0);
+  settings = scheme_settings(RATE_SCHEME_EXPLICIT);
+  settings.relative_tolerance = 0.1;
+  settings.absolute_tolerance = 0.1;
+  struct Probe state_probe = law_probe(state_drain_law);
+  TEST_ASSERT(run_segment(&system, &state_probe, &settings, &run) == 0, "workspace too small");
+  printf("  underflow after a cured rejection: cause %s, tau %g, step %.2g, entry %d, flux %d\n",
+         rate_cause_name(run.cause), failure->tau, failure->step, failure->entry, failure->flux);
+  TEST_ASSERT(run.outcome.stats.positivity_rejections == 1 &&
+                  run.outcome.stats.rejected_steps == 1 && run.outcome.stats.accepted_steps == 1,
+              "the tracer's rejection was not cured by the next step");
+  TEST_ASSERT(run.cause == RATE_CAUSE_STEP_UNDERFLOW && failure->tau == 0.5,
               "an underflow after a cured rejection lost its cause");
-  TEST_ASSERT(failure->entry == emptied && failure->flux == sink && failure->total == -1,
-              "the failure does not name the emptied reservoir and its sink");
-  TEST_ASSERT(fabs(failure->tau - 0.6) <= 1e-3, "the underflow is not where the reservoir empties");
+  TEST_ASSERT(failure->entry == capped && failure->flux == state_drain && failure->total == -1,
+              "the failure does not name the drained reservoir and its drain");
   return 0;
 }
 
