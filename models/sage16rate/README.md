@@ -53,7 +53,10 @@ To check the package after a change, build it for mini-Millennium again first, b
 make MODEL=sage16rate SIMULATION=mini-millennium
 make MODEL=sage16rate SIMULATION=mini-millennium validate-modules lint-parameters check-generated
 make MODEL=sage16rate SIMULATION=mini-millennium tests
+make tests-bench
 ```
+
+`make tests` does not run the tests of the [calibration bench](../../bench/mimic-bench/README.md). `make tests-bench` does, in about 7 minutes. For this package they check that `parameter_ranges.yaml` and the parameters of the Millennium run file agree, and that the bench's calibration spec for the package loads. Those that run Mimic need a build of `sage16` and skip without one.
 
 The tests leave a test build behind, so build again before the next run.
 
