@@ -1,12 +1,12 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage six of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
+**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage six of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. One value is added, the limit on the [mass loading of a feedback-free burst](#the-mass-loading-of-a-feedback-free-burst). Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
 
 ## The Rate Phase
 
 The run files put these modules in the rate phase `flows`, which runs first in each of ten substeps of fixed length. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used.
 
-- [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas
+- [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas, the ejected gas first
 - [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
 - [`sage26rate_stripping`](modules/sage26rate_stripping/README.md): the excess diffuse gas of a Type 1 satellite to the central's
 - [`sage26rate_cooling`](modules/sage26rate_cooling/README.md): a galaxy's hot gas and CGM to its cold gas, and a little of the hot gas to its black hole, whose heat offsets part of the cooling
@@ -21,6 +21,12 @@ The other modules of the substep are discrete events and run after that, ram-pre
 
 After the last substep [`sage26rate_record_rates`](modules/sage26rate_record_rates/README.md) turns the masses the laws and the bursts moved into the output rates, and writes the mass loading, the phases of the cold gas and the state of the cooling at the end of the snapshot.
 
+## The Mass Loading of a Feedback-Free Burst
+
+Supernovae reheat `eta` units of cold gas per unit of stars formed. In a feedback-free burst (`FFBRegime` 1) this package takes `min(eta, FFBMaxMassLoading)`, in the gas reheated, in the energy left for ejection, in the metals that leave the disc and in the output `MassLoading`. The parameter is required, above 0, and 4.0 in the run files, where [`parameter_ranges.yaml`](parameter_ranges.yaml) holds it: the bench does not search it. In `sage26` the same parameter is optional, and its run files leave it out, so that its bursts have the ordinary loading. The starbursts of mergers and disc instabilities do not read it in either package.
+
+The limit is an addition to the published model, which does not say what supernovae do in a burst. The value 4 is the outflow per unit of stars formed of Li et al. (2024, equations 23 to 25) for an efficiency of 0.2. The README of [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md) gives the equations and the reason.
+
 ## Corrections to the Metals
 
 These keep the metals of a gas reservoir from exceeding its gas. `sage26` can leave metals in a CGM that holds no gas.
@@ -30,7 +36,7 @@ These keep the metals of a gas reservoir from exceeding its gas. `sage26` can le
 
 The README of each module that a correction changes says what `sage26` does there.
 
-It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from the switches below.
+It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from what this README says and the switches below.
 
 ## One Configuration
 

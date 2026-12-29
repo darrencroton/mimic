@@ -9,7 +9,8 @@
  *
  * Test cases:
  *   - test_gain_return_and_stripping: infall, reincorporation and stripping together
- *   - test_loss: a negative budget, from the central's diffuse and ejected gas
+ *   - test_loss: a negative budget that the ejected gas meets, that it and the diffuse gas meet
+ *     together, and that they cannot meet
  *   - test_cooling: cooling of both reservoirs with the radio mode, for a central and a satellite
  */
 
@@ -67,8 +68,7 @@ static int near(const double value, const double expected) {
  *   - Reincorporation: Vvir is twice Vcrit and t_dyn 1, so k = 1 and the ejected gas falls to
  *     2 exp(-1) over the central's dT of 1.
  *   - Stripping: 0.1 * 90 = 9 is the satellite's stars, so its excess is its diffuse gas D and
- *     k = 1 / (2 t_dyn) = 1 with t_dyn = 0.5. Over the satellite's dT of 0.5, D falls to
- *     4 exp(-0.5).
+ *     k = 1 / t_dyn = 2 with t_dyn = 0.5. Over the satellite's dT of 0.5, D falls to 4 exp(-1).
  */
 int test_gain_return_and_stripping(void) {
   for (int regime = 0; regime <= 1; regime++) {
@@ -106,9 +106,9 @@ int test_gain_return_and_stripping(void) {
     const double other = regime == 0 ? central->HotGas : central->CGMgas;
     const double other_metals = regime == 0 ? central->MetalsHotGas : central->MetalsCGMgas;
     CASE_ASSERT(near(central->EjectedGas, 2.0 * exp(-1.0)), name, "ejected gas returns");
-    CASE_ASSERT(near(satellite->HotGas, 3.0 * exp(-0.5)), name, "the hot gas is stripped");
-    CASE_ASSERT(near(satellite->CGMgas, exp(-0.5)), name, "the CGM is stripped");
-    CASE_ASSERT(near(named, 10.0 + 3.0 + 2.0 * (1.0 - exp(-1.0)) + 4.0 * (1.0 - exp(-0.5))), name,
+    CASE_ASSERT(near(satellite->HotGas, 3.0 * exp(-1.0)), name, "the hot gas is stripped");
+    CASE_ASSERT(near(satellite->CGMgas, exp(-1.0)), name, "the CGM is stripped");
+    CASE_ASSERT(near(named, 10.0 + 3.0 + 2.0 * (1.0 - exp(-1.0)) + 4.0 * (1.0 - exp(-1.0))), name,
                 "all three join the reservoir the central's Regime names");
     CASE_ASSERT(other == 0.0 && other_metals == 0.0, name, "nothing joins the other");
     CASE_ASSERT(conserved(group_baryons(halos, 2), baryons + 3.0), name, "the budget is gained");
@@ -124,22 +124,35 @@ int test_gain_return_and_stripping(void) {
 
 /**
  * @test    test_loss
- * @brief   A halo that should lose 5 of its 10 of gas
+ * @brief   A halo of 10 of gas, 8 diffuse and 2 ejected, that should lose some of it
  *
- * The central holds 8 of diffuse gas and 2 ejected, and 0.1 * 50 - 10 = -5. Its gas G falls as
- * dG/dt = -L G / (G + L dT) with L = 5 and dT = 1, so L ln(G / 10) + G - 10 + 5 = 0 at the end:
- * G is about 6.87, more than the 5 a loss without a limit would leave. Vvir is below Vcrit.
+ * With HaloBaryonFraction 0.1 the budget is 0.1 Mvir - 10 = -L, spread over dT = 1. Vvir is below
+ * Vcrit, so no gas returns. The exact solutions of the ejected gas E and the diffuse gas D:
+ *   - L = 0.5: E stays above L and gives it all, so E = 2 - 0.5 and D keeps every bit.
+ *   - L = 5: E is below L from the start and drains on dT, E = 2 exp(-t). D gives the other
+ *     5 - E, less than it holds before t = 1, so 5 of gas is left.
+ *   - L = 9: E is as before. D gives 9 - E until that is all it holds, where D + E = 9 at t = 1/9,
+ *     and then drains on dT too: D + E = 9 exp(-8/9) at the end, more than the 1 that would be left
+ *     if the loss were met.
  */
 int test_loss(void) {
-  for (int regime = 0; regime <= 1; regime++) {
-    const char *name = regime == 0 ? "a central labelled 0" : "a central labelled 1";
+  static const struct {
+    const char *name;
+    double Mvir, ejected, gas;
+  } rows[] = {{"a loss of 0.5", 95.0, 1.5, 9.5},
+              {"a loss of 5", 50.0, 0.735758882342885, 5.0},
+              {"a loss of 9", 10.0, 0.735758882342885, 3.70001061456469}};
+  for (int n = 0; n < 6; n++) {
+    const int k = n / 2, regime = n % 2;
+    char name[64];
+    snprintf(name, sizeof(name), "%s, a central labelled %d", rows[k].name, regime);
     TEST_ASSERT(start_laws() == 0, "start-up should succeed");
     struct RateGroup group;
     rate_group_create(&group, 1, 2);
     struct Halo *halos = group.ws.halos;
     struct GalaxyData *central = halos[0].galaxy;
     halos[0].dT = 1.0;
-    halos[0].Mvir = 50.0;
+    halos[0].Mvir = rows[k].Mvir;
     halos[0].Rvir = halos[0].Vvir = 100.0;
     central->Regime = regime;
     central->HaloBaryonFraction = 0.1;
@@ -152,11 +165,10 @@ int test_loss(void) {
     const double named = regime == 0 ? central->CGMgas : central->HotGas;
     const double named_metals = regime == 0 ? central->MetalsCGMgas : central->MetalsHotGas;
     const double other = regime == 0 ? central->HotGas : central->CGMgas;
-    const double gas = named + central->EjectedGas;
-    CASE_ASSERT(fabs(5.0 * log(gas / 10.0) + gas - 5.0) <= SOLUTION_TOLERANCE, name,
-                "the loss follows its exact solution");
-    CASE_ASSERT(conserved(named, 4.0 * central->EjectedGas), name,
-                "the reservoirs give in proportion to what they hold");
+    CASE_ASSERT(near(central->EjectedGas, rows[k].ejected), name, "the ejected gas goes first");
+    CASE_ASSERT(near(named + central->EjectedGas, rows[k].gas), name,
+                "the diffuse gas gives what the ejected gas cannot");
+    CASE_ASSERT(k != 0 || named == 8.0, name, "no diffuse gas goes while the ejected gas can");
     CASE_ASSERT(other == 0.0, name, "the other reservoir stays empty");
     CASE_ASSERT(conserved(named_metals, 0.02 * named) &&
                     conserved(central->MetalsEjectedGas, 0.05 * central->EjectedGas),

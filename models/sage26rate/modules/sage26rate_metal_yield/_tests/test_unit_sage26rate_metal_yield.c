@@ -9,8 +9,9 @@
  *
  * Test cases:
  *   - test_law_values: no metals leave the disc; a share that falls with the central's halo mass;
- *     the yield that escapes limited by the reheated gas; gas that is part and wholly metal; each
- *     for a central labelled 0 and one labelled 1
+ *     the yield that escapes limited by the reheated gas, in a feedback-free burst by the reheated
+ *     gas that FFBMaxMassLoading, 4, leaves; gas that is part and wholly metal; each for a central
+ *     labelled 0 and one labelled 1
  *   - test_coefficients_are_finite: degenerate rows give finite coefficients of at least 0
  *   - test_metals_made: through the rate phase, the metals made are Yield times the gross mass of
  *     stars formed while the gas is nearly metal-free and the yield that escapes is within its
@@ -91,24 +92,33 @@ int test_law_values(void) {
     const char *name;
     const char *yield, *leaving;
     double central_mvir, vvir, metallicity;
+    int burst;
     double to_cold, to_central;
   } rows[] = {
       /* 0.025 * 0.98 / 0.57 */
-      {"no metals leave the disc", "0.025", "0.0", 30.0, 100.0, 0.02, 0.042982456140351, 0.0},
+      {"no metals leave the disc", "0.025", "0.0", 30.0, 100.0, 0.02, 0, 0.042982456140351, 0.0},
       /* f = 0.5 / e = 0.183939721: 0.025 * 0.816060279 * 0.98 / 0.57 and 0.025 * f / 0.57 */
-      {"half, in a halo of 30", "0.025", "0.5", 30.0, 100.0, 0.02, 0.035076275167807,
+      {"half, in a halo of 30", "0.025", "0.5", 30.0, 100.0, 0.02, 0, 0.035076275167807,
        0.0080675316046369},
-      {"half, in a halo without mass", "0.025", "0.5", 0.0, 100.0, 0.0, 0.021929824561404,
+      {"half, in a halo without mass", "0.025", "0.5", 0.0, 100.0, 0.0, 0, 0.021929824561404,
        0.021929824561404},
       /* eta = 0.174 at 1000 km/s: 0.174 * 0.98 / 0.57, below 0.8 / 0.57 */
-      {"escape limited by the reheated gas", "0.8", "1.0", 0.0, 1000.0, 0.02, 0.0,
+      {"escape limited by the reheated gas", "0.8", "1.0", 0.0, 1000.0, 0.02, 0, 0.0,
        0.29915789473684},
       /* 0.0125 * 0.002 / 0.57, and 1.74 * 0.002 / 0.57, below 0.0125 / 0.57 */
-      {"gas that is nearly all metal", "0.025", "0.5", 0.0, 100.0, 0.998, 4.3859649122807e-5,
+      {"gas that is nearly all metal", "0.025", "0.5", 0.0, 100.0, 0.998, 0, 4.3859649122807e-5,
        0.0061052631578947},
-      {"gas made wholly of metals", "0.025", "0.5", 0.0, 100.0, 1.0, 0.0, 0.0},
-      {"no reheated gas in a galaxy without Vvir", "0.025", "0.5", 0.0, 0.0, 0.0, 0.021929824561404,
-       0.0},
+      {"the same in a burst, its loading below the limit", "0.025", "0.5", 0.0, 100.0, 0.998, 1,
+       4.3859649122807e-5, 0.0061052631578947},
+      /* eta = 10.6 at 40 km/s could carry 0.0212, so all of 0.0125 / 0.57 leaves */
+      {"gas that is nearly all metal, at 40 km/s", "0.025", "0.5", 0.0, 40.0, 0.998, 0,
+       4.3859649122807e-5, 0.021929824561404},
+      /* and 4 * 0.002 / 0.57 where a burst reheats no more than 4 */
+      {"the same in a burst, its loading above the limit", "0.025", "0.5", 0.0, 40.0, 0.998, 1,
+       4.3859649122807e-5, 0.014035087719298},
+      {"gas made wholly of metals", "0.025", "0.5", 0.0, 100.0, 1.0, 0, 0.0, 0.0},
+      {"no reheated gas in a galaxy without Vvir", "0.025", "0.5", 0.0, 0.0, 0.0, 0,
+       0.021929824561404, 0.0},
   };
 
   for (size_t i = 0; i < 2 * sizeof(rows) / sizeof(rows[0]); i++) {
@@ -118,7 +128,7 @@ int test_law_values(void) {
     TEST_ASSERT(sage26rate_star_formation_init() == 0 && sage26rate_metal_yield_init() == 0,
                 "init should succeed");
     /* The satellite's own label, halo mass and diffuse metals play no part */
-    struct GalaxyData galaxy = {.ColdGas = 2.0, .Regime = 1 - regime};
+    struct GalaxyData galaxy = {.ColdGas = 2.0, .Regime = 1 - regime, .FFBRegime = rows[k].burst};
     struct GalaxyData central_galaxy = {.Regime = regime};
     galaxy.MetalsColdGas = rows[k].metallicity * galaxy.ColdGas;
     const struct Halo halo = {

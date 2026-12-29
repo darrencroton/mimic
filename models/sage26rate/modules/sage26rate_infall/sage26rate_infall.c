@@ -4,16 +4,22 @@
  *
  * sage26rate_prepare_infall_budget sets the budget I once per snapshot. This law spreads it over
  * the interval dT. A halo that grew gains gas, which joins its diffuse gas; one that lost mass
- * gives gas back from all three of its gas reservoirs outside the disc.
+ * gives gas back, the ejected gas first and then the gas in the halo.
  *
  *     gain:           dDiffuse/dt  = max(0, I) / dT
- *     hot loss:       dHot/dt      = -k * Hot
- *     CGM loss:       dCGM/dt      = -k * CGM
- *     ejected loss:   dEjected/dt  = -k * Ejected
+ *     ejected loss:   dEjected/dt  = -k_E * Ejected
+ *     hot loss:       dHot/dt      = -k_D * Hot
+ *     CGM loss:       dCGM/dt      = -k_D * CGM
  *
- *     with  k = limited_rate(L, Hot + CGM + Ejected, dT) = L / (Hot + CGM + Ejected + L * dT)
- *     and   L = max(0, -I) / dT
+ *     with  L    = max(0, -I) / dT
+ *           k_E  = limited_rate(L, Ejected, dT)
+ *           rest = 0                            when L * dT < Ejected
+ *                = max(0, L - k_E * Ejected)    otherwise
+ *           k_D  = limited_rate(rest, Hot + CGM, dT)
  *     and   Diffuse = CGM where Regime is 0, Hot otherwise
+ *
+ * The function limited_rate(demand, content, time) is demand / content, but no more than 1 / time,
+ * and 0 without a demand (shared/limited_rate.h).
  *
  * Symbols, in internal units:
  *     I         InfallingGas, the gas the halo should gain, negative to lose [1e10 Msun/h]
@@ -23,9 +29,12 @@
  *     Ejected   EjectedGas of the central [1e10 Msun/h]
  *     Regime    the central's label, fixed over the interval [dimensionless]
  *     L         gas the halo should lose per unit time [1e10 Msun/h per time]
- *     k         specific rate of loss, the same for the three reservoirs [1 / time]
+ *     k_E       specific rate of loss from the ejected gas [1 / time]
+ *     rest      part of L that the ejected gas cannot meet [1e10 Msun/h per time]
+ *     k_D       specific rate of loss from the gas in the halo, the same for Hot and CGM [1 / time]
  *
- * Because k is shared, the three reservoirs give in proportion to what they hold. The gas that
+ * The gas in the halo starts to go when the ejected gas can no longer meet the loss, which is
+ * before the ejected gas is all gone. A loss larger than the gas is not met in full. The gas that
  * enters carries no metals; the gas that leaves takes its metals with it.
  *
  * Reference: Croton et al. (2006, 2016)
@@ -71,15 +80,22 @@ int sage26rate_infall_rates(const struct RateContext *ctx, const struct Halo *ha
 
   const double gain = fmax(0.0, galaxy->InfallingGas) / dT;
   const double loss = fmax(0.0, -galaxy->InfallingGas) / dT;
-  const double loss_rate =
-      limited_rate(loss, galaxy->HotGas + galaxy->CGMgas + galaxy->EjectedGas, dT);
+  const double ejected_loss_rate = limited_rate(loss, galaxy->EjectedGas, dT);
+
+  /* 0, not computed, where the ejected gas meets the loss: rounding must demand none of the halo's
+   * gas */
+  double rest = 0.0;
+  if (loss * dT >= galaxy->EjectedGas) {
+    rest = fmax(0.0, loss - ejected_loss_rate * galaxy->EjectedGas);
+  }
+  const double halo_loss_rate = limited_rate(rest, galaxy->HotGas + galaxy->CGMgas, dT);
 
   const int diffuse_is_cgm = galaxy->Regime == MIMIC_SAGE_REGIME_CGM;
   coefficients[SAGE26RATE_INFALL_TRANSFER_GAIN_HOT] = diffuse_is_cgm ? 0.0 : gain;
   coefficients[SAGE26RATE_INFALL_TRANSFER_GAIN_CGM] = diffuse_is_cgm ? gain : 0.0;
-  coefficients[SAGE26RATE_INFALL_TRANSFER_HOT_LOSS] = loss_rate;
-  coefficients[SAGE26RATE_INFALL_TRANSFER_CGM_LOSS] = loss_rate;
-  coefficients[SAGE26RATE_INFALL_TRANSFER_EJECTED_LOSS] = loss_rate;
+  coefficients[SAGE26RATE_INFALL_TRANSFER_HOT_LOSS] = halo_loss_rate;
+  coefficients[SAGE26RATE_INFALL_TRANSFER_CGM_LOSS] = halo_loss_rate;
+  coefficients[SAGE26RATE_INFALL_TRANSFER_EJECTED_LOSS] = ejected_loss_rate;
   return 0;
 }
 

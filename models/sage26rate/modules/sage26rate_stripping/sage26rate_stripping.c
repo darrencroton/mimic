@@ -9,7 +9,8 @@
  *     dCGM/dt = -k * CGM
  *     dDiffuse_central/dt = k * (Hot + CGM)
  *
- *     with  k = limited_rate(E / t_dyn, Hot + CGM, t_dyn) = (E / t_dyn) / (Hot + CGM + E)
+ *     with  k = limited_rate(E / t_dyn, Hot + CGM, t_dyn)
+ *             = (E / t_dyn) / (Hot + CGM), but no more than 1 / t_dyn
  *     and   E = max(0, Hot + CGM + Cold + Ejected + Stars + BlackHole + ICS - f_b * Mvir)
  *     and   t_dyn = Rvir / Vvir
  *     and   Diffuse_central = the central's CGM where the central's Regime is 0, its Hot otherwise

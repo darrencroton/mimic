@@ -2,8 +2,8 @@ module:
   name: sage26rate_infall
   description: >-
     Rate law that spreads the snapshot's infall budget over the interval: a gain feeds the FoF
-    central's CGM (its Regime 0) or hot gas, a loss drains its hot, CGM and ejected gas in
-    proportion
+    central's CGM (its Regime 0) or hot gas, a loss drains its ejected gas first and then its hot
+    gas and CGM
 
   supported_processing_modes: [process_rates]
 

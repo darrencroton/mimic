@@ -11,7 +11,9 @@ The quantity is an estimate, not the ejected mass the model committed. It is rec
 output's MassLoading, the run's FeedbackReheatingEpsilon and FeedbackEjectionEfficiency and a fixed
 supernova velocity of 501 km/s, by the energy balance of ``ejection_efficiency``. The model itself
 uses the run's EnergySN and EtaSN, caps the FIRE coupling separately and caps the ejection at the
-available gas, so the estimate can differ from the mass the model ejected.
+available gas, so the estimate can differ from the mass the model ejected. It takes the supernova
+energy to be proportional to the loading, so it is too low for a feedback-free burst whose loading
+FFBMaxMassLoading limits.
 
 Requires: SfrDisk, SfrBulge, MassLoading, Vvir, Mvir
 

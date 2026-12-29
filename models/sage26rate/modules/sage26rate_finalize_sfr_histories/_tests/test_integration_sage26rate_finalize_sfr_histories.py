@@ -87,6 +87,7 @@ MODEL_PARAMS = {
     "RadioModeEfficiency": 0.0584,
     "SfrEfficiency": 0.05,
     "EnhancedSFEfficiency": 0.2,
+    "FFBMaxMassLoading": 4.0,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,

@@ -50,7 +50,8 @@
  *     CooledGas              hot gas and CGM that cooled in the interval [1e10 Msun/h]
  *     RadioModeAccretedGas   hot gas the black hole accreted in the interval [1e10 Msun/h]
  *     Hot, CGM, Cold         HotGas, CGMgas and ColdGas at the end of the interval [1e10 Msun/h]
- *     eta                    gas reheated per unit of stars formed [dimensionless]
+ *     eta                    gas reheated per unit of stars formed, in a feedback-free burst at
+ *                            most FFBMaxMassLoading [dimensionless]
  *     M_H2                   molecular part of the cold gas (shared/sage_h2_physics.h)
  *                            [1e10 Msun/h]
  *     0.74                   hydrogen fraction of the cold gas [dimensionless]

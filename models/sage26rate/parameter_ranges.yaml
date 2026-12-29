@@ -102,6 +102,21 @@ parameters:
       literature bound, not a face of a range set about the shipped value; the module enforces
       [0, 1].
 
+  # models/sage26/README.md domain: finite and above 0. Cut to one decade either side of 4.0. Held, so
+  # the bench never samples it.
+  - name: FFBMaxMassLoading
+    description: Largest supernova mass loading of a feedback-free burst
+    range: [0.4, 40.0]
+    scale: log
+    searched: false
+    reason: >-
+      held at the run file's 4.0, the outflow that a feedback-free burst entrains per unit of stars
+      formed in Li et al. (2024, A&A 690, A108, equations 23 to 25), (1 - epsilon) / epsilon, for a
+      star formation efficiency epsilon of 0.2. It is an addition to the published model, which does
+      not say what supernovae do in a burst (Bradley et al. 2026, arXiv:2610.09564), so it is an
+      assumption that is stated and not fitted. The module enforces a finite value above 0. The
+      range, a design choice about the shipped value, is not searched.
+
   - name: SfrEfficiency
     description: Star-formation efficiency
     range: [0.001, 0.25]

@@ -1349,7 +1349,7 @@ galaxy_properties:
     type: float
     units: dimensionless
     description: Supernova mass-loading factor eta of star formation in the disk, the mass of gas reheated per unit mass of stars formed
-    notes: eta of the star formation law, min(FeedbackReheatingEpsilon * F, 2 V_w^2 / Vvir^2) (modules/sage26rate_star_formation). sage26rate_record_rates sets it once per snapshot from the state at the end of the interval, whether or not the galaxy forms stars and in a feedback-free burst as in any other galaxy; 0 where Vvir is not positive. No starburst writes it. It uses the Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written column is calculated again from the catalogue, so the value need not reproduce from it
+    notes: eta of the star formation law, min(FeedbackReheatingEpsilon * F, 2 V_w^2 / Vvir^2), and at most FFBMaxMassLoading in a feedback-free burst (modules/sage26rate_star_formation). sage26rate_record_rates sets it once per snapshot from the state at the end of the interval, whether or not the galaxy forms stars; 0 where Vvir is not positive. No starburst writes it. It uses the Vvir the core holds for the galaxy, from the last snapshot in which the halo's mass grew; the written column is calculated again from the catalogue, so the value need not reproduce from it
     output: true
     init_source: default
     init_value: 0.0

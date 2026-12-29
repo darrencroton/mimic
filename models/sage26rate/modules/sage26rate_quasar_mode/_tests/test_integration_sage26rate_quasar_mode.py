@@ -90,6 +90,7 @@ def gas_params(black_hole_growth_rate, quasar_mode_efficiency):
         "RadioModeEfficiency": 0.08,
         "SfrEfficiency": 0.02,
         "EnhancedSFEfficiency": 0.2,
+        "FFBMaxMassLoading": 4.0,
         "EnergySN": 1.0e51,
         "EtaSN": 5.0e-3,
         "FeedbackReheatingEpsilon": 3.0,

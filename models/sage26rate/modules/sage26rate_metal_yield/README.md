@@ -4,7 +4,7 @@ Rate laws of the metal yield. The stars that form in the disc make new metals; s
 
 ## Transfers and Laws
 
-`f = FracZleaveDisk * exp(-Mvir_c / 30)` is the share of the new metals that would leave the disc, `Mvir_c` being the halo mass of the FoF central in 1e10 Msun/h. `Z` is the metal fraction of the cold gas, `R` is `RecycleFraction`, and `eta` is the mass loading of [`sage26rate_star_formation`](../sage26rate_star_formation/README.md).
+`f = FracZleaveDisk * exp(-Mvir_c / 30)` is the share of the new metals that would leave the disc, `Mvir_c` being the halo mass of the FoF central in 1e10 Msun/h. `Z` is the metal fraction of the cold gas, `R` is `RecycleFraction`, and `eta` is the mass loading of [`sage26rate_star_formation`](../sage26rate_star_formation/README.md), in a feedback-free burst at most `FFBMaxMassLoading`.
 
 | Transfer | Kind | Coefficient |
 |---|---|---|
@@ -26,7 +26,7 @@ The top of `sage26rate_metal_yield.c` gives every equation and every symbol with
 
 ## Properties
 
-- Reads: `Vvir`, `ColdGas`, `MetalsColdGas`; of the central: `Mvir`, `Regime`
+- Reads: `Vvir`, `FFBRegime` (through the mass loading), `ColdGas`, `MetalsColdGas`; of the central: `Mvir`, `Regime`
 - Changes, through the core: `MetalsColdGas`, and the central's `MetalsHotGas` or `MetalsCGMgas`
 
 ## Parameters
@@ -36,6 +36,8 @@ All are required.
 - `Yield` and `FracZleaveDisk`, from 0 to 1
 - `RecycleFraction`, from 0 to below 1
 
+The mass loading uses the parameters `sage26rate_star_formation` loads.
+
 ## Differences from the Parent
 
 - **New metals need a carrier.** `sage26` adds the whole yield without looking at the gas. Here a metal-rich gas takes less, and what finds no metal-free gas is not made.
@@ -43,7 +45,7 @@ All are required.
 
 ## Tests
 
-- `_tests/test_unit_sage26rate_metal_yield.c`: every coefficient against values worked out by hand; finite coefficients on degenerate rows; through the core, the metals made against the stars formed, metals that stay within their gas in rich and in drained discs, and a central with next to no diffuse gas; the start-up checks.
+- `_tests/test_unit_sage26rate_metal_yield.c`: every coefficient against values worked out by hand, in a feedback-free burst with its loading above and below the limit too; finite coefficients on degenerate rows; through the core, the metals made against the stars formed, metals that stay within their gas in rich and in drained discs, and a central with next to no diffuse gas; the start-up checks.
 
 ## References
 

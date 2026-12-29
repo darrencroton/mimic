@@ -47,6 +47,7 @@ MERGER_MODEL_PARAMS = {
     "Reionization_zr": 7.0,
     "SfrEfficiency": 0.05,
     "EnhancedSFEfficiency": 0.2,
+    "FFBMaxMassLoading": 4.0,
     "StarFormingDiskFactor": 3.0,
     "EnergySN": 1.0e51,
     "EtaSN": 5.0e-3,

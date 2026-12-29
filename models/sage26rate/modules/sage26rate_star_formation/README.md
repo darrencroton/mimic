@@ -21,9 +21,11 @@ Of each pair, the transfer of the reservoir that the central's `Regime` does not
 
 `M_H2` is the molecular gas of the disc (Blitz & Rosolowsky 2006), one function in [`shared/sage_h2_physics.h`](../../shared/sage_h2_physics.h). There is no threshold and no limiter: every rate falls with the cold gas.
 
-**Reheating.** `eta = min(FeedbackReheatingEpsilon * F, 2 V_w^2 / Vvir^2)`. `F` is the scaling of Muratov et al. (2015) with the galaxy's own `Vvir` and with redshift, `(1 + z)^1.25 (V / 60 km/s)^-3.2` below 60 km/s and `(1 + z)^1.25 (V / 60 km/s)^-1` above, `V` being `Vvir` but at least 1 km/s. `V_w = sqrt(EtaSN * EnergySN)` is about 501 km/s at the run files' values.
+**Reheating.** `eta = min(FeedbackReheatingEpsilon * F, 2 V_w^2 / Vvir^2)`, and in a feedback-free burst no more than `FFBMaxMassLoading`. `F` is the scaling of Muratov et al. (2015) with the galaxy's own `Vvir` and with redshift, `(1 + z)^1.25 (V / 60 km/s)^-3.2` below 60 km/s and `(1 + z)^1.25 (V / 60 km/s)^-1` above, `V` being `Vvir` but at least 1 km/s. `V_w = sqrt(EtaSN * EnergySN)` is about 501 km/s at the run files' values.
 
-**Ejection.** The energy left over after the reheating ejects `D = max(0, e V_w^2 / Vvir^2 - eta) SFR` of gas per unit time, with `e = min(FeedbackEjectionEfficiency * F, 2)`. It is taken from the central's diffuse gas, no faster than on `t_w = Rvir_c / V_w`, the time gas at `V_w` needs to cross the central's halo.
+**Ejection.** The energy left over after the reheating ejects `D = max(0, e V_w^2 / Vvir^2 - eta) SFR` of gas per unit time, with `e = min(FeedbackEjectionEfficiency * F, 2)`. It is taken from the central's diffuse gas, which gives the demand until it runs out and drains no faster than on `t_w = Rvir_c / V_w`, the time gas at `V_w` needs to cross the central's halo: `limited_rate(demand, content, time)` is `demand / content`, but no more than `1 / time`, and 0 when nothing is demanded (`shared/limited_rate.h`).
+
+**The limit of a burst.** With `FFBRegime` 1 the limited `eta` is the loading everywhere: in the reheating, in `D`, where the energy that the limit leaves unused adds to the ejection, in the metals that leave the disc (`sage26rate_metal_yield`) and in the output `MassLoading`. The limit is an addition to the published model. SAGE26 Paper I (Bradley et al. 2026) gives the star formation rate of a burst and does not say what supernovae do in one. Li et al. (2024, equations 23 to 25) have a burst entrain `(1 - epsilon) / epsilon` times its star formation rate in outflowing gas, 4 for `epsilon` = 0.2. Their `epsilon` is a fraction of the inflow and `EnhancedSFEfficiency` an efficiency per dynamical time of the disc, so the one does not follow from the other. Of the cold gas that leaves the disc, the share `(1 - R) / (1 - R + eta)` stays in stars: without the limit a burst with a large loading would make hardly more stars from its gas than any galaxy. Starbursts in mergers and disc instabilities, [`sage26rate_starburst_feedback`](../sage26rate_starburst_feedback/README.md), are not feedback-free bursts and do not read the limit, also where the galaxy's `FFBRegime` is 1.
 
 **Two clocks.** The core applies a rate on the central's reservoir over the central's interval, while `D` is per unit of the galaxy's own time. `r = dT / dT_c` turns one into the other, inside the limit, so that a satellite whose interval differs from the central's ejects what its own stars call for.
 
@@ -54,17 +56,18 @@ All are required.
 - `EnergySN` (erg) and `EtaSN` (per solar mass of stars formed), positive
 - `FeedbackReheatingEpsilon`, at least 0
 - `FeedbackEjectionEfficiency`, from 0 to 10
+- `FFBMaxMassLoading`, finite and above 0: the largest mass loading of a feedback-free burst. The run files hold 4.0
 
 ## Differences from the Parent
 
 - **One law in place of a chain.** `sage26` works out the stars of a step, then the feedback, then scales both down when they exceed the cold gas. Here the gas falls as it is used, so nothing is scaled.
-- **A feedback-free burst reheats and ejects by the same equations** as any other galaxy. The parent caps the burst's stars at the cold gas and leaves the mass they reheat as it was.
+- **The mass loading of a feedback-free burst has a limit.** `sage26` has the same parameter `FFBMaxMassLoading`, with the same place in the reheating, the ejection and `MassLoading`, but there it is optional, and its run files leave it out, so its bursts have the ordinary loading. Setting it to 4 there gives the same loading. The parent still forms the stars of a substep first and lets the reheating take what is left; here the two drain the cold gas together, so the share of it that becomes stars does not depend on the length of a substep.
 - **Every annulus of the disc has its molecular gas.** The parent leaves out an annulus with less than 0.001 Msun/pc^2 of gas.
-- **Ejection has a time scale.** The parent takes the ejected gas from the central at once, up to all it holds.
+- **Ejection cannot empty the halo at once.** While the central's diffuse gas could meet the demand for a time `t_w`, both packages eject the same mass per unit of stars formed at the same loading. Beyond that the parent takes all the gas there is, and here what is left drains on `t_w`.
 
 ## Tests
 
-- `_tests/test_unit_sage26rate_star_formation.c`: every coefficient against values worked out by hand, for both efficiencies and every branch of the feedback, for a central and a satellite; finite coefficients on degenerate rows; the mass ejected across two clocks, through the core; the start-up checks.
+- `_tests/test_unit_sage26rate_star_formation.c`: every coefficient against values worked out by hand, for both efficiencies and every branch of the feedback, for a central and a satellite; the loading, reheating and ejection of a burst above, below and at `FFBMaxMassLoading`, and that no value of it changes a bit outside a burst; finite coefficients on degenerate rows; the mass ejected across two clocks, through the core; the start-up checks.
 - `../../shared/_tests/test_unit_sage_hydrogen_phases.c`: the molecular gas.
 
 ## References

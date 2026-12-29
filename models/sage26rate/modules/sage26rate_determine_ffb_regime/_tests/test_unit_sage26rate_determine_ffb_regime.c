@@ -285,6 +285,7 @@ int test_module_lifecycle(void) {
   test_phase_add(phase_name, star_formation_name, PROCESSING_MODE_RATES);
   set_test_model_parameters();
   sage26rate_test_append_model_parameter("EnhancedSFEfficiency", "0.2");
+  sage26rate_test_append_model_parameter("FFBMaxMassLoading", "4.0");
 
   const int result = module_system_init();
   TEST_ASSERT(result == 0, "module system initialisation must succeed");

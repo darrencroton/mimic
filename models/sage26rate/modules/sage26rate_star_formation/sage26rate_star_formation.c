@@ -24,17 +24,20 @@
  *     t_disc = StarFormingDiskFactor * DiskScaleRadius / Vvir
  *
  * Reheating. Supernovae heat more gas in a shallow potential and at high redshift, but no more than
- * twice their energy could lift out of the halo:
+ * twice their energy could lift out of the halo. In a feedback-free burst the loading has a limit
+ * of its own as well:
  *
- *     eta = min(FeedbackReheatingEpsilon * F, 2 * V_w^2 / Vvir^2)
+ *     eta = min(FeedbackReheatingEpsilon * F, 2 * V_w^2 / Vvir^2)    where FFBRegime is 0
+ *     eta = min(the same, FFBMaxMassLoading)                         where FFBRegime is 1
  *     F   = (1 + z)^1.25 * (V / 60 km/s)^-3.2    where V is below 60 km/s
  *     F   = (1 + z)^1.25 * (V / 60 km/s)^-1      where it is not
  *     V   = max(Vvir, 1 km/s)
  *
  * Ejection. The energy the gas takes up could lift e * V_w^2 / Vvir^2 units out of the galaxy's own
- * halo per unit of stars formed. The eta units already reheated count against that:
+ * halo per unit of stars formed. The eta units already reheated count against that, so energy that
+ * the limit of a burst leaves unused goes into the ejection:
  *
- *     k   = limited_rate(r * D, Diffuse_c, t_w) = r * D / (Diffuse_c + r * D * t_w)
+ *     k   = limited_rate(r * D, Diffuse_c, t_w) = r * D / Diffuse_c, but no more than 1 / t_w
  *     D   = max(0, e * V_w^2 / Vvir^2 - eta) * SFR
  *     e   = min(FeedbackEjectionEfficiency * F, 2)
  *     t_w = Rvir_c / V_w
@@ -61,6 +64,7 @@
  *     Vvir               virial velocity of the galaxy's own halo [km/s]
  *     eta                mass loading, gas reheated per unit of stars formed [dimensionless]
  *     FeedbackReheatingEpsilon   mass loading at 60 km/s and redshift 0 [dimensionless]
+ *     FFBMaxMassLoading  largest mass loading of a feedback-free burst [dimensionless, above 0]
  *     F                  scaling of the feedback with velocity and redshift [dimensionless]
  *     z                  redshift of the snapshot [dimensionless]
  *     V_w                sqrt(EtaSN * EnergySN), the velocity scale of the supernova energy per
@@ -83,6 +87,10 @@
  *
  * All gas takes its metals with it, and stars form at the metallicity of the cold gas. The law
  * holds for every galaxy, satellites and orphans included.
+ *
+ * The limit FFBMaxMassLoading is an addition to the published model, which does not say what
+ * supernovae do in a burst. Li et al. (2024, equations 23 to 25) have a burst entrain
+ * (1 - epsilon) / epsilon times its star formation rate in outflowing gas, 4 for epsilon = 0.2.
  *
  * Reference: Blitz & Rosolowsky (2006), Hirschmann et al. (2016), Li et al. (2024),
  *            Muratov et al. (2015), Croton et al. (2006, 2016)
@@ -120,6 +128,7 @@ static double STAR_FORMING_DISK_FACTOR;
 static double RECYCLE_FRACTION;
 static double FEEDBACK_REHEATING_EPSILON;
 static double FEEDBACK_EJECTION_EFFICIENCY;
+static double FFB_MAX_MASS_LOADING;
 
 /** V_w^2, the supernova energy per unit mass of stars formed [(km/s)^2] */
 static double WIND_VELOCITY_SQUARED;
@@ -147,6 +156,14 @@ int sage26rate_star_formation_init(void) {
   if (mimic_sage_validate_feedback_ejection_efficiency(name, FEEDBACK_EJECTION_EFFICIENCY) != 0) {
     return -1;
   }
+  LOAD_PARAM_DOUBLE("FFBMaxMassLoading", FFB_MAX_MASS_LOADING);
+  if (!isfinite(FFB_MAX_MASS_LOADING) || FFB_MAX_MASS_LOADING <= 0.0) {
+    ERROR_LOG(
+        "%s: FFBMaxMassLoading = %g is not valid: the largest mass loading of a feedback-free "
+        "burst must be finite and > 0",
+        name, FFB_MAX_MASS_LOADING);
+    return -1;
+  }
   LOAD_PARAM_DOUBLE("EnergySN", energy_sn);
   LOAD_PARAM_DOUBLE("EtaSN", eta_sn);
   if (mimic_sage_derive_sn_codes(name, energy_sn, eta_sn, MimicConfig.UnitEnergy_in_cgs,
@@ -163,6 +180,7 @@ int sage26rate_star_formation_init(void) {
   VERBOSE_LOG("  RecycleFraction = %.3f", RECYCLE_FRACTION);
   VERBOSE_LOG("  FeedbackReheatingEpsilon = %.3f", FEEDBACK_REHEATING_EPSILON);
   VERBOSE_LOG("  FeedbackEjectionEfficiency = %.3f", FEEDBACK_EJECTION_EFFICIENCY);
+  VERBOSE_LOG("  FFBMaxMassLoading = %.3f", FFB_MAX_MASS_LOADING);
   VERBOSE_LOG("  Supernova velocity scale = %.2f km/s", sqrt(WIND_VELOCITY_SQUARED));
   return 0;
 }
@@ -182,8 +200,10 @@ double sage26rate_star_formation_mass_loading(const struct Halo *halo, double re
     return 0.0;
   }
   const double F = feedback_scaling(Vvir, redshift);
-  return fmin(FEEDBACK_REHEATING_EPSILON * F,
-              MIMIC_SAGE_MAX_SN_ENERGY_COUPLING * WIND_VELOCITY_SQUARED / (Vvir * Vvir));
+  const double eta =
+      fmin(FEEDBACK_REHEATING_EPSILON * F,
+           MIMIC_SAGE_MAX_SN_ENERGY_COUPLING * WIND_VELOCITY_SQUARED / (Vvir * Vvir));
+  return halo->galaxy->FFBRegime == FEEDBACK_FREE_BURST ? fmin(eta, FFB_MAX_MASS_LOADING) : eta;
 }
 
 int sage26rate_star_formation_rates(const struct RateContext *ctx, const struct Halo *halo,

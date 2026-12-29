@@ -369,7 +369,9 @@ int test_cold_gas_state(void) {
       char name[128];
       snprintf(name, sizeof(name), "%s, FFBRegime %d%s", rows[k].name, galaxy.FFBRegime,
                with_law ? "" : ", without the law");
-      const double loading = with_law ? rows[k].loading : 0.0;
+      /* In a burst at most FFBMaxMassLoading, 4 */
+      const double eta = galaxy.FFBRegime == 1 ? fmin(rows[k].loading, 4.0) : rows[k].loading;
+      const double loading = with_law ? eta : 0.0;
       /* The outputs are floats */
       CASE_ASSERT(fabs(galaxy.MassLoading - loading) <= 1e-7 * loading, name, "MassLoading");
       CASE_ASSERT(fabs(galaxy.H2gas - rows[k].h2) <= 1e-7 * rows[k].h2, name, "H2gas");

@@ -24,7 +24,7 @@ These come from the state after the last substep. The first three use the functi
 
 | Output | Value | Written in |
 |---|---|---|
-| `MassLoading` | the loading `eta` of the law, whether or not the galaxy forms stars | dimensionless |
+| `MassLoading` | the loading `eta` of the law, whether or not the galaxy forms stars; in a feedback-free burst at most `FFBMaxMassLoading` | dimensionless |
 | `H2gas` | the molecular gas `M_H2` of the disc, in a feedback-free burst too | 1e10 Msun/h |
 | `H1gas` | `max(0, 0.74 ColdGas - M_H2) (1 - f_ion)`, `f_ion` the ionised fraction of the disc's atomic gas | 1e10 Msun/h |
 
@@ -55,7 +55,7 @@ In a run without `sage26rate_cooling` neither law runs.
 
 ## Properties
 
-- Reads: `Mvir`, `Rvir`, `Vvir`, `dT`, `Regime`, `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `BlackHoleMass`, `ColdGas`, `StellarMass`, `BulgeMass`, `DiskScaleRadius`, `DiscStarsFormed`, `ReheatedGas`, `CooledGas`, `RadioModeAccretedGas`, `StarFormationRate`, `SupernovaOutflowRate`
+- Reads: `Mvir`, `Rvir`, `Vvir`, `dT`, `Regime`, `FFBRegime` (through the mass loading), `HotGas`, `MetalsHotGas`, `CGMgas`, `MetalsCGMgas`, `BlackHoleMass`, `ColdGas`, `StellarMass`, `BulgeMass`, `DiskScaleRadius`, `DiscStarsFormed`, `ReheatedGas`, `CooledGas`, `RadioModeAccretedGas`, `StarFormationRate`, `SupernovaOutflowRate`
 - Writes: `StarFormationRate`, `SupernovaOutflowRate`, `Cooling`, `Heating`, `RadioModeBHaccretionMass`, `MassLoading`, `H2gas`, `H1gas`, `CoolingRate`, `mdot_cool`, `mdot_stream`, `tcool`, `tff`, `RcoolToRvir`
 
 ## Parameters

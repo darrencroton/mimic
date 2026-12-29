@@ -4,15 +4,24 @@ Rate law of cosmological infall. It spreads the budget that `sage26rate_prepare_
 
 ## Transfers and Law
 
-`I` is `InfallingGas`, `dT` the central's snapshot interval, and `limited_rate(demand, content, time) = demand / (content + demand * time)`, which is 0 when nothing is demanded (`shared/limited_rate.h`).
+`I` is `InfallingGas` and `dT` the central's snapshot interval. `limited_rate(demand, content, time)` is `demand / content`, but no more than `1 / time`, and 0 when nothing is demanded (`shared/limited_rate.h`).
+
+A halo that shrinks loses its ejected gas first, then the gas in the halo. `L` is the loss per unit time, and `rest` the part of it that the ejected gas cannot meet:
+
+    L    = max(0, -I) / dT
+    k_E  = limited_rate(L, EjectedGas, dT)
+    rest = 0                               when L * dT < EjectedGas
+         = max(0, L - k_E * EjectedGas)    otherwise
 
 | Transfer | Kind | Coefficient |
 |---|---|---|
 | `gain_hot`: outside to `HotGas` | Source, mass per time | `max(0, I) / dT`; 0 where `Regime` is 0 |
 | `gain_cgm`: outside to `CGMgas` | Source, mass per time | `max(0, I) / dT` where `Regime` is 0, else 0 |
-| `hot_loss`: `HotGas` to outside | Sink, specific rate | `limited_rate(max(0, -I) / dT, HotGas + CGMgas + EjectedGas, dT)` |
+| `hot_loss`: `HotGas` to outside | Sink, specific rate | `limited_rate(rest, HotGas + CGMgas, dT)` |
 | `cgm_loss`: `CGMgas` to outside | Sink, specific rate | the same as `hot_loss` |
-| `ejected_loss`: `EjectedGas` to outside | Sink, specific rate | the same as `hot_loss` |
+| `ejected_loss`: `EjectedGas` to outside | Sink, specific rate | `k_E` |
+
+The losses act together. The halo's gas starts to go when the ejected gas can no longer meet the loss, not when it is all gone.
 
 All five are 0 on satellites and orphans, and where `dT` is not positive. The gas gained carries no metals; the gas lost takes its metals with it.
 
@@ -34,10 +43,11 @@ None.
 
 ## Differences from the Parent
 
-- **A loss comes from all three reservoirs, in proportion to what they hold.** `sage26` empties the ejected gas first and then takes from the hot gas or the CGM, whichever the `Regime` names.
-- **A loss is spread over the interval and never takes everything.** `sage26` removes the same mass in every substep and drops what the reservoirs cannot supply. Here they drain more slowly as they empty, on the interval `dT` at the fastest. The part of a loss that is not taken is not carried over: the next snapshot computes its budget afresh.
+- **The halo's gas starts to go before the ejected gas is gone.** Both packages take a loss from the ejected gas first. `sage26` empties it and then turns to the hot gas or the CGM, whichever the `Regime` names. Here, once the ejected gas is less than `L * dT`, it drains on the interval `dT` and the halo's gas makes up the difference. If the ejected gas is less than the whole loss at the start of the interval, the halo loses gas from the start.
+- **The hot gas and the CGM give in proportion to what they hold.** That matters only for a central with gas in both; one whose gas is all where its `Regime` says loses it from there, as in `sage26`.
+- **A loss larger than the gas is not met in full.** `sage26` removes the same mass in every substep and drops what the reservoirs cannot supply. Here a reservoir gives what is asked until it runs out, and what is left drains on the interval `dT` and no faster, so some of it stays. In both, the part of a loss that is not taken is not carried over: the next snapshot computes its budget afresh.
 - **A central at the first snapshot of the list gets no gas there**, because it has no interval before it. It is budgeted at the next snapshot. `sage26` gives it the whole budget at that first snapshot.
 
 ## Tests
 
-- `_tests/test_unit_sage26rate_infall.c`: every coefficient against values worked out by hand, for a central of either `Regime`, with a gain, a loss smaller than the gas and a loss larger than it; finite coefficients on degenerate rows; and the start-up check.
+- `_tests/test_unit_sage26rate_infall.c`: every coefficient against values worked out by hand, for a central that holds CGM and one that holds hot gas, with a gain and with a loss that the ejected gas can meet, can meet in part or cannot meet; no demand on the halo's gas, to the last bit, while the ejected gas meets the loss; finite coefficients on degenerate rows; and the start-up check.

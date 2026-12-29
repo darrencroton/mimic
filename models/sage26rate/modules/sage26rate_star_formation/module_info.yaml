@@ -56,7 +56,7 @@ module:
       - Vvir
       - Rvir
       - Regime            # read on the central: selects its diffuse gas
-      - FFBRegime         # read: selects the efficiency and the gas that forms stars
+      - FFBRegime         # read: selects the efficiency, the gas that forms stars and the loading's limit
       - DiskScaleRadius
       - ColdGas
       - StellarMass
@@ -75,6 +75,7 @@ module:
       - EtaSN
       - FeedbackReheatingEpsilon
       - FeedbackEjectionEfficiency
+      - FFBMaxMassLoading
 
   tests:
     unit: _tests/test_unit_sage26rate_star_formation.c

@@ -94,6 +94,7 @@ modules:
 
     # Feedback-free bursts
     EnhancedSFEfficiency: 0.2           # Star-formation efficiency of a feedback-free burst
+    FFBMaxMassLoading: 4.0              # Largest supernova mass loading of a feedback-free burst
 
     # Star Formation
     SfrEfficiency: 0.05                 # Star formation efficiency
