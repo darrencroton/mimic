@@ -712,7 +712,7 @@ def render_rate_contracts_h(modules: List[Dict[str, Any]], metadata_hash: str) -
     per transfer in declaration order (the slot its law writes), and a count macro.
     MIMIC_RATE_TRANSFER_COUNT is the length of the global transfer index. A build
     with no rate module, such as a production build of any shipped package but
-    sage16rate, gets the count alone.
+    sage16rate and sage26rate, gets the count alone.
     The text depends on the modules' names and declarations, not on their order.
     """
     rate_modules = sorted((m for m in modules if is_rate_module(m)), key=lambda m: m["name"])
@@ -891,8 +891,8 @@ def generate_rate_table_definitions(modules: List[Dict[str, Any]]) -> List[str]:
     """Generate the transfer and observer tables of every rate module.
 
     Returns no lines when no module declares rates:, so a build without a rate
-    module, such as a production build of any shipped package but sage16rate, has
-    no rate table. The global index and each slaved master are resolved over the
+    module, such as a production build of any shipped package but sage16rate and
+    sage26rate, has no rate table. The global index and each slaved master are resolved over the
     modules passed, which is every compiled module, so the lines do not depend on
     their order.
     """
@@ -984,7 +984,7 @@ def generate_changes_totals_definitions(modules: List[Dict[str, Any]]) -> List[s
     """Generate the changes_totals table of every module that declares one.
 
     Returns no lines when no module declares changes_totals, as in a production
-    build of any shipped package but sage16rate. Totals are named by string: the
+    build of any shipped package but sage16rate and sage26rate. Totals are named by string: the
     core resolves each name against the generated reservoir table at startup, when
     a rate phase is configured, so a table left stale by a removed total cannot
     run.
