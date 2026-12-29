@@ -32,7 +32,9 @@ module:
 
   # List of tests (add new tests here)
   tests:
-    unit: []
+    unit:
+      # The rate laws integrated together by the core, on one hand-built group
+      - test_unit_sage16rate_rate_phase.c
 
     integration:
       - test_integration_processing_mode_contracts.py

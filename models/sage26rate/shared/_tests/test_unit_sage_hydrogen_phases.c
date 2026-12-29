@@ -19,7 +19,7 @@
  *     expression written here and nothing but H1gas written: the ionisation cut's general
  *     expression (0 < f_ion < 1), a disk below the cut (f_ion 1), a non-positive radius (f_ion 0),
  *     H2 above the cold hydrogen (atomicH floored at +0), and an H2gas of +0, where the block is
- * the plain multiply ColdGas * 0.74
+ *     the plain multiply ColdGas * 0.74
  */
 
 #include "../../../../tests/framework/test_framework.h"

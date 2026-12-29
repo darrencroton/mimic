@@ -42,9 +42,9 @@
  *   - test_per_event_zero_ratio_bursts: a zero-ratio merger still bursts and samples the bulge
  *     history
  *   - test_process_guards: process() on bad state (ngal != 1, a NULL host galaxy, a NULL central
- * galaxy, a non-positive event dt, a negative or non-finite MergerEventTime on the event's target,
- *     invalid history bins, invalid and sentinel timesteps) returns the right status and writes
- *     nothing
+ *     galaxy, a non-positive event dt, a negative or non-finite MergerEventTime on the event's
+ *     target, invalid history bins, invalid and sentinel timesteps) returns the right status and
+ *     writes nothing
  *   - test_recheck_quasar_burst_time: the post-minor-merger recheck's black-hole growth stores the
  *     float of the target's MergerEventTime (the substep's lookback time from the merging
  *     satellite's dT) in TimeOfLastQuasarBurst, bit for bit, where a wrong dT or substep gives

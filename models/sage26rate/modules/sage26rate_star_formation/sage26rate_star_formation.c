@@ -180,7 +180,7 @@ int sage26rate_star_formation_init(void) {
   VERBOSE_LOG("  RecycleFraction = %.3f", RECYCLE_FRACTION);
   VERBOSE_LOG("  FeedbackReheatingEpsilon = %.3f", FEEDBACK_REHEATING_EPSILON);
   VERBOSE_LOG("  FeedbackEjectionEfficiency = %.3f", FEEDBACK_EJECTION_EFFICIENCY);
-  VERBOSE_LOG("  FFBMaxMassLoading = %.3f", FFB_MAX_MASS_LOADING);
+  VERBOSE_LOG("  FFBMaxMassLoading = %g", FFB_MAX_MASS_LOADING);
   VERBOSE_LOG("  Supernova velocity scale = %.2f km/s", sqrt(WIND_VELOCITY_SQUARED));
   return 0;
 }

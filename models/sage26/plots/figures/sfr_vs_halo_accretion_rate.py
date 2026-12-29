@@ -8,7 +8,9 @@ coloured by stellar mass, with the line of star formation rate equal to supply r
 is the quasi-static cooling rate plus the cold-stream rate of the last substep, as the hot recipe
 applied them after its reservoir cap and AGN suppression (the transfer that follows caps the hot
 mass again, to the hot gas the AGN left). A halo whose cooling is fully suppressed has no supply
-and is not drawn.
+and is not drawn. That holds without PublishedRadioHeating. With PublishedRadioHeating 1 the
+heating reduces mdot_cool alone and not mdot_stream, both are scaled only by the limit to the hot
+gas available, and a halo with cold streams keeps a supply however much the heating holds back.
 
 Requires: SfrDisk, SfrBulge, mdot_cool, mdot_stream, StellarMass, Type
 
@@ -42,7 +44,8 @@ DILUTE = 100000
 def gas_supply_rate(mdot_cool, mdot_stream):
     """
     Return the gas supply rate of each galaxy, the cooling rate plus the cold-stream rate, both as
-    applied after the reservoir cap and the AGN suppression.
+    applied after the reservoir cap and the AGN suppression. With PublishedRadioHeating 1 the
+    heating reduces mdot_cool alone.
     """
     return mdot_cool + mdot_stream
 

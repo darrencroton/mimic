@@ -140,7 +140,14 @@ From `models/sage16rate/input/sage16rate_mini-millennium.yaml`:
       - sage16rate_metal_yield:               process_rates
 ```
 
-A run has one rate phase, and every module in it uses `process_rates`. Its name is yours to choose. Integration settings are optional; the [User Guide](../../docs/USER-GUIDE.md#run-file-structure) lists them.
+A run has one rate phase, and every module in it uses `process_rates`. Its name is yours to choose. Integration settings are optional; the [User Guide](../../docs/USER-GUIDE.md#run-file-structure) lists them. The shipped run files set one:
+
+```yaml
+  rate_integration:
+    max_rejections_per_step: 200
+```
+
+It is the number of times in a row the core may retry a step with a shorter one before the run stops with the cause `rejection_budget`; the default is 30. In a reservoir that is new or has just been emptied, that failure need not mean that a law is wrong. If gas flows in while a law asks for some of it, the flow out starts at zero and reaches the demand only once the reservoir holds enough. The core must find a step shorter than the time that takes, and a retry may shorten the step by only a tenth. The file `rate_failure_task0.txt` in the output directory shows such a case: `tau`, the time in the substep, is 0, and so is the `state` of the reservoir that the named transfer empties. The remedy to try first is a larger `max_rejections_per_step`. If the run still stops, look for a fault in the law.
 
 ## What Became of the Cap
 
@@ -289,15 +296,15 @@ with open("models/sage16rate/input/sage16rate_mini-millennium.yaml") as f:
 shipped["input"] = {"first_file": 0, "last_file": 0}
 
 
-def write(name, substeps=None, reverse=False, **integration):
+def write(name, substeps=None, reverse=False, check_purity=False, **integration):
     run = copy.deepcopy(shipped)
     run["output"]["output_directory"] = f"output/checks/{name}"
     if substeps:
         run["SubSteps"] = substeps
     if reverse:
         run["modules"]["phases"]["flows"].reverse()
-    if integration:
-        run["modules"].setdefault("rate_integration", {}).update(integration)
+    settings = run["modules"].get("rate_integration") or {}  # an empty section reads as None
+    run["modules"]["rate_integration"] = {**settings, "check_purity": check_purity, **integration}
     with open(f"output/checks/{name}.yaml", "w") as f:
         yaml.safe_dump(run, f, sort_keys=False)
 
@@ -331,6 +338,7 @@ for name in sys.argv[1:]:
     before = (f"{run}.yaml", "mimic", f"{run}/model_000.hdf5")
     if (
         not os.path.exists(last_written)
+        or not os.path.exists(f"{run}.log")
         or "Mimic completed successfully" not in open(f"{run}.log").read()
         or any(os.path.getmtime(p) > os.path.getmtime(last_written) for p in before)
     ):
