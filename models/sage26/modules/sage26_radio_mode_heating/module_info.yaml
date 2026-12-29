@@ -25,6 +25,8 @@ module:
     parameters:
       - RadioModeEfficiency
       - AGNrecipe                         # required: 0 or 2
+      - PublishedRadioHeating             # optional: absent means 0; 1 widens RadioModeEfficiency's range to [0, 10]
+      - CGMrecipeOn                       # read only with PublishedRadioHeating 1, which needs CGMrecipeOn 1
 
   tests:
     unit: _tests/test_unit_sage26_radio_mode_heating.c

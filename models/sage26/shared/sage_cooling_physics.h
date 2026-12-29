@@ -6,7 +6,8 @@
  * Implements SAGE26's cooling_recipe_hot and cooling_recipe_cgm (Carr et al. 2023 bulk CGM
  * cooling) with its density profile cgm_gas_density, the hot regime's cold streams (Dekel &
  * Birnboim 2006), interpolate_clustering_mass, agn_accretion_compute (Bondi accretion, AGNrecipe
- * 2), do_AGN_heating and cool_gas_onto_galaxy. Used by the CGMrecipeOn 0 path
+ * 2), do_AGN_heating and cool_gas_onto_galaxy, and, beside SAGE26's code, the hot recipe with the
+ * heating radius as published (mimic_sage_published_hot_cooling). Used by the CGMrecipeOn 0 path
  * (sage26_calculate_cooling_budget -> sage26_radio_mode_heating -> sage26_apply_cooling) and by the
  * CGMrecipeOn 1 cooling transaction (sage26_regime_aware_cooling); helpers serving both paths take
  * CGMrecipeOn as an argument.
@@ -635,6 +636,17 @@ static inline double mimic_sage_agn_rate_bondi(const double black_hole_mass, con
 }
 
 /**
+ * @brief The Eddington accretion rate, in code units
+ *
+ * L_edd = 1.3e38 erg/s per Msun, radiative efficiency 0.1, c^2 = 9e10 (km/s)^2.
+ */
+static inline double mimic_sage_agn_rate_eddington(const double black_hole_mass,
+                                                   const struct MimicConfig *params) {
+  return (1.3e38 * black_hole_mass * 1e10 / params->Hubble_h) /
+         (params->UnitEnergy_in_cgs / params->UnitTime_in_s) / (0.1 * 9.0e10);
+}
+
+/**
  * @brief SAGE26's agn_accretion_compute: accreted mass, heating mass and the uncapped accretion
  *
  * The Bondi accretion rate, the Eddington cap, the reservoir cap, the heating
@@ -674,10 +686,8 @@ static inline void mimic_sage_agn_accretion_compute(const struct Halo *halo, con
     AGNrate = mimic_sage_agn_rate_bondi(black_hole_mass, x, efficiency, params);
   }
 
-  // Eddington-limited accretion: L_edd = 1.3e38 erg/s per Msun, radiative
-  // efficiency 0.1, c^2 = 9e10 (km/s)^2
-  const double EDDrate = (1.3e38 * black_hole_mass * 1e10 / params->Hubble_h) /
-                         (params->UnitEnergy_in_cgs / params->UnitTime_in_s) / (0.1 * 9.0e10);
+  // Eddington-limited accretion
+  const double EDDrate = mimic_sage_agn_rate_eddington(black_hole_mass, params);
   if (AGNrate > EDDrate)
     AGNrate = EDDrate;
 
@@ -873,10 +883,12 @@ static inline void mimic_sage_cool_gas_onto_galaxy(struct GalaxyData *galaxy,
 // THE TWO RECIPES AS SAGE26 COMPOSES THEM
 // ============================================================================
 
-/** @brief The AGN configuration the hot recipe passes to its AGN call */
+/** @brief The AGN configuration of the hot recipe */
 struct MimicSageAgnConfig {
-  int recipe;        /**< AGNrecipe (0 off) */
-  double efficiency; /**< RadioModeEfficiency */
+  int recipe;            /**< AGNrecipe (0 off) */
+  double efficiency;     /**< RadioModeEfficiency */
+  int published_heating; /**< PublishedRadioHeating: 1 selects mimic_sage_published_hot_cooling,
+                            which the caller calls in place of mimic_sage_cooling_recipe_hot */
 };
 
 /**
@@ -936,6 +948,157 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
   }
   halo->galaxy->CoolingRate = mimic_sage_cooling_rate(coolingGas, dt, params);
   *cooling_out = coolingGas;
+  return 0;
+}
+
+/**
+ * @brief The hot recipe with the radio-mode heating radius and the cold streams as published
+ *
+ * Croton et al. (2016) equations 16 to 20, with the cold streams of SAGE26 Paper I (Bradley et al.
+ * 2026) equations 19, 20 and 23. The heating is measured against the radiative cooling rate alone,
+ * not against a cooling already reduced by the heating radius; the radius acts in the substep it
+ * is formed in, and on the radiative cooling only, so the cold streams flow whatever the heating.
+ * All rates are taken from the galaxy as the recipe receives it:
+ *
+ *   S        = f HotGas / t_dyn
+ *   C        = (1 - f) (HotGas / Rvir) rcool / (2 t_dyn)
+ *   A        = min(Bondi, Eddington, C / b)
+ *   Rheat    = max(Rheat, rcool * b A / C)
+ *   accreted = min(A dt, HotGas)
+ *   cooled   = min(HotGas - accreted, dt (S + C max(0, 1 - Rheat / rcool))), with the new Rheat
+ *
+ *   BlackHoleMass                    += accreted
+ *   HotGas                           -= accreted
+ *   MetalsHotGas                     -= Z accreted, or all of it when accreted is all of HotGas
+ *   RadioModeBHaccretionMass         += accreted
+ *   RadioModeBHaccretionMassUncapped += min(min(Bondi, Eddington) dt, HotGas)
+ *   Heating                          += 0.5 b accreted Vvir^2
+ *   Cooling                          += 0.5 cooled Vvir^2
+ *   mdot_cool                         = k C max(0, 1 - Rheat / rcool)
+ *   mdot_stream                       = k S
+ *
+ * Symbols, with units (code time is (Mpc/h)/(km/s)):
+ *
+ *   HotGas, MetalsHotGas   hot gas and the metals in it [1e10 Msun/h]
+ *   BlackHoleMass          black hole mass [1e10 Msun/h]
+ *   accreted, cooled       masses that leave the hot gas in the substep [1e10 Msun/h]
+ *   Z                      hot gas metallicity as mimic_get_metallicity returns it [dimensionless]
+ *   f                      stream fraction, from mimic_sage_cold_stream_cooling [dimensionless]
+ *   Rvir, rcool            virial and cooling radius [Mpc/h]
+ *   Rheat                  heating radius, which never shrinks [Mpc/h]
+ *   Vvir                   virial velocity [km/s]
+ *   t_dyn                  halo dynamical time, Rvir / Vvir (the recipe's tcool) [code time]
+ *   dt                     the galaxy's substep [code time]
+ *   S, C                   cold-stream and radiative cooling rate, neither limited to the hot gas
+ *                          [1e10 Msun/h per code time]
+ *   A                      black hole accretion rate [1e10 Msun/h per code time]
+ *   Bondi, Eddington       accretion rates; RadioModeEfficiency scales Bondi [units of A]
+ *   b                      mass kept hot per mass accreted, (1.34e5 / Vvir)^2 [dimensionless]
+ *   mdot_cool, mdot_stream the radiative and stream rates as applied, in l->stream [units of C]
+ *   k                      1, or cooled over its unlimited value where the limit to HotGas -
+ * accreted binds [dimensionless] RadioModeBHaccretion*  mass accreted over the snapshot interval
+ * [1e10 Msun/h] Heating, Cooling       energies summed over the snapshot interval [1e10 Msun/h
+ * (km/s)^2], which sage26_finalize_cooling_heating divides by dT, the whole interval the substeps
+ * divide
+ *
+ * In b, 1.34e5 km/s is sqrt(2 * 0.1) c, for a radiative efficiency of 0.1.
+ *
+ * The limit C / b on A is this package's assumption, not the papers': heating beyond it would put
+ * Rheat outside rcool. The limits to the gas available act on the masses only, so Rheat / rcool
+ * does not depend on dt. Where C is 0 (f = 1) nothing is accreted, Rheat is kept and the streams
+ * flow. Where HotGas, Rvir, Vvir or the cooling function is not positive nothing is accreted or
+ * cooled and Rheat is kept.
+ *
+ * The caller moves `cooled` to the cold gas and stores CoolingRate. l holds the budget's locals, in
+ * which cooling_precap and cap describe the cooling without heating.
+ *
+ * Precondition: AGNrecipe 2 (Bondi) and CGMrecipeOn 1, which init() requires
+ * (mimic_sage_validate_published_radio_heating).
+ *
+ * @param halo         Halo whose galaxy cools (galaxy not NULL)
+ * @param params       Run configuration
+ * @param snapshot     The snapshot being evolved to (ctx->snapshot_number), for the cold streams
+ * @param efficiency   RadioModeEfficiency
+ * @param mshock_msun  MShockMsun, the streams' shock mass in physical Msun
+ * @param dt           Substep interval
+ * @param l            Output: the budget's locals, with the applied rates in l->stream
+ * @param cooling_out  Output: cooled
+ * @return 0, or -1 when the streams refuse the snapshot
+ */
+static inline int mimic_sage_published_hot_cooling(struct Halo *halo,
+                                                   const struct MimicConfig *params,
+                                                   const int snapshot, const double efficiency,
+                                                   const double mshock_msun, const double dt,
+                                                   struct MimicSageHotCoolingLocals *l,
+                                                   double *cooling_out) {
+  struct GalaxyData *galaxy = halo->galaxy;
+  const float rvir = (float)halo->Rvir;
+  const float vvir = (float)halo->Vvir;
+  double budget;
+
+  *cooling_out = 0.0;
+  if (mimic_sage_hot_cooling_budget(halo, params, snapshot, dt, 1, mshock_msun, l, &budget) != 0) {
+    return -1;
+  }
+  if (l->path != SAGE_COOLING_PATH_TAIL) {
+    return 0; /* no HotGas, Vvir or cooling function, and so no cooling radius */
+  }
+  if (!(rvir > 0.0)) {
+    // The budget divides by Rvir: its cooling radius and rates mean nothing here
+    galaxy->RcoolToRvir = -1.0f;
+    l->stream.mdot_cool = 0.0f;
+    l->stream.mdot_stream = 0.0f;
+    return 0;
+  }
+
+  const double hot_gas = galaxy->HotGas;
+  const double black_hole_mass = galaxy->BlackHoleMass;
+  const double t_dyn = l->tcool;
+  const double rcool = l->rcool;
+  const double f_stream = l->stream.f_stream;
+
+  const double stream_rate = f_stream * hot_gas / t_dyn;
+  const double radiative_rate = (1.0 - f_stream) * (hot_gas / rvir) * (rcool / (2.0 * t_dyn));
+  const double heating_coeff = (1.34e5 / vvir) * (1.34e5 / vvir);
+
+  double accretion_rate = fmin(mimic_sage_agn_rate_bondi(black_hole_mass, l->x, efficiency, params),
+                               mimic_sage_agn_rate_eddington(black_hole_mass, params));
+  const double uncapped = fmin(accretion_rate * dt, hot_gas);
+  double heating_rate = heating_coeff * accretion_rate;
+  if (heating_rate > radiative_rate) {
+    // Set to C itself, not b * (C / b), so that the ratio below is exactly 1
+    heating_rate = radiative_rate;
+    accretion_rate = radiative_rate / heating_coeff;
+  }
+
+  // Kept in double for the cooling below: the float store may round to either side of rcool
+  double rheat = galaxy->Rheat;
+  if (radiative_rate > 0.0) {
+    rheat = fmax(rheat, rcool * (heating_rate / radiative_rate));
+  }
+
+  const double accreted = fmin(accretion_rate * dt, hot_gas);
+  const double radiative_kept = radiative_rate * fmax(0.0, 1.0 - rheat / rcool);
+  const double wanted = dt * (stream_rate + radiative_kept);
+  const double cooled = fmin(hot_gas - accreted, wanted);
+  const double applied = (cooled < wanted) ? cooled / wanted : 1.0;
+
+  // Accreting the whole of the hot gas takes all its metals, where metallicity * accreted could
+  // round to more than there are
+  const double metals_hot_gas = galaxy->MetalsHotGas;
+  const double metallicity = mimic_get_metallicity(hot_gas, metals_hot_gas);
+  galaxy->BlackHoleMass += accreted;
+  galaxy->HotGas -= accreted;
+  galaxy->MetalsHotGas -= (accreted < hot_gas) ? metallicity * accreted : metals_hot_gas;
+  galaxy->RadioModeBHaccretionMass += accreted;
+  galaxy->RadioModeBHaccretionMassUncapped += uncapped;
+  galaxy->Rheat = rheat;
+  galaxy->Heating += 0.5 * heating_coeff * accreted * vvir * vvir;
+  mimic_sage_cooling_energy(galaxy, vvir, cooled);
+
+  l->stream.mdot_cool = (float)(radiative_kept * applied);
+  l->stream.mdot_stream = (float)(stream_rate * applied);
+  *cooling_out = cooled;
   return 0;
 }
 

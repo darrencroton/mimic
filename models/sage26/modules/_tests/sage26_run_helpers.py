@@ -39,9 +39,10 @@ from framework import (
 )
 
 MODULES_DIR = Path(__file__).resolve().parents[1]
-# Parameters a module reads only when the run file carries them (absent means SAGE26's default 0);
-# no test pipeline writes them
-OPTIONAL_PARAMETERS = frozenset({"KarpovModeOn", "H2DepletionMode"})
+# Parameters a module reads only when the run file carries them, which `parameters_for` leaves out.
+# Absent means: KarpovModeOn and H2DepletionMode, SAGE26's default 0, the only supported value;
+# PublishedRadioHeating, 0, SAGE26's radio-mode heating
+OPTIONAL_PARAMETERS = frozenset({"KarpovModeOn", "H2DepletionMode", "PublishedRadioHeating"})
 # The run-file keys that set the substep count, which a run of the package's pipeline takes from
 # the package's run file
 TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")

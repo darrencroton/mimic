@@ -28,6 +28,10 @@
  * to the raw state properties mdot_cool_raw and mdot_stream_raw, which
  * sage26_finalize_cooling_heating converts to the output mdot fields.
  *
+ * With the optional PublishedRadioHeating 1 mimic_sage_published_hot_cooling takes the place of
+ * cooling_recipe_hot: the heating radius is measured against the full radiative cooling and acts at
+ * once, on the radiative cooling only. The rest of the transaction is the same.
+ *
  * Reference: Croton et al. (2006, 2016); Dekel & Birnboim (2006); Carr et al. (2023)
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
@@ -71,6 +75,10 @@ static double MSHOCK_MSUN;
  * RadioModeEfficiency, as sage26_radio_mode_heating reads them */
 static int AGN_RECIPE_ON;
 static double RADIO_MODE_EFFICIENCY;
+
+/* The package's own switch, optional: 0 (also when absent) SAGE26's hot recipe, 1 the published
+ * heating radius and cold streams */
+static int PUBLISHED_RADIO_HEATING;
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -195,9 +203,14 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
   } else {
     /* The hot recipe and its AGN, then the hot diagnostics it left */
     if (galaxy->HotGas > 0.0) {
-      if (mimic_sage_cooling_recipe_hot(halo, params, snapshot, &cfg->agn, cfg->cgm_recipe_on,
-                                        cfg->mshock_msun, dt, &t->hot, &t->hot_agn,
-                                        &hot_cooling) != 0) {
+      const int status =
+          (cfg->agn.published_heating == 1)
+              ? mimic_sage_published_hot_cooling(halo, params, snapshot, cfg->agn.efficiency,
+                                                 cfg->mshock_msun, dt, &t->hot, &hot_cooling)
+              : mimic_sage_cooling_recipe_hot(halo, params, snapshot, &cfg->agn, cfg->cgm_recipe_on,
+                                              cfg->mshock_msun, dt, &t->hot, &t->hot_agn,
+                                              &hot_cooling);
+      if (status != 0) {
         return -1; /* the snapshot has no redshift */
       }
       t->hot_called = 1;
@@ -301,12 +314,21 @@ int sage26_regime_aware_cooling_init(void) {
   if (mimic_sage_validate_mshock_msun(MODULE_NAME, MSHOCK_MSUN) != 0) {
     return -1;
   }
-  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0, 1.0,
-                                    "AGN radio mode heating efficiency");
   LOAD_PARAM_INT("AGNrecipe", AGN_RECIPE_ON);
   if (mimic_sage_validate_agn_recipe(MODULE_NAME, AGN_RECIPE_ON) != 0) {
     return -1;
   }
+  PUBLISHED_RADIO_HEATING = 0;
+  if (model_has_param("PublishedRadioHeating")) {
+    LOAD_PARAM_INT("PublishedRadioHeating", PUBLISHED_RADIO_HEATING);
+  }
+  if (mimic_sage_validate_published_radio_heating(MODULE_NAME, PUBLISHED_RADIO_HEATING,
+                                                  AGN_RECIPE_ON, CGM_RECIPE_ON) != 0) {
+    return -1;
+  }
+  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0,
+                                    mimic_sage_radio_mode_efficiency_max(PUBLISHED_RADIO_HEATING),
+                                    "AGN radio mode heating efficiency");
   if (CGM_RECIPE_ON == 1 && validate_placement() != 0) {
     return -1;
   }
@@ -316,6 +338,8 @@ int sage26_regime_aware_cooling_init(void) {
               CGM_RECIPE_ON == 0 ? " (writes nothing: the classic cooling modules cool)" : "");
   VERBOSE_LOG("  MShockMsun = %.6e Msun", MSHOCK_MSUN);
   VERBOSE_LOG("  AGNrecipe = %d, RadioModeEfficiency = %.4f", AGN_RECIPE_ON, RADIO_MODE_EFFICIENCY);
+  VERBOSE_LOG("  PublishedRadioHeating = %d (0=SAGE26's heating, 1=the published heating)",
+              PUBLISHED_RADIO_HEATING);
   return 0;
 }
 
@@ -360,6 +384,7 @@ int sage26_regime_aware_cooling_process(struct ModuleContext *ctx, struct Halo *
   cfg.mshock_msun = MSHOCK_MSUN;
   cfg.agn.recipe = AGN_RECIPE_ON;
   cfg.agn.efficiency = RADIO_MODE_EFFICIENCY;
+  cfg.agn.published_heating = PUBLISHED_RADIO_HEATING;
   if (sage26_regime_aware_cooling_run(halo, ctx->params, ctx->snapshot_number, &cfg, dt_obj,
                                       NULL) != 0) {
     ERROR_LOG("%s: halo %lld refused by the hot regime's cold streams: snapshot %d is "

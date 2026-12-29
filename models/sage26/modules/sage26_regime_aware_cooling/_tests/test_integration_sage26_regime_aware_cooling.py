@@ -2,11 +2,18 @@
 """
 sage26_regime_aware_cooling - Integration Test
 
-Validates: that SAGE26's regime-aware cooling transaction writes nothing with CGMrecipeOn 0, through
-real runs of mimic on the committed test trees. Its CGMrecipeOn 1 output, on the run file's full
+Validates, through real runs of mimic on the committed test trees: that SAGE26's regime-aware
+cooling transaction writes nothing with CGMrecipeOn 0, and that the package's whole pipeline runs
+with PublishedRadioHeating 1. Its CGMrecipeOn 1 output with SAGE26's heating, on the run file's full
 pipeline, is covered by the physics baseline (test_scientific_sage26_physics_baseline.py).
 
-Every configuration sets every key its modules read, explicitly. The keys come from each configured
+Test cases:
+  - test_off_is_noop: Off, below
+  - test_published_radio_heating: the package's run file with PublishedRadioHeating 1 starts and
+    completes at RadioModeEfficiency 1.46 and 10, heats galaxies and leaves finite, non-negative
+    reservoirs; at the run file's efficiency it changes the galaxies
+
+Every configuration of the minimal pipeline sets every key its modules read, explicitly. The keys come from each configured
 module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
 the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml). Runs use
 Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run file,
@@ -40,13 +47,20 @@ Run (from the repository root, after `make MODEL=sage26 SIMULATION=mini-millenni
 sage26_regime_aware_cooling/_tests/test_integration_sage26_regime_aware_cooling.py
 """
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+
+import numpy as np
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from framework import (  # noqa: E402
+    load_binary_halos,
+    run_mimic,
     run_test_suite,
 )
 
@@ -54,6 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_tests"))
 from sage26_run_helpers import (  # noqa: E402
     PackageRuns,
     assert_runs,
+    package_pipeline_document,
     require_mimic,
     require_pair,
 )
@@ -126,8 +141,53 @@ def test_off_is_noop():
             assert_outputs_identical(dir_with, dir_without)
 
 
+def package_z0_halos(**parameters):
+    """The z = 0 rows of the package's pipeline on the test trees, with the given parameters set."""
+    temp_dir = Path(tempfile.mkdtemp(prefix=f"{MODULE}_"))
+    try:
+        document = package_pipeline_document()
+        document["output"].update(
+            output_directory=str(temp_dir / "output"), output_format="binary", snapshot_list=[63]
+        )
+        document["modules"]["parameters"].update(parameters)
+        param_file = temp_dir / "run.yaml"
+        param_file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        assert_runs(*run_mimic(param_file))
+        return load_binary_halos(temp_dir / "output" / OUTPUT_FILES[63])[0]
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_published_radio_heating():
+    """The package's pipeline runs with the published heating, at efficiencies above 1 too.
+
+    MetalsHotGas is not held to 0: subtractions of float reservoirs elsewhere in the pipeline can
+    leave a rounding residue.
+    """
+    require_pair()
+    require_mimic()
+    for efficiency in (1.46, 10):
+        halos = package_z0_halos(PublishedRadioHeating=1, RadioModeEfficiency=efficiency)
+        heated = int(np.sum(halos["Heating"] > 0))
+        assert heated > 0, f"efficiency {efficiency}: some galaxies should be heated"
+        for field in ("StellarMass", "ColdGas", "HotGas", "CGMgas", "BlackHoleMass", "Heating"):
+            values = halos[field]
+            assert np.all(np.isfinite(values)), f"efficiency {efficiency}: {field} must be finite"
+            assert np.all(values >= 0.0), f"efficiency {efficiency}: {field} must not be negative"
+        print(f"  efficiency {efficiency}: {len(halos)} rows, {heated} heated")
+
+    default = package_z0_halos()
+    published = package_z0_halos(PublishedRadioHeating=1)
+    for field in ("Heating", "Rheat", "StellarMass"):
+        assert not np.array_equal(
+            default[field], published[field]
+        ), f"PublishedRadioHeating should change {field}"
+
+
 def main():
-    return run_test_suite([test_off_is_noop], f"{MODULE} Integration Tests")
+    return run_test_suite(
+        [test_off_is_noop, test_published_radio_heating], f"{MODULE} Integration Tests"
+    )
 
 
 if __name__ == "__main__":

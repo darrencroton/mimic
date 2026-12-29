@@ -25,8 +25,19 @@
  *     its metals, metals above the gas included
  *   - test_diagnostics_reset_survival_restoration: every diagnostic path, RcoolToRvir -1 on every
  *     call that forms no cooling radius, and the stale tcool and tff of an orphan with CGM gas
+ *   - test_published_heating_rows: PublishedRadioHeating 1 on hand-worked cases at three substep
+ *     lengths, each asserting every quantity the hot recipe writes
+ *   - test_published_heating_stops_radiative_cooling_exactly: heating above the radiative cooling
+ *     leaves the streams alone to cool, whichever way the stored Rheat rounds
+ *   - test_published_heating_near_complete: no complete suppression at 0.99 rcool
+ *   - test_published_heating_long_substep: a substep that asks for more than the hot gas limits the
+ *     masses and the applied rates, not Rheat
+ *   - test_published_heating_needs_hot_gas_and_halo: HotGas, Rvir and Vvir each at 0
+ *   - test_steady_heating_radius: over 1000 calls the published radius stays, SAGE26's grows
+ *   - test_published_heating_leaves_cgm_cooling: the CGM regime to the bit, and residual CGM gas
  *   - test_initial_boundary_matches_classic: no positive interval: what the classic trio writes
  *   - test_refusal_with_positive_interval: a snapshot being evolved to outside ZZ is refused
+ *   - test_published_heating_parameter_reaches_the_transaction: PublishedRadioHeating absent, 0, 1
  *
  * The module's parameter refusals and its CGMrecipeOn 1 placement guard are asserted, with
  * diagnostics, by test_unit_sage26_parameter_refusals.c and test_unit_sage_dependency_contracts.c.
@@ -71,8 +82,8 @@ extern int sage26_regime_aware_cooling_cleanup(void);
 #define T_UNIT_DENSITY 6.7698980144406312e-31
 #define T_UNIT_ENERGY 1.989e53
 
-static const struct Sage26RegimeAwareCoolingConfig AGN_OFF = {1, 6.0e11, {0, 0.08}};
-static const struct Sage26RegimeAwareCoolingConfig AGN_BONDI = {1, 6.0e11, {2, 0.08}};
+static const struct Sage26RegimeAwareCoolingConfig AGN_OFF = {1, 6.0e11, {0, 0.08, 0}};
+static const struct Sage26RegimeAwareCoolingConfig AGN_BONDI = {1, 6.0e11, {2, 0.08, 0}};
 
 // ============================================================================
 // FIXTURES
@@ -814,6 +825,578 @@ int test_diagnostics_reset_survival_restoration(void) {
 }
 
 // ============================================================================
+// THE PUBLISHED HEATING (PublishedRadioHeating 1)
+// ============================================================================
+
+/* The halo of the published-heating tests. Vvir is high so that b is small and the accretion that
+ * heats a given mass is many float steps of the hot gas, and Rvir is near rcool so that the streams
+ * and the radiative cooling are of one order (their ratio is f / (1 - f) * 2 Rvir / rcool):
+ *
+ *   b = (1.34e5 / 2680)^2 = 2500, t_dyn = Rvir / 2680, Z = 0.2 / 10 = 0.02 */
+#define PUB_VVIR 2680.0f
+#define PUB_RVIR 0x1p-9f
+#define PUB_B 2500.0
+#define PUB_HOT_GAS 10.0f
+#define PUB_METALS 0.2f
+#define PUB_BLACK_HOLE 0.25f
+
+/* Mvir sets the stream fraction f and nothing else (expected_f_stream) */
+#define MVIR_NO_STREAMS 100.0f   /* f = 0: above the shock mass, where the streams are cut off */
+#define MVIR_SOME_STREAMS 1.0f   /* f = 0.6158 */
+#define MVIR_ALL_STREAMS 1.0e-6f /* f = 1 to the bit */
+
+/* What the accumulators hold from earlier substeps */
+#define PUB_ACCRETED 0.125f
+#define PUB_UNCAPPED 0.5f
+#define PUB_HEATING 1.0e7
+#define PUB_COOLING 2.0e7
+
+/** @brief Fails the case naming the table row and the quantity that missed */
+#define ROW_ASSERT(cond, row_name, what)                                                           \
+  do {                                                                                             \
+    char row_msg[160];                                                                             \
+    snprintf(row_msg, sizeof(row_msg), "row '%s': %s", (row_name), (what));                        \
+    TEST_ASSERT(cond, row_msg);                                                                    \
+  } while (0)
+
+/** @brief Whether a value is within `steps` float steps of `scale` of the expected one */
+static int near_float(const double value, const double expected, const double scale,
+                      const double steps) {
+  return fabs(value - expected) <= steps * 1.1920929e-7 * fabs(scale);
+}
+
+/** @brief The rates of one galaxy with hot gas 10, written inline from the equations */
+struct published_rates {
+  double rcool;          /**< the cooling radius */
+  double stream;         /**< S = f HotGas / t_dyn */
+  double radiative;      /**< C = (1 - f) (HotGas / Rvir) rcool / (2 t_dyn) */
+  double full;           /**< C at f = 0, the scale of the heating where C is 0 */
+  double bondi_unit;     /**< the Bondi rate per unit black hole mass at RadioModeEfficiency 1 */
+  double eddington_unit; /**< the Eddington rate per unit black hole mass */
+};
+
+static struct published_rates published_rates_of(const float hot, const float mvir,
+                                                 const float rvir) {
+  struct published_rates r;
+  const double t_dyn = rvir / PUB_VVIR;
+  const double f = expected_f_stream(mvir);
+  const double temp = 35.9 * PUB_VVIR * PUB_VVIR;
+  const double lambda = get_metaldependent_cooling_rate(log10(temp), log10(PUB_METALS / hot));
+  const double x = PROTONMASS * BOLTZMANN * temp / lambda / (T_UNIT_DENSITY * T_UNIT_TIME);
+  r.rcool = expected_hot_rcool(hot, PUB_METALS, rvir, PUB_VVIR);
+  r.stream = f * hot / t_dyn;
+  r.full = ((double)hot / rvir) * (r.rcool / (2.0 * t_dyn));
+  r.radiative = (1.0 - f) * r.full;
+  r.bondi_unit = 2.5 * M_PI * T_G * 0.375 * 0.6 * x / T_HUBBLE;
+  r.eddington_unit = 1.3e38 * 1.0e10 / T_HUBBLE / (T_UNIT_ENERGY / T_UNIT_TIME) / 9.0e9;
+  return r;
+}
+
+/** @brief A hot-regime galaxy without CGM gas, with non-zero accumulators */
+static void setup_published_galaxy(struct Halo *halo, struct GalaxyData *gal, const float mvir,
+                                   const float rvir, const float black_hole, const float rheat) {
+  setup_galaxy(halo, gal, 1);
+  halo->Mvir = mvir;
+  halo->Rvir = rvir;
+  halo->Vvir = PUB_VVIR;
+  gal->HotGas = PUB_HOT_GAS;
+  gal->MetalsHotGas = PUB_METALS;
+  gal->CGMgas = 0.0f;
+  gal->MetalsCGMgas = 0.0f;
+  gal->BlackHoleMass = black_hole;
+  gal->Rheat = rheat;
+  gal->RadioModeBHaccretionMass = PUB_ACCRETED;
+  gal->RadioModeBHaccretionMassUncapped = PUB_UNCAPPED;
+  gal->Heating = PUB_HEATING;
+  gal->Cooling = PUB_COOLING;
+}
+
+/** @brief The transaction's configuration with the published heating on or off */
+static struct Sage26RegimeAwareCoolingConfig published_config(const int published,
+                                                              const double efficiency) {
+  const struct Sage26RegimeAwareCoolingConfig cfg = {1, 6.0e11, {2, efficiency, published}};
+  return cfg;
+}
+
+/** @brief The galaxy one substep must leave, from the masses and rates worked out for it */
+struct published_result {
+  double rheat;       /**< the heating radius */
+  double accreted;    /**< mass to the black hole */
+  double uncapped;    /**< the accretion before the limit C / b */
+  double cooled;      /**< mass to the cold gas */
+  double mdot_cool;   /**< the radiative rate as applied */
+  double mdot_stream; /**< the stream rate as applied */
+};
+
+/**
+ * @brief Assert every quantity the published hot cooling writes
+ *
+ * The hot gas, its metals and the cold pair take two float updates; the others one.
+ */
+static int check_published_galaxy(const char *name, const struct GalaxyData *gal,
+                                  const float black_hole, const double dt,
+                                  const struct published_result *e,
+                                  const struct Sage26RegimeAwareCoolingTrace *t) {
+  const double v2 = (double)PUB_VVIR * PUB_VVIR;
+  const double left = 1.0 - (e->accreted + e->cooled) / PUB_HOT_GAS;
+  const double z = (double)PUB_METALS / PUB_HOT_GAS;
+  const double heating = 0.5 * PUB_B * e->accreted * v2;
+  const double cooling = 0.5 * e->cooled * v2;
+
+  ROW_ASSERT(near_float(t->hot_applied, e->cooled, e->cooled, 2.0), name, "gas cooled");
+  ROW_ASSERT(near_float(gal->Rheat, e->rheat, e->rheat, 1.0), name, "heating radius");
+  ROW_ASSERT(
+      near_float(gal->BlackHoleMass, black_hole + e->accreted, black_hole + e->accreted, 1.0), name,
+      "black hole mass");
+  ROW_ASSERT(near_float(gal->HotGas, left * PUB_HOT_GAS, PUB_HOT_GAS, 2.0), name, "hot gas left");
+  ROW_ASSERT(near_float(gal->MetalsHotGas, left * PUB_METALS, PUB_METALS, 2.0), name,
+             "hot gas metals drawn at its metallicity");
+  ROW_ASSERT(near_float(gal->ColdGas, 1.0 + e->cooled, 1.0 + e->cooled, 2.0), name, "cold gas");
+  ROW_ASSERT(near_float(gal->MetalsColdGas, 0.01 + z * e->cooled, 0.01 + z * e->cooled, 2.0), name,
+             "cold gas metals");
+  ROW_ASSERT(near_float(gal->RadioModeBHaccretionMass, PUB_ACCRETED + e->accreted,
+                        PUB_ACCRETED + e->accreted, 1.0),
+             name, "RadioModeBHaccretionMass gains the accreted mass");
+  ROW_ASSERT(near_float(gal->RadioModeBHaccretionMassUncapped, PUB_UNCAPPED + e->uncapped,
+                        PUB_UNCAPPED + e->uncapped, 1.0),
+             name, "RadioModeBHaccretionMassUncapped gains the accretion before the limit C / b");
+  ROW_ASSERT(near_float(gal->Heating, PUB_HEATING + heating, PUB_HEATING + heating, 2.0), name,
+             "Heating gains 0.5 b accreted Vvir^2");
+  ROW_ASSERT(near_float(gal->Cooling, PUB_COOLING + cooling, PUB_COOLING + cooling, 2.0), name,
+             "Cooling gains 0.5 cooled Vvir^2");
+  ROW_ASSERT(near_float(gal->mdot_cool_raw, e->mdot_cool, e->mdot_cool, 3.0), name,
+             "the radiative rate as applied");
+  ROW_ASSERT(near_float(gal->mdot_stream_raw, e->mdot_stream, e->mdot_stream, 3.0), name,
+             "the stream rate as applied");
+
+  /* CoolingRate in Msun/Gyr is that of the cooled mass and of the two rates together */
+  const double rate = e->cooled / dt * 1.0e10 * 3.155e16 / T_UNIT_TIME;
+  const double mdot_sum =
+      ((double)gal->mdot_cool_raw + gal->mdot_stream_raw) * 1.0e10 * 3.155e16 / T_UNIT_TIME;
+  ROW_ASSERT(near_float(gal->CoolingRate, rate, rate, 3.0), name, "CoolingRate");
+  ROW_ASSERT(fabs(mdot_sum - gal->CoolingRate) <= 1.0e-6 * gal->CoolingRate, name,
+             "the two rates sum to CoolingRate");
+
+  const double gas = (double)gal->HotGas + gal->ColdGas + gal->BlackHoleMass;
+  const double gas0 = (double)PUB_HOT_GAS + 1.0 + black_hole;
+  ROW_ASSERT(fabs(gas - gas0) <= 1.0e-6 * gas0, name, "gas is conserved");
+  ROW_ASSERT(gal->HotGas >= 0.0f && gal->MetalsHotGas >= 0.0f && gal->ColdGas >= 0.0f &&
+                 gal->MetalsColdGas >= 0.0f && gal->BlackHoleMass >= 0.0f,
+             name, "no reservoir is negative");
+  return TEST_PASS;
+}
+
+/** @brief One case of the published heating; the radii are in units of rcool */
+struct published_row {
+  const char *name;
+  /* the call */
+  float mvir; /**< sets the stream fraction */
+  float rvir;
+  double bondi;     /**< b * Bondi / C (over C at f = 0 where C is 0): sets the efficiency */
+  double eddington; /**< b * Eddington / C, which sets the black hole mass; 0 keeps it at 0.25 */
+  int no_black_hole;
+  double rheat;
+  /* what it must give */
+  double ratio; /**< b A / C */
+  double rheat_after;
+  double kept; /**< max(0, 1 - Rheat / rcool), the part of C that still cools */
+};
+
+/**
+ * @test    test_published_heating_rows
+ * @brief   The published heating on hand-worked cases, each at three substep lengths
+ *
+ * With S and C written inline, a substep dt must give accreted = ratio C dt / b, cooled =
+ * dt (S + kept C), and the applied rates kept C and S.
+ *
+ * Validates: the heating radius raised, held, equal to and beyond rcool; the Bondi and Eddington
+ *            rates and the limit C / b; the streams untouched by the heating radius, and the radius
+ *            measured against C, not S + C; rcool above Rvir, where C keeps its form
+ */
+int test_published_heating_rows(void) {
+  static const struct published_row rows[] = {
+      /* Heating at a quarter of the radiative cooling, with no earlier radius */
+      {"heating_below_cooling", MVIR_NO_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.0, 0.25, 0.25, 0.75},
+      {"heating_below_cooling_streams", MVIR_SOME_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.0, 0.25, 0.25,
+       0.75},
+      /* An earlier radius of rcool / 2 is held; the black hole accretes at the present rate */
+      {"earlier_radius_larger", MVIR_NO_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.5, 0.25, 0.5, 0.5},
+      {"earlier_radius_larger_streams", MVIR_SOME_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.5, 0.25, 0.5,
+       0.5},
+      /* The present radius replaces an earlier one of rcool / 8, which has no other effect */
+      {"present_radius_larger", MVIR_NO_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.125, 0.25, 0.25, 0.75},
+      {"present_radius_larger_streams", MVIR_SOME_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.125, 0.25, 0.25,
+       0.75},
+      /* Heating at three times the radiative cooling: A falls to C / b, only the streams cool */
+      {"heating_above_cooling", MVIR_NO_STREAMS, PUB_RVIR, 3.0, 0, 0, 0.0, 1.0, 1.0, 0.0},
+      {"heating_above_cooling_streams", MVIR_SOME_STREAMS, PUB_RVIR, 3.0, 0, 0, 0.0, 1.0, 1.0, 0.0},
+      /* An earlier radius beyond rcool is kept and holds the radiative cooling back; within one
+       * per cent of rcool it leaves the rest cooling */
+      {"earlier_radius_beyond_rcool", MVIR_NO_STREAMS, PUB_RVIR, 0.25, 0, 0, 2.0, 0.25, 2.0, 0.0},
+      {"earlier_radius_beyond_rcool_streams", MVIR_SOME_STREAMS, PUB_RVIR, 0.25, 0, 0, 2.0, 0.25,
+       2.0, 0.0},
+      /* No black hole: an earlier radius of rcool / 4 acts alone */
+      {"no_black_hole", MVIR_NO_STREAMS, PUB_RVIR, 0.0, 0, 1, 0.25, 0.0, 0.25, 0.75},
+      {"no_black_hole_streams", MVIR_SOME_STREAMS, PUB_RVIR, 0.0, 0, 1, 0.25, 0.0, 0.25, 0.75},
+      /* All streams: C is 0, so nothing is accreted and an earlier radius is kept, while the
+       * accretion before the limit C / b is still recorded */
+      {"all_streams", MVIR_ALL_STREAMS, PUB_RVIR, 0.25, 0, 0, 0.25, 0.0, 0.25, 0.0},
+      {"all_streams_no_radius", MVIR_ALL_STREAMS, PUB_RVIR, 3.0, 0, 0, 0.0, 0.0, 0.0, 0.0},
+      /* A small black hole, whose Bondi rate is above its Eddington rate */
+      {"eddington_limit", MVIR_SOME_STREAMS, PUB_RVIR, 0.75, 0.25, 0, 0.0, 0.25, 0.25, 0.75},
+      /* rcool above Rvir (rcool does not depend on Rvir) */
+      {"rcool_above_rvir", MVIR_SOME_STREAMS, 0x1p-10f, 0.25, 0, 0, 0.0, 0.25, 0.25, 0.75},
+  };
+  static const int substeps[] = {1, 4, 16};
+
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  TEST_ASSERT(expected_f_stream(MVIR_NO_STREAMS) == 0.0 &&
+                  fabs(expected_f_stream(MVIR_SOME_STREAMS) - 0.6158) < 1.0e-4 &&
+                  expected_f_stream(MVIR_ALL_STREAMS) == 1.0,
+              "precondition: stream fractions of 0, 0.6158 and 1");
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const struct published_row *r = &rows[k];
+    const struct published_rates q = published_rates_of(PUB_HOT_GAS, r->mvir, r->rvir);
+    const double scale = (q.radiative > 0.0) ? q.radiative : q.full; /* of the heating */
+    ROW_ASSERT((q.rcool > r->rvir) == (r->rvir < PUB_RVIR), r->name, "precondition: rcool / Rvir");
+
+    float black_hole = r->no_black_hole ? 0.0f : PUB_BLACK_HOLE;
+    if (r->eddington > 0.0) {
+      black_hole = (float)(r->eddington * scale / (PUB_B * q.eddington_unit));
+    }
+    const double efficiency =
+        r->no_black_hole ? 1.0 : r->bondi * scale / (PUB_B * q.bondi_unit * black_hole);
+    const double unlimited = (r->eddington > 0.0) ? r->eddington : r->bondi;
+    ROW_ASSERT(r->eddington > 0.0 || PUB_B * q.eddington_unit * black_hole >= r->bondi * scale,
+               r->name, "precondition: the Bondi rate is below the Eddington rate");
+    const struct Sage26RegimeAwareCoolingConfig cfg = published_config(1, efficiency);
+
+    for (size_t n = 0; n < sizeof(substeps) / sizeof(substeps[0]); n++) {
+      /* The single substep would cool nine tenths of the hot gas without heating */
+      const double dt = 0.9 * PUB_HOT_GAS / (q.stream + q.radiative) / substeps[n];
+      struct Halo halo;
+      struct GalaxyData gal;
+      struct Sage26RegimeAwareCoolingTrace t;
+      setup_published_galaxy(&halo, &gal, r->mvir, r->rvir, black_hole,
+                             (float)(r->rheat * q.rcool));
+      ROW_ASSERT(
+          sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt, &t) == 0,
+          r->name, "the transaction succeeds");
+      const struct published_result expected = {
+          r->rheat_after * q.rcool,       r->ratio * q.radiative * dt / PUB_B,
+          unlimited * scale * dt / PUB_B, dt * (q.stream + r->kept * q.radiative),
+          r->kept * q.radiative,          q.stream};
+      if (check_published_galaxy(r->name, &gal, black_hole, dt, &expected, &t) != TEST_PASS) {
+        return TEST_FAIL;
+      }
+    }
+  }
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_stops_radiative_cooling_exactly
+ * @brief   Heating above the radiative cooling leaves exactly the streams, however Rheat rounds
+ *
+ * Hot gas masses of 5 to 12 give cooling radii whose float is above and below the double.
+ *
+ * Expected, with and without streams and at two substep lengths: the stored Rheat is (float)rcool,
+ * mdot_cool_raw is 0 to the bit, and the gas cooled is dt S, 0 to the bit without streams.
+ */
+int test_published_heating_stops_radiative_cooling_exactly(void) {
+  static const float mvir[] = {MVIR_NO_STREAMS, MVIR_SOME_STREAMS};
+  static const double fraction[] = {0.5, 0.01};
+  int rounded_up = 0, rounded_down = 0;
+
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  const struct Sage26RegimeAwareCoolingConfig cfg = published_config(1, 10.0);
+  for (int hot = 5; hot <= 12; hot++) {
+    for (int s = 0; s < 2; s++) {
+      for (int n = 0; n < 2; n++) {
+        char name[64];
+        snprintf(name, sizeof(name), "hot gas %d, %s, dt %d", hot, s ? "streams" : "no streams", n);
+        const struct published_rates q = published_rates_of((float)hot, mvir[s], PUB_RVIR);
+        const double dt = fraction[n] * hot / (q.stream + q.radiative);
+        struct Halo halo;
+        struct GalaxyData gal;
+        struct Sage26RegimeAwareCoolingTrace t;
+        setup_published_galaxy(&halo, &gal, mvir[s], PUB_RVIR, 1.0f, 0.0f);
+        gal.HotGas = (float)hot;
+        ROW_ASSERT(PUB_B * q.eddington_unit > q.radiative &&
+                       PUB_B * q.bondi_unit * 10.0 > q.radiative,
+                   name, "precondition: the heating is above the radiative cooling");
+        ROW_ASSERT(
+            sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt, &t) == 0,
+            name, "the transaction succeeds");
+        ROW_ASSERT(gal.Rheat == (float)q.rcool, name, "the stored Rheat is (float)rcool");
+        ROW_ASSERT(gal.mdot_cool_raw == 0.0f, name, "the radiative part is exactly 0");
+        ROW_ASSERT(fabs(t.hot_applied - dt * q.stream) <= 1.0e-14 * dt * q.stream, name,
+                   "the gas cooled is dt S");
+        rounded_up += (double)gal.Rheat > q.rcool;
+        rounded_down += (double)gal.Rheat < q.rcool;
+      }
+    }
+  }
+  TEST_ASSERT(rounded_up > 0 && rounded_down > 0,
+              "precondition: the float radius rounds to above and to below rcool");
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_near_complete
+ * @brief   A heating radius of 0.995 rcool still lets 0.005 of the radiative cooling through
+ *
+ * SAGE26's heating treats a radius of 0.99 rcool or more as complete suppression; the published
+ * one does not. Checked at two substep lengths.
+ */
+int test_published_heating_near_complete(void) {
+  static const double fraction[] = {0.5, 0.01};
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  const struct published_rates q = published_rates_of(PUB_HOT_GAS, MVIR_NO_STREAMS, PUB_RVIR);
+  for (int n = 0; n < 2; n++) {
+    const double dt = fraction[n] * PUB_HOT_GAS / q.radiative;
+    for (int published = 0; published < 2; published++) {
+      const struct Sage26RegimeAwareCoolingConfig cfg = published_config(published, 0.0);
+      struct Halo halo;
+      struct GalaxyData gal;
+      struct Sage26RegimeAwareCoolingTrace t;
+      setup_published_galaxy(&halo, &gal, MVIR_NO_STREAMS, PUB_RVIR, PUB_BLACK_HOLE,
+                             (float)(0.995 * q.rcool));
+      TEST_ASSERT(
+          sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt, &t) == 0,
+          "the transaction succeeds");
+      const double expected = published ? 0.005 * q.radiative * dt : 0.0;
+      /* 1e-4: the float radius is good to 6e-8 of rcool, 1.2e-5 of what is left */
+      TEST_ASSERT(fabs(t.hot_applied - expected) <= 1.0e-4 * expected,
+                  published ? "0.005 of the radiative cooling is left"
+                            : "SAGE26's heating leaves nothing");
+    }
+  }
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_long_substep
+ * @brief   A substep that asks for more than the hot gas limits the masses, never the radius
+ *
+ * Heating at a quarter of the radiative cooling (of C at f = 0 for a stream fraction of 1), at
+ * substeps that ask for 1.5, 100 and 1e5 times the hot gas; in the longest the black hole's
+ * accretion alone would be more than the hot gas.
+ *
+ * Expected: Rheat = 0.25 rcool whatever dt (0 without radiative cooling); accreted = min(A dt, 10);
+ * the rest of the hot gas cools; both applied rates carry the one factor (10 - accreted) / asked;
+ * every accumulator follows the masses moved, no reservoir is negative and the gas is conserved.
+ */
+int test_published_heating_long_substep(void) {
+  static const struct {
+    const char *name;
+    float mvir;
+  } rows[] = {{"no streams", MVIR_NO_STREAMS},
+              {"some streams", MVIR_SOME_STREAMS},
+              {"all streams", MVIR_ALL_STREAMS}};
+  static const double asked[] = {1.5, 100.0, 1.0e5};
+
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  for (size_t k = 0; k < sizeof(rows) / sizeof(rows[0]); k++) {
+    const struct published_rates q = published_rates_of(PUB_HOT_GAS, rows[k].mvir, PUB_RVIR);
+    const double scale = (q.radiative > 0.0) ? q.radiative : q.full;
+    const struct Sage26RegimeAwareCoolingConfig cfg =
+        published_config(1, 0.25 * scale / (PUB_B * q.bondi_unit * PUB_BLACK_HOLE));
+    const double kept = 0.75 * q.radiative;
+    for (size_t n = 0; n < sizeof(asked) / sizeof(asked[0]); n++) {
+      const double dt = asked[n] * PUB_HOT_GAS / (q.stream + kept);
+      const double accreted = fmin(0.25 * q.radiative * dt / PUB_B, PUB_HOT_GAS);
+      const double uncapped = fmin(0.25 * scale * dt / PUB_B, PUB_HOT_GAS);
+      const double cooled = PUB_HOT_GAS - accreted;
+      const double applied = cooled / (asked[n] * PUB_HOT_GAS);
+      ROW_ASSERT(n < 2 || uncapped == PUB_HOT_GAS, rows[k].name,
+                 "precondition: the longest substep would accrete all the hot gas");
+
+      struct Halo halo;
+      struct GalaxyData gal;
+      struct Sage26RegimeAwareCoolingTrace t;
+      setup_published_galaxy(&halo, &gal, rows[k].mvir, PUB_RVIR, PUB_BLACK_HOLE, 0.0f);
+      ROW_ASSERT(
+          sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt, &t) == 0,
+          rows[k].name, "the transaction succeeds");
+      const struct published_result expected = {(q.radiative > 0.0) ? 0.25 * q.rcool : 0.0,
+                                                accreted,
+                                                uncapped,
+                                                cooled,
+                                                kept * applied,
+                                                q.stream * applied};
+      if (check_published_galaxy(rows[k].name, &gal, PUB_BLACK_HOLE, dt, &expected, &t) !=
+          TEST_PASS) {
+        return TEST_FAIL;
+      }
+      ROW_ASSERT(accreted < PUB_HOT_GAS || (gal.HotGas == 0.0f && gal.MetalsHotGas == 0.0f),
+                 rows[k].name, "accreting all the hot gas takes all its metals");
+    }
+  }
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_needs_hot_gas_and_halo
+ * @brief   With HotGas, Rvir or Vvir at 0 nothing is accreted or cooled and Rheat is kept
+ *
+ * Expected, at two substep lengths and with streams: only the diagnostics change, to the values of
+ * a galaxy that forms no cooling radius (tcool 0, tff -1, RcoolToRvir -1, the rates 0).
+ */
+int test_published_heating_needs_hot_gas_and_halo(void) {
+  static const char *const names[] = {"HotGas 0", "Rvir 0", "Vvir 0"};
+  static const double dt[] = {1.0e-6, 1.0};
+
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  const struct Sage26RegimeAwareCoolingConfig cfg = published_config(1, 1.0);
+  for (int k = 0; k < 3; k++) {
+    for (int n = 0; n < 2; n++) {
+      struct Halo halo;
+      struct GalaxyData gal, expected;
+      setup_published_galaxy(&halo, &gal, MVIR_SOME_STREAMS, PUB_RVIR, PUB_BLACK_HOLE, 0.0005f);
+      if (k == 0) {
+        gal.HotGas = 0.0f;
+        gal.MetalsHotGas = 0.0f;
+      }
+      halo.Rvir = (k == 1) ? 0.0 : halo.Rvir;
+      halo.Vvir = (k == 2) ? 0.0 : halo.Vvir;
+      memcpy(&expected, &gal, sizeof(gal)); /* padding included, for memcmp */
+      expected.tcool = 0.0f;
+      expected.tff = -1.0f;
+      expected.RcoolToRvir = -1.0f;
+      expected.CoolingRate = 0.0f;
+      expected.mdot_cool_raw = 0.0f;
+      expected.mdot_stream_raw = 0.0f;
+      ROW_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt[n],
+                                                 NULL) == 0,
+                 names[k], "the transaction succeeds");
+      ROW_ASSERT(memcmp(&gal, &expected, sizeof(gal)) == 0, names[k],
+                 "only the cooling diagnostics may change");
+    }
+  }
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @brief Run the transaction 1000 times on one galaxy, restored before each call except for Rheat
+ *
+ * @param   published   PublishedRadioHeating
+ * @param   mvir        Mvir, which sets the stream fraction
+ * @param   first       Output: Rheat after the first call
+ * @return  Rheat after the last call, or -1 when a call fails
+ */
+static float rheat_after_1000_calls(const int published, const float mvir, float *first) {
+  const struct published_rates q = published_rates_of(PUB_HOT_GAS, mvir, PUB_RVIR);
+  /* Heating at 0.3 of the radiative cooling, and a substep that would cool a tenth of the gas */
+  const struct Sage26RegimeAwareCoolingConfig cfg =
+      published_config(published, 0.3 * q.radiative / (PUB_B * q.bondi_unit * PUB_BLACK_HOLE));
+  const double dt = 0.1 * PUB_HOT_GAS / (q.stream + q.radiative);
+  struct Halo halo;
+  struct GalaxyData gal;
+  float rheat = 0.0f;
+  for (int call = 0; call < 1000; call++) {
+    setup_published_galaxy(&halo, &gal, mvir, PUB_RVIR, PUB_BLACK_HOLE, rheat);
+    if (sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt, NULL) != 0) {
+      return -1.0f;
+    }
+    rheat = gal.Rheat;
+    if (call == 0) {
+      *first = rheat;
+    }
+  }
+  return rheat;
+}
+
+/**
+ * @test    test_steady_heating_radius
+ * @brief   Under steady heating the published radius is reached in one call and stays
+ *
+ * Validates: with PublishedRadioHeating 1, Rheat = 0.3 rcool after the first and after the 1000th
+ *            call, with and without streams; without it the first call, without streams, gives the
+ *            same radius, which then grows to at least 0.99 rcool, since each call measures the
+ *            heating against the cooling already reduced
+ */
+int test_steady_heating_radius(void) {
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  const double rcool = published_rates_of(PUB_HOT_GAS, MVIR_NO_STREAMS, PUB_RVIR).rcool;
+  static const float mvir[] = {MVIR_NO_STREAMS, MVIR_SOME_STREAMS};
+  float first = 0.0f, last;
+  for (int s = 0; s < 2; s++) {
+    last = rheat_after_1000_calls(1, mvir[s], &first);
+    TEST_ASSERT(near_float(first, 0.3 * rcool, 0.3 * rcool, 1.0),
+                "the published radius is 0.3 rcool after one call");
+    TEST_ASSERT(last == first, "the published radius must not move under steady heating");
+  }
+  last = rheat_after_1000_calls(0, MVIR_NO_STREAMS, &first);
+  TEST_ASSERT(near_float(first, 0.3 * rcool, 0.3 * rcool, 1.0),
+              "SAGE26's radius is 0.3 rcool after one call");
+  TEST_ASSERT(last > first && last >= 0.99 * rcool, "SAGE26's radius grows until cooling stops");
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_published_heating_leaves_cgm_cooling
+ * @brief   PublishedRadioHeating does not touch the cooling of CGM gas
+ *
+ * Expected, at two substep lengths: a CGM-regime galaxy with hot gas, a black hole and an earlier
+ * heating radius is the same to the bit with the parameter at 0 and at 1; the residual CGM gas of
+ * a hot-regime galaxy cools by the same mass, and leaves Rheat as the hot recipe set it.
+ */
+int test_published_heating_leaves_cgm_cooling(void) {
+  static const double dt[] = {1.0e-4, 1.0e-2};
+  TEST_ASSERT(load_tables() == 0, "cooling tables load");
+  for (int n = 0; n < 2; n++) {
+    for (int regime = 0; regime < 2; regime++) {
+      struct Halo halo;
+      struct GalaxyData gal[2], start;
+      double cgm_applied[2];
+      for (int published = 0; published < 2; published++) {
+        const struct Sage26RegimeAwareCoolingConfig cfg = published_config(published, 0.5);
+        struct Sage26RegimeAwareCoolingTrace t;
+        setup_galaxy(&halo, &gal[published], regime);
+        gal[published].BlackHoleMass = 0.1f;
+        gal[published].Rheat = 0.001f;
+        memcpy(&start, &gal[published], sizeof(start));
+        TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt[n],
+                                                    &t) == 0,
+                    "the transaction succeeds");
+        cgm_applied[published] = t.cgm_applied;
+      }
+      TEST_ASSERT(cgm_applied[0] > 0.0 && gal[0].CGMgas < start.CGMgas,
+                  "precondition: CGM gas cools");
+      TEST_ASSERT(cgm_applied[1] == cgm_applied[0] && gal[1].CGMgas == gal[0].CGMgas &&
+                      gal[1].MetalsCGMgas == gal[0].MetalsCGMgas,
+                  "the CGM gas cools by the same mass");
+      if (regime == 0) {
+        TEST_ASSERT(memcmp(&gal[0], &gal[1], sizeof(gal[0])) == 0,
+                    "a CGM-regime galaxy is the same to the bit");
+      } else {
+        TEST_ASSERT(gal[1].ColdGas != gal[0].ColdGas, "precondition: the hot cooling differs");
+        struct GalaxyData alone;
+        const struct Sage26RegimeAwareCoolingConfig cfg = published_config(1, 0.5);
+        memcpy(&alone, &start, sizeof(alone));
+        alone.CGMgas = 0.0f;
+        alone.MetalsCGMgas = 0.0f;
+        halo.galaxy = &alone;
+        TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg, dt[n],
+                                                    NULL) == 0,
+                    "the transaction succeeds without CGM gas");
+        TEST_ASSERT(gal[1].Rheat == alone.Rheat && gal[1].Rheat > start.Rheat,
+                    "residual CGM cooling leaves Rheat");
+      }
+    }
+  }
+  sage26_calculate_cooling_budget_cleanup();
+  return TEST_PASS;
+}
+
+// ============================================================================
 // THE MODULE: BOUNDARY AND REFUSAL
 // ============================================================================
 
@@ -920,6 +1503,57 @@ int test_refusal_with_positive_interval(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_published_heating_parameter_reaches_the_transaction
+ * @brief   The module runs the heating its optional parameter names
+ *
+ * Expected: process() leaves the galaxy that the transaction leaves with the published heating off
+ * when PublishedRadioHeating is absent or 0, and on when it is 1; the two galaxies differ.
+ */
+int test_published_heating_parameter_reaches_the_transaction(void) {
+  static const char *const values[] = {NULL, "0", "1"};
+  struct GalaxyData gal[3];
+  for (int k = 0; k < 3; k++) {
+    reset_config();
+    init_memory_system(0);
+    ensure_modules_registered();
+    test_pre_timestep_add("sage26_determine_regime", PROCESSING_MODE_FULL_HALO);
+    add_run_file_cooling_phase();
+    sage26_test_append_model_parameter("AGNrecipe", "2"); /* first: a key is added once */
+    if (values[k] != NULL) {
+      sage26_test_append_model_parameter("PublishedRadioHeating", values[k]);
+    }
+    set_transaction_parameters("1", "6.0e11");
+    TEST_ASSERT(sage26_calculate_cooling_budget_init() == 0 &&
+                    sage26_regime_aware_cooling_init() == 0,
+                "the modules initialise");
+    set_run_units();
+
+    struct Halo halo;
+    struct GalaxyData expected;
+    struct ModuleContext ctx;
+    setup_galaxy(&halo, &gal[k], 1);
+    gal[k].BlackHoleMass = 0.001f;
+    memcpy(&expected, &gal[k], sizeof(expected));
+    setup_ctx(&ctx, &halo);
+    TEST_ASSERT(sage26_regime_aware_cooling_process(&ctx, &halo, 1) == 0, "process succeeds");
+
+    const struct Sage26RegimeAwareCoolingConfig cfg = published_config(k == 2, 0.08);
+    halo.galaxy = &expected;
+    TEST_ASSERT(sage26_regime_aware_cooling_run(&halo, &MimicConfig, TEST_SNAPSHOT, &cfg,
+                                                halo.dT / ctx.num_substeps, NULL) == 0,
+                "the transaction succeeds");
+    TEST_ASSERT(memcmp(&gal[k], &expected, sizeof(expected)) == 0,
+                "process() runs the heating the parameter names");
+    sage26_regime_aware_cooling_cleanup();
+    sage26_calculate_cooling_budget_cleanup();
+    free_phases();
+  }
+  TEST_ASSERT(memcmp(&gal[0], &gal[1], sizeof(gal[0])) == 0, "0 is the same as an absent key");
+  TEST_ASSERT(memcmp(&gal[0], &gal[2], sizeof(gal[0])) != 0, "1 changes the galaxy");
+  return TEST_PASS;
+}
+
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -940,8 +1574,16 @@ int main(void) {
   TEST_RUN(test_cgm_regime_cooling_ignores_black_hole);
   TEST_RUN(test_emptying_transfer_moves_all_metals);
   TEST_RUN(test_diagnostics_reset_survival_restoration);
+  TEST_RUN(test_published_heating_rows);
+  TEST_RUN(test_published_heating_stops_radiative_cooling_exactly);
+  TEST_RUN(test_published_heating_near_complete);
+  TEST_RUN(test_published_heating_long_substep);
+  TEST_RUN(test_published_heating_needs_hot_gas_and_halo);
+  TEST_RUN(test_steady_heating_radius);
+  TEST_RUN(test_published_heating_leaves_cgm_cooling);
   TEST_RUN(test_initial_boundary_matches_classic);
   TEST_RUN(test_refusal_with_positive_interval);
+  TEST_RUN(test_published_heating_parameter_reaches_the_transaction);
 
   TEST_SUMMARY();
   return TEST_RESULT();

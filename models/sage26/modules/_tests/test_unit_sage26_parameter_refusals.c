@@ -240,7 +240,9 @@ static const struct parameter_case REFUSALS[] = {
     {"RamPressureStrippingOn", "2", NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
     {"RamPressureStrippingOn", "-1", NULL, NULL, RAM_PRESSURE_STRIPPING_ON},
 
-    /* AGN recipe, 0 or 2, and the radio-mode efficiency, [0, 1] */
+    /* AGN recipe, 0 or 2, and the radio-mode efficiency, [0, 1], or [0, 10] with the published
+     * heating; PublishedRadioHeating is optional, 0 or 1, and 1 needs AGNrecipe 2 and CGMrecipeOn
+     * 1 */
     {"AGNrecipe", NULL, NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "1", NULL, NULL, AGN_RECIPE},
     {"AGNrecipe", "3", NULL, NULL, AGN_RECIPE},
@@ -249,6 +251,13 @@ static const struct parameter_case REFUSALS[] = {
     {"RadioModeEfficiency", NULL, NULL, NULL, RADIO_MODE_EFFICIENCY},
     {"RadioModeEfficiency", "-0.1", NULL, NULL, RADIO_MODE_EFFICIENCY},
     {"RadioModeEfficiency", "1.5", NULL, NULL, RADIO_MODE_EFFICIENCY},
+    {"RadioModeEfficiency", "1.001", "PublishedRadioHeating", "0", RADIO_MODE_EFFICIENCY},
+    {"RadioModeEfficiency", "10.001", "PublishedRadioHeating", "1", RADIO_MODE_EFFICIENCY},
+    {"RadioModeEfficiency", "-0.1", "PublishedRadioHeating", "1", RADIO_MODE_EFFICIENCY},
+    {"PublishedRadioHeating", "2", NULL, NULL, RADIO_MODE_EFFICIENCY},
+    {"PublishedRadioHeating", "-1", NULL, NULL, RADIO_MODE_EFFICIENCY},
+    {"AGNrecipe", "0", "PublishedRadioHeating", "1", RADIO_MODE_EFFICIENCY},
+    {"CGMrecipeOn", "0", "PublishedRadioHeating", "1", RADIO_MODE_EFFICIENCY},
 
     /* Reincorporation, [0, 10] */
     {"ReIncorporationFactor", NULL, NULL, NULL, REINCORPORATION_FACTOR},
@@ -438,6 +447,10 @@ static const struct parameter_case ACCEPTED[] = {
     {"EtaSN", "1.0e-2", NULL, NULL, NULL},
     {"RadioModeEfficiency", "0.0", NULL, NULL, NULL},
     {"RadioModeEfficiency", "1.0", NULL, NULL, NULL},
+    {"PublishedRadioHeating", "0", NULL, NULL, NULL},
+    {"PublishedRadioHeating", "1", NULL, NULL, NULL},
+    {"RadioModeEfficiency", "1.46", "PublishedRadioHeating", "1", NULL},
+    {"RadioModeEfficiency", "10.0", "PublishedRadioHeating", "1", NULL},
     {"ReIncorporationFactor", "0.0", NULL, NULL, NULL},
     {"ReIncorporationFactor", "10.0", NULL, NULL, NULL},
     {"SfrEfficiency", "0.0", NULL, NULL, NULL},
@@ -578,6 +591,7 @@ static int names_value(const struct parameter_case *row, const char *log) {
   static const char *const VALUE_NAMING[] = {"GlobalBaryonFraction",
                                              "MShockMsun",
                                              "RadioModeEfficiency",
+                                             "PublishedRadioHeating",
                                              "ReIncorporationFactor",
                                              "Yield",
                                              "FracZleaveDisk",
