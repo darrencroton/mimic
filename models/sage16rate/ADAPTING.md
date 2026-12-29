@@ -261,13 +261,34 @@ A memory of this kind has a price: a peak of `s` inside a substep can be missed.
 
 ## Adding a Law of Your Own
 
-1. **Write the equation first**: the donor, the recipient and the specific rate, with units. Velocities are in km/s, lengths in Mpc/h, masses in 1e10 Msun/h, and time in (Mpc/h) / (km/s), so `Rvir / Vvir` and `dT` are already in the unit of time. If the process happens at a moment, write an event instead.
+Before you change anything, run the shipped file and keep what it writes. Step 9 compares the galaxies of your law with these, and the next run would overwrite them. If `output/before` exists already, choose another name.
+
+```bash
+make MODEL=sage16rate SIMULATION=mini-millennium
+./mimic models/sage16rate/input/sage16rate_mini-millennium.yaml
+mv output/sage16rate-mini-millennium output/before
+```
+
+1. **Write the equation first**: the donor, the recipient and the specific rate, with units. Velocities are in km/s, lengths in Mpc/h, masses in 1e10 Msun/h, and time in (Mpc/h) / (km/s), so `Rvir / Vvir` and `dT` are already in the unit of time. One unit is about 978 Gyr/h: the dynamical time `Rvir / Vvir` of a halo at z = 0 is 0.001, about 1 Gyr/h, and a flow on that time has a specific rate of 1000. If the process happens at a moment, write an event instead.
+
+   Not every halo quantity is of the present snapshot, the one the interval ends at:
+
+   | Property | `Type` 0 and 1 | `Type` 2 |
+   |---|---|---|
+   | `Mvir` | Of the present snapshot | 0 |
+   | `Rvir`, `Vvir` | Of the present snapshot if `Mvir` is larger than at the snapshot before, or the galaxy is new; otherwise kept from the last snapshot at which that was so | Kept from when the galaxy last had a subhalo |
+
+   So a law that reads `Rvir / Vvir` on a halo that is losing mass gets that of an earlier time, on a central as on a satellite. The output does not show this: for `Type` 0 and 1 it gives the `Rvir` and `Vvir` of the present snapshot.
 2. **Check the reservoirs** in `models/sage16rate/model_properties.yaml`. A new one needs `type: double` and a `reservoir:` entry, and so do its metals.
 3. **Make the module's directory**, `models/sage16rate/modules/<name>/`, with `<name>.c`, `module_info.yaml` and a `README.md`. The easiest start is a copy of `models/sage16rate/modules/sage16rate_reincorporation/` without its `_tests/`. The directory, the `.c` file, `name:` in `module_info.yaml` and the three functions `<name>_init`, `<name>_rates` and `<name>_cleanup` must all carry the same name.
 4. **Edit `module_info.yaml`**: the name, the transfers, and under `dependencies:` every property the law reads or moves and every parameter it loads. Set `unit: []` under `tests:` until you have a test. Add `reads_central: true` under `rates:` if the law reads the central's halo or gas, which it then finds in `ctx->central`.
 5. **Write the law.** It reads the halo as `halo->Vvir` and the galaxy's reservoirs as `halo->galaxy->ColdGas`, and it is called for every galaxy of the group, so return early for the types it does not apply to. The index of each coefficient carries the new names, `<MODULE>_TRANSFER_<TRANSFER>`. Leave with `return 0`, storing nothing, wherever something you divide by is not positive. `dT` is one such thing: a galaxy at the first snapshot has no interval behind it. If the flow does not vanish as its donor empties, use `limited_rate` (`#include "shared/limited_rate.h"`). If it depends on the past, see [How a Law Can Remember](#how-a-law-can-remember).
-6. **Load each parameter** in `<name>_init` with a range check, as the reincorporation module does, and give it a value under `modules.parameters` in the run file. There are no defaults, and a run file may not set a parameter that no module reads. To calibrate it with Mimic's bench, give it a range in `models/sage16rate/parameter_ranges.yaml` as well.
-7. **Add the module to `flows`** in the run file, in any position, as `process_rates`.
+6. **Load each parameter** in `<name>_init` with a range check, as the reincorporation module does. The package ships three run files in `models/sage16rate/input/`, for mini-Millennium, for Millennium and for mini-Millennium in horizontal form. Give the parameter a value under `modules.parameters` in each of them. There are no defaults, and a run file may not set a parameter that no module reads.
+
+   The parameter also needs an entry in `models/sage16rate/parameter_ranges.yaml`, whose first lines say what an entry holds. Mimic's calibration bench reads that file against the Millennium run file. Its spec of this package has no switches, so it refuses a parameter of that run file that has no entry, as it refuses an entry whose parameter the run file does not set. The name of an entry with `searched: false` must also go into the `held` parameters of `sage16rate` in `bench/mimic-bench/tests/test_rate_specs.py`, in the order of `parameter_ranges.yaml`. `make tests-bench` checks all this, and `make tests` does not include it.
+
+   If the parameter multiplies the coefficient, as an efficiency does, let 0 switch the law off. `LOAD_AND_VALIDATE_RANGE_INCLUSIVE` accepts the lower end of the range; the `LOAD_AND_VALIDATE_RANGE_EXCLUSIVE` of the reincorporation module refuses it. A run at 0 gives the galaxies of a run without the module, to the last bit, if the module does not change which galaxies the core integrates together. In this package it cannot: stripping moves gas to the central, so each group is integrated as one already. In a package where no law reads the central or moves its gas, each galaxy is integrated alone. A first law that does so joins the group, even at 0, and the galaxies can then change within the tolerance (*The integration domain* in the [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract)). One rare difference remains: the rounding error that the core allows the metals in a step grows with the number of transfers, zero or not, so a step refused in one run can pass in the other. So check with the script in [What a Law Changes](#what-a-law-changes) that the two runs are identical.
+7. **Add the module to `flows`** in each of the three run files, in any position, as `process_rates`.
 8. **Check the metadata, build and run:**
 
 ```bash
@@ -276,8 +297,22 @@ make MODEL=sage16rate SIMULATION=mini-millennium
 ./mimic models/sage16rate/input/sage16rate_mini-millennium.yaml
 ```
 
-9. **Run the checks below** in the order they are printed, and again from the first one whenever you change a law: the later ones compare with the run that the first one makes. They use copies of the shipped run file, so after a change to that file run `make_runs.py` again as well. They pass whether or not your law does anything, so also compare the galaxies with those of a run made before you added it (keep a copy of that run's output, because the next run overwrites it).
-10. **Add a unit test** that compares the coefficient with values worked out by hand; `models/sage16rate/modules/sage16rate_reincorporation/_tests/` holds one to copy. Name it under `tests:` in `module_info.yaml`, as that module does. The test of the whole model, `models/sage16rate/modules/_tests/test_integration_sage16rate_rate_model.py`, expects six rate modules, so change that number too.
+9. **Run the checks below** in the order they are printed, and again from the first one whenever you change a law: the later ones compare with the run that the first one makes. They use copies of the shipped run file, so after a change to that file run `make_runs.py` again as well. They pass whether or not your law does anything, so also compare the galaxies with the ones you kept, with the script in [What a Law Changes](#what-a-law-changes).
+10. **Add a unit test** that compares the coefficient with values worked out by hand; `models/sage16rate/modules/sage16rate_reincorporation/_tests/` holds one to copy. Name it under `tests:` in `module_info.yaml`, as that module does. This runs one test alone; put the name of yours in its place:
+
+    ```bash
+    MODEL=sage16rate SIMULATION=mini-millennium tests/unit/run_tests.sh test_unit_sage16rate_reincorporation
+    ```
+
+    Without the two variables the script takes the default package, `sage16`, and reports `test file not found`.
+
+    If the law reads the central, set `central` in the `struct RateContext` that you pass to it. If it moves gas to or from the central, a direct call cannot show that what leaves one galaxy arrives in the other. `models/sage16rate/modules/_tests/rate_group_fixture.h` takes a group that you build by hand through the pipeline, and the comment at its top shows how. The test of `sage16rate_star_formation` does both.
+11. **Bring the rest of the package up to date, and check it.** These places count or list the modules:
+    - [`README.md`](README.md) lists them in its table of phases, and counts the six rate modules under *How It Differs from the Parent* and all sixteen modules under *What the Package Contains*.
+    - `models/sage16rate/modules/_tests/test_integration_sage16rate_rate_model.py` expects six rate modules in an assertion, and says six in two comments.
+    - `models/sage16rate/modules/_tests/test_unit_sage16rate_rate_phase.c` runs the six laws together on one group. Add yours if it should be among them.
+
+    The commands that check the whole package are in the README, under [Build, Run and Plot](README.md#build-run-and-plot).
 
 For a package of your own rather than a change to this one, see [Creating Physics Modules](../../docs/DEVELOPER-GUIDE.md#creating-physics-modules). The full rules for a law are in the [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract).
 
@@ -442,3 +477,59 @@ If a run fails, the block stops there and prints no table. Otherwise read each c
 ```
 
 Read it in the same way, beside the first table. A change no larger than the one from the tolerance says nothing about `SubSteps`. If the changes are larger and shrink with each doubling, the runs are consistent with convergence over the range you tried. A few runs do not establish a limit, and here too the last change is an estimate of the sensitivity, not a bound on the error that remains. If the changes do not shrink, the runs show no sign of convergence over that range. Look at the quantity you will use, not only at these sums: a total can settle while the galaxies in it do not.
+
+If the changes in either table do not shrink, compare with the same runs without your law before you look for a fault in it. Take the module and its parameter out of the run file, or set the parameter to 0 if that switches the law off. Then run `make_runs.py` and the block again. Changes that are as large without the law are not its doing.
+
+### What a Law Changes
+
+This script compares the outputs of two runs over the same tree files. It says whether their galaxies are identical in every property and output snapshot. For each reservoir and tracer it then prints the sum at the last snapshot in the second run over that in the first, for all galaxies and for each `Type`: a law that acts on satellites can change them a great deal and the total very little. It refuses a run that did not finish, and a second run whose output is older than its run file or than `./mimic`, which may be from before your change. If the runs do not have the same files and snapshots, it lists what each has and stops. A property that only one run has is named and left out.
+
+```bash
+cat > output/checks/changes.py <<'EOF'
+import glob
+import json
+import os
+import sys
+
+import h5py
+import numpy as np
+import yaml
+
+declared = yaml.safe_load(open("models/sage16rate/model_properties.yaml"))["galaxy_properties"]
+kinds = {p["name"]: p.get("reservoir", {}).get("kind") for p in declared}
+runs = []
+for run in sys.argv[1:3]:
+    last_written, info = f"{run}/model.hdf5", f"{run}/metadata/version_info.json"
+    before = files = sorted(glob.glob(f"{run}/model_*.hdf5"))
+    if runs and os.path.exists(info):
+        before = files + ["mimic", json.load(open(info))["parameters"]["file_path"]]
+    if not (files and all(map(os.path.exists, (last_written, info, *before)))) or any(
+        os.path.getmtime(p) > os.path.getmtime(last_written) for p in before
+    ):
+        sys.exit(f"{run}: no finished output, or older than its run file or ./mimic; run it again")
+    runs.append({})
+    for path in files:
+        with h5py.File(path) as f:
+            for s in (s for s in f if s.startswith("Snap")):
+                runs[-1][os.path.basename(path), s] = f[s]["Galaxies"][:]
+
+a, b = runs
+if a.keys() != b.keys():
+    have = [" ".join(sorted({name for key in run for name in key})) for run in runs]
+    sys.exit("the runs do not have the same files and snapshots:\n" + "\n".join(have))
+names = [set(next(iter(run.values())).dtype.names) for run in runs]
+print("fields that only one run has, left out:", *(sorted(names[0] ^ names[1]) or ["none"]))
+fields = names[0] & names[1]
+same = all(a[k][p].tobytes() == b[k][p].tobytes() for k in a for p in fields)
+print("identical" if same else "differs")
+last = max(s for _, s in a)
+a, b = (np.concatenate([run[k] for k in run if k[1] == last]) for run in runs)
+print(f"{last:18s}" + "".join(f"{t:>9s}" for t in ("all", "Type 0", "Type 1", "Type 2")))
+for p in (p for p in kinds if p in fields and kinds[p] in ("reservoir", "tracer")):
+    sums = [[t[p][np.isin(t["Type"], k)].sum() for k in ((0, 1, 2), 0, 1, 2)] for t in (a, b)]
+    print(f"{p:18s}" + "".join(f"{y / x:9.4f}" if x else f"{'-':>9s}" for x, y in zip(*sums)))
+EOF
+python output/checks/changes.py output/before output/sage16rate-mini-millennium
+```
+
+A ratio of 1 means no change, and `-` that the first run holds none of that mass. If the first line names a new reservoir of yours, look at its mass in your own run. With the law switched off, as in step 6, it should print `identical`.
