@@ -2,13 +2,16 @@
  * @file test_unit_limited_rate.c
  * @brief Unit tests for limited_rate (shared/limited_rate.h)
  *
- * limited_rate(demand, content, time) = demand / (content + demand * time), and 0 without a demand.
- * Expected values are worked out by hand.
+ * limited_rate(demand, content, time) is 0 without a demand, 1 / time when demand * time >= content
+ * and demand / content otherwise. Expected values are worked out by hand.
  *
  * Test cases:
- *   - test_hand_worked_values: rows of (demand, content, time), with and without a demand
- *   - test_large_content_gives_the_demand: the flux, coefficient * content, tends to the demand
- *   - test_empty_content_drains_on_time: the coefficient tends to 1 / time
+ *   - test_hand_worked_values: no demand, an empty reservoir, both sides of the limit and the limit
+ *     itself
+ *   - test_continuous_at_the_limit: the coefficient closes on 1 / time as the content falls to
+ *     demand * time or the demand rises to content / time, and stays there beyond
+ *   - test_flux_is_the_smaller_of_demand_and_supply: coefficient * content is
+ *     min(demand, content / time)
  *   - test_never_exceeds_one_over_time: over a grid of decades the coefficient is finite, positive
  *     and at most 1 / time, and falls as the content grows
  */
@@ -29,9 +32,11 @@ int test_hand_worked_values(void) {
     double demand, content, time;
     double expected;
   } rows[] = {
-      {"2 / (4 + 2 * 3)", 2.0, 4.0, 3.0, 0.2},
-      {"2 / (3 + 2 * 0.5)", 2.0, 3.0, 0.5, 0.5},
-      {"10 / (30 + 10 * 5)", 10.0, 30.0, 5.0, 0.125},
+      {"above the limit, 2 * 3 < 8: 2 / 8", 2.0, 8.0, 3.0, 0.25},
+      {"far above the limit: 2 / 8e6", 2.0, 8.0e6, 3.0, 2.5e-7},
+      {"at the limit, 2 * 4 = 8: 1 / 4", 2.0, 8.0, 4.0, 0.25},
+      {"below the limit, 2 * 4 > 3: 1 / 4", 2.0, 3.0, 4.0, 0.25},
+      {"an empty reservoir: 1 / 4", 2.0, 0.0, 4.0, 0.25},
       {"no demand on a full reservoir", 0.0, 4.0, 3.0, 0.0},
       {"no demand on an empty reservoir", 0.0, 0.0, 3.0, 0.0},
       {"a negative demand is none", -2.0, 4.0, 3.0, 0.0},
@@ -43,37 +48,41 @@ int test_hand_worked_values(void) {
   return TEST_PASS;
 }
 
-/* With demand * time = 6, a content of 6e3, 6e6 and 6e9 gives a flux 1/1001, 1/(1e6 + 1) and
- * 1/(1e9 + 1) below the demand, in relative terms. */
-int test_large_content_gives_the_demand(void) {
-  const double demand = 2.0;
-  const double time = 3.0;
-  const double contents[] = {6.0e3, 6.0e6, 6.0e9};
-  const double shortfalls[] = {1.0 / 1001.0, 1.0 / 1000001.0, 1.0 / 1000000001.0};
-  for (size_t i = 0; i < sizeof(contents) / sizeof(contents[0]); i++) {
-    const double flux = limited_rate(demand, contents[i], time) * contents[i];
-    TEST_ASSERT(fabs((demand - flux) / demand - shortfalls[i]) <= 1e-15,
-                "the flux should approach the demand as the content grows");
+/* A demand of 2 on a time of 4 meets its limit at a content of 8, where the coefficient is 0.25. A
+ * content larger by a fraction s gives 0.25 / (1 + s), and a demand smaller by s gives
+ * 0.25 * (1 - s); on the other side the coefficient is 0.25 exactly. */
+int test_continuous_at_the_limit(void) {
+  const double steps[] = {1.0e-3, 1.0e-6, 1.0e-9, 1.0e-12};
+  TEST_ASSERT(limited_rate(2.0, 8.0, 4.0) == 0.25, "the limit itself gives 1 / time");
+  for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+    const double s = steps[i];
+    TEST_ASSERT(fabs(limited_rate(2.0, 8.0 * (1.0 + s), 4.0) - 0.25 / (1.0 + s)) <= 1e-15,
+                "the coefficient should close on 1 / time as the content falls to the limit");
+    TEST_ASSERT(fabs(limited_rate(2.0 * (1.0 - s), 8.0, 4.0) - 0.25 * (1.0 - s)) <= 1e-15,
+                "the coefficient should close on 1 / time as the demand rises to the limit");
+    TEST_ASSERT(limited_rate(2.0, 8.0 * (1.0 - s), 4.0) == 0.25,
+                "a smaller content should drain on time");
+    TEST_ASSERT(limited_rate(2.0 * (1.0 + s), 8.0, 4.0) == 0.25,
+                "a larger demand should drain on time");
   }
   return TEST_PASS;
 }
 
-/* 1 / time is 0.25; a content of 8e-3, 8e-6 and 8e-9 against demand * time = 8 divides it by
- * 1.001, 1.000001 and 1.000000001. */
-int test_empty_content_drains_on_time(void) {
-  const double demand = 2.0;
-  const double time = 4.0;
-  TEST_ASSERT(limited_rate(demand, 0.0, time) == 0.25, "an empty reservoir gives 1 / time");
-  const double contents[] = {8.0e-3, 8.0e-6, 8.0e-9};
-  const double divisors[] = {1.001, 1.000001, 1.000000001};
-  for (size_t i = 0; i < sizeof(contents) / sizeof(contents[0]); i++) {
-    TEST_ASSERT(fabs(limited_rate(demand, contents[i], time) - 0.25 / divisors[i]) <= 1e-15,
-                "the coefficient should approach 1 / time as the content falls");
+/* A demand of 2 on a time of 4: a content above 8 gives the demand, one below gives content / 4 */
+int test_flux_is_the_smaller_of_demand_and_supply(void) {
+  static const struct {
+    double content, flux;
+  } rows[] = {{8.0e9, 2.0}, {80.0, 2.0}, {9.0, 2.0},       {8.0, 2.0},
+              {6.0, 1.5},   {1.0, 0.25}, {4.0e-9, 1.0e-9}, {0.0, 0.0}};
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    const double flux = limited_rate(2.0, rows[i].content, 4.0) * rows[i].content;
+    TEST_ASSERT(fabs(flux - rows[i].flux) <= 1e-15 * rows[i].flux,
+                "the flux should be min(demand, content / time)");
   }
   return TEST_PASS;
 }
 
-/* The bound allows two rounding steps, those of the division and of demand * time. */
+/* The bound allows two rounding steps, those of demand * time and of the division. */
 int test_never_exceeds_one_over_time(void) {
   for (int d = -30; d <= 12; d += 3) {
     for (int t = -6; t <= 3; t++) {
@@ -101,8 +110,8 @@ int main(void) {
   printf("============================================================\n");
 
   TEST_RUN(test_hand_worked_values);
-  TEST_RUN(test_large_content_gives_the_demand);
-  TEST_RUN(test_empty_content_drains_on_time);
+  TEST_RUN(test_continuous_at_the_limit);
+  TEST_RUN(test_flux_is_the_smaller_of_demand_and_supply);
   TEST_RUN(test_never_exceeds_one_over_time);
 
   TEST_SUMMARY();

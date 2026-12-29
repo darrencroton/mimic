@@ -59,11 +59,15 @@ The tests leave a test build behind, so build again before the next run.
 
 - The flow fades as the reservoir empties: reincorporation, which is proportional to what is left, and cooling and the radio mode, which together never drain the hot gas faster than the halo's dynamical time.
 - The flow stops before the reservoir is empty: star formation and the gas it reheats, which vanish as the cold gas falls to the critical mass.
-- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which lets what is left drain on a chosen time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
+- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which meets the demand until the reservoir runs out and then lets what is left drain on a chosen time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
+
+A shrinking halo loses its ejected gas first and then its hot gas, as in the parent, except that the hot gas starts to go when the ejected gas can no longer meet the loss, not when it is all gone.
 
 New metals have no reservoir to empty. The law limits them to what metal-free gas can carry.
 
-**The radio mode has no heating radius.** The parent keeps a radius that only grows and suppresses cooling for as long as it stands. Here the heat released by accretion offsets cooling at the moment it is released, and past heating is not remembered. The cooling rate also rises steadily to free fall, where the parent's doubles suddenly when the cooling radius passes the virial radius.
+**Free fall sets in without a jump.** The parent's cooling rate doubles suddenly when the cooling radius passes the virial radius. Here it makes the same rise between 1 and 1.1 virial radii, so that the law is continuous; outside that range the two rates are the same.
+
+**The radio mode has no heating radius.** The parent keeps a radius that only grows and suppresses cooling for as long as it stands. Here the heat released by accretion offsets cooling at the moment it is released, and past heating is not remembered.
 
 **Three corrections to the events:**
 
@@ -79,7 +83,7 @@ New metals have no reservoir to empty. The law limits them to what metal-free ga
 
 Each module's README lists its own differences in full.
 
-**What they amount to.** Summed over all galaxies of mini-Millennium at z = 0, with both packages run from their shipped run files, the stellar mass is 1.29 times the parent's and the black hole mass 1.85 times. Nothing was tuned to bring the two together, and the ratios are the effect of all the differences at once.
+**What they amount to.** Summed over all galaxies of mini-Millennium at z = 0, with both packages run from their shipped run files, the stellar mass is 1.34 times the parent's and the black hole mass 2.17 times. Nothing was tuned to bring the two together, and the ratios are the effect of all the differences at once.
 
 ## What the Package Contains
 

@@ -3,8 +3,8 @@
  * @brief   Unit tests for the stripping rate law
  *
  * The law is called directly and its coefficient is compared with a value worked out by hand from
- * the law: D / (Hot + D * dT) with D = max(0, E) / dT and E the satellite's six reservoirs less
- * f_b * Mvir. GlobalBaryonFraction is 0.17.
+ * the law: D / Hot, or 1 / dT where D * dT >= Hot, with D = max(0, E) / dT and E the satellite's
+ * six reservoirs less f_b * Mvir. GlobalBaryonFraction is 0.17.
  *
  * Test cases:
  *   - test_law_values: an excess, no excess, an unset HaloBaryonFraction, an empty hot reservoir,
@@ -60,15 +60,14 @@ int test_law_values(void) {
     double dt, mvir, baryon_fraction, hot;
     double expected;
   } rows[] = {
-      {"E = 13 - 0.1 * 100 = 3: 6 / (4 + 3)", 1, 0.5, 100.0, 0.1, 4.0, 6.0 / 7.0},
-      {"E above the hot gas, 13 - 0.1 * 50 = 8: 16 / (4 + 8)", 1, 0.5, 50.0, 0.1, 4.0, 4.0 / 3.0},
+      {"E = 13 - 0.1 * 100 = 3: 6 / 4", 1, 0.5, 100.0, 0.1, 4.0, 1.5},
+      {"E above the hot gas, 13 - 0.1 * 50 = 8: 1 / dT", 1, 0.5, 50.0, 0.1, 4.0, 2.0},
       {"E = 13 - 0.1 * 200 below 0", 1, 0.5, 200.0, 0.1, 4.0, 0.0},
-      {"unset fraction, E = 13 - 0.17 * 50 = 4.5: 9 / (4 + 4.5)", 1, 0.5, 50.0, -1.0, 4.0,
-       18.0 / 17.0},
+      {"unset fraction, E = 13 - 0.17 * 60 = 2.8: 5.6 / 4", 1, 0.5, 60.0, -1.0, 4.0, 1.4},
       {"unset fraction, E = 13 - 0.17 * 100 below 0", 1, 0.5, 100.0, -1.0, 4.0, 0.0},
-      {"a fraction of 0 counts as unset", 1, 0.5, 50.0, 0.0, 4.0, 18.0 / 17.0},
+      {"a fraction of 0 counts as unset", 1, 0.5, 60.0, 0.0, 4.0, 1.4},
       {"no hot gas left, E = 9 - 0.1 * 20: 1 / dT", 1, 0.5, 20.0, 0.1, 0.0, 2.0},
-      {"no halo mass, E = 13: 26 / (4 + 13)", 1, 0.5, 0.0, 0.1, 4.0, 26.0 / 17.0},
+      {"no halo mass, E = 13 above the hot gas: 1 / dT", 1, 0.5, 0.0, 0.1, 4.0, 2.0},
       {"a central is not stripped", 0, 0.5, 100.0, 0.1, 4.0, 0.0},
       {"an orphan is not stripped", 2, 0.5, 0.0, 0.1, 4.0, 0.0},
       {"no interval", 1, -1.0, 100.0, 0.1, 4.0, 0.0},
@@ -90,8 +89,8 @@ int test_law_values(void) {
   return TEST_PASS;
 }
 
-/* 1 of hot gas and 10 of halo at a fraction of 0.1 leave no excess, so 3 more in any one other
- * reservoir is the excess: 6 / (1 + 3) = 1.5. In the hot gas itself it is 6 / (4 + 3). */
+/* 1 of hot gas and 10 of halo at a fraction of 0.1 leave no excess, so 0.5 more in any one other
+ * reservoir is the excess: 1 / 1 = 1. In the hot gas itself it is 1 / 1.5. */
 int test_every_reservoir_counts(void) {
   TEST_ASSERT(init_law() == 0, "init should succeed");
   struct GalaxyData base = {0};
@@ -100,15 +99,15 @@ int test_every_reservoir_counts(void) {
   TEST_ASSERT(stripping_rate(1, 0.5, 10.0, &base) == 0.0, "there is no excess to start with");
 
   struct GalaxyData g[6] = {base, base, base, base, base, base};
-  g[0].ColdGas = 3.0;
-  g[1].EjectedGas = 3.0;
-  g[2].StellarMass = 3.0;
-  g[3].BlackHoleMass = 3.0;
-  g[4].ICS = 3.0;
-  g[5].HotGas = 4.0;
+  g[0].ColdGas = 0.5;
+  g[1].EjectedGas = 0.5;
+  g[2].StellarMass = 0.5;
+  g[3].BlackHoleMass = 0.5;
+  g[4].ICS = 0.5;
+  g[5].HotGas = 1.5;
   const char *names[] = {"ColdGas", "EjectedGas", "StellarMass", "BlackHoleMass", "ICS", "HotGas"};
   for (int i = 0; i < 6; i++) {
-    const double expected = i < 5 ? 1.5 : 6.0 / 7.0;
+    const double expected = i < 5 ? 1.0 : 2.0 / 3.0;
     TEST_ASSERT(fabs(stripping_rate(1, 0.5, 10.0, &g[i]) - expected) <= 1e-14, names[i]);
   }
   return TEST_PASS;

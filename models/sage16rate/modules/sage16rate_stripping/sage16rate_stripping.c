@@ -7,7 +7,7 @@
  *
  *     dHot_central/dt = -dHot/dt = k * Hot
  *
- *     with  k = limited_rate(D, Hot, dT) = D / (Hot + D * dT)
+ *     with  k = limited_rate(D, Hot, dT), which is D / Hot, but no more than 1 / dT
  *     and   D = max(0, E) / dT
  *     and   E = (Hot + Cold + Ejected + Stars + BlackHole + ICS) - f_b * Mvir
  *

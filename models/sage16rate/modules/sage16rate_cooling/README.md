@@ -6,11 +6,16 @@ Rate laws of cooling and the radio mode. A galaxy's hot gas cools onto its cold 
 
 `t_dyn` is `Rvir / Vvir`. Without heating the hot gas would cool at the specific rate `c`, and a unit of gas accreted keeps `b` units from cooling:
 
-    c = min(1, rcool / (2 Rvir)) / t_dyn
+    c = g(y) / t_dyn,  y = rcool / Rvir
+    g = y / 2                for y <= 1
+      = 1/2 + 5 (y - 1)      for 1 < y < 1.1
+      = 1                    for y >= 1.1
     b = (1.34e5 km/s / Vvir)^2
     A = min(Bondi, Eddington, c * HotGas / b)
 
 `A` is the accretion rate of the black hole, in mass per time.
+
+While the cooling radius lies inside the halo the gas cools at the rate of equation 6 of Croton et al. (2016), which reaches half of free fall at `rcool = Rvir`. That equation holds for `rcool < Rvir`; beyond, the gas falls in on the dynamical time. The rate therefore doubles at the virial radius, and the short rise up to `1.1 Rvir` keeps the law continuous for the integrator.
 
 | Transfer | Kind | Coefficient |
 |---|---|---|
@@ -44,8 +49,8 @@ The top of `sage16rate_cooling.c` gives every symbol with its unit. The gas that
 
 - **Heating offsets cooling as it happens.** The parent keeps a heating radius, which only grows, and suppresses the cooling by its ratio to the cooling radius. Here there is no memory of past heating: the cooling at any moment is reduced by the accretion at that moment.
 - **The black hole goes on accreting while it holds the cooling back.** In the parent, accretion and heating stop once the heating radius reaches the cooling radius, and the cooling stays off without them until the cooling radius outgrows the heating radius. Here the black hole goes on accreting what it takes to offset the cooling. On mini-Millennium at z = 0, with the shipped parameters, the sum of `Heating` over all galaxies is larger than the parent's, though not the value of every galaxy.
-- **The cooling rate is continuous.** The parent's rate doubles suddenly when `rcool` passes `Rvir`. Here it rises steadily to the free-fall rate, which it reaches at `rcool = 2 Rvir`. Below `Rvir` and above `2 Rvir` the two agree.
-- **There is no cap.** The fluxes depend on the hot gas in different ways. Without heating the gas cools in proportion to `HotGas` at the free-fall rate (`rcool` of `2 Rvir` or more), and as `HotGas^1.5` below it, at a given metallicity. The accretion does not depend on `HotGas` at the Bondi rate, at a given metallicity, nor at the Eddington rate, and follows the cooling at the third limit. In every case the reservoir cannot be overdrawn, because both transfers are finite specific rates on it and the third limit on `A` lowers the accretion as the gas empties, so that neither coefficient exceeds `1 / t_dyn`. The parent limits the gas that cools and the gas accreted in a step to what is there.
+- **The cooling rate is continuous.** The parent's rate doubles suddenly when `rcool` passes `Rvir`. Here it rises to the free-fall rate between `rcool = Rvir` and `1.1 Rvir`. Outside that short range the two have the same rate.
+- **There is no cap.** The fluxes depend on the hot gas in different ways. Without heating the gas cools in proportion to `HotGas` at the free-fall rate (`rcool` of `1.1 Rvir` or more), and as `HotGas^1.5` for `rcool` up to `Rvir`, at a given metallicity. The accretion does not depend on `HotGas` at the Bondi rate, at a given metallicity, nor at the Eddington rate, and follows the cooling at the third limit. In every case the reservoir cannot be overdrawn, because both transfers are finite specific rates on it and the third limit on `A` lowers the accretion as the gas empties, so that neither coefficient exceeds `1 / t_dyn`. The parent limits the gas that cools and the gas accreted in a step to what is there.
 - **One accretion recipe.** The parent offers a choice of three; this is the Bondi recipe, the one its run files select.
 
 ## References

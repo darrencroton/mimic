@@ -4,13 +4,22 @@ Rate law of cosmological infall. It spreads the budget that `sage16rate_prepare_
 
 ## Transfers and Law
 
-`I` is `InfallingGas`, `dT` the central's snapshot interval, and `limited_rate(demand, content, time) = demand / (content + demand * time)`, which is 0 when nothing is demanded (`shared/limited_rate.h`).
+`I` is `InfallingGas` and `dT` the central's snapshot interval. `limited_rate(demand, content, time)` is `demand / content`, but no more than `1 / time`, and 0 when nothing is demanded (`shared/limited_rate.h`).
+
+A halo that shrinks loses its ejected gas first, then its hot gas. `L` is the loss per unit time, and `rest` the part of it that the ejected gas cannot meet:
+
+    L    = max(0, -I) / dT
+    k_E  = limited_rate(L, EjectedGas, dT)
+    rest = 0                               when L * dT < EjectedGas
+         = max(0, L - k_E * EjectedGas)    otherwise
 
 | Transfer | Kind | Coefficient |
 |---|---|---|
 | `gain`: outside to `HotGas` | Source, mass per time | `max(0, I) / dT` |
-| `hot_loss`: `HotGas` to outside | Sink, specific rate | `limited_rate(max(0, -I) / dT, HotGas + EjectedGas, dT)` |
-| `ejected_loss`: `EjectedGas` to outside | Sink, specific rate | the same as `hot_loss` |
+| `hot_loss`: `HotGas` to outside | Sink, specific rate | `limited_rate(rest, HotGas, dT)` |
+| `ejected_loss`: `EjectedGas` to outside | Sink, specific rate | `k_E` |
+
+The two losses act together. The hot gas starts to go when the ejected gas can no longer meet the loss, not when it is all gone.
 
 All three are 0 on satellites and orphans, and where `dT` is not positive. The gas gained carries no metals; the gas lost takes its metals with it.
 
@@ -31,6 +40,6 @@ None.
 
 ## Differences from the Parent
 
-- **A loss comes from both reservoirs, in proportion to what they hold.** The parent empties the ejected gas first and then takes from the hot gas.
-- **A loss is spread over the interval and never takes everything.** The parent removes the same mass in every substep and sets to zero what it overdraws. Here the reservoirs drain more slowly as they empty, on the interval `dT` at the fastest. The part of a loss that is not taken is not carried over: the next snapshot computes its budget afresh.
+- **The hot gas starts to go before the ejected gas is gone.** Both packages take a loss from the ejected gas first. The parent empties it and then turns to the hot gas. Here, once the ejected gas is less than `L * dT`, it drains on the interval `dT` and the hot gas makes up the difference. If the ejected gas is less than the whole loss at the start of the interval, both reservoirs lose gas from the start.
+- **A loss larger than the gas is not met in full.** The parent removes the same mass in every substep and sets to zero what it overdraws. Here a reservoir gives what is asked until it runs out, and what is left drains on the interval `dT` and no faster, so some of it stays. In both, the part of a loss that is not taken is not carried over: the next snapshot computes its budget afresh.
 - **A central at the first snapshot of the list gets no gas there**, because it has no interval before it. It is budgeted at the next snapshot. The parent gives it the budget at that first snapshot.

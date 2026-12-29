@@ -153,11 +153,14 @@ static inline double limited_rate(double demand, double content, double time) {
   if (demand <= 0.0) {
     return 0.0;
   }
-  return demand / (content + demand * time);
+  if (demand * time >= content) {
+    return 1.0 / time;
+  }
+  return demand / content;
 }
 ```
 
-While the reservoir holds much more than `demand * time`, the flow is the demand. As it empties, the specific rate rises to `1 / time` and no further, so what is left drains on that time. You choose `time` for a physical reason. Stripping takes the interval, and the law ends like this, from `models/sage16rate/modules/sage16rate_stripping/sage16rate_stripping.c`:
+While the reservoir holds more than `demand * time`, the flow is the demand. Below that the specific rate stays at `1 / time`, so what is left drains on that time. The two meet without a jump. You choose `time` for a physical reason. Stripping takes the interval, and the law ends like this, from `models/sage16rate/modules/sage16rate_stripping/sage16rate_stripping.c`:
 
 ```c
   coefficients[SAGE16RATE_STRIPPING_TRANSFER_STRIPPING] =

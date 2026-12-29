@@ -9,10 +9,14 @@
  *     to the black hole:   dBlackHole/dt = (A / Hot) * Hot
  *     hot gas:             dHot/dt       = -dCold/dt - dBlackHole/dt
  *
- * Cooling. Inside the cooling radius rcool the gas cools within a dynamical time. The rate rises
- * with rcool and reaches free fall, 1 / t_dyn, at rcool = 2 Rvir:
+ * Cooling. Inside the cooling radius rcool the gas cools within a dynamical time. While rcool lies
+ * inside the halo the rate rises with it, to half of free fall at rcool = Rvir. Beyond, all the gas
+ * of the halo cools as fast as it falls in, at 1 / t_dyn; a short rise joins the two:
  *
- *     c     = min(1, rcool / (2 Rvir)) / t_dyn       with  t_dyn = Rvir / Vvir
+ *     c     = g(y) / t_dyn                           with  t_dyn = Rvir / Vvir
+ *     g(y)  = y / 2                 for y <= 1       with  y = rcool / Rvir
+ *           = 1/2 + 5 (y - 1)       for 1 < y < 1.1
+ *           = 1                     for y >= 1.1
  *     rcool = sqrt(rho0 / rho_cool)
  *     rho0  = Hot / (4 pi Rvir)                      isothermal profile, rho(r) = rho0 / r^2
  *     rho_cool = 0.885 x / t_dyn                     density that cools in t_dyn
@@ -33,6 +37,8 @@
  *     t_dyn           dynamical time of the halo [(Mpc/h) / (km/s)]
  *     c               specific rate at which the hot gas would cool without heating [1 / time]
  *     rcool           radius inside which the gas cools within t_dyn [Mpc/h]
+ *     y               cooling radius over the virial radius [dimensionless]
+ *     g               cooling rate as a fraction of free fall [dimensionless]
  *     rho0            normalisation of the hot gas profile [1e10 Msun/h per Mpc/h]
  *     rho_cool        density at which the gas cools within t_dyn [1e10 Msun/h per (Mpc/h)^3]
  *     T, Z            virial temperature [K] and metal fraction of the hot gas
@@ -103,6 +109,14 @@ int sage16rate_cooling_init(void) {
   return 0;
 }
 
+/** Cooling rate as a fraction of free fall, for y = rcool / Rvir */
+static double free_fall_fraction(double y) {
+  if (y <= 1.0) {
+    return y / 2.0;
+  }
+  return fmin(1.0, 0.5 + 5.0 * (y - 1.0)); /* reaches 1 at y = 1.1 */
+}
+
 int sage16rate_cooling_rates(const struct RateContext *ctx, const struct Halo *halo,
                              double *coefficients) {
   const struct MimicConfig *config = ctx->params;
@@ -127,7 +141,7 @@ int sage16rate_cooling_rates(const struct RateContext *ctx, const struct Halo *h
   const double rho0 = hot / (4.0 * M_PI * Rvir);
   const double rho_cool = 0.885 * x / t_dyn;
   const double rcool = sqrt(rho0 / rho_cool);
-  const double c = fmin(1.0, rcool / (2.0 * Rvir)) / t_dyn;
+  const double c = free_fall_fraction(rcool / Rvir) / t_dyn;
 
   /* Accretion, and the cooling it offsets */
   const double b = (SAGE_RADIO_MODE_VELOCITY / Vvir) * (SAGE_RADIO_MODE_VELOCITY / Vvir);

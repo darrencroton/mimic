@@ -4,8 +4,8 @@
  *
  * The laws are called directly and both coefficients are compared with values worked out by hand
  * from the laws, in physical units: cooling c - b * A / Hot and accretion A / Hot, with
- * c = min(1, rcool / (2 Rvir)) / t_dyn, b = (1.34e5 / Vvir)^2 and
- * A = min(Bondi, Eddington, c * Hot / b).
+ * c = g(y) / t_dyn, b = (1.34e5 / Vvir)^2 and A = min(Bondi, Eddington, c * Hot / b). With
+ * y = rcool / Rvir, g is y / 2 up to y = 1, then 1/2 + 5 (y - 1), and 1 from y = 1.1.
  *
  * Most rows share one halo, Vvir = 170 km/s and Rvir = 0.17 Mpc/h, so that t_dyn = 0.001 and
  * b = 621314.8789. Its virial temperature is 35.9 * 170^2 = 1.03751e6 K, log T = 6.016. Between
@@ -15,14 +15,15 @@
  *     gas of solar metallicity (stripped_m-00.cie):         -21.96,  x = 0.104597003
  *
  * with x = m_p k T / Lambda over the unit of density times time, 6.7698e-31 * 3.08568e19
- * = 2.0890e-11 s g / cm^3. Then rcool / (2 Rvir) is 0.0431977 * sqrt(Hot) and 0.2091512 *
- * sqrt(Hot).
+ * = 2.0890e-11 s g / cm^3. Then y / 2 is 0.0431977 * sqrt(Hot) and 0.2091512 * sqrt(Hot).
  *
  * Test cases:
  *   - test_law_values: every limit of the cooling and of the accretion
  *   - test_complete_suppression: where the cooling itself limits the accretion, the gas that cools
  *     is 0 to rounding and never negative
- *   - test_cooling_is_continuous: no jump at rcool = Rvir or at rcool = 2 Rvir
+ *   - test_free_fall_sets_in_above_the_virial_radius: the cooling at rcool / Rvir of 0.5, 1, 1.05,
+ *     1.1 and 3
+ *   - test_cooling_is_continuous: no jump at rcool = Rvir or at rcool = 1.1 Rvir
  *   - test_coefficients_are_finite: every kind of degenerate row gives finite coefficients of at
  *     least 0
  *   - test_table_lookup_keeps_no_state: a lookup gives the same bits whatever was looked up before
@@ -113,7 +114,7 @@ int test_law_values(void) {
        43.197681140962, 0.0},
       {"cooling radius, solar gas, no black hole", "0.08", 170.0, 0.17, 1.0, 0.02, 0.0,
        209.15123552163, 0.0},
-      /* rcool / (2 Rvir) = 0.2091512 * sqrt(100) = 2.09, above 1 */
+      /* y = 2 * 0.2091512 * sqrt(100) = 4.18, above 1.1 */
       {"free fall, no black hole", "0.08", 170.0, 0.17, 100.0, 0.02, 0.0, 1000.0, 0.0},
       /* Bondi = 0.08 * 2.5 pi * 43.00708 * 0.225 * 2.451993 * 1e-6 = 1.490807e-5, below
        * Eddington = 0.0306969 and c * Hot / b = 6.952623e-5: 43.19768 - 621314.88 * 1.490807e-5 */
@@ -178,29 +179,76 @@ int test_complete_suppression(void) {
   return TEST_PASS;
 }
 
-/* In solar gas rcool / (2 Rvir) = 0.2091512 * sqrt(Hot), which is 1/2 at Hot = 5.7150382 and 1 at
- * four times that. The rate is half of free fall at the first and free fall at the second. */
+/** Hot gas of solar metallicity that puts rcool at y * Rvir: (y / (2 * 0.20915123552163))^2 */
+static double solar_gas_at(double y) {
+  const double root = y / (2.0 * 0.20915123552163);
+  return root * root;
+}
+
+/* A black hole of 1 stops the cooling in full, so it takes c / b with b = 621314.8789. */
+int test_free_fall_sets_in_above_the_virial_radius(void) {
+  static const struct {
+    const char *name;
+    double y, cooling, suppressing_accretion;
+    double tolerance;
+  } rows[] = {
+      {"y = 0.5: 0.5 / 2", 0.5, 250.0, 4.0237246602807e-04, HAND_TOLERANCE},
+      /* On the rise a change of y moves g by 5 y / g times as much, 10 times at y = 1. The tables'
+       * single precision moves y by up to 1.1e-6, and may put these rows on either side of y = 1
+       * and of y = 1.1. */
+      {"y = 1: 1 / 2", 1.0, 500.0, 8.0474493205614e-04, 1.2e-5},
+      {"y = 1.05: 0.5 + 5 * 0.05", 1.05, 750.0, 1.2071173980842e-03, 1.2e-5},
+      {"y = 1.1: free fall", 1.1, 1000.0, 1.6094898641123e-03, 1.2e-5},
+      {"y = 3: free fall", 3.0, 1000.0, 1.6094898641123e-03, HAND_TOLERANCE},
+  };
+  configure("0.08");
+  TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    const double hot = solar_gas_at(rows[i].y);
+    double free[NUM_TRANSFERS], heated[NUM_TRANSFERS];
+    evaluate_gas(hot, 0.02, 0.0, free);
+    evaluate_gas(hot, 0.02, 1.0, heated);
+    TEST_ASSERT(fabs(free[COOLING] - rows[i].cooling) <= rows[i].tolerance * rows[i].cooling,
+                rows[i].name);
+    TEST_ASSERT(fabs(heated[ACCRETION] - rows[i].suppressing_accretion) <=
+                    rows[i].tolerance * rows[i].suppressing_accretion,
+                rows[i].name);
+  }
+  sage16rate_cooling_cleanup();
+  return TEST_PASS;
+}
+
+/* The content steps by a fraction s to either side of the one that puts y at 1 or 1.1. From one
+ * side to the other y moves by s * y. The steepest slope of g is 5, so the rate moves by at most
+ * 5 * s * y of free fall, which falls with s. A jump would not. */
 int test_cooling_is_continuous(void) {
   static const struct {
     const char *name;
-    double hot, rate;
-  } rows[] = {{"rcool = Rvir", 5.715038228688939, 500.0},
-              {"rcool = 2 Rvir", 22.860152914755755, 1000.0}};
-  const double step = 1.0e-4;
+    double y, rate;
+  } rows[] = {{"rcool = Rvir", 1.0, 500.0}, {"rcool = 1.1 Rvir", 1.1, 1000.0}};
+  static const double steps[] = {1.0e-3, 1.0e-4, 1.0e-5};
+  /* The rate at the joint itself is known to the precision of the tables, as in the test above */
+  const double table_error = 1.2e-5;
   configure("0.08");
   TEST_ASSERT(sage16rate_cooling_init() == 0, "init should succeed");
-  TEST_ASSERT(rows[1].rate == FREE_FALL, "the second row is at free fall");
 
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-    double below[NUM_TRANSFERS], above[NUM_TRANSFERS];
-    evaluate_gas(rows[i].hot * (1.0 - step), 0.02, 0.0, below);
-    evaluate_gas(rows[i].hot * (1.0 + step), 0.02, 0.0, above);
-    /* The rate goes as the square root of the content, so a step moves it by half as much,
-     * which leaves the other half for the single precision of the tables */
-    TEST_ASSERT(fabs(below[COOLING] - rows[i].rate) <= step * rows[i].rate, rows[i].name);
-    TEST_ASSERT(fabs(above[COOLING] - rows[i].rate) <= step * rows[i].rate, rows[i].name);
-    TEST_ASSERT(below[COOLING] < rows[i].rate && above[COOLING] >= below[COOLING],
-                "the rate must rise with the content");
+    const double hot = solar_gas_at(rows[i].y);
+    for (size_t j = 0; j < sizeof(steps) / sizeof(steps[0]); j++) {
+      double below[NUM_TRANSFERS], above[NUM_TRANSFERS];
+      evaluate_gas(hot * (1.0 - steps[j]), 0.02, 0.0, below);
+      evaluate_gas(hot * (1.0 + steps[j]), 0.02, 0.0, above);
+      /* 1.01 covers the curvature of the square root */
+      const double largest_change = 1.01 * 5.0 * steps[j] * rows[i].y * FREE_FALL;
+      TEST_ASSERT(above[COOLING] > below[COOLING], "the rate must rise with the content");
+      TEST_ASSERT(above[COOLING] - below[COOLING] <= largest_change, rows[i].name);
+      TEST_ASSERT(fabs(below[COOLING] - rows[i].rate) <=
+                      largest_change + table_error * rows[i].rate,
+                  rows[i].name);
+      TEST_ASSERT(fabs(above[COOLING] - rows[i].rate) <=
+                      largest_change + table_error * rows[i].rate,
+                  rows[i].name);
+    }
   }
   sage16rate_cooling_cleanup();
   return TEST_PASS;
@@ -324,6 +372,7 @@ int main(void) {
 
   TEST_RUN(test_law_values);
   TEST_RUN(test_complete_suppression);
+  TEST_RUN(test_free_fall_sets_in_above_the_virial_radius);
   TEST_RUN(test_cooling_is_continuous);
   TEST_RUN(test_coefficients_are_finite);
   TEST_RUN(test_table_lookup_keeps_no_state);
