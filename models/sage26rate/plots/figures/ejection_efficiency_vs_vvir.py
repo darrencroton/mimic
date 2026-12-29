@@ -10,10 +10,11 @@ log10, with the median and one standard deviation of each virial-velocity bin.
 The quantity is an estimate, not the ejected mass the model committed. It is reconstructed from the
 output's MassLoading, the run's FeedbackReheatingEpsilon and FeedbackEjectionEfficiency and a fixed
 supernova velocity of 501 km/s, by the energy balance of ``ejection_efficiency``. The model itself
-uses the run's EnergySN and EtaSN, caps the FIRE coupling separately and caps the ejection at the
-available gas, so the estimate can differ from the mass the model ejected. It takes the supernova
-energy to be proportional to the loading, so it is too low for a feedback-free burst whose loading
-FFBMaxMassLoading limits.
+uses the run's EnergySN and EtaSN, limits the FIRE coupling to 2 and ejects less than the supernovae
+ask for where the gas runs short, so the estimate can differ from the mass the model ejected. It
+takes the supernova energy to be proportional to the loading, so the limit FFBMaxMassLoading can
+make it too low for a feedback-free burst. The ceiling on the coupling and the gas available, which
+it leaves out, can work the other way.
 
 Requires: SfrDisk, SfrBulge, MassLoading, Vvir, Mvir
 

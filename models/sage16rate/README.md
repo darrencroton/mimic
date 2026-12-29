@@ -61,7 +61,7 @@ The tests leave a test build behind, so build again before the next run.
 
 - The flow fades as the reservoir empties: reincorporation, which is proportional to what is left, and cooling and the radio mode, which together never drain the hot gas faster than the halo's dynamical time.
 - The flow stops before the reservoir is empty: star formation and the gas it reheats, which vanish as the cold gas falls to the critical mass.
-- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which meets the demand until the reservoir runs out and then lets what is left drain on a chosen time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
+- The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which meets the demand for as long as the reservoir could go on meeting it for a chosen time, and then lets what is left drain on that time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
 
 A shrinking halo loses its ejected gas first and then its hot gas, as in the parent, except that the hot gas starts to go when the ejected gas can no longer meet the loss, not when it is all gone.
 
@@ -85,7 +85,16 @@ New metals have no reservoir to empty. The law limits them to what metal-free ga
 
 Each module's README lists its own differences in full.
 
-**What they amount to.** Summed over all galaxies of mini-Millennium at z = 0, with both packages run from their shipped run files, the stellar mass is 1.29 times the parent's and the black hole mass 2.03 times. Nothing was tuned to bring the two together, and the ratios are the effect of all the differences at once.
+**What they amount to.** The table gives masses summed over all galaxies of mini-Millennium at z = 0, each as a ratio to the parent's. Both packages ran from their shipped run files, at 10 substeps, and the parent a second time with `PublishedRadioHeating: 1` added to its parameters.
+
+| Mass | Ratio to the parent as shipped | Ratio to the parent with `PublishedRadioHeating` 1 |
+|---|---|---|
+| Stars | 1.29 | 0.89 |
+| Cold gas | 1.34 | 0.97 |
+| Hot gas | 0.88 | 1.06 |
+| Black holes | 2.03 | 1.37 |
+
+Nothing was tuned to bring the two together. Each ratio is the effect of all the differences that remain between the two runs at once, and these runs do not say which of them causes it.
 
 ## What the Package Contains
 

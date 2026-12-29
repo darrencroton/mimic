@@ -242,15 +242,13 @@ int test_metals_made(void) {
  *
  * Those two take the ends of the ranges in parameter_ranges.yaml at which new metals fill the gas
  * fastest for the rate at which it drains: the largest Yield and R, no metals leaving the disc, and
- * the least gas reheated, in a deep potential. For a drain whose specific rate does not rise within
- * a step, the README of the module gives the limit on that ratio, 0.11:
+ * the least gas reheated, in a deep potential. The ratio of the two is there
  *
  *     Yield (1 - f) / (1 - R + eta) = 0.04 / (0.4 + 0.58 * 60 / 3000) = 0.097
  *
- * The burst is such a drain, and leaves nothing. Star formation from molecular gas is not: its
- * specific rate changes with the gas and the stars, and the limit does not cover it. Here it rises
- * at first, as the new stars raise the molecular fraction, and slows only when the gas is scarce,
- * so it leaves a little. */
+ * The specific rate of the burst does not change as the gas drains, and it leaves nothing. That of
+ * star formation from molecular gas does: it rises at first, as the new stars raise the molecular
+ * fraction, and slows only when the gas is scarce, so it leaves a little. */
 int test_metals_never_exceed_their_gas(void) {
   enum { MAX_OVERRIDES = 6 };
   static const struct {

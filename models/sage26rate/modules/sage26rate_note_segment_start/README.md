@@ -10,7 +10,7 @@ Notes two values of a galaxy directly before the rate phase, so that [`sage26rat
 ## Processing Contract
 
 - Supported mode: `process_by_galaxy`
-- Required phase: a substep phase of its own, directly before the rate phase. The first entry of [`sage26rate_remember_heating`](../sage26rate_remember_heating/README.md) stands directly before that. `init()` refuses to start without `sage26rate_sample_disk_history`, which checks where both modules stand
+- Required phase: a substep phase of its own, directly before the rate phase. In a run with `sage26rate_cooling`, the first entry of [`sage26rate_remember_heating`](../sage26rate_remember_heating/README.md) stands directly before that. `init()` refuses to start without `sage26rate_sample_disk_history`, which checks where both modules stand
 
 ## Properties
 

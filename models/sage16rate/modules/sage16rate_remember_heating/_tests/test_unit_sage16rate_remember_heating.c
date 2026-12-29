@@ -4,11 +4,11 @@
  *
  * Most cases use metal-free hot gas of 1 in a halo of Vvir = 170 km/s and Rvir = 0.17 Mpc/h, with a
  * RadioModeEfficiency of 0.08. By hand from the law of sage16rate_cooling, the gas would cool
- * without heating at c = 43.197681140962 per unit time, inside rcool = 0.014687211587927 Mpc/h, and
+ * without heating at C = 43.197681140962 per unit time, inside rcool = 0.014687211587927 Mpc/h, and
  * a black hole of 1e-6 accretes at the Bondi rate, 1.4908074780e-5. A unit accreted keeps
  * b = 621314.8789 units from cooling, so
  *
- *     s = rcool * b A / c = 0.0031492869500714 Mpc/h     for a black hole of 1e-6
+ *     s = rcool * b A / C = 0.0031492869500714 Mpc/h     for a black hole of 1e-6
  *                           0.012597147800286             for one of 4e-6
  *
  * and nothing cools from 4.6637e-6 upwards, where s is rcool.
@@ -22,10 +22,11 @@
  *   - test_only_the_radius_changes: no other byte of the galaxy or its halo changes
  *   - test_past_heating_holds_the_next_segment: when the black hole heats less in the second of two
  *     segments, the cooling there is still held back by the radius of the first
- *   - test_both_ends_of_a_segment_count: the radius is the law's at the start of a segment in which
- * s falls and at the end of one in which it rises, so both entries are needed
+ *   - test_both_ends_of_a_segment_count: the radius is the law's at the start of a segment in
+ *     which s falls and at the end of one in which it rises, so both entries are needed
  *   - test_radius_stays_with_its_galaxy: through the pipeline, a galaxy that becomes a satellite
- * and then an orphan, one that is stripped, and one whose hot gas is emptied and refilled keep it
+ *     and then an orphan, one that is stripped, and one whose hot gas is emptied and refilled
+ *     keep it
  *   - test_placement: start-up accepts the two entries directly beside the rate phase and refuses
  *     every other arrangement, naming the module and what is wrong
  */

@@ -160,7 +160,7 @@ static inline double limited_rate(double demand, double content, double time) {
 }
 ```
 
-While the reservoir holds more than `demand * time`, the flow is the demand. Below that the specific rate stays at `1 / time`, so what is left drains on that time. The two meet without a jump. You choose `time` for a physical reason. Stripping takes the interval, and the law ends like this, from `models/sage16rate/modules/sage16rate_stripping/sage16rate_stripping.c`:
+While the reservoir holds more than `demand * time`, the flow is the demand. Below that the specific rate stays at `1 / time`, so what is left drains on that time. The two meet without a jump. You choose `time` for a physical reason, and it matters: a steady demand that goes on for exactly that long is met in full only by a reservoir that held at least twice what it asks for. Stripping takes the interval, and the law ends like this, from `models/sage16rate/modules/sage16rate_stripping/sage16rate_stripping.c`:
 
 ```c
   coefficients[SAGE16RATE_STRIPPING_TRANSFER_STRIPPING] =
@@ -202,13 +202,63 @@ This is a jump set off by a merger or a disc instability, so `sage16rate_quasar_
 
 - It leaves no reservoir or tracer negative, not even by rounding, which `x -= f * x` can do. The next substep would refuse it and end the run. `mimic_remove_gas` in `models/sage16rate/shared/metallicity.h` takes gas out with its metals and leaves zero instead.
 
+## How a Law Can Remember
+
+Some processes depend on the past. In the radio mode the black hole keeps the gas inside a radius hot, and that gas stays hot when the black hole later heats less. So the galaxy needs the largest radius it has ever reached. A law cannot keep that number: it is pure, it writes nothing, and the core calls it at trial states that may be thrown away.
+
+The work is divided instead. A **held property** carries the memory, the law reads it, and a discrete module brings it up to date between the rate phases. The property is an ordinary galaxy property, without a `reservoir:` entry. From `models/sage16rate/model_properties.yaml`, some of its lines left out:
+
+```yaml
+  - name: Rheat
+    type: double
+    units: Mpc/h
+    output: false
+    init_source: default
+    init_value: 0.0
+```
+
+It has no `init_repeat: true`, which would set it back to 0 at every snapshot, so the galaxy carries it through its life. When two galaxies merge, the galaxy that remains keeps its own value. If yours should be combined, the module that resolves mergers must do it.
+
+The law works out `s`, the radius that the heating of the moment supports, and lets the larger of the two hold the cooling back. While the core integrates a substep, `Rheat` stays at the value it had at the start. From `models/sage16rate/modules/sage16rate_cooling/sage16rate_cooling.c`:
+
+```c
+  const double s = rcool * (b * A / C);
+  const double cooling =
+      Rheat > s ? c * fmax(0.0, 1.0 - Rheat / rcool) : fmax(0.0, c - b * A / hot);
+```
+
+The module takes `s` from the same function as the law, so the two cannot disagree, and it sees the galaxy as it is and not a trial state. From `models/sage16rate/modules/sage16rate_remember_heating/sage16rate_remember_heating.c`:
+
+```c
+  const double s = sage16rate_cooling_law(&halos[0], ctx->params).heating_radius;
+  galaxy->Rheat = fmax(galaxy->Rheat, s);
+```
+
+It runs in a phase of its own on either side of the rate phase. From `models/sage16rate/input/sage16rate_mini-millennium.yaml`, the first entry:
+
+```yaml
+    heating_before_flows:
+      - sage16rate_remember_heating:          process_by_galaxy
+```
+
+and the second:
+
+```yaml
+    heating_after_flows:
+      - sage16rate_remember_heating:          process_by_galaxy
+```
+
+The first catches what a new snapshot's halo and the events of the substep before have changed, the second what the laws have made, before an event changes it. Without them the law would run and give wrong galaxies in silence. So the law refuses at start-up a run without the module, and the module any other place for its entries.
+
+A memory of this kind has a price: a peak of `s` inside a substep can be missed. The error vanishes as substeps get shorter, so look at `SubSteps` ([Convergence](#convergence)) when a law of yours remembers.
+
 ## Adding a Law of Your Own
 
 1. **Write the equation first**: the donor, the recipient and the specific rate, with units. Velocities are in km/s, lengths in Mpc/h, masses in 1e10 Msun/h, and time in (Mpc/h) / (km/s), so `Rvir / Vvir` and `dT` are already in the unit of time. If the process happens at a moment, write an event instead.
 2. **Check the reservoirs** in `models/sage16rate/model_properties.yaml`. A new one needs `type: double` and a `reservoir:` entry, and so do its metals.
 3. **Make the module's directory**, `models/sage16rate/modules/<name>/`, with `<name>.c`, `module_info.yaml` and a `README.md`. The easiest start is a copy of `models/sage16rate/modules/sage16rate_reincorporation/` without its `_tests/`. The directory, the `.c` file, `name:` in `module_info.yaml` and the three functions `<name>_init`, `<name>_rates` and `<name>_cleanup` must all carry the same name.
 4. **Edit `module_info.yaml`**: the name, the transfers, and under `dependencies:` every property the law reads or moves and every parameter it loads. Set `unit: []` under `tests:` until you have a test. Add `reads_central: true` under `rates:` if the law reads the central's halo or gas, which it then finds in `ctx->central`.
-5. **Write the law.** It reads the halo as `halo->Vvir` and the galaxy's reservoirs as `halo->galaxy->ColdGas`, and it is called for every galaxy of the group, so return early for the types it does not apply to. The index of each coefficient carries the new names, `<MODULE>_TRANSFER_<TRANSFER>`. Leave with `return 0`, storing nothing, wherever something you divide by is not positive. `dT` is one such thing: a galaxy at the first snapshot has no interval behind it. If the flow does not vanish as its donor empties, use `limited_rate` (`#include "shared/limited_rate.h"`).
+5. **Write the law.** It reads the halo as `halo->Vvir` and the galaxy's reservoirs as `halo->galaxy->ColdGas`, and it is called for every galaxy of the group, so return early for the types it does not apply to. The index of each coefficient carries the new names, `<MODULE>_TRANSFER_<TRANSFER>`. Leave with `return 0`, storing nothing, wherever something you divide by is not positive. `dT` is one such thing: a galaxy at the first snapshot has no interval behind it. If the flow does not vanish as its donor empties, use `limited_rate` (`#include "shared/limited_rate.h"`). If it depends on the past, see [How a Law Can Remember](#how-a-law-can-remember).
 6. **Load each parameter** in `<name>_init` with a range check, as the reincorporation module does, and give it a value under `modules.parameters` in the run file. There are no defaults, and a run file may not set a parameter that no module reads. To calibrate it with Mimic's bench, give it a range in `models/sage16rate/parameter_ranges.yaml` as well.
 7. **Add the module to `flows`** in the run file, in any position, as `process_rates`.
 8. **Check the metadata, build and run:**
@@ -371,7 +421,7 @@ Two settings limit how closely a run follows the equations, and you look at them
 
 If a run fails, the block stops there and prints no table. Otherwise read each column downwards. The change from line to line should shrink. Find the line of the tolerance you use: the change on the line after it estimates how sensitive that sum is to the tolerance. It is not a bound on the error that remains. If it is far smaller than the differences you want to study, that speaks for the tolerance you use. A change that stops shrinking can come from an event that a tiny difference sets off or holds back, since an event happens or does not.
 
-**`SubSteps`** sets how often events are looked for. The laws do not contain it, but an event acts only at the end of a substep, on what the flows have made by then.
+**`SubSteps`** sets how often events are looked for and how often the heating radius is brought up to date. The laws do not contain it, but an event acts only at the end of a substep, on what the flows have made by then, and the law of cooling reads the radius as it was at the start of one.
 
 ```bash
 (

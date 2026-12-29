@@ -27,7 +27,7 @@
  * Test cases:
  *   - test_law_values: every limit of the cooling and of the accretion, one reservoir and both, for
  *     a central, a satellite and an orphan, without past heating
- *   - test_past_heating: a remembered radius above, below and at the one the present heating
+ *   - test_past_heating: a remembered radius above and below the one the present heating
  *     supports, beyond rcool, at the third limit and without a black hole, for gas with no, some
  *     and only cold streams; the streams flow whatever the heating, and the two parts sum to the
  *     coefficient of the hot gas

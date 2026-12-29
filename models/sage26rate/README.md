@@ -1,6 +1,8 @@
 # sage26rate Model Package
 
-**sage26rate** will hold a rate version of [`sage26`](../sage26/README.md) as an example of Mimic's rate mode, and is not a published model. At this stage six of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. One value is added, the limit on the [mass loading of a feedback-free burst](#the-mass-loading-of-a-feedback-free-burst). Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s.
+**sage26rate** is a rate version of [`sage26`](../sage26/README.md), its parent, and an example of Mimic's rate mode. It is not a published model. Six of its processes are rate laws, which the core integrates together, and the rest are stepped modules copied from that package, with its modules renamed to `sage26rate_*` and the parameter values of its shipped run files. One value is added, the limit on the [mass loading of a feedback-free burst](#the-mass-loading-of-a-feedback-free-burst). Its baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. It is not calibrated, and its galaxies differ from `sage26`'s ([What They Amount To](#what-they-amount-to)). How a law is written and checked is shown in [From a Stepped Model to a Rate Model](../sage16rate/ADAPTING.md), on the sister package `sage16rate`.
+
+It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from what this README says and the switches [below](#one-configuration).
 
 ## The Rate Phase
 
@@ -40,7 +42,19 @@ These keep the metals of a gas reservoir from exceeding its gas. `sage26` can le
 
 The README of each module that a correction changes says what `sage26` does there.
 
-It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from what this README says and the switches below.
+## What They Amount To
+
+The README of each module lists how it differs from `sage26`. The table gives masses summed over all galaxies of mini-Millennium at z = 0, each as a ratio to the parent's. This package ran from its shipped run file. The parent ran twice, both times with the fixed time-step scheme at 10 substeps in place of its dynamic one, as this package has: once otherwise as shipped, and once with `PublishedRadioHeating: 1` and `FFBMaxMassLoading: 4.0` added to its parameters and otherwise as shipped.
+
+| Mass | Ratio to the parent as shipped, at 10 fixed substeps | Ratio to the same with `PublishedRadioHeating` 1 and `FFBMaxMassLoading` 4 |
+| --- | --- | --- |
+| Stars | 1.22 | 0.96 |
+| Cold gas | 1.17 | 1.00 |
+| Hot gas | 0.92 | 1.01 |
+| CGM | 1.03 | 1.03 |
+| Black holes | 1.77 | 1.11 |
+
+Nothing was tuned to bring the two together. Each ratio is the effect of all the differences that remain between the two runs at once, and these runs do not say which of them causes it.
 
 ## One Configuration
 

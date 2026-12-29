@@ -19,7 +19,7 @@ Of each pair, the transfer of the reservoir that the central's `Regime` does not
     SFR = SfrEfficiency * M_H2 / t_disc            FFBRegime 0
     SFR = EnhancedSFEfficiency * Cold / t_disc     FFBRegime 1, a feedback-free burst
 
-`M_H2` is the molecular gas of the disc (Blitz & Rosolowsky 2006), one function in [`shared/sage_h2_physics.h`](../../shared/sage_h2_physics.h). There is no threshold and no limiter: every rate falls with the cold gas.
+`M_H2` is the molecular gas of the disc (Blitz & Rosolowsky 2006), one function in [`shared/sage_h2_physics.h`](../../shared/sage_h2_physics.h). There is no threshold and no limiter, because every flux out of the cold gas vanishes with it. The rate per unit of cold gas need not fall on the way: in a disc with few stars it first rises as the gas drains, because the new stars press on the gas and raise its molecular fraction, and falls once the gas is scarce. In a burst it stays the same.
 
 **Reheating.** `eta = min(FeedbackReheatingEpsilon * F, 2 V_w^2 / Vvir^2)`, and in a feedback-free burst no more than `FFBMaxMassLoading`. `F` is the scaling of Muratov et al. (2015) with the galaxy's own `Vvir` and with redshift, `(1 + z)^1.25 (V / 60 km/s)^-3.2` below 60 km/s and `(1 + z)^1.25 (V / 60 km/s)^-1` above, `V` being `Vvir` but at least 1 km/s. `V_w = sqrt(EtaSN * EnergySN)` is about 501 km/s at the run files' values.
 
@@ -63,7 +63,7 @@ All are required.
 - **One law in place of a chain.** `sage26` works out the stars of a step, then the feedback, then scales both down when they exceed the cold gas. Here the gas falls as it is used, so nothing is scaled.
 - **The mass loading of a feedback-free burst has a limit.** `sage26` has the same parameter `FFBMaxMassLoading`, with the same place in the reheating, the ejection and `MassLoading`, but there it is optional, and its run files leave it out, so its bursts have the ordinary loading. Setting it to 4 there gives the same loading. The parent still forms the stars of a substep first and lets the reheating take what is left; here the two drain the cold gas together, so the share of it that becomes stars does not depend on the length of a substep.
 - **Every annulus of the disc has its molecular gas.** The parent leaves out an annulus with less than 0.001 Msun/pc^2 of gas.
-- **Ejection cannot empty the halo at once.** While the central's diffuse gas could meet the demand for a time `t_w`, both packages eject the same mass per unit of stars formed at the same loading. Beyond that the parent takes all the gas there is, and here what is left drains on `t_w`.
+- **Ejection has another limit.** The parent limits a mass: in each substep it ejects what the supernovae ask for, at most all the diffuse gas the central then holds, so it can empty the halo in one substep. This law limits a specific rate, to `1 / t_w` for each galaxy that forms stars: it ejects what they ask for while the gas could meet that for a time `t_w`, and what is left after that drains on `t_w`.
 
 ## Tests
 

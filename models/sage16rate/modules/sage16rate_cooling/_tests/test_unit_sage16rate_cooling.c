@@ -20,13 +20,13 @@
  *
  * Test cases:
  *   - test_law_values: every limit of the cooling and of the accretion, without past heating
- *   - test_past_heating: a remembered radius above, below and at the one the present heating
+ *   - test_past_heating: a remembered radius above and below the one the present heating
  *     supports, beyond rcool, at the third limit and without a black hole
  *   - test_nothing_moves_at_zero: with any one of HotGas, Rvir, Vvir, rcool and C at 0 nothing
- * cools, nothing is accreted and no radius is supported
+ *     cools, nothing is accreted and no radius is supported
  *   - test_third_limit: on either side of the black hole mass where the third limit sets in, at
- * many contents, the coefficients are the law's bit for bit; from it on the cooling is exactly 0
- * and s exactly rcool, and below it s does not pass rcool
+ *     many contents, the coefficients are the law's bit for bit; from it on the cooling is exactly
+ *     0 and s exactly rcool, and below it s does not pass rcool
  *   - test_no_limit_without_accretion: where C / b underflows to 0, gas without a black hole cools
  *   - test_complete_suppression: where the third limit binds the cooling is exactly 0 and the
  *     accretion exactly c / b

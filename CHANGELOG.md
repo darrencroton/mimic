@@ -8,11 +8,17 @@ Versions are git tags; `RunProperties/Version` in every HDF5 output and `metadat
 
 ## Unreleased
 
-This section records changes since v1.8 to the `sage16rate` model package, a worked example of the rate mode, and optional corrections to `sage16` and `sage26`, with the calibration bench files that switch them on.
+This section records changes since v1.8: two model packages written in the rate mode, `sage16rate` and `sage26rate`, and optional corrections to `sage16` and `sage26`, with the calibration bench files that switch them on.
 
 ### New capabilities
 
-- **`sage16rate` is a model package written in the rate mode.** It is built from `sage16`: the continuous processes are six rate modules that the core integrates together, and instabilities and mergers stay events. It has run files for mini-Millennium, Millennium and mini-Millennium in horizontal form, figures, parameter ranges for the calibration bench, module and package tests, a [README](models/sage16rate/README.md) that lists how it differs from `sage16`, and [From a Stepped Model to a Rate Model](models/sage16rate/ADAPTING.md), which takes one process from the parent's code to a rate law and shows how to add and check one.
+- **`sage16rate` is a model package written in the rate mode.** It is built from `sage16`: the continuous processes are six rate modules that the core integrates together, and instabilities and mergers stay events. It has run files for mini-Millennium, Millennium and mini-Millennium in horizontal form, figures, parameter ranges for the calibration bench, module and package tests, a [README](models/sage16rate/README.md) that lists how it differs from `sage16`, and [From a Stepped Model to a Rate Model](models/sage16rate/ADAPTING.md), which takes one process from the parent's code to a rate law and shows how to add and check one, and how a law can remember.
+- **`sage26rate` is a rate version of `sage26`.** Six of its processes are rate modules that the core integrates together: infall, reincorporation, stripping, cooling with the radio mode, star formation with supernovae, and the metal yield. The other processes, ram-pressure stripping, instabilities and mergers among them, are stepped modules. It has one configuration, the prescriptions that `sage26` ships with, and none of that package's switches. It has run files for mini-Millennium, Millennium and mini-Millennium in horizontal form, figures, parameter ranges for the calibration bench, module and package tests, and a [README](models/sage26rate/README.md) that lists how it differs from `sage26`.
+- **The laws of the two packages share these forms.** The module READMEs give the equations.
+  - A process that asks a reservoir for gas gets what it asks for until the reservoir could no longer meet that for a stated time; what is left then drains on that time (`limited_rate`).
+  - A halo that shrinks loses its ejected gas first, then the gas in the halo.
+  - The radio mode follows Croton et al. (2016), equations 16 to 20: the heating is measured against the full cooling, and a heating radius that never shrinks holds the cooling back. The black hole goes on accreting meanwhile. A discrete module, `sage16rate_remember_heating` or `sage26rate_remember_heating`, keeps the radius. In `sage26rate` the cold streams flow whatever the heating, after Bradley et al. (2026), equations 19, 20 and 23.
+- **Each package has a law of its own besides.** In `sage16rate` the cooling rate rises to free fall between 1 and 1.1 virial radii, where that of `sage16` doubles at once. In `sage26rate` the supernova mass loading of a feedback-free burst is limited to the required parameter `FFBMaxMassLoading`, 4.0 in its run files. That limit is an addition to the published model.
 - **`sage16` and `sage26` have an optional published radio-mode heating, `PublishedRadioHeating`.** At 1 the heating radius follows Croton et al. (2016), equations 16 to 20: the heating is measured against the full cooling, not against the cooling already reduced by the radius, and the radius acts at once. In `sage26`, following SAGE26 Paper I (equations 19, 20 and 23), it reduces the radiative cooling only and the cold streams flow whatever the heating. `RadioModeEfficiency` may then be up to 10. It needs `AGNrecipe` 2, and in `sage26` also `CGMrecipeOn` 1.
 - **`sage26` has an optional limit on the supernova mass loading of a feedback-free burst, `FFBMaxMassLoading`.** It is an addition to the published model, not a correction of it, after Li et al. (2024), equations 23 to 25. It needs `EnhancedStarFormationOn` 1.
 - **The calibration bench has specs for the two models with these switched on**, `sage16-corrected-calibration.yaml` and `sage26-corrected-calibration.yaml` (the second with `FFBMaxMassLoading` 4.0), with a wider range of `RadioModeEfficiency` and their own run-file templates.
@@ -20,12 +26,12 @@ This section records changes since v1.8 to the `sage16rate` model package, a wor
 ### Claims and limits
 
 - **Both parameters are optional and no shipped run file names them.** Without them the packages run the heating and the burst feedback they ran before. No calibration or comparison with observations is claimed for either.
-- **`sage16rate` is an example, not a published or calibrated model.** Its parameter values are those of `sage16`, chosen for the parent's equations, its galaxies differ from the parent's, and it has not been compared with observations.
-- **What has been shown for it is what its tests assert.** On one mini-Millennium tree file under the vertical driver and the explicit scheme: rate module order and the purity probe change no bit of any galaxy field, the summed stellar and cold mass at the last output snapshot settle as the tolerance tightens, reservoirs and tracers stay in bounds and baryons are conserved. Nothing is claimed about identity across drivers, MPI task or chunk counts, about convergence with `SubSteps` or about run time.
+- **`sage16rate` and `sage26rate` are examples, not published or calibrated models.** Their parameter values are those of `sage16` and `sage26`, chosen for the parents' equations, with `FFBMaxMassLoading` added in `sage26rate`. Their galaxies differ from the parents' (each README gives the ratios of the summed masses on mini-Millennium), and neither has been compared with observations.
+- **What has been shown for each is what its tests assert.** On one mini-Millennium tree file under the vertical driver and the explicit scheme: rate module order and the purity probe change no bit of any galaxy field, the summed stellar and cold mass at the last output snapshot settle as the tolerance tightens, reservoirs and tracers stay in bounds and baryons are conserved. Nothing is claimed about identity across drivers, MPI task or chunk counts, about convergence with `SubSteps` or about run time.
 
 ### Developer-facing changes
 
-- **CI builds and tests `sage16rate`** on mini-Millennium in its own job.
+- **CI builds and tests `sage16rate` and `sage26rate`** on mini-Millennium, each in its own job.
 
 ---
 
