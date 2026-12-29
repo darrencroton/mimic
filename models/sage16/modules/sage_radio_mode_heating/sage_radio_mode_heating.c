@@ -234,17 +234,32 @@ static bool has_hot_halo_cooling(const struct Halo *halo) {
  *   accreted = min(A dt, HotGas)
  *   cooled   = min(HotGas - accreted, C dt * max(0, 1 - Rheat / Rcool)), with the new Rheat
  *
- *   HotGas           hot gas mass [1e10 Msun/h]
- *   Rvir, Rcool      virial radius and cooling radius [Mpc/h]
- *   Rheat            heating radius, which never shrinks [Mpc/h]
- *   t_dyn            halo dynamical time Rvir / Vvir, Vvir in km/s [code time, (Mpc/h)/(km/s)]
- *   C                cooling rate, without the budget's limit to the hot gas [code mass / code
- * time] b                mass kept hot per mass accreted, (1.34e5 km/s / Vvir)^2 [dimensionless];
- *                    1.34e5 km/s = sqrt(2 * 0.1) c, for a radiative efficiency of 0.1
- *   A                black hole accretion rate; RadioModeEfficiency scales the Bondi rate
- *                    [code mass / code time]
- *   dt               the galaxy's substep [code time]
- *   accreted, cooled masses added to the black hole and left in CoolingGas [1e10 Msun/h]
+ *   BlackHoleMass += accreted
+ *   HotGas        -= accreted
+ *   MetalsHotGas  -= Z accreted, or all of MetalsHotGas when accreted is all of HotGas
+ *   Heating       += 0.5 b accreted Vvir^2 / dT
+ *   CoolingGas     = cooled
+ *
+ * Symbols, with units (code time is (Mpc/h)/(km/s)):
+ *
+ *   HotGas, MetalsHotGas   hot gas and the metals in it [1e10 Msun/h]
+ *   BlackHoleMass          black hole mass [1e10 Msun/h]
+ *   CoolingGas             gas the substep cools, for sage_apply_cooling [1e10 Msun/h]
+ *   accreted, cooled       masses moved in the substep [1e10 Msun/h]
+ *   Z                      hot gas metallicity, MetalsHotGas / HotGas, at most 1 [dimensionless]
+ *   Rvir, Rcool            virial and cooling radius [Mpc/h]
+ *   Rheat                  heating radius, which never shrinks [Mpc/h]
+ *   Vvir                   virial velocity [km/s]
+ *   t_dyn                  halo dynamical time, Rvir / Vvir [code time]
+ *   dt                     the galaxy's substep [code time]
+ *   dT                     the whole snapshot interval the substeps divide [code time]
+ *   C                      cooling rate, not limited to the hot gas [1e10 Msun/h per code time]
+ *   A                      black hole accretion rate [1e10 Msun/h per code time]
+ *   Bondi, Eddington       accretion rates; RadioModeEfficiency scales Bondi [units of A]
+ *   b                      mass kept hot per mass accreted, (1.34e5 / Vvir)^2 [dimensionless]
+ *   Heating                heating rate averaged over dT [1e10 Msun/h (km/s)^2 per code time]
+ *
+ * In b, 1.34e5 km/s is sqrt(2 * 0.1) c, for a radiative efficiency of 0.1.
  *
  * The limit C / b on A is this package's assumption, not the paper's: heating beyond it would put
  * Rheat outside Rcool. The limits to the gas available act on the masses only, so Rheat / Rcool
@@ -304,7 +319,8 @@ int sage_radio_mode_heating_init(void) {
                              "0=SAGE's heating, 1=Croton et al. (2016) equations 16 to 20");
   }
 
-  // Against the full cooling rate the same efficiency suppresses less, so the range is wider
+  // The published radius does not grow at every substep, so sustained heating of a given efficiency
+  // suppresses less cooling than SAGE's does: the range is wider
   const double max_efficiency = PUBLISHED_RADIO_HEATING ? 10.0 : 1.0;
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0,
                                     max_efficiency, "AGN radio mode heating efficiency");

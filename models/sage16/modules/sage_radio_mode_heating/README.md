@@ -41,7 +41,7 @@ The upper limit `C / b` on `A` is this package's assumption, since the paper set
 
 ## Parameters
 
-- `RadioModeEfficiency`: scales the accretion rate of the empirical and Bondi recipes. `init()` accepts 0 to 1, and 0 to 10 with `PublishedRadioHeating` 1, where the same efficiency suppresses less cooling.
+- `RadioModeEfficiency`: scales the accretion rate of the empirical and Bondi recipes. `init()` accepts 0 to 1, and 0 to 10 with `PublishedRadioHeating` 1. Under sustained heating the published form suppresses less cooling at the same efficiency, because its radius does not grow at every substep; a first substep of heating suppresses more, because its radius acts at once.
 - `AGNrecipe`: 0 off, 1 empirical, 2 Bondi, 3 cold cloud.
 - `PublishedRadioHeating` (optional): 0, the value when it is absent, is SAGE's heating; 1 is the published heating above, which needs `AGNrecipe` 2. `init()` refuses any other value, and 1 with any other recipe. No shipped run file sets it.
 

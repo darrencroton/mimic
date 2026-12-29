@@ -203,8 +203,8 @@ def test_published_radio_heating():
     - with PublishedRadioHeating 1 the whole pipeline starts and finishes at RadioModeEfficiency
       2.0 and at 10, without a memory leak
     - some galaxies are heated, and every reservoir and Heating is finite and non-negative; the hot
-      metals may be negative by a rounding residue, which the supernova ejection leaves (about
-      1e-20) when it empties the hot gas, with or without the published heating
+      metals may be negative by a rounding residue (about 1e-20), as in the default pipeline, whose
+      supernova ejection can leave one when it takes all the hot gas
     - the parameter acts: at the shipped efficiency it changes Heating and StellarMass
     """
     lowest = dict.fromkeys(("StellarMass", "ColdGas", "HotGas", "BlackHoleMass", "Heating"), 0.0)
