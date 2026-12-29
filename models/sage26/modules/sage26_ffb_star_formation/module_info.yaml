@@ -34,7 +34,7 @@ module:
       - MetalsEjectedGas
       - H1gas
       - H2gas           # written 0, then capped by the commits
-      - MassLoading     # the capped loading, or 0 with an invalid FIRE scaling
+      - MassLoading     # the capped loading (at most FFBMaxMassLoading where set), or 0 with an invalid FIRE scaling
       - StarFormationRate
       - SupernovaOutflowRate
       - SfrDiskBin0
@@ -72,6 +72,7 @@ module:
     parameters:
       - EnhancedStarFormationOn    # required: 0 (nothing written) or 1 (FFB star formation)
       - EnhancedSFEfficiency       # required: finite, within [0, 1]
+      - FFBMaxMassLoading          # optional: absent means no limit on a burst's loading; finite, > 0, needs EnhancedStarFormationOn 1
       - StarFormingDiskFactor
       - RecycleFraction
       - CGMrecipeOn                # required: 0 or 1

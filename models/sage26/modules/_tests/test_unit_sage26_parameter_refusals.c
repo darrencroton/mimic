@@ -190,6 +190,7 @@ READERS(MERGER_TIME_FACTOR, M(initialise_merger_clock));
 READERS(CONCENTRATION_ON, M(set_halo_concentration));
 READERS(ENHANCED_STAR_FORMATION, M(determine_ffb_regime), M(ffb_star_formation));
 READERS(ENHANCED_SF_EFFICIENCY, M(ffb_star_formation));
+READERS(FFB_MAX_MASS_LOADING, M(ffb_star_formation));
 READERS(REIONIZATION_ON, M(reionization));
 READERS(SUPERNOVA_RECIPE_ON, M(calculate_supernova_feedback));
 READERS(DISK_INSTABILITY_ON, M(disk_instability));
@@ -366,6 +367,14 @@ static const struct parameter_case REFUSALS[] = {
     {"EnhancedSFEfficiency", "-0.1", NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "1.5", NULL, NULL, ENHANCED_SF_EFFICIENCY},
     {"EnhancedSFEfficiency", "nan", NULL, NULL, ENHANCED_SF_EFFICIENCY},
+    /* the optional limit on a burst's mass loading: finite, above 0, and only with bursts on */
+    {"FFBMaxMassLoading", "0", NULL, NULL, FFB_MAX_MASS_LOADING},
+    {"FFBMaxMassLoading", "-4.0", NULL, NULL, FFB_MAX_MASS_LOADING},
+    {"FFBMaxMassLoading", "nan", NULL, NULL, FFB_MAX_MASS_LOADING},
+    {"FFBMaxMassLoading", "inf", NULL, NULL, FFB_MAX_MASS_LOADING},
+    {"FFBMaxMassLoading", "-inf", NULL, NULL, FFB_MAX_MASS_LOADING},
+    {"FFBMaxMassLoading", "4.0", "EnhancedStarFormationOn", "0", FFB_MAX_MASS_LOADING},
+    {"EnhancedStarFormationOn", "0", "FFBMaxMassLoading", "4.0", FFB_MAX_MASS_LOADING},
 
     /* The switches with one supported value. ReionizationOn, SupernovaRecipeOn and
      * DiskInstabilityOn accept only 1 (a 0 gives the removal route for ReionizationOn and
@@ -465,6 +474,9 @@ static const struct parameter_case ACCEPTED[] = {
     {"BlackHoleGrowthRate", "1.0", NULL, NULL, NULL},
     {"QuasarModeEfficiency", "0.0", NULL, NULL, NULL},
     {"EnhancedSFEfficiency", "1.0", NULL, NULL, NULL},
+    {"FFBMaxMassLoading", "4.0", NULL, NULL, NULL},
+    {"FFBMaxMassLoading", "1.0e-6", NULL, NULL, NULL},
+    {"FFBMaxMassLoading", "4.0", "PublishedRadioHeating", "1", NULL},
 };
 
 /** @brief Free the three phase arrays of a pipeline whose init() never reached cleanup */
@@ -605,6 +617,7 @@ static int names_value(const struct parameter_case *row, const char *log) {
                                              "BlackHoleGrowthRate",
                                              "QuasarModeEfficiency",
                                              "EnhancedSFEfficiency",
+                                             "FFBMaxMassLoading",
                                              "EnergySN",
                                              "EtaSN",
                                              "FeedbackEjectionEfficiency",

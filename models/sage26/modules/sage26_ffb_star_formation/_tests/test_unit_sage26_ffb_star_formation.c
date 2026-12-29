@@ -55,6 +55,14 @@
  * - test_chain_leaves_trigger: the rest of the by-galaxy chain, initialised through
  *   module_system_init over the run files' configuration, leaves an FFB satellite with an unstable
  *   disk, and its central, as the transaction left them
+ * - test_loading_limit: with FFBMaxMassLoading, a burst whose loading is above it reheats the limit
+ *   times its stars and ejects what energy that leaves, whether or not the reheated mass empties
+ *   the cold gas; a burst whose loading is below or equal to it is byte-identical to one without
+ *   the parameter
+ * - test_stars_per_gas_consumed: the stars formed per cold gas a burst's substep removes, with and
+ *   without the limit, against the closed form the module's README gives
+ * - test_limit_outside_burst: the by-galaxy chain on a row outside the burst regime is
+ *   byte-identical with FFBMaxMassLoading absent and at 4
  *
  * Every test that initialises the module at EnhancedStarFormationOn 1 configures the complete
  * dispatch the cross-module guards require (sage26_determine_ffb_regime in pre_timestep, the
@@ -172,6 +180,10 @@ static const struct test_params FFB_PARAMS = {"1", "0.2", "1", "1", "0.0"};
 static double test_energy_sn = TEST_SAGE26_ENERGY_SN;
 static double test_eta_sn = TEST_SAGE26_ETA_SN;
 
+/* The run file's FFBMaxMassLoading, which the module's configuration and the written-out reference
+ * both take; NULL leaves the key out */
+static const char *test_max_mass_loading = NULL;
+
 /**
  * @brief Configure the run, the parameters and the complete dispatch, and initialise the module
  * @return The init status
@@ -185,6 +197,9 @@ static int init_with(const struct test_params *p) {
   }
   if (p->efficiency != NULL) {
     sage26_test_append_model_parameter("EnhancedSFEfficiency", p->efficiency);
+  }
+  if (test_max_mass_loading != NULL) {
+    sage26_test_append_model_parameter("FFBMaxMassLoading", test_max_mass_loading);
   }
   sage26_test_append_model_parameter("StarFormingDiskFactor", "3.0");
   sage26_test_append_model_parameter("RecycleFraction", "0.43");
@@ -302,11 +317,13 @@ enum variant {
 struct tx {
   float vvir;
   double z, dt, dT, efficiency, eta_sn, energy_sn, frac_z_leave;
+  double max_loading; /* the package's FFBMaxMassLoading, INFINITY without it */
   float central_mvir;
   int bin, cgm_recipe_on;
 };
 
-/** SAGE26's compute_sn_feedback_ffb, written out; returns the reheated and ejected masses. With
+/** SAGE26's compute_sn_feedback_ffb, written out, with the package's limit on the loading
+ *  (in->max_loading) after the energy cap; returns the reheated and ejected masses. With
  *  `balance` the stars and reheated mass are instead scaled together when their sum exceeds the
  *  cold gas (the main path's balance), for the variants */
 static void budget(const struct tx *in, const float cold_gas, const int balance, double *stars,
@@ -328,6 +345,7 @@ static void budget(const struct tx *in, const float cold_gas, const int balance,
     double eta = TEST_EPSILON * fire_scaling;
     const double eta_max = 2.0 * (in->eta_sn * in->energy_sn) / (vc * vc);
     eta = (eta > eta_max) ? eta_max : eta;
+    eta = fmin(eta, in->max_loading);
     *mass_loading = (float)eta;
     *reheated = eta * *stars;
   } else {
@@ -675,6 +693,7 @@ static struct tx tx_for(const struct Halo *row, const double central_mvir, const
   in.eta_sn = test_eta_sn * (MimicConfig.UnitMass_in_g / SOLAR_MASS) / MimicConfig.Hubble_h;
   in.energy_sn = test_energy_sn / MimicConfig.UnitEnergy_in_cgs * MimicConfig.Hubble_h;
   in.frac_z_leave = frac_z;
+  in.max_loading = test_max_mass_loading != NULL ? strtod(test_max_mass_loading, NULL) : INFINITY;
   in.central_mvir = (float)central_mvir;
   in.bin = TEST_BIN;
   in.cgm_recipe_on = cgm;
@@ -743,6 +762,9 @@ static int chain_init(const char **log) {
   set_test_model_parameters();
   sage26_test_append_model_parameter("EnhancedStarFormationOn", "1");
   sage26_test_append_model_parameter("EnhancedSFEfficiency", "0.2");
+  if (test_max_mass_loading != NULL) {
+    sage26_test_append_model_parameter("FFBMaxMassLoading", test_max_mass_loading);
+  }
   sage26_test_append_model_parameter("SFprescription", "1");
   sage26_test_append_model_parameter("CGMrecipeOn", "1");
   sage26_test_append_model_parameter("FIREmodeOn", "1");
@@ -1258,6 +1280,162 @@ int test_history_disk_bins(void) {
   return TEST_PASS;
 }
 
+/**
+ * @brief Initialise the module with FFBMaxMassLoading at `limit` (NULL: absent) and run it on a
+ *        copy of a satellite and its central
+ * @return Whether init and process succeed and row and central equal the written-out transaction
+ *         with that limit
+ */
+static int run_limited(const char *limit, const struct Halo *row_in, const struct Halo *central_in,
+                       struct GalaxyData *row_out, struct GalaxyData *central_out) {
+  test_max_mass_loading = limit;
+  const int init_status = init_with(&FFB_PARAMS);
+  struct Halo row = *row_in, central = *central_in;
+  *row_out = *row_in->galaxy;
+  *central_out = *central_in->galaxy;
+  row.galaxy = row_out;
+  central.galaxy = central_out;
+  struct GalaxyData exp_row = *row_out, exp_central = *central_out;
+  const struct tx in = tx_for(&row, central.Mvir, 1, 0.0);
+  sage26_ffb_written_out(&exp_row, &exp_central, &in, VAR_NONE);
+  const int status = init_status == 0 ? run(&row, &central) : -1;
+  test_max_mass_loading = NULL;
+  return status == 0 && galaxies_equal(row_out, &exp_row) &&
+         galaxies_equal(central_out, &exp_central);
+}
+
+/** @brief The loading of a burst at velocity v and the redshift evolved to, before any limit */
+static double loading_of(const double v, const struct tx *in) {
+  const double v60 = v / 60.0;
+  const double scaling = pow(1.0 + in->z, 1.25) * (v60 < 1.0 ? pow(v60, -3.2) : 1.0 / v60);
+  return fmin(TEST_EPSILON * scaling, 2.0 * (in->eta_sn * in->energy_sn) / (v * v));
+}
+
+/**
+ * @test    test_loading_limit
+ * @brief   FFBMaxMassLoading limits the loading of a burst above it, everywhere the loading is
+ *          used, and leaves a burst below or equal to it byte-identical
+ *
+ * The rows are a satellite's, with the central's reservoirs and the row's SupernovaOutflowRate
+ * seeded away from 0. Each end state is also compared byte for byte with the written-out
+ * transaction whose loading is min(eta, limit).
+ */
+int test_loading_limit(void) {
+  struct Halo row, central;
+  struct GalaxyData gal, cgal, got, got_central, free_row, free_central;
+
+  /* Above the limit, with cold gas left. Vvir 100 km/s, z 2.2: loading 2.9 * 3.2^1.25 * 0.6 = 7.45.
+   * The dynamical time is 3 * 40 / 100 = 1.2, so a substep of 0.125 forms
+   * 0.2 * 1 / 1.2 * 0.125 = 1/48 of stars, reheats 4/48 and leaves 1 - (0.57 + 4) / 48 */
+  make_row(&row, &gal, 1, 100.0);
+  gal.DiskScaleRadius = 40.0f;
+  make_row(&central, &cgal, 0, 200.0);
+  cgal.FFBRegime = 0;
+  TEST_ASSERT(run_limited(NULL, &row, &central, &free_row, &free_central),
+              "without the parameter the transaction is SAGE26's");
+  const double free_loading = observed.feedback.fire.eta;
+  const double free_ejected = observed.ejected_to_commit;
+  TEST_ASSERT(free_loading > 7.0 && free_loading < 8.0, "the loading without a limit is near 7.5");
+  TEST_ASSERT(run_limited("4", &row, &central, &got, &got_central),
+              "above the limit: row and central equal the transaction with the loading 4");
+  const double stars = observed.stars_formed;
+  TEST_ASSERT(fabs(stars - 1.0 / 48.0) < 1.0e-9, "the burst forms 1/48 of stars");
+  TEST_ASSERT(same_f32(got.MassLoading, 4.0f), "MassLoading is the limit");
+  TEST_ASSERT(same_f64(observed.reheated_from_budget, 4.0 * stars) &&
+                  same_f64(observed.reheated_to_commit, 4.0 * stars),
+              "the reheated mass is 4 times the stars");
+  TEST_ASSERT(fabs((double)got.SupernovaOutflowRate - (0.375 + 4.0 / 48.0)) < 1.0e-7,
+              "the outflow gains the limited reheated mass");
+  TEST_ASSERT(fabs((double)got.ColdGas - (1.0 - 4.57 / 48.0)) < 2.0e-7,
+              "the cold gas loses 0.57 + 4 times the stars");
+  /* The energy the reheating leaves goes to the ejection, so it gains the reheating it loses */
+  TEST_ASSERT(fabs(observed.ejected_to_commit - (free_ejected + (free_loading - 4.0) * stars)) <
+                  1.0e-12,
+              "the ejection is formed from the limited reheated mass");
+  TEST_ASSERT(free_ejected > 0.0 && observed.ejected_to_commit < 6.0,
+              "both ejections are positive and within the central's hot gas");
+  TEST_ASSERT(fabs((double)got_central.HotGas - (6.0 + 4.0 * stars - observed.ejected_to_commit)) <
+                      1.0e-6 &&
+                  fabs((double)got_central.EjectedGas - (1.25 + observed.ejected_to_commit)) <
+                      1.0e-6,
+              "the central gains the reheated and loses the ejected mass");
+  TEST_ASSERT(same_f32(got.SfrDiskBin2, free_row.SfrDiskBin2) &&
+                  same_f32(got.StellarMass, free_row.StellarMass) &&
+                  same_f32(got.StarFormationRate, free_row.StarFormationRate),
+              "the stars of the substep do not change");
+  TEST_ASSERT(got.ColdGas > free_row.ColdGas, "and more cold gas is left");
+
+  /* Above the limit, where even the limited reheating asks for more than the cold gas left: all
+   * the gas forms stars, the commit returns 0.43 of it, and the reheating takes that */
+  make_row(&row, &gal, 1, 30.0);
+  TEST_ASSERT(run_limited("4", &row, &central, &got, &got_central),
+              "a long substep: row and central equal the transaction with the loading 4");
+  TEST_ASSERT(same_f32(got.MassLoading, 4.0f) &&
+                  same_f64(observed.reheated_from_budget, 4.0 * 1.0) &&
+                  observed.reheat_clamp_binds == 1 && same_f32(got.ColdGas, 0.0f),
+              "the limited reheated mass, 4, is clamped to the cold gas left");
+
+  /* Below the limit: Vvir 250 km/s has a loading near 2.98 */
+  make_row(&row, &gal, 1, 250.0);
+  gal.DiskScaleRadius = 40.0f;
+  TEST_ASSERT(run_limited(NULL, &row, &central, &free_row, &free_central), "250 km/s, no limit");
+  TEST_ASSERT(run_limited("4", &row, &central, &got, &got_central), "250 km/s, limit 4");
+  TEST_ASSERT(got.MassLoading > 2.9f && got.MassLoading < 3.1f, "the loading is below the limit");
+  TEST_ASSERT(galaxies_equal(&got, &free_row) && galaxies_equal(&got_central, &free_central),
+              "below the limit row and central are byte-identical to those without it");
+
+  /* Equal to the limit */
+  make_row(&row, &gal, 1, 100.0);
+  gal.DiskScaleRadius = 40.0f;
+  char equal[64];
+  const struct tx in = tx_for(&row, central.Mvir, 1, 0.0);
+  snprintf(equal, sizeof(equal), "%.17g", loading_of(100.0, &in));
+  TEST_ASSERT(run_limited(NULL, &row, &central, &free_row, &free_central), "100 km/s, no limit");
+  TEST_ASSERT(run_limited(equal, &row, &central, &got, &got_central), "100 km/s, limit eta");
+  TEST_ASSERT(same_f64(observed.feedback.fire.eta, strtod(equal, NULL)),
+              "the loading equals the limit");
+  TEST_ASSERT(galaxies_equal(&got, &free_row) && galaxies_equal(&got_central, &free_central),
+              "at the limit row and central are byte-identical to those without it");
+  return TEST_PASS;
+}
+
+/**
+ * @test    test_stars_per_gas_consumed
+ * @brief   Of the cold gas a burst's substep removes, the fraction that has formed stars is
+ *          max(x, 1 / (1 - RecycleFraction + eta)), x = EnhancedSFEfficiency * dt / tdyn
+ *
+ * While the reheating empties the cold gas the fraction is x, set by the substep's length; once a
+ * substep leaves cold gas it is the loading's. The limit moves both the point and the floor.
+ */
+int test_stars_per_gas_consumed(void) {
+  static const double x_values[] = {0.01, 0.05, 0.15, 0.3, 0.8};
+  for (int with_limit = 0; with_limit < 2; with_limit++) {
+    int emptied = 0;
+    for (size_t k = 0; k < sizeof(x_values) / sizeof(x_values[0]); k++) {
+      const double x = x_values[k];
+      struct Halo row, central;
+      struct GalaxyData gal, cgal, got, got_central;
+      make_row(&row, &gal, 1, 100.0);
+      gal.DiskScaleRadius = 40.0f; /* tdyn 1.2 */
+      row.dT = TEST_NUM_SUBSTEPS * x * 1.2 / 0.2;
+      make_row(&central, &cgal, 0, 200.0);
+      cgal.FFBRegime = 0;
+      TEST_ASSERT(run_limited(with_limit ? "4" : NULL, &row, &central, &got, &got_central),
+                  "the transaction runs");
+      const struct tx in = tx_for(&row, central.Mvir, 1, 0.0);
+      const double eta = with_limit ? 4.0 : loading_of(100.0, &in);
+      const double fraction = observed.stars_formed / (1.0 - (double)got.ColdGas);
+      const double expected = fmax(x, 1.0 / (1.0 - TEST_RECYCLE + eta));
+      printf("\n  loading %.3f, x %.2f: stars / cold gas removed %.5f (expected %.5f)", eta, x,
+             fraction, expected);
+      TEST_ASSERT(fabs(fraction - expected) < 1.0e-5 * expected, "the closed form");
+      emptied += same_f32(got.ColdGas, 0.0f);
+    }
+    TEST_ASSERT(emptied == (with_limit ? 2 : 3), "the substeps that empty the cold gas");
+  }
+  return TEST_PASS;
+}
+
 int test_no_central(void) {
   TEST_ASSERT(init_with(&FFB_PARAMS) == 0, "init with the FFB configuration");
   struct Halo row;
@@ -1385,6 +1563,70 @@ int test_chain_leaves_trigger(void) {
   return TEST_PASS;
 }
 
+/**
+ * @test    test_limit_outside_burst
+ * @brief   The by-galaxy chain on a row outside the burst regime is byte-identical, row and
+ *          central, with FFBMaxMassLoading absent and at 4
+ *
+ * The row's ordinary loading, near 9.3 at 80 km/s, is above the limit, so a limit applied outside a
+ * burst would show; the same row in the burst regime does change with it.
+ */
+int test_limit_outside_burst(void) {
+  int (*const chain[])(struct ModuleContext *, struct Halo *,
+                       int) = {sage26_ffb_star_formation_process,
+                               sage26_calculate_star_formation_process,
+                               sage26_calculate_supernova_feedback_process,
+                               sage26_apply_star_formation_supernova_process,
+                               sage26_disk_instability_process,
+                               sage26_quasar_mode_process,
+                               sage26_starburst_feedback_process,
+                               sage26_apply_metal_enrichment_process};
+  for (int regime = 0; regime < 2; regime++) {
+    struct GalaxyData end_row[2], end_central[2];
+    for (int k = 0; k < 2; k++) {
+      const char *log = "";
+      test_max_mass_loading = k == 0 ? NULL : "4";
+      const int status = chain_init(&log);
+      test_max_mass_loading = NULL;
+      TEST_ASSERT(status == 0, "the chain initialises with the parameter absent and at 4");
+      struct Halo row, central;
+      make_row(&central, &end_central[k], 0, 120.0);
+      end_central[k].FFBRegime = 0;
+      make_row(&row, &end_row[k], 1, 80.0);
+      end_row[k].FFBRegime = regime;
+      end_row[k].NewStellarMass = 0.0;
+      end_row[k].SupernovaReheatedMass = 0.0;
+      end_row[k].SupernovaEjectedMass = 0.0;
+      row.dT = 5.0e-5;
+      struct ModuleContext ctx;
+      memset(&ctx, 0, sizeof(ctx));
+      ctx.params = &MimicConfig;
+      ctx.snapshot_number = evolved_to_snapshot;
+      ctx.num_substeps = TEST_NUM_SUBSTEPS;
+      ctx.substep_number = TEST_SUBSTEP;
+      ctx.central_galaxy = &central;
+      for (size_t m = 0; m < sizeof(chain) / sizeof(chain[0]); m++) {
+        TEST_ASSERT(chain[m](&ctx, &row, 1) == 0, "each chain module's process succeeds");
+      }
+      chain_cleanup(status);
+    }
+    printf("\n  FFBRegime %d: MassLoading %.3f absent, %.3f at 4", regime,
+           (double)end_row[0].MassLoading, (double)end_row[1].MassLoading);
+    TEST_ASSERT(end_row[0].StellarMass > 2.5f && end_row[0].SupernovaOutflowRate > 0.375f &&
+                    end_row[0].MassLoading > 4.0f,
+                "the row forms stars and reheats gas at a loading above 4");
+    const int same = galaxies_equal(&end_row[0], &end_row[1]) &&
+                     galaxies_equal(&end_central[0], &end_central[1]);
+    if (regime == 0) {
+      TEST_ASSERT(same, "outside a burst row and central are byte-identical with the limit");
+    } else {
+      TEST_ASSERT(!same && same_f32(end_row[1].MassLoading, 4.0f),
+                  "in a burst the same row changes with the limit");
+    }
+  }
+  return TEST_PASS;
+}
+
 int main(void) {
   printf("============================================================\n");
   printf("UNIT TEST: sage26_ffb_star_formation\n");
@@ -1403,8 +1645,11 @@ int main(void) {
   TEST_RUN(test_satellite_routing);
   TEST_RUN(test_reheat_clamp_wiring);
   TEST_RUN(test_history_disk_bins);
+  TEST_RUN(test_loading_limit);
+  TEST_RUN(test_stars_per_gas_consumed);
   TEST_RUN(test_no_central);
   TEST_RUN(test_chain_leaves_trigger);
+  TEST_RUN(test_limit_outside_burst);
 
   TEST_SUMMARY();
   return TEST_RESULT();

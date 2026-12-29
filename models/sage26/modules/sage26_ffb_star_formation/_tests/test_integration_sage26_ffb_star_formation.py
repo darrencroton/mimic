@@ -4,7 +4,8 @@ sage26_ffb_star_formation - Integration Test
 
 Validates: SAGE26's feedback-free-burst star-formation transaction through real runs of mimic on
 the committed test trees: it writes nothing with EnhancedStarFormationOn 0, writes only its domain
-on the FFBRegime 1 rows with EnhancedStarFormationOn 1. The parameter refusals are in the C test
+on the FFBRegime 1 rows with EnhancedStarFormationOn 1, and with FFBMaxMassLoading no burst's mass
+loading is above it. The parameter refusals are in the C test
 test_unit_sage26_parameter_refusals.c; the placement and cross-module refusals are in the C tests
 of the module and test_unit_sage_dependency_contracts.c.
 
@@ -50,7 +51,8 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
   - H2gas: exactly 0 on every FFBRegime 1 row at snapshot 16. The transaction writes 0.0f, its
     creation value, and sage26_calculate_star_formation returns at once on an FFBRegime 1 row.
   - MassLoading: finite and non-negative on the FFBRegime 1 rows at snapshot 16, with no witness. It
-    is the capped loading with a valid FIRE scaling and 0 without one.
+    is the capped loading with a valid FIRE scaling and 0 without one (FFBMaxMassLoading, which
+    would limit it, is not set).
   - The FoF central's reservoirs that feedback credits, HotGas, MetalsHotGas, CGMgas, MetalsCGMgas,
     EjectedGas and MetalsEjectedGas: finite and non-negative on every row at snapshot 16, since
     other modules write them too.
@@ -59,8 +61,16 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
     formed, the metallicities before and after the star-formation commit, the reheated and ejected
     masses) are locals of the call and never output.
 
-Runs: the file launches three, one per distinct configuration (Off with the module, Off without
-it, On).
+Limit is On with FFBMaxMassLoading 4: at snapshot 16 the FFBRegime 1 rows whose loading is above 4
+in On hold MassLoading exactly 4, the others the loading they have in On, and the ejected gas of
+those rows is larger in total than in On, since the supernova energy a limited reheating leaves goes
+to the ejection. A row's loading depends only on its Vvir and the redshift, which the limit cannot
+change, so the two runs' rows are compared one to one. The stellar mass of the bursts is printed and
+not asserted: the limit leaves a burst more cold gas but ejects the gas that would have cooled onto
+it, so the sign of the change depends on the pipeline and the number of substeps.
+
+Runs: the file launches five, two of them of On (Off with the module, Off without it, On, and for
+Limit On and On with FFBMaxMassLoading 4).
 
 Run (from the repository root, after `make MODEL=sage26 SIMULATION=mini-millennium`):
   MODEL=sage26 SIMULATION=mini-millennium python3 models/sage26/modules/\\
@@ -233,8 +243,42 @@ def test_on_writes_domain():
         ), f"witness: no FFBRegime 1 row with SupernovaOutflowRate > 0 at {where}"
 
 
+def test_limit_holds_loading():
+    """With FFBMaxMassLoading 4 the FFB rows' MassLoading is min(the loading without it, 4)."""
+    require_pair()
+    require_mimic()
+    limit = 4.0
+    halos = {}
+    for name, overrides in (("free", {}), ("limited", {"FFBMaxMassLoading": limit})):
+        params = parameters_for(MINIMAL, overrides)
+        with mimic_run(f"{MODULE}_{name}", MINIMAL, params) as run:
+            returncode, stdout, stderr, output_dir = run
+            assert_runs(returncode, stdout, stderr)
+            halos[name] = np.array(load_snapshot(output_dir, FFB_SNAPSHOT))
+    free, limited = halos["free"], halos["limited"]
+    where = f"snapshot {FFB_SNAPSHOT}"
+    for field in ("UniqueGalaxyID", "FFBRegime", "Vvir"):
+        assert np.array_equal(free[field], limited[field]), f"{where}: {field} differs"
+    ffb = free["FFBRegime"] == 1
+    expected = np.minimum(free["MassLoading"][ffb], np.float32(limit))
+    assert np.array_equal(limited["MassLoading"][ffb], expected), f"{where}: MassLoading"
+    above = int((free["MassLoading"][ffb] > limit).sum())
+    stars = {name: float(rows["StellarMass"][ffb].sum()) for name, rows in halos.items()}
+    ejected = {name: float(rows["EjectedGas"][ffb].sum()) for name, rows in halos.items()}
+    print(f"  {where}: {int(ffb.sum())} FFBRegime 1 rows, {above} with a loading above {limit}")
+    print(
+        f"  their stellar mass: {stars['free']:.6g} without, {stars['limited']:.6g} with the limit"
+    )
+    assert above > 0, f"witness: no FFBRegime 1 row with a loading above {limit} at {where}"
+    print(f"  their ejected gas: {ejected['free']:.6g} without, {ejected['limited']:.6g} with it")
+    assert ejected["limited"] > ejected["free"], "the energy a limited reheating leaves must eject"
+
+
 def main():
-    return run_test_suite([test_off_is_noop, test_on_writes_domain], f"{MODULE} Integration Tests")
+    return run_test_suite(
+        [test_off_is_noop, test_on_writes_domain, test_limit_holds_loading],
+        f"{MODULE} Integration Tests",
+    )
 
 
 if __name__ == "__main__":

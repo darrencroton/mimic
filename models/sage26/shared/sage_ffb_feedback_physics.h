@@ -15,6 +15,8 @@
  *   shared/sage_fire_feedback_physics.h;
  * - with a valid scaling, the loading capped by capped_eta_reheat, written to MassLoading as a
  *   float, and reheated = eta * stars; with an invalid one, MassLoading 0 and the reheated mass 0;
+ *   with the package's optional FFBMaxMassLoading the capped loading is first limited to it
+ *   (mimic_sage_limited_ffb_mass_loading), which is not in SAGE26;
  * - the stars capped at the cold gas the caller passes (the cold gas before the star-formation
  *   commit), with no balance of stars plus reheated mass against it: the burst is feedback-free,
  *   so the reheated mass does not limit the stars, and the caller clamps the reheated mass to the
@@ -48,7 +50,7 @@
  *
  * A double is NAN, and a flag -1, where the path does not form it. `fire` holds the FIRE locals
  * (the scaling, the loading and the ejection); its `redshift` and `scaling_valid` are set
- * on every call.
+ * on every call, and its `eta` is the loading used, after FFBMaxMassLoading where that is set.
  */
 struct MimicSageFfbFeedbackLocals {
   struct MimicSageFireLocals fire; /**< the FIRE locals: z, validity, scaling, eta, E_FB, E_lift */
@@ -63,6 +65,50 @@ struct MimicSageFfbFeedbackLocals {
 };
 
 /**
+ * @brief The mass loading of a feedback-free burst with FFBMaxMassLoading set
+ *
+ *   eta_used = min(eta, eta_limit)
+ *
+ * and eta_used takes eta's place everywhere in the burst's budget:
+ *
+ *   MassLoading = eta_used
+ *   reheated    = eta_used * stars
+ *   E_lift      = 0.5 * reheated * Vvir^2
+ *   E_FB        = 0.5 * coupling * stars_c * EtaSNcode * EnergySNcode
+ *   ejected     = max(0, E_FB - E_lift) / (0.5 * Vvir^2)
+ *
+ * - eta        cold gas reheated per mass of stars formed, after the supernova-energy cap of
+ *              mimic_sage_capped_eta_reheat [dimensionless]
+ * - eta_limit  FFBMaxMassLoading, finite and above 0 [dimensionless]
+ * - stars      the stars formed in the substep [1e10 Msun/h]
+ * - stars_c    those stars, at most the cold gas there is [1e10 Msun/h]
+ * - reheated   cold gas moved to the central's hot or CGM gas [1e10 Msun/h]
+ * - ejected    hot or CGM gas moved to the central's ejected gas [1e10 Msun/h]
+ * - Vvir       the forming galaxy's virial velocity [km/s]
+ * - coupling   the share of the supernova energy given to the gas, at most 2 [dimensionless]
+ * - EtaSNcode * EnergySNcode  the supernova energy per mass of stars [(km/s)^2]
+ * - E_FB, E_lift  the energy given to the gas, and the part lifting the reheated gas takes
+ *              [1e10 Msun/h (km/s)^2]
+ *
+ * E_FB does not depend on the loading, so the energy a limited reheating does not take is left to
+ * the ejection: ejected rises as reheated falls, and the two together use at most the larger of
+ * E_FB and the E_lift of the loading without the limit.
+ *
+ * An addition to the published model: SAGE26 has no such limit, and its Paper I (Bradley et al.
+ * 2026) does not say what supernovae do in a burst. In Li et al. (2024, equations 23 to 25) a burst
+ * blows out the inflow it does not turn into stars, entraining (1 - epsilon) / epsilon times the
+ * star formation rate in gas, 4 for epsilon = 0.2. Their epsilon is a fraction of the inflow;
+ * EnhancedSFEfficiency is an efficiency per dynamical time of the disk.
+ *
+ * @param eta        The burst's loading after the supernova-energy cap
+ * @param eta_limit  FFBMaxMassLoading
+ * @return eta_used
+ */
+static inline double mimic_sage_limited_ffb_mass_loading(const double eta, const double eta_limit) {
+  return (eta > eta_limit) ? eta_limit : eta;
+}
+
+/**
  * @brief SAGE26's compute_sn_feedback_ffb with SupernovaRecipeOn 1 and FIREmodeOn 1
  *
  * @param vvir                          The forming galaxy's own Vvir, as SAGE26's float
@@ -74,21 +120,22 @@ struct MimicSageFfbFeedbackLocals {
  * @param feedback_ejection_efficiency  FeedbackEjectionEfficiency
  * @param eta_sn_code                   SAGE26's EtaSNcode
  * @param energy_sn_code                SAGE26's EnergySNcode
+ * @param max_mass_loading              The package's FFBMaxMassLoading, or NULL for no limit
  * @param stars_inout                   In: the stars formed; out: the stars capped at cold_gas
  * @param reheated_out                  Out: the reheated mass
  * @param ejected_out                   Out: the ejected mass
- * @param mass_loading                  The galaxy's MassLoading: the capped loading with a valid
- *                                      scaling, 0 without one
+ * @param mass_loading                  The galaxy's MassLoading: the capped loading, limited
+ *                                      where max_mass_loading is given, with a valid scaling; 0
+ *                                      without one
  * @param locals                        Optional, may be NULL: receives the call's locals
  */
-static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double redshift,
-                                              const float cold_gas,
-                                              const double feedback_reheating_epsilon,
-                                              const double feedback_ejection_efficiency,
-                                              const double eta_sn_code, const double energy_sn_code,
-                                              double *stars_inout, double *reheated_out,
-                                              double *ejected_out, float *mass_loading,
-                                              struct MimicSageFfbFeedbackLocals *locals) {
+static inline void
+mimic_sage_ffb_sn_feedback(const float vvir, const double redshift, const float cold_gas,
+                           const double feedback_reheating_epsilon,
+                           const double feedback_ejection_efficiency, const double eta_sn_code,
+                           const double energy_sn_code, const double *max_mass_loading,
+                           double *stars_inout, double *reheated_out, double *ejected_out,
+                           float *mass_loading, struct MimicSageFfbFeedbackLocals *locals) {
   struct MimicSageFfbFeedbackLocals l;
   mimic_sage_fire_locals_init(&l.fire);
   l.stars_cap_binds = 0;
@@ -114,11 +161,15 @@ static inline void mimic_sage_ffb_sn_feedback(const float vvir, const double red
   l.fire.scaling_valid = fire_scaling_valid;
   l.fire.scaling = fire_scaling;
 
-  /* A valid scaling writes the capped loading and reheats eta * stars; an invalid one writes a
-   * zero loading and reheats nothing */
+  /* A valid scaling writes the capped loading, limited where a limit is given, and reheats
+   * eta * stars; an invalid one writes a zero loading and reheats nothing */
   if (fire_scaling_valid) {
-    const double eta_reheat = mimic_sage_capped_eta_reheat(
-        feedback_reheating_epsilon * fire_scaling, vvir, eta_sn_code, energy_sn_code, &l.fire);
+    double eta_reheat = mimic_sage_capped_eta_reheat(feedback_reheating_epsilon * fire_scaling,
+                                                     vvir, eta_sn_code, energy_sn_code, &l.fire);
+    if (max_mass_loading != NULL) {
+      eta_reheat = mimic_sage_limited_ffb_mass_loading(eta_reheat, *max_mass_loading);
+      l.fire.eta = eta_reheat;
+    }
     *mass_loading = (float)eta_reheat;
     reheated_mass = eta_reheat * stars;
   } else {

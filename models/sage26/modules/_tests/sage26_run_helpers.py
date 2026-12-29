@@ -41,11 +41,14 @@ from framework import (
 MODULES_DIR = Path(__file__).resolve().parents[1]
 # Parameters a module reads only when the run file carries them, which `parameters_for` leaves out.
 # Absent means: KarpovModeOn and H2DepletionMode, SAGE26's default 0, the only supported value;
-# PublishedRadioHeating, 0, SAGE26's radio-mode heating.
+# PublishedRadioHeating, 0, SAGE26's radio-mode heating; FFBMaxMassLoading, no limit on the mass
+# loading of a feedback-free burst, as in SAGE26 (no value stands for that: 0 is refused).
 # sage26_radio_mode_heating also declares CGMrecipeOn, which `parameters_for` then writes, but reads
 # it only with PublishedRadioHeating 1, and Mimic refuses a key no configured module reads: a test
 # pipeline that holds it needs another module that reads CGMrecipeOn
-OPTIONAL_PARAMETERS = frozenset({"KarpovModeOn", "H2DepletionMode", "PublishedRadioHeating"})
+OPTIONAL_PARAMETERS = frozenset(
+    {"KarpovModeOn", "H2DepletionMode", "PublishedRadioHeating", "FFBMaxMassLoading"}
+)
 # The run-file keys that set the substep count, which a run of the package's pipeline takes from
 # the package's run file
 TIMESTEP_KEYS = ("SubSteps", "TimestepScheme", "MinDynamicSubsteps", "MaxDynamicSubsteps")
