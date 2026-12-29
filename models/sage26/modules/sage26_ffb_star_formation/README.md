@@ -79,7 +79,7 @@ In turn, with `EnhancedStarFormationOn 1`, `sage26_determine_ffb_regime`'s `init
 
 - `EnhancedStarFormationOn`: required, 0 (nothing written) or 1 (FFB star formation, the run files' value); any other value is refused, naming it.
 - `EnhancedSFEfficiency`: the FFB star-formation efficiency per dynamical time; required, finite and within [0, 1]; the run files hold 0.2.
-- `FFBMaxMassLoading` (optional): the largest mass loading of a burst, dimensionless; absent, there is no such limit, as in SAGE26. It must be finite and above 0, and needs `EnhancedStarFormationOn 1`; `init()` refuses anything else, naming the parameter. No shipped run file sets it.
+- `FFBMaxMassLoading` (optional): the largest mass loading of a burst, dimensionless; absent, there is no such limit, as in SAGE26. It must be finite and above 0, and needs `EnhancedStarFormationOn 1`; `init()` refuses anything else, naming the parameter. No run file of this package sets it.
 - `FIREmodeOn`: required; at `EnhancedStarFormationOn 1` only 1 is accepted, since the fixed-efficiency FFB feedback is not supported; 0 is refused at initialisation.
 - `EnergySN` (1.0e51 erg in the run files) and `EtaSN` (5.0e-3): required, each finite and positive, or `init()` refuses the run naming the parameter and the value; they form `EnergySNcode` and `EtaSNcode` through `shared/sage_sf_feedback_physics.h`, as in `sage26_calculate_supernova_feedback` and `sage26_starburst_feedback`.
 - `CGMrecipeOn` (0 or 1): required; any other value is refused, naming the parameter and the value.

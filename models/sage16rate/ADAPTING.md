@@ -296,15 +296,15 @@ with open("models/sage16rate/input/sage16rate_mini-millennium.yaml") as f:
 shipped["input"] = {"first_file": 0, "last_file": 0}
 
 
-def write(name, substeps=None, reverse=False, **integration):
+def write(name, substeps=None, reverse=False, check_purity=False, **integration):
     run = copy.deepcopy(shipped)
     run["output"]["output_directory"] = f"output/checks/{name}"
     if substeps:
         run["SubSteps"] = substeps
     if reverse:
         run["modules"]["phases"]["flows"].reverse()
-    if integration:
-        run["modules"].setdefault("rate_integration", {}).update(integration)
+    settings = run["modules"].get("rate_integration") or {}  # an empty section reads as None
+    run["modules"]["rate_integration"] = {**settings, "check_purity": check_purity, **integration}
     with open(f"output/checks/{name}.yaml", "w") as f:
         yaml.safe_dump(run, f, sort_keys=False)
 
@@ -338,6 +338,7 @@ for name in sys.argv[1:]:
     before = (f"{run}.yaml", "mimic", f"{run}/model_000.hdf5")
     if (
         not os.path.exists(last_written)
+        or not os.path.exists(f"{run}.log")
         or "Mimic completed successfully" not in open(f"{run}.log").read()
         or any(os.path.getmtime(p) > os.path.getmtime(last_written) for p in before)
     ):

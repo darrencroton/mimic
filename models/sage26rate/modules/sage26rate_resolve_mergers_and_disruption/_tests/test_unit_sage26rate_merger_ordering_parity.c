@@ -15,7 +15,7 @@
  *     refuses a context without the core parameters before changing anything
  *   - test_cgm_disruption_to_passed_recipient: a disruption deposits the satellite's gas in the
  *     PASSED recipient's selected pair, chosen by that recipient's Regime, for an orphan whose
- * recipient is not the FoF central
+ *     recipient is not the FoF central
  */
 
 /* The merger tests configure units and cosmology in their own reset_config() */
