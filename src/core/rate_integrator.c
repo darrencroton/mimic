@@ -71,7 +71,7 @@ struct FluxKey {
 struct Scratch {
   double *x;             /* [n] accepted state at the current step start */
   double *trial;         /* [n] trial end state */
-  double *stage;         /* [n] stage state, or the attempt's per-entry error */
+  double *stage;         /* [n] stage state, the attempt's per-entry error, then its inflows */
   double *coef;          /* [m] coefficients of the latest law evaluation */
   double *phi[4];        /* [m] each: flux rates of stages 1 to 4, tau units */
   double *sum3;          /* [m] phi[0] + phi[1] + phi[2] */
@@ -146,7 +146,8 @@ struct Integration {
   int start_flux;        /* without one the largest-rate flux and its donor (or recipient) */
   int limit_entry;       /* the latest limiter, for the failure record (rate_integrator.h) */
   int limit_flux;
-  int num_blocks; /* implicit scheme: blocks, one per (row, total) with entries */
+  int over_tracer; /* the tracer whose rejection no accepted step has cured yet, or -1 */
+  int num_blocks;  /* implicit scheme: blocks, one per (row, total) with entries */
 };
 
 /** How one attempted step ended. */
@@ -590,6 +591,49 @@ static enum RateCause record_failure(struct Integration *in, enum RateCause caus
   failure->step = step;
   failure->detail = "";
   return cause;
+}
+
+/** The detail of a tracer_bound failure, by whether the tracer has sources of its own. */
+#define TRACER_BOUND_OWN_SOURCES                                                                   \
+  "the tracer has sources of its own (a source or slaved source into it), which can break the "    \
+  "bound in the exact solution"
+#define TRACER_BOUND_NO_SOURCES                                                                    \
+  "the tracer has no sources of its own: its only inflows are tracer moves"
+
+/** Tracer @p z's first source or slaved source in canonical order, or -1 when it has none. */
+static int first_own_source(const struct Integration *in, int z) {
+  const struct Scratch *s = &in->s;
+  for (int k = s->in_start[z]; k < s->in_start[z + 1]; k++) {
+    if (flux_is_external_source(&s->flux[s->in_list[k]])) {
+      return s->in_list[k];
+    }
+  }
+  return -1;
+}
+
+/** Record a tracer_bound failure: tracer @p z, its total, its first own source and the detail. */
+static enum RateCause record_tracer_failure(struct Integration *in, int z, double tau,
+                                            double step) {
+  const int own_source = first_own_source(in, z);
+  record_failure(in, RATE_CAUSE_TRACER_BOUND, z, own_source, tau, step);
+  in->outcome->failure.total = in->c->entries[z].total;
+  in->outcome->failure.detail =
+      (own_source >= 0) ? TRACER_BOUND_OWN_SOURCES : TRACER_BOUND_NO_SOURCES;
+  return RATE_CAUSE_TRACER_BOUND;
+}
+
+/**
+ * @brief   Record that no acceptable step was found: a budget or the minimum step ran out
+ *
+ * The cause is tracer_bound while a tracer's rejection stands uncured
+ * (in->over_tracer), otherwise @p cause, naming the latest limiter.
+ */
+static enum RateCause record_no_step(struct Integration *in, enum RateCause cause, double tau,
+                                     double step) {
+  if (in->over_tracer >= 0) {
+    return record_tracer_failure(in, in->over_tracer, tau, step);
+  }
+  return record_failure(in, cause, in->limit_entry, in->limit_flux, tau, step);
 }
 
 /** Report an attempt; an accepted one carries the declared fluxes' committed amounts. */
@@ -1067,8 +1111,8 @@ static enum AttemptResult attempt_step(struct Integration *in, double tau, doubl
  * closure tolerance's (L + 2) N_acc terms; the per-total sums are formed once at
  * segment end (sum_external_amounts()). Each declared flux's committed amount,
  * the number that moved (zero for a flux whose two ends are one entry), adds to
- * its segment amount. With tracers present, each entry's inflow amounts
- * accumulate the same way for the tracer bound's throughput.
+ * its segment amount. With tracers present, each entry's inflow over the step,
+ * which attempt() left in s.stage, accumulates for the tracer bound's throughput.
  */
 static void commit_step(struct Integration *in) {
   const struct RateComponent *c = in->c;
@@ -1090,11 +1134,7 @@ static void commit_step(struct Integration *in) {
   }
   if (in->num_tracers > 0) {
     for (int i = 0; i < c->num_entries; i++) {
-      double inflow = 0.0;
-      for (int k = s->in_start[i]; k < s->in_start[i + 1]; k++) {
-        inflow += s->amount[s->in_list[k]];
-      }
-      s->inflow_entry[i] += inflow;
+      s->inflow_entry[i] += s->stage[i];
     }
   }
   in->outcome->stats.accepted_steps++;
@@ -1132,7 +1172,7 @@ static void count_rejection(struct Integration *in, enum AttemptResult result) {
  *
  * The step is stretched by up to 10% to end at tau = 1 when the remainder is
  * within the cap, and a remainder shorter than two steps is otherwise split into
- * two equal steps. A failure names the latest limiter.
+ * two equal steps. record_no_step() names a failure.
  */
 static enum RateCause prepare_attempt(struct Integration *in, double tau, double cap, double *step,
                                       int64_t *attempts, int *last) {
@@ -1145,11 +1185,10 @@ static enum RateCause prepare_attempt(struct Integration *in, double tau, double
     *step = 0.5 * remaining;
   }
   if (!(*step >= MIN_STEP)) {
-    return record_failure(in, RATE_CAUSE_STEP_UNDERFLOW, in->limit_entry, in->limit_flux, tau,
-                          *step);
+    return record_no_step(in, RATE_CAUSE_STEP_UNDERFLOW, tau, *step);
   }
   if (*attempts >= in->settings->max_steps_per_segment) {
-    return record_failure(in, RATE_CAUSE_STEP_BUDGET, in->limit_entry, in->limit_flux, tau, *step);
+    return record_no_step(in, RATE_CAUSE_STEP_BUDGET, tau, *step);
   }
   (*attempts)++;
   return RATE_CAUSE_NONE;
@@ -1157,7 +1196,7 @@ static enum RateCause prepare_attempt(struct Integration *in, double tau, double
 
 /**
  * @brief   Count and report a rejected adaptive attempt
- * @return  RATE_CAUSE_REJECTION_BUDGET, naming the latest limiter, once
+ * @return  The cause record_no_step() gives an exhausted rejection budget once
  *          max_rejections_per_step consecutive attempts have been rejected
  */
 static enum RateCause reject_attempt(struct Integration *in, enum AttemptResult result, double tau,
@@ -1170,8 +1209,7 @@ static enum RateCause reject_attempt(struct Integration *in, enum AttemptResult 
                  norm, min_weight);
   (*consecutive_rejections)++;
   if (*consecutive_rejections >= in->settings->max_rejections_per_step) {
-    return record_failure(in, RATE_CAUSE_REJECTION_BUDGET, in->limit_entry, in->limit_flux, tau,
-                          step);
+    return record_no_step(in, RATE_CAUSE_REJECTION_BUDGET, tau, step);
   }
   return RATE_CAUSE_NONE;
 }
@@ -1685,18 +1723,81 @@ static double step_cap(const struct Integration *in) {
 }
 
 /**
+ * @brief   The first tracer, in entry order, above its parent by more than the tracer bound, or -1
+ *
+ * The bound of rate_integrator.h (Tracer bound) over the @p steps accepted steps
+ * from @p start to @p end, @p inflow being each entry's inflow amount over them.
+ */
+static int tracer_above_bound(const struct Integration *in, const double *start, const double *end,
+                              const double *inflow, int64_t steps) {
+  const struct RateComponent *c = in->c;
+  const double terms = (double)(in->outcome->max_terms_per_entry + 2) * (double)steps;
+  for (int z = 0; z < c->num_entries; z++) {
+    if (c->entries[z].kind != RATE_ENTRY_TRACER) {
+      continue;
+    }
+    const int p = c->entries[z].parent;
+    const double start_excess = fmax(0.0, start[z] - start[p]);
+    const double throughput = start[p] + inflow[p];
+    const double bound = start_excess + CLOSURE_FACTOR * terms * (throughput + start_excess);
+    if (!(end[z] - end[p] <= bound)) {
+      return z;
+    }
+  }
+  return -1;
+}
+
+/**
  * @brief   Attempt one step under the segment's scheme (attempt_step(), implicit_attempt())
  *
  * @p k_seen is the largest K_max met in an explicit attempt, and 0 under the
- * implicit scheme, whose positivity rejection then only halves the step.
+ * implicit scheme, whose positivity rejection then only halves the step. With
+ * tracers present, a step the scheme accepts leaves each entry's inflow over the
+ * step in s.stage, and an adaptive one that takes a tracer past the tracer bound
+ * is a positivity rejection instead, with @p norm and @p min_weight negative.
  */
 static enum AttemptResult attempt(struct Integration *in, double tau, double step, int adaptive,
                                   double *norm, double *min_weight, double *k_seen) {
+  struct Scratch *s = &in->s;
+  enum AttemptResult result;
   if (in->implicit) {
     *k_seen = 0.0;
-    return implicit_attempt(in, tau, step, adaptive, norm, min_weight);
+    result = implicit_attempt(in, tau, step, adaptive, norm, min_weight);
+  } else {
+    result = attempt_step(in, tau, step, adaptive, norm, min_weight, k_seen);
   }
-  return attempt_step(in, tau, step, adaptive, norm, min_weight, k_seen);
+  if (result != ATTEMPT_ACCEPTED) {
+    in->over_tracer = -1;
+    return result;
+  }
+  if (in->num_tracers == 0) {
+    return result;
+  }
+
+  for (int i = 0; i < in->c->num_entries; i++) {
+    double inflow = 0.0;
+    for (int k = s->in_start[i]; k < s->in_start[i + 1]; k++) {
+      inflow += s->amount[s->in_list[k]];
+    }
+    s->stage[i] = inflow;
+  }
+  const int above = adaptive ? tracer_above_bound(in, s->x, s->trial, s->stage, 1) : -1;
+  if (above >= 0) {
+    in->over_tracer = above;
+    in->limit_entry = above;
+    in->limit_flux = first_own_source(in, above);
+    *norm = -1.0;
+    *min_weight = -1.0;
+    return ATTEMPT_REJECTED_POSITIVITY;
+  }
+  if (in->over_tracer >= 0) {
+    const int z = in->over_tracer;
+    const int p = in->c->entries[z].parent;
+    if (s->trial[z] - s->trial[p] <= fmax(0.0, s->x[z] - s->x[p])) {
+      in->over_tracer = -1; /* cured: the step adds nothing to the excess */
+    }
+  }
+  return ATTEMPT_ACCEPTED;
 }
 
 /**
@@ -1930,53 +2031,6 @@ enum RateCause rate_check_closure(const struct RateClosureInput *input,
   return RATE_CAUSE_NONE;
 }
 
-/** The detail of a tracer_bound failure, by whether the tracer has sources of its own. */
-#define TRACER_BOUND_OWN_SOURCES                                                                   \
-  "the tracer has sources of its own (a source or slaved source into it), which can break the "    \
-  "bound in the exact solution"
-#define TRACER_BOUND_NO_SOURCES                                                                    \
-  "the tracer has no sources of its own: its only inflows are tracer moves"
-
-/**
- * @brief   The tracer bound at segment end (rate_integrator.h, Segment-end checks)
- *
- * For each tracer z of parent p, in entry order, with e0 = max(0, z - p) at the
- * segment start: z - p <= e0 + 8u (L + 2) N_acc (Theta_p + e0) at its end,
- * Theta_p being p's start content plus its accumulated inflow amounts. The
- * first failing tracer is named with its first source or slaved source in
- * canonical order, if it has one.
- */
-static enum RateCause check_tracer_bound(struct Integration *in, const double *start) {
-  const struct RateComponent *c = in->c;
-  const struct Scratch *s = &in->s;
-  const double terms =
-      (double)(in->outcome->max_terms_per_entry + 2) * (double)in->outcome->stats.accepted_steps;
-  for (int z = 0; z < c->num_entries; z++) {
-    if (c->entries[z].kind != RATE_ENTRY_TRACER) {
-      continue;
-    }
-    const int p = c->entries[z].parent;
-    const double start_excess = fmax(0.0, start[z] - start[p]);
-    const double throughput = start[p] + s->inflow_entry[p];
-    const double bound = start_excess + CLOSURE_FACTOR * terms * (throughput + start_excess);
-    if (s->x[z] - s->x[p] <= bound) {
-      continue;
-    }
-    int own_source = -1;
-    for (int k = s->in_start[z]; k < s->in_start[z + 1] && own_source < 0; k++) {
-      if (flux_is_external_source(&s->flux[s->in_list[k]])) {
-        own_source = s->in_list[k];
-      }
-    }
-    record_failure(in, RATE_CAUSE_TRACER_BOUND, z, own_source, 1.0, 0.0);
-    in->outcome->failure.total = c->entries[z].total;
-    in->outcome->failure.detail =
-        (own_source >= 0) ? TRACER_BOUND_OWN_SOURCES : TRACER_BOUND_NO_SOURCES;
-    return RATE_CAUSE_TRACER_BOUND;
-  }
-  return RATE_CAUSE_NONE;
-}
-
 /** True when some row has a positive Delta. */
 static int any_row_advances(const struct RateComponent *c) {
   for (int r = 0; r < c->num_rows; r++) {
@@ -2050,6 +2104,7 @@ enum RateCause rate_integrate_segment(const struct RateComponent *component,
       .k_start_flux = -1,
       .limit_entry = -1,
       .limit_flux = -1,
+      .over_tracer = -1,
   };
   layout_scratch(component, settings->scheme, move_capacity, dense_capacity, workspace, &in.s);
   outcome->max_terms_per_entry = build_flux_lists(&in);
@@ -2097,8 +2152,10 @@ enum RateCause rate_integrate_segment(const struct RateComponent *component,
   if (rate_check_closure(&closure, &outcome->failure) != RATE_CAUSE_NONE) {
     return RATE_CAUSE_LEDGER;
   }
-  if (check_tracer_bound(&in, state) != RATE_CAUSE_NONE) {
-    return RATE_CAUSE_TRACER_BOUND;
+  const int above =
+      tracer_above_bound(&in, state, in.s.x, in.s.inflow_entry, outcome->stats.accepted_steps);
+  if (above >= 0) {
+    return record_tracer_failure(&in, above, 1.0, 0.0);
   }
 
   memcpy(state, in.s.x, n * sizeof(double));
