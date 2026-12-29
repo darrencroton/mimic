@@ -61,9 +61,9 @@ Set `STORE` (see *The store* below) before calling it: an empty `--store` is a u
 **A built executable.** `run`, `adopt`, `benchmark`, `confirm`, `predict --confirm` and `plant run` start `./mimic -q <run file>` from the repository root, so `./mimic` must be built for the spec's model and simulation, with the simulation's tree files in place. The template's output format must be HDF5.
 
 ```bash
-make MODEL=sage16 SIMULATION=millennium                 # both specs/sage16-*calibration.yaml
+make MODEL=sage16 SIMULATION=millennium                 # the three specs/sage16-*calibration.yaml
 make MODEL=sage26 SIMULATION=mini-millennium            # specs/sage26-calibration.yaml
-make MODEL=sage26 SIMULATION=millennium                 # specs/sage26-millennium-calibration.yaml
+make MODEL=sage26 SIMULATION=millennium                 # specs/sage26-millennium- and sage26-corrected-calibration.yaml
 make MODEL=sham SIMULATION=micro-uchuu-horizontal       # specs/sham-calibration.yaml
 ```
 
@@ -292,17 +292,19 @@ design:
 store: /path/to/store
 ```
 
-The loader is strict: an unknown, missing, repeated or non-scalar key is refused, naming the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`), with exit 1. Scalars follow the YAML 1.2 core schema: only `true` and `false` are booleans, and `yes`, `on` or a date stay strings. Five specs are shipped under `specs/`:
+The loader is strict: an unknown, missing, repeated or non-scalar key is refused, naming the dotted key at fault (for example `statistics[0].target.conversion.x.h_power`), with exit 1. Scalars follow the YAML 1.2 core schema: only `true` and `false` are booleans, and `yes`, `on` or a date stay strings. Seven specs are shipped under `specs/`:
 
 | Spec | Model on simulation | Box | Searched | Design sets |
 |---|---|---|---|---|
 | `sage16-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` held at 10 | `design` 1280, `validation` 256, `pilot` 128, `design2` 1280, `validation2` 256 |
 | `sage16-substeps-calibration.yaml` | `sage16` on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
+| `sage16-corrected-calibration.yaml` | `sage16`, corrected, on `millennium` | files 0-7 of 0-511 | 12 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
 | `sage26-calibration.yaml` | `sage26` on `mini-millennium` | files 0-7, the whole box | 15 parameters; `SubSteps` held at 10 | `design` 64, `validation` 32 |
 | `sage26-millennium-calibration.yaml` | `sage26` on `millennium` | files 0-7 of 0-511 | 15 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
+| `sage26-corrected-calibration.yaml` | `sage26`, corrected, on `millennium` | files 0-7 of 0-511 | 15 parameters; `SubSteps` varied over `[1, 200]` (log) | `design` 2560, `validation` 512, `pilot` 128 |
 | `sham-calibration.yaml` | `sham` on `micro-uchuu-horizontal` | files 0-3, the whole box | 5 parameters; `SubSteps` held at 1 | `design` 32, `validation` 16 |
 
-`sage26-calibration.yaml` and `sham-calibration.yaml` are checks that the bench works on other packages; each says in its header that no result from it is quoted. The spec that calibrates `sage26` is `sage26-millennium-calibration.yaml`.
+`sage26-calibration.yaml` and `sham-calibration.yaml` are checks that the bench works on other packages; each says in its header that no result from it is quoted. The specs that calibrate `sage26` are `sage26-millennium-calibration.yaml` and, for the corrected model, `sage26-corrected-calibration.yaml`.
 
 The fits, check and plant rule shipped for each calibration, all under `specs/`:
 
@@ -311,6 +313,8 @@ The fits, check and plant rule shipped for each calibration, all under `specs/`:
 | `sage16-calibration.yaml` | `sage16-fit-core.yaml` | `sage16-fit-driver.yaml` | `sage16-check-heldback.yaml` | `sage16-plant-rule.yaml` |
 | `sage16-substeps-calibration.yaml` | `sage16-fit-core.yaml` | `sage16-fit-driver.yaml` | `sage16-check-heldback.yaml` | `sage16-substeps-plant-rule.yaml` |
 | `sage26-millennium-calibration.yaml` | `sage26-millennium-fit-core.yaml` | `sage26-millennium-fit-driver.yaml` | `sage26-millennium-check-heldback.yaml` | `sage26-millennium-plant-rule.yaml` |
+| `sage16-corrected-calibration.yaml` | `sage16-fit-core.yaml` | `sage16-fit-driver.yaml` | `sage16-check-heldback.yaml` | none shipped |
+| `sage26-corrected-calibration.yaml` | `sage26-millennium-fit-core.yaml` | `sage26-millennium-fit-driver.yaml` | `sage26-millennium-check-heldback.yaml` | none shipped |
 
 A model's discrepancies are its own: the `sage26-millennium-` fits and check are the `sage16` ones in everything but their names and `sigma_disc` values, so the two models are judged alike, each with its own floor. The two checks of the bench have one fit each, `sage26-fit-core.yaml` and `sham-fit.yaml`; `sage26-fit-core.yaml` carries `sage16`'s discrepancy and is not a fit for calibrating `sage26`.
 
@@ -330,6 +334,10 @@ A model's discrepancies are its own: the `sage26-millennium-` fits and check are
 - Its plant rule is `sage16-substeps-plant-rule.yaml`, which plants one point at 1 substep and one at 200 (`points.numerics`); `sage16-plant-rule.yaml` declares none and is refused against this spec. The range rule has the same domain, distances and other bounds, but judges containment at 0.9974, since every searched parameter must pass at both points; its comment gives the chances.
 
 **The `sage26` spec for calibration.** `sage26-millennium-calibration.yaml` runs `sage26` on Millennium tree files 0-7 with the statistics, box, `SubSteps` range and design set sizes of the `sage16` range spec, a null `store:`, the package's 15 searched parameters and its other 17 template parameters as switches. Its template, `specs/templates/sage26_millennium-fixed.yaml`, is the package's `sage26_millennium.yaml` with `TimestepScheme: fixed` in place of the dynamic scheme and its two clamps, so the shipped `sage26` configuration does not lie on the spec's axis. Its fits are `sage26-millennium-fit-core.yaml` and `sage26-millennium-fit-driver.yaml`, its check `sage26-millennium-check-heldback.yaml` and its plant rule `sage26-millennium-plant-rule.yaml`. Their model discrepancies include a partial-box offset measured for `sage26` at `SubSteps` 10 and carried unchanged over the range; at z = 2.25 and for the black hole-bulge relation that offset was not resolved above the counting noise and is entered as 0, which does not show that the two boxes agree. The spec is used as the `sage16` range spec is, above, with these files in place of the `sage16` ones.
+
+**The corrected models.** `sage16-corrected-calibration.yaml` and `sage26-corrected-calibration.yaml` calibrate `sage16` and `sage26` with optional corrections switched on. Both packages have the parameter `PublishedRadioHeating`: at 1 the radio-mode heating radius follows the published equations (Croton et al. 2016, equations 16 to 20), measuring the heating against the full cooling and not against the cooling already reduced by the radius, and in `sage26` (SAGE26 Paper I, equations 19, 20 and 23) reducing the radiative cooling only, so that the cold streams flow whatever the heating. `sage26` is also run with `FFBMaxMassLoading: 4.0`, a limit on the supernova mass loading of a feedback-free burst. That limit is an addition to the published model, not a correction of it; its source is Li et al. (2024, equations 23 to 25). The package READMEs ([`sage16`](../../models/sage16/README.md), [`sage26`](../../models/sage26/README.md)) give the equations.
+
+Each spec is its original (the `sage16` range spec, and `sage26-millennium-calibration.yaml`) with three differences: its template (`specs/templates/sage16_millennium-corrected.yaml` or `sage26_millennium-corrected.yaml`), the new parameters among `switches`, and the range of `RadioModeEfficiency`, which runs on a log scale from the package's lower end to five times its upper end: 0.0016 to 2.0 for `sage16` and 0.001168 to 1.46 for `sage26`. Under sustained heating the same efficiency suppresses less cooling when the heating is measured against the full cooling. The original specs' fits and checks load against the new ones with the identities they have against the originals. Their model discrepancies include a partial-box offset measured without these parameters, carried unchanged. The parameters are read at run time, so the executable is the one the original spec uses; each template is a different run file, so each spec needs a store of its own.
 
 Near the top of the range a `sage26` run overruns the default limit of 900 s, and a run on the whole Millennium box (`confirm`) does so at 10 substeps already. Every command that starts Mimic runs takes `--timeout-s`. Give the pilot a generous one, then size the rest from its run times: `run` for the design, the held-out set and every wave, `adopt`, `confirm`, `predict --confirm`, `benchmark` and `plant run`, whose rule plants a point at 200 substeps and which passes its limit to the benchmark it runs. For example, on the development machine the shipped point took about 1,420 s at 200 substeps, and the longest of the 128 pilot runs, at eight workers, about 1,580 s; whole-box runs at 10 substeps, three at once, took just under 2 hours each.
 
