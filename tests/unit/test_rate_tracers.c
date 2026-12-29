@@ -15,8 +15,10 @@
  * canonical order of the derived tracer moves, and the refusal of a slaved
  * chain. Under both schemes: a step that takes a tracer past its parent is
  * retried, a law that takes it past fails tracer_bound where it crosses, and
- * steps that add nothing to a start excess pass; and a failure that a tracer's
- * rejection does not cause keeps its own cause.
+ * steps that add nothing to a start excess pass; fixed steps are checked at the
+ * segment's end; a step's allowance counts the parent's inflow; an excess carried
+ * into an empty recipient is held to one step's rounding; and a failure that a
+ * tracer's rejection does not cause keeps its own cause.
  *
  * Every expected value comes from a closed form written in this file, never
  * from the integrator; L, in tol_F, is a literal counted here for each
@@ -998,7 +1000,7 @@ static int late_growth_law(const struct Probe *probe, double tau, const double *
 }
 
 /**
- * @test    A tracer that passes its parent within the segment and falls back fails adaptive steps
+ * @test    A tracer past its parent where a step ends fails adaptive steps, though it falls back
  *
  * z = 0.99 + 0.05 tau against p = 1 + 0.06 tau^3: z passes p before tau = 1/4,
  * and ends at 1.04 below 1.06. Expected: tracer_bound before tau = 1/4 under each
@@ -1040,12 +1042,12 @@ static int late_drain_law(const struct Probe *probe, double tau, const double *x
 }
 
 /**
- * Fluxes 0 to 2: a source of 1.5e-7 into the tracer at tau < 0.001 only, a sink
+ * Fluxes 0 to 2: the constant source into the tracer, at tau < 0.001 only, a sink
  * at 1 / x on entry 2, which empties it, and the constant sink of entry 3.
  */
 static int early_source_law(const struct Probe *probe, double tau, const double *x, double *k) {
   (void)probe;
-  k[0] = (tau < 0.001) ? 1.5e-7 : 0.0;
+  k[0] = (tau < 0.001) ? k[0] : 0.0;
   k[1] = 1.0 / x[2];
   return 0;
 }
@@ -1063,9 +1065,11 @@ static int early_source_law(const struct Probe *probe, double tau, const double 
  * the tracer and its source. (c) A trace parent of 1e-7 whose tracer starts at
  * 0.99 of it with a source that only a step's first stage sees, beside a
  * reservoir of 0.6 that a sink at 1 / x empties at tau = 0.6 and a trace
- * reservoir drained at 18, which caps the first step at 0.1. The tracer's
- * rejections are cured by shorter steps. Expected, with the rejection budget
- * out of the way: step_underflow near tau = 0.6, naming the emptied reservoir and its sink.
+ * reservoir drained at 18, which caps the first step at 0.1. Expected, with the
+ * rejection budget out of the way: without the source the first attempt is
+ * accepted, with it the first is rejected and the second, half as long, accepted;
+ * then step_underflow near tau = 0.6, naming the emptied reservoir and its sink.
+ * Only (b) isolates the cure: in (c) the emptied reservoir's own rejections follow it.
  */
 static int test_other_failures_keep_their_cause(void) {
   struct System system;
@@ -1103,25 +1107,31 @@ static int test_other_failures_keep_their_cause(void) {
   TEST_ASSERT(failure->entry == crossing.tracer && failure->flux == crossing.source,
               "the failure does not name the latest limiter");
 
-  one_row_system(&system, 1.0, 2);
-  const int parent = add_reservoir(&system, 0, 1e-7);
-  const int tracer = add_tracer(&system, 1, parent, 0.99e-7);
-  const int emptied = add_reservoir(&system, 0, 0.6);
-  const int cap = add_reservoir(&system, 0, 1e-9);
-  add_flux(&system, RATE_FLUX_SOURCE, RATE_END_EXTERNAL, tracer, 0, -1, 0.0);
-  const int sink = add_flux(&system, RATE_FLUX_SINK, emptied, RATE_END_EXTERNAL, 1, -1, 0.0);
-  add_flux(&system, RATE_FLUX_SINK, cap, RATE_END_EXTERNAL, 2, -1, 18.0);
+  int emptied = -1;
+  int sink = -1;
   settings = scheme_settings(RATE_SCHEME_EXPLICIT);
   settings.max_rejections_per_step = 1000;
-  attach_log(&settings, &log, &system);
-  struct Probe early_source = law_probe(early_source_law);
-  TEST_ASSERT(run_segment(&system, &early_source, &settings, &run) == 0, "workspace too small");
-  const int first_rejected = !log.accepted[0] && log.error_norm[0] < 0.0;
-  printf("  underflow after a cured rejection: cause %s, tau %.6f, entry %d, flux %d, first "
-         "attempt of %.2g %s\n",
-         rate_cause_name(run.cause), failure->tau, failure->entry, failure->flux, log.step[0],
-         first_rejected ? "a positivity rejection" : "not a positivity rejection");
-  TEST_ASSERT(first_rejected, "the first step was not a tracer's rejection");
+  for (int with_source = 0; with_source < 2; with_source++) {
+    one_row_system(&system, 1.0, 2);
+    const int parent = add_reservoir(&system, 0, 1e-7);
+    const int tracer = add_tracer(&system, 1, parent, 0.99e-7);
+    emptied = add_reservoir(&system, 0, 0.6);
+    const int cap = add_reservoir(&system, 0, 1e-9);
+    add_flux(&system, RATE_FLUX_SOURCE, RATE_END_EXTERNAL, tracer, 0, -1, with_source ? 1e-7 : 0.0);
+    sink = add_flux(&system, RATE_FLUX_SINK, emptied, RATE_END_EXTERNAL, 1, -1, 0.0);
+    add_flux(&system, RATE_FLUX_SINK, cap, RATE_END_EXTERNAL, 2, -1, 18.0);
+    attach_log(&settings, &log, &system);
+    struct Probe early_source = law_probe(early_source_law);
+    TEST_ASSERT(run_segment(&system, &early_source, &settings, &run) == 0, "workspace too small");
+    printf("  underflow, %s: cause %s, tau %.6f, entry %d, flux %d, first attempt of %.2g %s, "
+           "second of %.2g %s\n",
+           with_source ? "with the source" : "without the source", rate_cause_name(run.cause),
+           failure->tau, failure->entry, failure->flux, log.step[0],
+           log.accepted[0] ? "accepted" : "rejected", log.step[1],
+           log.accepted[1] ? "accepted" : "rejected");
+    TEST_ASSERT(log.accepted[0] == !with_source, "the source does not decide the first attempt");
+    TEST_ASSERT(log.accepted[1], "the second attempt was not accepted");
+  }
   TEST_ASSERT(run.cause == RATE_CAUSE_STEP_UNDERFLOW,
               "an underflow after a cured rejection lost its cause");
   TEST_ASSERT(failure->entry == emptied && failure->flux == sink && failure->total == -1,
@@ -1166,6 +1176,121 @@ static int test_start_excess_is_no_rejection(void) {
   return 0;
 }
 
+/**
+ * @test    The segment's end is held to the bound under fixed steps
+ *
+ * The crossing problem at a rate of 0.02, Delta = 1, ends at 1.01. Expected with
+ * 16 fixed steps, under each scheme: 16 accepted steps, then tracer_bound at tau
+ * = 1 with step 0, naming the tracer, its row, its total, its source and the
+ * detail, and the state untouched.
+ */
+static int test_fixed_steps_fail_at_segment_end(void) {
+  for (int j = 0; j < 2; j++) {
+    struct System system;
+    const struct Crossing crossing = build_crossing(&system, 1.0, 0.99, 0.02);
+    double before[MAX_ENTRIES];
+    memcpy(before, system.state, sizeof(before));
+    struct RateIntegratorSettings settings = scheme_settings(schemes[j]);
+    settings.fixed_steps = 16;
+    static struct Run run;
+    TEST_ASSERT(run_segment(&system, NULL, &settings, &run) == 0, "workspace too small");
+    const struct RateFailure *failure = &run.outcome.failure;
+    printf("  16 fixed steps, %s: cause %s, tau %g, step %g, entry %d, flux %d, total %d\n",
+           scheme_names[j], rate_cause_name(run.cause), failure->tau, failure->step, failure->entry,
+           failure->flux, failure->total);
+    TEST_ASSERT(run.cause == RATE_CAUSE_TRACER_BOUND, "a segment that ends past the bound passed");
+    TEST_ASSERT(run.outcome.stats.accepted_steps == 16 && failure->tau == 1.0 &&
+                    failure->step == 0.0,
+                "the failure is not at the segment's end");
+    TEST_ASSERT(failure->entry == crossing.tracer && failure->flux == crossing.source &&
+                    failure->row == 0 && failure->total == 1,
+                "the failure does not name the tracer, its row, its total and its source");
+    TEST_ASSERT(strstr(failure->detail, "has sources of its own") != NULL,
+                "the detail does not say the tracer has sources of its own");
+    TEST_ASSERT(memcmp(before, system.state, sizeof(before)) == 0,
+                "a tracer_bound failure changed the caller's state");
+  }
+  return 0;
+}
+
+/**
+ * @test    A step's allowance counts the parent's inflow
+ *
+ * An empty parent and tracer, Delta = 1, with sources of 1 and 1 + 2^-50: the
+ * tracer ends 8u above a parent whose only throughput is the step's inflow.
+ * Expected, under each scheme: success in one step without a rejection.
+ */
+static int test_parent_inflow_counts_in_the_bound(void) {
+  for (int j = 0; j < 2; j++) {
+    struct System system;
+    one_row_system(&system, 1.0, 2);
+    const int parent = add_reservoir(&system, 0, 0.0);
+    const int tracer = add_tracer(&system, 1, parent, 0.0);
+    add_flux(&system, RATE_FLUX_SOURCE, RATE_END_EXTERNAL, parent, 0, -1, 1.0);
+    add_flux(&system, RATE_FLUX_SOURCE, RATE_END_EXTERNAL, tracer, 1, -1, 1.0 + 0x1p-50);
+    const struct RateIntegratorSettings settings = scheme_settings(schemes[j]);
+    static struct Run run;
+    TEST_ASSERT(run_segment(&system, NULL, &settings, &run) == 0, "workspace too small");
+    const struct RateStepStats *stats = &run.outcome.stats;
+    printf("  parent inflow, %s: cause %s, z - p = %.3g, %lld accepted, %lld rejected\n",
+           scheme_names[j], rate_cause_name(run.cause), system.state[tracer] - system.state[parent],
+           (long long)stats->accepted_steps, (long long)stats->rejected_steps);
+    TEST_ASSERT(run.cause == RATE_CAUSE_NONE, "an excess within the inflow's rounding failed");
+    TEST_ASSERT(system.state[tracer] > system.state[parent], "the tracer does not end above p");
+    TEST_ASSERT(stats->accepted_steps == 1 && stats->rejected_steps == 0,
+                "the segment did not take one step without a rejection");
+  }
+  return 0;
+}
+
+/**
+ * @test    An excess a tracer move carries into an empty recipient is held to one step's rounding
+ *
+ * A = 1 with a tracer of 1 + e, B = 0 with a tracer of 0, one transfer A to B,
+ * Delta = 1. The move adds e times the moved amount to B's excess and the step's
+ * allowance is 8u (L + 2) times that amount, L = 1 (explicit) or 4 (implicit, the
+ * row's entries), so the step's length does not matter. Rates 0.5, 3 and 10, under each
+ * scheme. Expected: success with e = 16u, and with e = 64u tracer_bound at tau =
+ * 0, naming B's tracer and its total, no flux, and the detail.
+ */
+static int test_excess_carried_into_empty_recipient(void) {
+  static const double excesses[2] = {16.0, 64.0};
+  static const double rates[3] = {0.5, 3.0, 10.0};
+  for (int j = 0; j < 2; j++) {
+    const struct RateIntegratorSettings settings = scheme_settings(schemes[j]);
+    for (int c = 0; c < 6; c++) {
+      const double excess = excesses[c / 3];
+      const double rate = rates[c % 3];
+      struct System system;
+      one_row_system(&system, 1.0, 2);
+      const int donor = add_reservoir(&system, 0, 1.0);
+      const int recipient = add_reservoir(&system, 0, 0.0);
+      add_tracer(&system, 1, donor, 1.0 + excess * UNIT_ROUNDOFF);
+      const int carried = add_tracer(&system, 1, recipient, 0.0);
+      add_flux(&system, RATE_FLUX_INTERNAL, donor, recipient, 0, -1, rate);
+      static struct Run run;
+      TEST_ASSERT(run_segment(&system, NULL, &settings, &run) == 0, "workspace too small");
+      const struct RateFailure *failure = &run.outcome.failure;
+      printf("  donor excess %.0fu, rate %.1f, %s: cause %s, tau %g, entry %d, flux %d, %lld "
+             "accepted, %lld rejected\n",
+             excess, rate, scheme_names[j], rate_cause_name(run.cause), failure->tau,
+             failure->entry, failure->flux, (long long)run.outcome.stats.accepted_steps,
+             (long long)run.outcome.stats.rejected_steps);
+      if (c < 3) {
+        TEST_ASSERT(run.cause == RATE_CAUSE_NONE, "an excess within a step's rounding failed");
+        continue;
+      }
+      TEST_ASSERT(run.cause == RATE_CAUSE_TRACER_BOUND && failure->tau == 0.0,
+                  "an excess beyond a step's rounding did not fail tracer_bound at tau 0");
+      TEST_ASSERT(failure->entry == carried && failure->flux == -1 && failure->total == 1,
+                  "the failure does not name the recipient's tracer alone");
+      TEST_ASSERT(strstr(failure->detail, "has no sources of its own") != NULL,
+                  "the detail does not say the tracer has no sources of its own");
+    }
+  }
+  return 0;
+}
+
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -1196,6 +1321,9 @@ int main(void) {
   TEST_RUN(test_crossing_that_falls_back);
   TEST_RUN(test_other_failures_keep_their_cause);
   TEST_RUN(test_start_excess_is_no_rejection);
+  TEST_RUN(test_fixed_steps_fail_at_segment_end);
+  TEST_RUN(test_parent_inflow_counts_in_the_bound);
+  TEST_RUN(test_excess_carried_into_empty_recipient);
 
   TEST_SUMMARY();
   return TEST_RESULT();
