@@ -62,12 +62,13 @@ On writes its domain (the observable list), with EnhancedStarFormationOn 1:
     masses) are locals of the call and never output.
 
 Limit is On with FFBMaxMassLoading 4: at snapshot 16 the FFBRegime 1 rows whose loading is above 4
-in On hold MassLoading exactly 4, the others the loading they have in On, and the ejected gas of
-those rows is larger in total than in On, since the supernova energy a limited reheating leaves goes
-to the ejection. A row's loading depends only on its Vvir and the redshift, which the limit cannot
-change, so the two runs' rows are compared one to one. The stellar mass of the bursts is printed and
-not asserted: the limit leaves a burst more cold gas but ejects the gas that would have cooled onto
-it, so the sign of the change depends on the pipeline and the number of substeps.
+in On hold MassLoading exactly 4 and the others the loading they have in On, and the ejected gas of
+all FFBRegime 1 rows is larger in total than in On, since the supernova energy a limited reheating
+leaves can go to the ejection. A row's loading depends only on its Vvir and the redshift, which the
+limit cannot change, so the two runs' rows are compared one to one. The stellar mass of the bursts
+is printed and not asserted: the limit leaves a burst more cold gas but can eject more of the gas
+that would have cooled onto it, so the sign of the change depends on the pipeline and the number of
+substeps.
 
 Runs: the file launches five, two of them of On (Off with the module, Off without it, On, and for
 Limit On and On with FFBMaxMassLoading 4).
@@ -271,7 +272,7 @@ def test_limit_holds_loading():
     )
     assert above > 0, f"witness: no FFBRegime 1 row with a loading above {limit} at {where}"
     print(f"  their ejected gas: {ejected['free']:.6g} without, {ejected['limited']:.6g} with it")
-    assert ejected["limited"] > ejected["free"], "the energy a limited reheating leaves must eject"
+    assert ejected["limited"] > ejected["free"], "the bursts must eject more in total"
 
 
 def main():

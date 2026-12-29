@@ -1401,15 +1401,22 @@ int test_loading_limit(void) {
 
 /**
  * @test    test_stars_per_gas_consumed
- * @brief   Of the cold gas a burst's substep removes, the fraction that has formed stars is
+ * @brief   The stars a burst's substep forms per unit of cold gas it removes are
  *          max(x, 1 / (1 - RecycleFraction + eta)), x = EnhancedSFEfficiency * dt / tdyn
  *
- * While the reheating empties the cold gas the fraction is x, set by the substep's length; once a
- * substep leaves cold gas it is the loading's. The limit moves both the point and the floor.
+ * The stars are counted as formed, before RecycleFraction of them returns to the cold gas, so with
+ * a loading below RecycleFraction the ratio exceeds 1. While the reheating empties the cold gas the
+ * ratio is x, set by the substep's length; once a substep leaves cold gas it is the loading's. The
+ * limit moves both the point and the floor. The tolerance is that of the two float stores of
+ * ColdGas, from 1.
  */
 int test_stars_per_gas_consumed(void) {
   static const double x_values[] = {0.01, 0.05, 0.15, 0.3, 0.8};
-  for (int with_limit = 0; with_limit < 2; with_limit++) {
+  static const struct {
+    const char *limit;
+    int emptied; /* how many of the substeps leave no cold gas */
+  } runs[] = {{NULL, 3}, {"4", 2}, {"0.1", 0}};
+  for (size_t r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
     int emptied = 0;
     for (size_t k = 0; k < sizeof(x_values) / sizeof(x_values[0]); k++) {
       const double x = x_values[k];
@@ -1420,18 +1427,22 @@ int test_stars_per_gas_consumed(void) {
       row.dT = TEST_NUM_SUBSTEPS * x * 1.2 / 0.2;
       make_row(&central, &cgal, 0, 200.0);
       cgal.FFBRegime = 0;
-      TEST_ASSERT(run_limited(with_limit ? "4" : NULL, &row, &central, &got, &got_central),
+      TEST_ASSERT(run_limited(runs[r].limit, &row, &central, &got, &got_central),
                   "the transaction runs");
       const struct tx in = tx_for(&row, central.Mvir, 1, 0.0);
-      const double eta = with_limit ? 4.0 : loading_of(100.0, &in);
-      const double fraction = observed.stars_formed / (1.0 - (double)got.ColdGas);
+      const double eta =
+          runs[r].limit != NULL ? strtod(runs[r].limit, NULL) : loading_of(100.0, &in);
+      const double removed = 1.0 - (double)got.ColdGas;
+      const double ratio = observed.stars_formed / removed;
       const double expected = fmax(x, 1.0 / (1.0 - TEST_RECYCLE + eta));
       printf("\n  loading %.3f, x %.2f: stars / cold gas removed %.5f (expected %.5f)", eta, x,
-             fraction, expected);
-      TEST_ASSERT(fabs(fraction - expected) < 1.0e-5 * expected, "the closed form");
+             ratio, expected);
+      TEST_ASSERT(fabs(ratio - expected) < 1.2e-7 / removed * expected, "the closed form");
+      TEST_ASSERT(eta > TEST_RECYCLE || ratio > 1.49,
+                  "above 1 with a loading below RecycleFraction");
       emptied += same_f32(got.ColdGas, 0.0f);
     }
-    TEST_ASSERT(emptied == (with_limit ? 2 : 3), "the substeps that empty the cold gas");
+    TEST_ASSERT(emptied == runs[r].emptied, "the substeps that empty the cold gas");
   }
   return TEST_PASS;
 }
@@ -1568,7 +1579,7 @@ int test_chain_leaves_trigger(void) {
  * @brief   The by-galaxy chain on a row outside the burst regime is byte-identical, row and
  *          central, with FFBMaxMassLoading absent and at 4
  *
- * The row's ordinary loading, near 9.3 at 80 km/s, is above the limit, so a limit applied outside a
+ * The row's ordinary loading, near 9.6 at 80 km/s, is above the limit, so a limit applied outside a
  * burst would show; the same row in the burst regime does change with it.
  */
 int test_limit_outside_burst(void) {

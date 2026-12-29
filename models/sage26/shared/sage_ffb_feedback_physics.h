@@ -91,8 +91,10 @@ struct MimicSageFfbFeedbackLocals {
  *              [1e10 Msun/h (km/s)^2]
  *
  * E_FB does not depend on the loading, so the energy a limited reheating does not take is left to
- * the ejection: ejected rises as reheated falls, and the two together use at most the larger of
- * E_FB and the E_lift of the loading without the limit.
+ * the ejection. That can raise the ejected mass; it does not where E_FB is still at most E_lift, so
+ * that ejected stays at its floor of 0, or where the gas available limits the ejection when it is
+ * committed. The two together use at most the larger of E_FB and the E_lift of the loading without
+ * the limit.
  *
  * An addition to the published model: SAGE26 has no such limit, and its Paper I (Bradley et al.
  * 2026) does not say what supernovae do in a burst. In Li et al. (2024, equations 23 to 25) a burst
