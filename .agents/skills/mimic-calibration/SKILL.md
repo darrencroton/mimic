@@ -95,14 +95,16 @@ The box and the snapshot union are in the run key, so pilot runs at another box 
 
 `sigma_disc`, per statistic in the fit and in its output space (dex for the built-in kinds), is the error granted to the model itself. At zero, a numerical artefact larger than the observational error can empty a region alone. Set a floor from measurements made before the region it decides: the substep residual (for a study whose axis is not the time step) and the partial-box offset at matched pilot points, by running the pilot set under a second spec, with its own store, that differs only in `box` or only in `substeps: {fixed: N}` (the rows then match; fix SubSteps in both, since a range adds a design dimension); and scatter between surveys in a compilation that the table's errors do not already include. A floor for a study of a numerics axis must not be built from the variation along that axis: it would absorb the signal the study measures, so take it from another source (the partial-box offset, survey scatter). Do not count again what the bench counts separately: the observational error and each run's own counting noise. Write its source and number in a comment beside it. The shipped fit and check definitions for calibration carry floors measured this way, each with its sources, values and rule in a comment beside it.
 
-**A floor belongs to the model it was measured for.** Do not judge one model with another's file:
+**A floor belongs to the model it was measured for.** Do not judge one model with another's file, except as the two rate specs do (below):
 
 | Model | Files that carry its floors | Used with |
 |---|---|---|
 | `sage16` | `sage16-fit-core.yaml`, `sage16-fit-driver.yaml`, `sage16-check-heldback.yaml` | `sage16-calibration.yaml`, `sage16-substeps-calibration.yaml` |
 | `sage26` | `sage26-millennium-fit-core.yaml`, `sage26-millennium-fit-driver.yaml`, `sage26-millennium-check-heldback.yaml` | `sage26-millennium-calibration.yaml` |
 
-- The partial-box offset is the model's own and was measured at 10 substeps; survey scatter and the cosmology residual come from the tables and the simulation, so the two models share them. For a new model, measure the offset and carry the others over where the tables, bins and simulation are the same.
+The exception is the two rate specs. `sage16rate-calibration.yaml` borrows the `sage16` files and `sage26rate-calibration.yaml` the `sage26-millennium-` files, and no floor of their own is shipped. The partial-box offset in those files was measured for the stepped parent and not for the rate model; a user who wants a rate model's own must measure it.
+
+- The partial-box offset is the model's own and was measured at 10 substeps; survey scatter and the cosmology residual come from the tables and the simulation, so the two models share them. For a new model (the two rate specs, which borrow their parents' offsets, aside), measure the offset and carry the others over where the tables, bins and simulation are the same.
 - An offset entered as 0 was not resolved above the counting noise; it is not evidence that the boxes agree. `sage26`'s floor for the z = 2.25 mass function is about half `sage16`'s for this reason, so compare the two models there by their differences from the table in dex, not by a pass or a standardised residual, both of which the floor sets.
 - Not precedents, both being checks of the bench: `sage26-fit-core.yaml`, which carries `sage16`'s floor, and the 0 of `sham-fit.yaml`.
 
