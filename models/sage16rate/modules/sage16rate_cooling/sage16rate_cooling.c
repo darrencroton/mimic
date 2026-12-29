@@ -183,12 +183,13 @@ struct CoolingLaw sage16rate_cooling_law(const struct Halo *halo,
                            (RADIATIVE_EFFICIENCY * LIGHT_SPEED_SQUARED);
   const double A = fmin(bondi, eddington);
 
-  if (b * A >= C) {
+  if (A > 0.0 && A >= C / b) { /* C / b can underflow to 0, which is no limit without accretion */
     /* The third limit: A is C / b, which over Hot is c / b, and s is rcool */
     return (struct CoolingLaw){.cooling = 0.0, .accretion = c / b, .heating_radius = rcool};
   }
 
-  /* The cooling that the larger of the two radii leaves. For s, 1 - s / rcool is 1 - b A / C. */
+  /* The cooling that the larger of the two radii leaves. For s, 1 - s / rcool is 1 - b A / C.
+   * A is below C / b here, so b * A does not round above C, nor s above rcool. */
   const double s = rcool * (b * A / C);
   const double cooling =
       Rheat > s ? c * fmax(0.0, 1.0 - Rheat / rcool) : fmax(0.0, c - b * A / hot);

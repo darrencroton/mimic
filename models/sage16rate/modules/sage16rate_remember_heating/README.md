@@ -7,7 +7,7 @@ Keeps the heating radius of the radio mode, inside which past and present heatin
 
 `s`, in Mpc/h, is the radius that the present heating supports: `rcool` is the cooling radius, `A` the accretion rate of the black hole, `b` the mass kept from cooling per mass accreted, and `C` the rate at which the hot gas would cool without heating (Croton et al. 2016, equations 18 to 20). It comes from the function that [`sage16rate_cooling`](../sage16rate_cooling/README.md) itself uses, at the state the galaxy is in. That law reads `Rheat` and holds the cooling back by it.
 
-Every galaxy with hot gas is treated, satellites and orphans included. Where nothing cools, because `HotGas`, `Rvir`, `Vvir`, `rcool` or `C` is not positive, `Rheat` is kept.
+Every galaxy with hot gas is treated, satellites and orphans included. `s` is 0 without accretion, `rcool` where the heating stops all the cooling, and 0 where `HotGas`, `Rvir`, `Vvir`, `rcool` or `C` is not positive; there `Rheat` is kept.
 
 ## Processing Contract
 

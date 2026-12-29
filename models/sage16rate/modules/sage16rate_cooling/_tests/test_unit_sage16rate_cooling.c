@@ -24,8 +24,10 @@
  *     supports, beyond rcool, at the third limit and without a black hole
  *   - test_nothing_moves_at_zero: with any one of HotGas, Rvir, Vvir, rcool and C at 0 nothing
  * cools, nothing is accreted and no radius is supported
- *   - test_third_limit: at the black hole mass where the third limit sets in the cooling goes to
- *     exactly 0 and s to exactly rcool
+ *   - test_third_limit: on either side of the black hole mass where the third limit sets in, at
+ * many contents, the coefficients are the law's bit for bit; from it on the cooling is exactly 0
+ * and s exactly rcool, and below it s does not pass rcool
+ *   - test_no_limit_without_accretion: where C / b underflows to 0, gas without a black hole cools
  *   - test_complete_suppression: where the third limit binds the cooling is exactly 0 and the
  *     accretion exactly c / b
  *   - test_table_without_past_heating: over a table of states with Rheat 0 the coefficients are,
@@ -266,40 +268,109 @@ int test_nothing_moves_at_zero(void) {
   return TEST_PASS;
 }
 
-/* The accretion rises with the black hole until the third limit holds it at c / b. Bisection finds
- * the two neighbouring masses between which that sets in, near 6.952623e-5 / 1.490807e-5 * 1e-6 =
- * 4.663663e-6. */
-int test_third_limit(void) {
-  TEST_ASSERT(start_law("0.08") == 0, "init should succeed");
-  struct GalaxyData galaxy = {0};
-  galaxy.HotGas = 1.0;
-  const struct Halo halo = {.dT = 0.5, .Vvir = 170.0, .Rvir = 0.17, .galaxy = &galaxy};
-  galaxy.BlackHoleMass = 1.0;
-  const struct CoolingLaw stopped = sage16rate_cooling_law(&halo, &MimicConfig);
+/** The law's quantities, written out with its operations in its order, and the two coefficients
+ *  while the heating of the moment alone holds the cooling back. The tables are read by the same
+ *  function as the law's, so both have the same last bits on any platform. */
+struct Reference {
+  double b, C, A;
+  int limited; /* whether the third limit sets A: A >= C / b */
+  double coefficients[NUM_TRANSFERS];
+};
 
-  double below = 1.0e-6, at = 1.0e-2;
-  while (nextafter(below, at) < at) {
-    const double middle = 0.5 * (below + at);
-    galaxy.BlackHoleMass = middle;
-    if (sage16rate_cooling_law(&halo, &MimicConfig).accretion == stopped.accretion) {
-      at = middle;
-    } else {
-      below = middle;
+static struct Reference heating_of_the_moment(const struct Halo *halo) {
+  struct Reference r;
+  const double hot = halo->galaxy->HotGas, black_hole = halo->galaxy->BlackHoleMass;
+  const double Rvir = halo->Rvir, Vvir = halo->Vvir;
+  const double t_dyn = Rvir / Vvir;
+  const double T = 35.9 * Vvir * Vvir;
+  const double Z = halo->galaxy->MetalsHotGas / hot;
+  const double lambda = get_metaldependent_cooling_rate(log10(T), Z > 0.0 ? log10(Z) : -10.0);
+  const double x_cgs = PROTONMASS * BOLTZMANN * T / lambda;
+  const double x = x_cgs / (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
+  const double rho0 = hot / (4.0 * M_PI * Rvir);
+  const double rho_cool = 0.885 * x / t_dyn;
+  const double y = sqrt(rho0 / rho_cool) / Rvir;
+  const double g = y <= 1.0 ? y / 2.0 : fmin(1.0, 0.5 + 5.0 * (y - 1.0));
+  const double c = g / t_dyn;
+  r.C = c * hot;
+  r.b = (1.34e5 / Vvir) * (1.34e5 / Vvir);
+  const double bondi = 0.08 * 2.5 * M_PI * MimicConfig.G * (0.375 * 0.6 * x) * black_hole;
+  const double unit_luminosity = MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s;
+  const double eddington =
+      1.3e38 * (black_hole * 1e10 / MimicConfig.Hubble_h) / unit_luminosity / (0.1 * 9e10);
+  r.A = fmin(bondi, eddington);
+  r.limited = r.A >= r.C / r.b;
+  r.coefficients[COOLING] = r.limited ? 0.0 : fmax(0.0, c - r.b * r.A / hot);
+  r.coefficients[ACCRETION] = r.limited ? c / r.b : r.A / hot;
+  return r;
+}
+
+/* At each of many contents, bisection on A >= C / b finds the two neighbouring black hole masses
+ * between which the third limit sets in, and the law is held to both sides, bit for bit. Written as
+ * b * A >= C the condition rounds differently and is wrong on some of these states in either
+ * direction; the search must meet both kinds, whatever the last bit of c on this platform. */
+int test_third_limit(void) {
+  enum { CONTENTS = 3000 };
+  int only_quotient = 0, only_product = 0;
+  TEST_ASSERT(start_law("0.08") == 0, "init should succeed");
+  for (int i = 0; i < CONTENTS; i++) {
+    struct GalaxyData galaxy = {0};
+    galaxy.HotGas = 1.0e-3 * pow(10.0, i * 5.0 / CONTENTS); /* 1e-3 to 1e2 */
+    const struct Halo halo = {.dT = 0.5, .Vvir = 170.0, .Rvir = 0.17, .galaxy = &galaxy};
+    galaxy.BlackHoleMass = 1.0;
+    const double rcool = sage16rate_cooling_law(&halo, &MimicConfig).heating_radius;
+
+    double below = 0.0, at = 1.0;
+    while (nextafter(below, at) < at) {
+      galaxy.BlackHoleMass = 0.5 * (below + at);
+      if (heating_of_the_moment(&halo).limited) {
+        at = galaxy.BlackHoleMass;
+      } else {
+        below = galaxy.BlackHoleMass;
+      }
+    }
+
+    for (int side = 0; side < 2; side++) {
+      galaxy.BlackHoleMass = side == 0 ? below : at;
+      const struct Reference wanted = heating_of_the_moment(&halo);
+      const struct CoolingLaw law = sage16rate_cooling_law(&halo, &MimicConfig);
+      only_quotient += wanted.limited && !(wanted.b * wanted.A >= wanted.C);
+      only_product += !wanted.limited && wanted.b * wanted.A >= wanted.C;
+      TEST_ASSERT(wanted.limited == side, "the limit should set in between the two masses");
+      TEST_ASSERT(law.cooling == wanted.coefficients[COOLING] &&
+                      law.accretion == wanted.coefficients[ACCRETION],
+                  "both coefficients, bit for bit, on either side of the limit");
+      if (side == 1) {
+        TEST_ASSERT(law.cooling == 0.0, "at the limit nothing cools, exactly");
+        TEST_ASSERT(law.heating_radius == rcool, "at the limit s is rcool, exactly");
+      } else {
+        TEST_ASSERT(law.heating_radius <= rcool, "below the limit s does not pass rcool");
+        TEST_ASSERT(law.heating_radius >= rcool * (1.0 - 1e-14), "s is continuous at the limit");
+      }
     }
   }
-  TEST_ASSERT(fabs(at - 4.6636625435463e-6) <= HAND_TOLERANCE * at, "where the limit sets in");
+  printf("  b * A >= C alone would miss the limit in %d states and set it early in %d\n",
+         only_quotient, only_product);
+  TEST_ASSERT(only_quotient > 0 && only_product > 0, "the search should meet both kinds of state");
+  stop_law();
+  return TEST_PASS;
+}
 
-  galaxy.BlackHoleMass = at;
-  const struct CoolingLaw limit = sage16rate_cooling_law(&halo, &MimicConfig);
-  TEST_ASSERT(limit.cooling == 0.0, "at the limit nothing cools, exactly");
-  TEST_ASSERT(limit.heating_radius == stopped.heating_radius, "at the limit s is rcool, exactly");
-  galaxy.BlackHoleMass = below;
-  const struct CoolingLaw short_of_it = sage16rate_cooling_law(&halo, &MimicConfig);
-  TEST_ASSERT(short_of_it.cooling >= 0.0 && short_of_it.cooling <= 1e-13 * 43.2,
-              "just below the limit the cooling is close to 0 and not negative");
-  TEST_ASSERT(short_of_it.heating_radius <= stopped.heating_radius, "s never passes rcool");
-  TEST_ASSERT(fabs(short_of_it.accretion - limit.accretion) <= 1e-14 * limit.accretion,
-              "the accretion is continuous at the limit");
+/* With hot gas of 4e-215, c is 43.2 * 6.3e-108 and C is 1.1e-320, above 0, but C / b is below the
+ * smallest double. Without a black hole that is not a limit reached. */
+int test_no_limit_without_accretion(void) {
+  TEST_ASSERT(start_law("0.08") == 0, "init should succeed");
+  struct GalaxyData galaxy = {0};
+  galaxy.HotGas = 4.0e-215;
+  const struct Halo halo = {.dT = 0.5, .Vvir = 170.0, .Rvir = 0.17, .galaxy = &galaxy};
+  const struct Reference wanted = heating_of_the_moment(&halo);
+  TEST_ASSERT(wanted.C > 0.0 && wanted.C / wanted.b == 0.0, "C / b should underflow");
+  const struct CoolingLaw law = sage16rate_cooling_law(&halo, &MimicConfig);
+  TEST_ASSERT(law.cooling > 0.0 && law.accretion == 0.0 && law.heating_radius == 0.0,
+              "without a black hole the gas cools");
+  galaxy.BlackHoleMass = 1.0e-6;
+  TEST_ASSERT(sage16rate_cooling_law(&halo, &MimicConfig).cooling == 0.0,
+              "with one the limit is reached");
   stop_law();
   return TEST_PASS;
 }
@@ -321,37 +392,6 @@ int test_complete_suppression(void) {
   return TEST_PASS;
 }
 
-/** The two coefficients while the heating of the moment alone holds the cooling back, written out
- *  with the operations in the law's order. Returns whether the third limit sets A. */
-static int heating_of_the_moment(double hot, double metals, double black_hole, double Rvir,
-                                 double Vvir, double c_out[NUM_TRANSFERS]) {
-  const double t_dyn = Rvir / Vvir;
-  const double T = 35.9 * Vvir * Vvir;
-  const double Z = metals / hot;
-  const double lambda = get_metaldependent_cooling_rate(log10(T), Z > 0.0 ? log10(Z) : -10.0);
-  const double x_cgs = PROTONMASS * BOLTZMANN * T / lambda;
-  const double x = x_cgs / (MimicConfig.UnitDensity_in_cgs * MimicConfig.UnitTime_in_s);
-  const double rho0 = hot / (4.0 * M_PI * Rvir);
-  const double rho_cool = 0.885 * x / t_dyn;
-  const double y = sqrt(rho0 / rho_cool) / Rvir;
-  const double g = y <= 1.0 ? y / 2.0 : fmin(1.0, 0.5 + 5.0 * (y - 1.0));
-  const double c = g / t_dyn;
-  const double b = (1.34e5 / Vvir) * (1.34e5 / Vvir);
-  const double bondi = 0.08 * 2.5 * M_PI * MimicConfig.G * (0.375 * 0.6 * x) * black_hole;
-  const double unit_luminosity = MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s;
-  const double eddington =
-      1.3e38 * (black_hole * 1e10 / MimicConfig.Hubble_h) / unit_luminosity / (0.1 * 9e10);
-  const double A = fmin(bondi, eddington);
-  if (A >= c * hot / b) {
-    c_out[COOLING] = 0.0;
-    c_out[ACCRETION] = c / b;
-    return 1;
-  }
-  c_out[COOLING] = c - b * A / hot;
-  c_out[ACCRETION] = A / hot;
-  return 0;
-}
-
 int test_table_without_past_heating(void) {
   static const double velocities[] = {60.0, 170.0, 420.0, 1500.0};
   static const double metallicities[] = {0.0, 0.003, 0.02};
@@ -367,12 +407,13 @@ int test_table_without_past_heating(void) {
           galaxy.BlackHoleMass = k == -20 ? 0.0 : 0.7 * pow(10.0, 0.5 * k); /* 2.2e-10 to 2.2 */
           const struct Halo halo = {
               .dT = 0.5, .Vvir = velocities[v], .Rvir = 0.0011 * velocities[v], .galaxy = &galaxy};
-          double c[NUM_TRANSFERS], wanted[NUM_TRANSFERS];
+          double c[NUM_TRANSFERS];
           evaluate(&halo, c);
-          limited += heating_of_the_moment(galaxy.HotGas, galaxy.MetalsHotGas, galaxy.BlackHoleMass,
-                                           halo.Rvir, halo.Vvir, wanted);
+          const struct Reference wanted = heating_of_the_moment(&halo);
+          limited += wanted.limited;
           states++;
-          TEST_ASSERT(memcmp(c, wanted, sizeof(c)) == 0, "both coefficients, bit for bit");
+          TEST_ASSERT(memcmp(c, wanted.coefficients, sizeof(c)) == 0,
+                      "both coefficients, bit for bit");
         }
       }
     }
@@ -576,6 +617,7 @@ int main(void) {
   TEST_RUN(test_past_heating);
   TEST_RUN(test_nothing_moves_at_zero);
   TEST_RUN(test_third_limit);
+  TEST_RUN(test_no_limit_without_accretion);
   TEST_RUN(test_complete_suppression);
   TEST_RUN(test_table_without_past_heating);
   TEST_RUN(test_free_fall_sets_in_above_the_virial_radius);

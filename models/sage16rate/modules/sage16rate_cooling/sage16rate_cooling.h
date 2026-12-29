@@ -12,7 +12,7 @@
 
 #include "types.h"
 
-/** The law at one state of a galaxy; all 0 where nothing cools and nothing is accreted */
+/** The law at one state of a galaxy; all 0 where Hot, Rvir, Vvir, rcool or C is not positive */
 struct CoolingLaw {
   double cooling;        /**< Hot gas to cold gas, specific rate (1 / internal time) */
   double accretion;      /**< Hot gas to the black hole, specific rate (1 / internal time) */

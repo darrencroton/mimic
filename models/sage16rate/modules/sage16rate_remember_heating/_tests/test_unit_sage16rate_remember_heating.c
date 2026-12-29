@@ -22,6 +22,8 @@
  *   - test_only_the_radius_changes: no other byte of the galaxy or its halo changes
  *   - test_past_heating_holds_the_next_segment: when the black hole heats less in the second of two
  *     segments, the cooling there is still held back by the radius of the first
+ *   - test_both_ends_of_a_segment_count: the radius is the law's at the start of a segment in which
+ * s falls and at the end of one in which it rises, so both entries are needed
  *   - test_radius_stays_with_its_galaxy: through the pipeline, a galaxy that becomes a satellite
  * and then an orphan, one that is stripped, and one whose hot gas is emptied and refilled keep it
  *   - test_placement: start-up accepts the two entries directly beside the rate phase and refuses
@@ -242,6 +244,38 @@ int test_past_heating_holds_the_next_segment(void) {
   return TEST_PASS;
 }
 
+/* In one segment a satellite is stripped of about half its hot gas, which its central receives. At
+ * a given accretion rate s goes as 1 / HotGas, so it falls on the central and rises on the
+ * satellite. The largest s is the central's at the start, which only the entry before the rate
+ * phase sees, and the satellite's at the end, which only the entry after it sees. */
+int test_both_ends_of_a_segment_count(void) {
+  enum { ROWS = 2, CENTRAL = 0, SATELLITE = 1 };
+  double start[ROWS], end[ROWS];
+  TEST_ASSERT(start_pipeline("sage16rate_stripping") == 0, "start-up should succeed");
+  struct RateGroup group;
+  rate_group_create(&group, ROWS, 1);
+  for (int i = 0; i < ROWS; i++) {
+    fill_row(&group.ws.halos[i], 1.0e-9, 1.0e-6);
+    start[i] = sage16rate_cooling_law(&group.ws.halos[i], &MimicConfig).heating_radius;
+  }
+  group.ws.halos[SATELLITE].Mvir = 1.0; /* its share of baryons is 0.17, so the excess is 0.83 */
+
+  rate_group_run_snapshot(&group);
+  for (int i = 0; i < ROWS; i++) {
+    end[i] = sage16rate_cooling_law(&group.ws.halos[i], &MimicConfig).heating_radius;
+  }
+  TEST_ASSERT(end[CENTRAL] < 0.8 * start[CENTRAL], "s should fall on the central");
+  TEST_ASSERT(end[SATELLITE] > 1.5 * start[SATELLITE], "s should rise on the satellite");
+  TEST_ASSERT(group.ws.halos[CENTRAL].galaxy->Rheat == start[CENTRAL],
+              "the central's radius should be the law's at the start of the segment, bit for bit");
+  TEST_ASSERT(group.ws.halos[SATELLITE].galaxy->Rheat == end[SATELLITE],
+              "the satellite's radius should be the law's at the end of the segment, bit for bit");
+
+  rate_group_destroy(&group);
+  check_memory_leaks();
+  return TEST_PASS;
+}
+
 int test_radius_stays_with_its_galaxy(void) {
   enum { ROWS = 3, MOVING = 0, STRIPPED = 1, EMPTIED = 2 };
   const double dT = 1.0e-9, tolerance = 2.0e-5;
@@ -441,6 +475,7 @@ int main(void) {
   TEST_RUN(test_radius_is_the_laws_own);
   TEST_RUN(test_only_the_radius_changes);
   TEST_RUN(test_past_heating_holds_the_next_segment);
+  TEST_RUN(test_both_ends_of_a_segment_count);
   TEST_RUN(test_radius_stays_with_its_galaxy);
   TEST_RUN(test_placement);
 

@@ -11,7 +11,8 @@
  * s comes from the function that sage16rate_cooling itself uses, at the state the galaxy is in.
  * Symbols:
  *     Rheat   heating radius, the largest s so far [Mpc/h]
- *     s       radius that the present heating supports, 0 where nothing cools [Mpc/h]
+ *     s       radius that the present heating supports, from 0 without accretion to rcool where the
+ *             heating stops all the cooling [Mpc/h]
  *     rcool   radius inside which the gas cools within a dynamical time [Mpc/h]
  *     b       mass kept from cooling per mass accreted [dimensionless]
  *     A       accretion rate of the black hole [1e10 Msun/h per time]
