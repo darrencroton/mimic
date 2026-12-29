@@ -21,10 +21,12 @@
  * run: unloaded tables return 0, which reads as lambda <= 0. That include is the one coupling of
  * this shared file to a module.
  *
- * No helper writes the galaxy's mdot_cool or mdot_stream: the float rates are returned in struct
- * MimicSageColdStreamLocals, scaled to the applied rate by mimic_sage_cooling_recipe_hot, and
- * sage26_regime_aware_cooling stores them in mdot_cool_raw and mdot_stream_raw, from which
- * sage26_finalize_cooling_heating writes the output fields.
+ * No helper writes the galaxy's mdot_cool or mdot_stream: the float rates are returned, as applied,
+ * in struct MimicSageColdStreamLocals, and sage26_regime_aware_cooling stores them in mdot_cool_raw
+ * and mdot_stream_raw, from which sage26_finalize_cooling_heating writes the output fields.
+ * mimic_sage_cooling_recipe_hot scales both by the reservoir cap and the AGN suppression.
+ * mimic_sage_published_hot_cooling reduces only the radiative rate by the heating radius, and
+ * scales both by the limit to the gas available.
  *
  * SAGE parity: Mvir, Rvir, Vvir and the reservoirs are read as SAGE26's floats, and float-only
  * operations (Rvir / Vvir, the metallicities, HotGas / Rvir, Rvir * Rvir) stay float.
@@ -197,8 +199,8 @@ struct MimicSageColdStreamLocals {
   double f_stream;            /**< after the cutoff and the clamps */
   double cold_stream_cooling; /**< f_stream * HotGas / tcool * dt */
   double hot_halo_cooling;    /**< (1 - f_stream) * float(HotGas / Rvir) * ... */
-  float mdot_cool;   /**< float(hot_halo_cooling / dt); scaled to the applied rate by the recipe */
-  float mdot_stream; /**< float(cold_stream_cooling / dt); scaled likewise */
+  float mdot_cool;   /**< float(hot_halo_cooling / dt); the recipe leaves the applied rate */
+  float mdot_stream; /**< float(cold_stream_cooling / dt); likewise */
 };
 
 /**
@@ -211,8 +213,10 @@ struct MimicSageColdStreamLocals {
  * evolved to, ZZ[snapshot], never the galaxy's stored SnapNum; a snapshot outside the run's
  * redshift table is refused with an error naming it. HotGas, Rvir and Mvir are SAGE26's floats. The
  * float mdot rates, before the reservoir cap and the AGN suppression, are returned in s->mdot_cool
- * and s->mdot_stream (mimic_sage_cooling_recipe_hot scales them to the applied rate); no galaxy
- * field is written.
+ * and s->mdot_stream, and the calling recipe replaces them by the applied rates
+ * (mimic_sage_cooling_recipe_hot scales both by the cap and the suppression together;
+ * mimic_sage_published_hot_cooling, whose heating does not reduce the streams, forms its own); no
+ * galaxy field is written.
  *
  * @param params          Run configuration (ZZ, Snaplistlen, Omega, Hubble_h)
  * @param snapshot        The snapshot being evolved to (ctx->snapshot_number)
@@ -302,7 +306,7 @@ static inline int mimic_sage_cold_stream_cooling(
   const double hot_halo_cooling =
       (1.0 - f_stream) * (hot_gas / rvir) * (rcool / (2.0 * tcool)) * dt;
 
-  // The float rates before the cap and the AGN suppression; the recipe scales them once both apply
+  // The float rates before the cap and any AGN heating; the recipe leaves the applied rates here
   s->mdot_cool = (float)(hot_halo_cooling / dt);
   s->mdot_stream = (float)(cold_stream_cooling / dt);
   s->cold_stream_cooling = cold_stream_cooling;
@@ -995,11 +999,12 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
  *   Bondi, Eddington       accretion rates; RadioModeEfficiency scales Bondi [units of A]
  *   b                      mass kept hot per mass accreted, (1.34e5 / Vvir)^2 [dimensionless]
  *   mdot_cool, mdot_stream the radiative and stream rates as applied, in l->stream [units of C]
- *   k                      1, or cooled over its unlimited value where the limit to HotGas -
- * accreted binds [dimensionless] RadioModeBHaccretion*  mass accreted over the snapshot interval
- * [1e10 Msun/h] Heating, Cooling       energies summed over the snapshot interval [1e10 Msun/h
- * (km/s)^2], which sage26_finalize_cooling_heating divides by dT, the whole interval the substeps
- * divide
+ *   k                      1, or where the limit to HotGas - accreted binds, cooled over what it
+ *                          would be without that limit [dimensionless]
+ *   RadioModeBHaccretion*  mass accreted over the snapshot interval [1e10 Msun/h]
+ *   Heating, Cooling       energies summed over the snapshot interval [1e10 Msun/h (km/s)^2],
+ *                          which sage26_finalize_cooling_heating divides by dT, the whole interval
+ *                          the substeps divide
  *
  * In b, 1.34e5 km/s is sqrt(2 * 0.1) c, for a radiative efficiency of 0.1.
  *

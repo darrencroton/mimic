@@ -24,13 +24,15 @@
  * radio-mode AGN call; the CGM recipe, in either regime, leaves the black hole, Heating and Rheat
  * as they are. Cooling and Heating accumulate inside the recipes, before the application caps.
  * Every wrapper local is local to the call; nothing is carried between modules. The hot recipe's
- * float mdot stores, scaled to the applied rate after the reservoir cap and the AGN suppression, go
- * to the raw state properties mdot_cool_raw and mdot_stream_raw, which
+ * float mdot stores, both scaled to the applied rate after the reservoir cap and the AGN
+ * suppression, go to the raw state properties mdot_cool_raw and mdot_stream_raw, which
  * sage26_finalize_cooling_heating converts to the output mdot fields.
  *
  * With the optional PublishedRadioHeating 1 mimic_sage_published_hot_cooling takes the place of
  * cooling_recipe_hot: the heating radius is measured against the full radiative cooling and acts at
- * once, on the radiative cooling only. The rest of the transaction is the same.
+ * once, on the radiative cooling only. The raw rates are then the radiative rate reduced by the
+ * heating radius and the stream rate, which it does not reduce, both scaled where the limit to the
+ * gas available binds. The rest of the transaction is the same.
  *
  * Reference: Croton et al. (2006, 2016); Dekel & Birnboim (2006); Carr et al. (2023)
  *
@@ -215,7 +217,8 @@ int sage26_regime_aware_cooling_run(struct Halo *halo, const struct MimicConfig 
       }
       t->hot_called = 1;
       if (t->hot.branch == MIMIC_SAGE_HOT_BRANCH_STREAMS) {
-        /* The streams' float stores, scaled to the applied rate after the cap and the AGN */
+        /* The float rates as the recipe applied them: SAGE26's AGN suppression reduces both, the
+         * published heating only mdot_cool */
         galaxy->mdot_cool_raw = t->hot.stream.mdot_cool;
         galaxy->mdot_stream_raw = t->hot.stream.mdot_stream;
       }
