@@ -2,10 +2,10 @@
 """
 sage16rate as a whole: what a rate model promises
 
-Each case runs the shipped pipeline and parameters on one mini-Millennium tree file, with every
-snapshot written, and checks a property that no single module can show alone: conservation,
-independence of module order, purity of the laws, and an answer that settles as the integrator's
-tolerance tightens. Runs are shared between the cases.
+All cases but the last run the shipped pipeline and parameters on one mini-Millennium tree file,
+with every snapshot written, and check a property that no single module can show alone:
+conservation, independence of module order, purity of the laws, and an answer that settles as the
+integrator's tolerance tightens. Runs are shared between them. The last reads the shipped run files.
 
 Test cases:
   - test_rate_module_order_does_not_matter: the six rate modules in the shipped and in the
@@ -18,6 +18,8 @@ Test cases:
     negative or not finite, and no tracer exceeds its parent beyond rounding
   - test_baryons_are_conserved: the run passes the core's ledger, no module declares a change to
     baryons, and none is counted
+  - test_run_files_allow_200_retries: every shipped run file sets max_rejections_per_step to 200
+    and no other integration setting
 
 Run (from the repository root, after `make MODEL=sage16rate SIMULATION=mini-millennium`):
   MODEL=sage16rate SIMULATION=mini-millennium python3 \\
@@ -48,6 +50,10 @@ RUNS = SharedRuns()
 # mass in code units (1e10 Msun/h)
 TRACER_RTOL = 1e-12
 TRACER_ATOL = 1e-14
+
+# The integration settings of every shipped run file: the retries that ejection from a halo that has
+# only begun to fill can need (test_unit_sage16rate_rate_phase.c)
+RUN_FILE_INTEGRATION = {"max_rejections_per_step": 200}
 
 
 def shipped_pipeline():
@@ -254,6 +260,16 @@ def test_baryons_are_conserved():
     assert changes["baryons"] == 0, "no discrete phase may change the baryons"
 
 
+def test_run_files_allow_200_retries():
+    """Every shipped run file holds exactly the settings of RUN_FILE_INTEGRATION."""
+    run_files = sorted((PACKAGE / "input").glob("*.yaml"))
+    assert len(run_files) == 3, f"the package should ship three run files: {run_files}"
+    for run_file in run_files:
+        with open(run_file) as handle:
+            section = yaml.safe_load(handle)["modules"].get("rate_integration")
+        assert section == RUN_FILE_INTEGRATION, f"{run_file.name}: rate_integration is {section}"
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     try:
@@ -264,6 +280,7 @@ def main():
                 test_tighter_tolerance_settles,
                 test_reservoirs_and_tracers_stay_in_bounds,
                 test_baryons_are_conserved,
+                test_run_files_allow_200_retries,
             ],
             "sage16rate Rate Model Integration Tests",
         )

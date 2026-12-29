@@ -91,6 +91,10 @@ modules:
     - sage26rate_finalize_sfr_histories:   process_full_halo
     - sage26rate_record_transition_state:  process_full_halo
 
+  # Gas thrown out of a halo that has only begun to fill can need more than the default 30 retries
+  rate_integration:
+    max_rejections_per_step: 200
+
   parameters:
     # Reionisation
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction

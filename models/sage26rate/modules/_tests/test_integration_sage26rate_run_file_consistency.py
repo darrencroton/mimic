@@ -34,6 +34,8 @@ Test cases:
     - test_horizontal_reference_matches_vertical_reference: the horizontal reference holds the
       same modules block, model parameters with their values and timestep keys as the vertical
       one, so a value changed in every horizontal file, or in every vertical file, fails
+    - test_run_files_allow_200_retries: every run file sets max_rejections_per_step to 200 and no
+      other integration setting
     - test_known_bad_parameter_value_is_caught: a copy with SfrEfficiency changed fails naming
       the copy and modules.parameters.SfrEfficiency
     - test_known_bad_parameter_type_is_caught: copies with FracZleaveDisk written 0 and off
@@ -89,6 +91,10 @@ NOT_COMPARED = {
 # The modules block's parameter section, compared key by key over the declared parameters so a
 # message names the parameter; every other section of the block is compared whole, in order.
 PARAMETERS_SECTION = "parameters"
+
+# The integration settings of every run file: the retries that ejection from a halo that has only
+# begun to fill can need (test_unit_sage26rate_rate_phase.c)
+RUN_FILE_INTEGRATION = {"max_rejections_per_step": 200}
 
 # A key one file carries and the other does not
 ABSENT = "<absent>"
@@ -293,6 +299,15 @@ def test_horizontal_reference_matches_vertical_reference():
     )
 
 
+def test_run_files_allow_200_retries():
+    """Every shipped run file holds exactly the settings of RUN_FILE_INTEGRATION."""
+    files = run_files()
+    assert len(files) == 3, f"the package should ship three run files: {files}"
+    for run_file in files:
+        section = load_yaml(run_file)["modules"].get("rate_integration")
+        assert section == RUN_FILE_INTEGRATION, f"{run_file.name}: rate_integration is {section}"
+
+
 def test_known_bad_parameter_type_is_caught():
     """Copies of the Millennium run file with FracZleaveDisk written 0 and off instead of 0.0
     fail, naming the key: a value matches only a value of its own type."""
@@ -373,6 +388,7 @@ def main():
             [
                 *(file_case(run_file) for run_file in run_files()),
                 test_horizontal_reference_matches_vertical_reference,
+                test_run_files_allow_200_retries,
                 test_known_bad_parameter_value_is_caught,
                 test_known_bad_parameter_type_is_caught,
                 test_known_bad_horizontal_reference_is_caught,

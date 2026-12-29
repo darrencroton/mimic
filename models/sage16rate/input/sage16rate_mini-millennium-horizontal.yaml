@@ -61,6 +61,10 @@ modules:
     # The masses the rate laws moved, as output rates
     - sage16rate_record_rates:              process_by_galaxy
 
+  # Gas thrown out of a halo that has only begun to fill can need more than the default 30 retries
+  rate_integration:
+    max_rejections_per_step: 200
+
   parameters:
     # Reionisation
     GlobalBaryonFraction: 0.17          # Cosmic baryon fraction

@@ -6,7 +6,7 @@ It ships run files for mini-Millennium (vertical and horizontal) and Millennium 
 
 ## The Rate Phase
 
-The run files put these modules in the rate phase `flows`, which runs in each of ten substeps of fixed length, before any event. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used.
+The run files put these modules in the rate phase `flows`, which runs in each of ten substeps of fixed length, before any event. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used. The run files let it retry a step 200 times in a row (`max_rejections_per_step`), where Mimic's default is 30: when supernovae eject gas from a halo that has only begun to fill, the first step must be very short, and the core can need more than 30 retries to reach it.
 
 - [`sage26rate_infall`](modules/sage26rate_infall/README.md): the snapshot's infall budget, gained by the FoF central's diffuse gas or lost from its gas, the ejected gas first
 - [`sage26rate_reincorporation`](modules/sage26rate_reincorporation/README.md): the central's ejected gas back into its diffuse gas
