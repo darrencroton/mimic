@@ -1,6 +1,6 @@
 # sage16rate Model Package
 
-**sage16rate** is a rate version of [`sage16`](../sage16/README.md), its parent, and a worked example of Mimic's rate mode. It is not a published model and it is not calibrated: its parameter values are those of `sage16`, which were chosen for that package's equations. Use it to learn how a galaxy formation model is written as rate laws, or as the start of a model of your own.
+**sage16rate** is a rate version of [`sage16`](../sage16/README.md), its parent, and a worked example of Mimic's rate mode. It is not a published model. Its run files carry the parameter values of `sage16`, which were chosen for that package's equations and are not fitted to this package's. One calibrated set exists, for the Millennium simulation, in `bench/calibrations/sage16rate-millennium-ss10.yaml` ([What It Does Not Claim](#what-it-does-not-claim)). Use it to learn how a galaxy formation model is written as rate laws, or as the start of a model of your own.
 
 In a stepped model such as the parent, each process in turn moves a finite amount of gas in every time step. In the rate mode a process only says how fast gas flows, and Mimic's core follows all the flows together, with error control. [From a Stepped Model to a Rate Model](ADAPTING.md) takes one process from the first form to the second and shows how to add and check a law of your own. The rules a law must follow are in the Developer Guide's [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract).
 
@@ -45,7 +45,7 @@ make MODEL=sage16rate SIMULATION=millennium
 python plot/mimic-plot/mimic-plot.py --param-file=models/sage16rate/input/sage16rate_millennium.yaml
 ```
 
-That run file reads the first 16 of the simulation's 512 tree files; set `last_file: 511` for all of them. You need the Millennium trees in `simulations/millennium/snapshots`; see [that package's README](../../simulations/millennium/README.md).
+That run file reads the first 16 of the simulation's 512 tree files; to read all of them, set `last_file: 511` in a copy of it and run the copy. You need the Millennium trees in `simulations/millennium/snapshots`; see [that package's README](../../simulations/millennium/README.md).
 
 To check the package after a change, build it for mini-Millennium again first, because `check-generated` compares with the last build:
 
@@ -56,7 +56,9 @@ make MODEL=sage16rate SIMULATION=mini-millennium tests
 make tests-bench
 ```
 
-`make tests` does not run the tests of the [calibration bench](../../bench/mimic-bench/README.md). `make tests-bench` does, in about 7 minutes. For this package they check that `parameter_ranges.yaml` and the parameters of the Millennium run file agree, and that the bench's calibration spec for the package loads. Those that run Mimic need a build of `sage16` and skip without one.
+`make tests` does not run the tests of the [calibration bench](../../bench/mimic-bench/README.md). `make tests-bench` does, in about 7 minutes. For this package they check that `parameter_ranges.yaml` and the parameters of the Millennium run file agree, that the bench's calibration spec for the package loads, and that the files recorded by the calibrated set, `bench/calibrations/sage16rate-millennium-ss10.yaml`, are unchanged. Those that run Mimic need a build of `sage16` and skip without one.
+
+The calibrated set records the SHA-256 of the Millennium run file and of `parameter_ranges.yaml`, so `make tests-bench` fails on it after a change to either. If you are turning this package into a model of your own, the set does not belong to it: take its file out. If the package stays this one, withdraw the set as [`bench/calibrations/README.md`](../../bench/calibrations/README.md) says.
 
 The tests leave a test build behind, so build again before the next run.
 
@@ -115,6 +117,7 @@ The scientific scope, the parameters and the papers to cite are those of the par
 
 ## What It Does Not Claim
 
-- The model is not calibrated, and nothing is claimed about its agreement with observations. The parent's parameter values give different masses here.
+- The shipped run files are not calibrated: their values are the parent's and are not fitted to this package's equations, and they give different masses here. Nothing is claimed about the agreement of their galaxies with observations.
+- One calibrated set exists, in `bench/calibrations/sage16rate-millennium-ss10.yaml`. It was fitted to one statistic, the z = 0 stellar mass function of Baldry et al. (2008), on Millennium tree files 0 to 7 at 10 substeps. Its best run fails three of the four statistics held back from the fit, so no agreement with those is claimed; the file's header gives them and the set's other limits. To use it, copy its `parameters` into `modules.parameters` of a copy of `input/sage16rate_millennium.yaml`, and in that copy set `first_file: 0`, `last_file: 7` and `SubSteps: 10`, the box and step count the set belongs to, and an `output_directory` of its own. Do not edit the shipped run file.
 - That a run conserves mass says that the bookkeeping is right, not that the physics is.
 - How the results depend on `SubSteps` and how long a run takes are not stated here. `ADAPTING.md` shows how to look at the first for the quantity you care about.
