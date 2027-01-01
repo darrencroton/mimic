@@ -4,6 +4,24 @@
 
 It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from what this README says and the switches [below](#one-configuration).
 
+## Build, Run and Test
+
+Run these from the repository root. The first line puts Mimic's Python environment, which `./scripts/first_run.sh` creates, on your path.
+
+```bash
+export PATH="$PWD/mimic_venv/bin:$PATH"
+make MODEL=sage26rate SIMULATION=mini-millennium
+./mimic models/sage26rate/input/sage26rate_mini-millennium.yaml
+```
+
+The galaxies are written to `output/sage26rate-mini-millennium/`. This tests the package, and leaves a test build behind, so build the package again before the next run:
+
+```bash
+make MODEL=sage26rate SIMULATION=mini-millennium tests
+```
+
+The tests of the [calibration bench](../../bench/mimic-bench/README.md), which also read this package's parameters and their ranges, are run by `make tests-bench`. Those that run Mimic need a build of `sage16`, from `make MODEL=sage16 SIMULATION=mini-millennium`, and skip without one.
+
 ## The Rate Phase
 
 The run files put these modules in the rate phase `flows`, which runs in each of ten substeps of fixed length, before any event. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used. The run files let it retry a step 200 times in a row (`max_rejections_per_step`), where Mimic's default is 30: when supernovae eject gas from a halo that has only begun to fill, the first step must be very short, and the core can need more than 30 retries to reach it.
@@ -61,6 +79,16 @@ Nothing was tuned to bring the two together. Each ratio is the effect of all the
 The set is in `bench/calibrations/sage26rate-millennium-ss10.yaml`. It was fitted to one statistic, the z = 0 stellar mass function of Baldry et al. (2008), on Millennium tree files 0 to 7 at 10 substeps. Its best run fails all four statistics held back from the fit, so no agreement with those is claimed; the file's header gives them and the set's other limits. To use it, copy its `parameters` into `modules.parameters` of a copy of `input/sage26rate_millennium.yaml`, and in that copy set `first_file: 0`, `last_file: 7` and `SubSteps: 10`, the box and step count the set belongs to, and an `output_directory` of its own. Do not edit the shipped run file.
 
 The set records the SHA-256 of the Millennium run file and of `parameter_ranges.yaml`, so `make tests-bench` fails on it after a change to either. If you are turning this package into a model of your own, the set does not belong to it: take its file out. If the package stays this one, withdraw the set as [`bench/calibrations/README.md`](../../bench/calibrations/README.md) says.
+
+## Adding a Rate Law
+
+[From a Stepped Model to a Rate Model](../sage16rate/ADAPTING.md) explains [the metadata and the law](../sage16rate/ADAPTING.md#one-process-step-by-step), lists [the steps for a law of your own](../sage16rate/ADAPTING.md#adding-a-law-of-your-own), and has the scripts that [check it](../sage16rate/ADAPTING.md#checking-a-rate-model) and show [what it changes](../sage16rate/ADAPTING.md#what-a-law-changes). Here a central's diffuse gas is its CGM or its hot gas ([The Rate Phase](#the-rate-phase)), so a law that moves it declares a transfer for each, as `sage26rate_reincorporation` does. In place of those in the guide's last step, these places count or list this package's modules or parameters:
+
+- This README counts the modules of each kind in its first paragraph, and lists the six laws under [The Rate Phase](#the-rate-phase).
+- `models/sage26rate/modules/_tests/test_integration_sage26rate_rate_model.py` expects six rate modules in an assertion, and says six in two docstrings.
+- `models/sage26rate/modules/_tests/test_unit_sage26rate_rate_phase.c` runs the six laws together in `test_ejection_from_a_filling_halo`. Add yours if it should be among them.
+- The [Developer Guide](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract), the [User Guide](../../docs/USER-GUIDE.md) and Mimic's [README](../../README.md) say that six of `sage26`'s processes are rate laws.
+- `bench/mimic-bench/tests/test_rate_specs.py` lists, as `held` under `sage26rate`, the parameters that `parameter_ranges.yaml` does not search. That list and [the calibrated set](#the-calibrated-set) belong to the packages Mimic ships, not to a package made from them.
 
 ## One Configuration
 
