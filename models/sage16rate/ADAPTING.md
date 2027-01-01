@@ -6,6 +6,8 @@ This guide shows how a process written as an update per time step becomes a rate
 
 Run every command from the repository root, with Mimic's Python environment first on `PATH` (`./scripts/first_run.sh` creates it). All paths are from the root too.
 
+This guide names `sage16rate` throughout. For `sage26rate`, or a package made from either, its name takes the place of `sage16rate` in every path, command and script; [`sage26rate`'s README](../sage26rate/README.md#adding-a-rate-law) says what differs there.
+
 ```bash
 export PATH="$PWD/mimic_venv/bin:$PATH"
 make MODEL=sage16rate SIMULATION=mini-millennium
@@ -279,17 +281,19 @@ mv output/sage16rate-mini-millennium output/before
    | `Rvir`, `Vvir` | Of the present snapshot if `Mvir` is larger than at the snapshot before, or the galaxy is new; otherwise kept from the last snapshot at which that was so | Kept from when the galaxy last had a subhalo |
 
    So a law that reads `Rvir / Vvir` on a halo that is losing mass gets that of an earlier time, on a central as on a satellite. The output does not show this: for `Type` 0 and 1 it gives the `Rvir` and `Vvir` of the present snapshot.
+
+   `DiskScaleRadius`, a property of the galaxy, is worked out again at each snapshot for `Type` 0 only, from the halo's present spin and from `Rvir` and `Vvir` as they then stand. `Type` 1 and 2 keep the value they had.
 2. **Check the reservoirs** in `models/sage16rate/model_properties.yaml`. A new one needs `type: double` and a `reservoir:` entry, and so do its metals.
 3. **Make the module's directory**, `models/sage16rate/modules/<name>/`, with `<name>.c`, `module_info.yaml` and a `README.md`. The easiest start is a copy of `models/sage16rate/modules/sage16rate_reincorporation/` without its `_tests/`. The directory, the `.c` file, `name:` in `module_info.yaml` and the three functions `<name>_init`, `<name>_rates` and `<name>_cleanup` must all carry the same name.
-4. **Edit `module_info.yaml`**: the name, the transfers, and under `dependencies:` every property the law reads or moves and every parameter it loads. Set `unit: []` under `tests:` until you have a test. Add `reads_central: true` under `rates:` if the law reads the central's halo or gas, which it then finds in `ctx->central`.
+4. **Edit `module_info.yaml`**: the name, the transfers, and under `dependencies:` every property the law reads or moves and every parameter it loads. Set `unit: []` under `tests:` until you have a test. Add `reads_central: true` under `rates:` if the law reads the central's halo or gas, which it then finds in `ctx->central`. No output counts what a new transfer moved unless you declare an observer of it, a property that the core adds the amount to, and write that property out (`output: true`). The [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract) explains observers.
 5. **Write the law.** It reads the halo as `halo->Vvir` and the galaxy's reservoirs as `halo->galaxy->ColdGas`, and it is called for every galaxy of the group, so return early for the types it does not apply to. The index of each coefficient carries the new names, `<MODULE>_TRANSFER_<TRANSFER>`. Leave with `return 0`, storing nothing, wherever something you divide by is not positive. `dT` is one such thing: a galaxy at the first snapshot has no interval behind it. If the flow does not vanish as its donor empties, use `limited_rate` (`#include "shared/limited_rate.h"`). If it depends on the past, see [How a Law Can Remember](#how-a-law-can-remember).
 6. **Load each parameter** in `<name>_init` with a range check, as the reincorporation module does. The package ships three run files in `models/sage16rate/input/`, for mini-Millennium, for Millennium and for mini-Millennium in horizontal form. Give the parameter a value under `modules.parameters` in each of them. There are no defaults, and a run file may not set a parameter that no module reads.
 
    The parameter also needs an entry in `models/sage16rate/parameter_ranges.yaml`, whose first lines say what an entry holds. Mimic's calibration bench reads that file against the Millennium run file. Its spec of this package has no switches, so it refuses a parameter of that run file that has no entry, as it refuses an entry whose parameter the run file does not set. The name of an entry with `searched: false` must also go into the `held` parameters of `sage16rate` in `bench/mimic-bench/tests/test_rate_specs.py`, in the order of `parameter_ranges.yaml`. `make tests-bench` checks all this, and `make tests` does not include it.
 
-   The package's calibrated set, `bench/calibrations/sage16rate-millennium-ss10.yaml`, records the SHA-256 of the Millennium run file and of `parameter_ranges.yaml`, so after this step `make tests-bench` fails on it. If you are turning this package into a model of your own, the set does not belong to it: take its file out. If the package stays this one, withdraw the set as [`bench/calibrations/README.md`](../../bench/calibrations/README.md) says.
+   The package's calibrated set, `bench/calibrations/sage16rate-millennium-ss10.yaml`, records the SHA-256 of the Millennium run file and of `parameter_ranges.yaml`, so after this step `make tests-bench` fails on it. If you are turning this package into a model of your own, the set does not belong to it: take its file out. If the package stays this one, withdraw the set as [`bench/calibrations/README.md`](../../bench/calibrations/README.md) says. Either way, the package's README and other documents still name the set: search the repository for the file's name, and correct what they say.
 
-   If the parameter multiplies the coefficient, as an efficiency does, let 0 switch the law off. `LOAD_AND_VALIDATE_RANGE_INCLUSIVE` accepts the lower end of the range; the `LOAD_AND_VALIDATE_RANGE_EXCLUSIVE` of the reincorporation module refuses it. A run at 0 gives the galaxies of a run without the module, to the last bit, if the module does not change which galaxies the core integrates together. In this package it cannot: stripping moves gas to the central, so each group is integrated as one already. In a package where no law reads the central or moves its gas, each galaxy is integrated alone. A first law that does so joins the group, even at 0, and the galaxies can then change within the tolerance (*The integration domain* in the [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract)). One rare difference remains: the rounding error that the core allows the metals in a step grows with the number of transfers, zero or not, so a step refused in one run can pass in the other. So check with the script in [What a Law Changes](#what-a-law-changes) that the two runs are identical.
+   If the parameter multiplies the coefficient, as an efficiency does, let 0 switch the law off. `LOAD_AND_VALIDATE_RANGE_INCLUSIVE` accepts the lower end of the range; the `LOAD_AND_VALIDATE_RANGE_EXCLUSIVE` of the reincorporation module refuses it. A run at 0 gives the galaxies of a run without the module, to the last bit, if the module does not change which galaxies the core integrates together. In this package it cannot: stripping moves gas to the central, so each group is integrated as one already. In a package where no law reads the central or moves its gas, each galaxy is integrated alone. A first law that does so joins the group, even at 0, and the galaxies can then change within the tolerance (*The integration domain* in the [Rate Callback Contract](../../docs/DEVELOPER-GUIDE.md#rate-callback-contract)). One rare difference remains: the rounding error that the core allows the metals in a step grows with the number of transfers, zero or not, so a step refused in one run can pass in the other. So check with the script in [What a Law Changes](#what-a-law-changes) that the two runs are identical. For the run at 0, copy the shipped run file and, in the copy, set the parameter to 0 and `output_directory` to a directory of its own; it then reads the same tree files as `output/before`, the run without the module.
 7. **Add the module to `flows`** in each of the three run files, in any position, as `process_rates`. This changes the Millennium run file, so even a law with no parameter makes `make tests-bench` fail on the calibrated set; step 6 says what to do.
 8. **Check the metadata, build and run:**
 
@@ -313,6 +317,8 @@ make MODEL=sage16rate SIMULATION=mini-millennium
     - [`README.md`](README.md) lists them in its table of phases, and counts the six rate modules under *How It Differs from the Parent* and all sixteen modules under *What the Package Contains*.
     - `models/sage16rate/modules/_tests/test_integration_sage16rate_rate_model.py` expects six rate modules in an assertion, and says six in two comments.
     - `models/sage16rate/modules/_tests/test_unit_sage16rate_rate_phase.c` runs the six laws together on one group. Add yours if it should be among them.
+
+    Masses measured from the shipped run file, such as the ratios to the parent in [this package's README](README.md#how-it-differs-from-the-parent) and in [`sage26rate`'s](../sage26rate/README.md#what-they-amount-to), are out of date once a law is on in that file. Measure them again, or say without which law they were measured.
 
     The commands that check the whole package are in the README, under [Build, Run and Plot](README.md#build-run-and-plot).
 
@@ -484,7 +490,7 @@ If the changes in either table do not shrink, compare with the same runs without
 
 ### What a Law Changes
 
-This script compares the outputs of two runs over the same tree files. It says whether their galaxies are identical in every property and output snapshot. For each reservoir and tracer it then prints the sum at the last snapshot in the second run over that in the first, for all galaxies and for each `Type`: a law that acts on satellites can change them a great deal and the total very little. It refuses a run that did not finish, and a second run whose output is older than its run file or than `./mimic`, which may be from before your change. If the runs do not have the same files and snapshots, it lists what each has and stops. A property that only one run has is named and left out.
+This script compares the outputs of two runs over the same tree files. It says whether their galaxies are identical in every property and output snapshot. For each reservoir and tracer it then prints the sum at the last snapshot in the second run over that in the first, for all galaxies and for each `Type`: a law that acts on satellites can change them a great deal and the total very little. The list of reservoirs is that of the package the second run was made with. It refuses a run that did not finish, and a second run whose output is older than its run file or than `./mimic`, which may be from before your change. If the runs do not have the same files and snapshots, it lists what each has and stops. A property that only one run has is named and left out.
 
 ```bash
 cat > output/checks/changes.py <<'EOF'
@@ -497,8 +503,6 @@ import h5py
 import numpy as np
 import yaml
 
-declared = yaml.safe_load(open("models/sage16rate/model_properties.yaml"))["galaxy_properties"]
-kinds = {p["name"]: p.get("reservoir", {}).get("kind") for p in declared}
 runs = []
 for run in sys.argv[1:3]:
     last_written, info = f"{run}/model.hdf5", f"{run}/metadata/version_info.json"
@@ -515,6 +519,9 @@ for run in sys.argv[1:3]:
             for s in (s for s in f if s.startswith("Snap")):
                 runs[-1][os.path.basename(path), s] = f[s]["Galaxies"][:]
 
+with h5py.File(last_written) as f:  # the second run's own record of its package
+    declared = yaml.safe_load(open(f["RunProperties"].attrs["ModelPropertiesPath"][0]))
+kinds = {p["name"]: p.get("reservoir", {}).get("kind") for p in declared["galaxy_properties"]}
 a, b = runs
 if a.keys() != b.keys():
     have = [" ".join(sorted({name for key in run for name in key})) for run in runs]
@@ -535,3 +542,5 @@ python output/checks/changes.py output/before output/sage16rate-mini-millennium
 ```
 
 A ratio of 1 means no change, and `-` that the first run holds none of that mass. If the first line names a new reservoir of yours, look at its mass in your own run. With the law switched off, as in step 6, it should print `identical`.
+
+To judge the size of a change, compare it with the mass that the law itself moved. Where the change is much larger, another process is answering, and switching that process off in both runs shows it; for the radio mode, set `RadioModeEfficiency: 0`. The mass moved is what an observer on the transfer counts, summed over galaxies and snapshots, which needs a run that writes every snapshot (`snapshot_list: []`) if the observer starts again at each one. For a flow out of a reservoir you can estimate it without an observer, as the coefficient times the donor's mass times the time between snapshots, summed in the same way; the output gives that time, `dT`, in Myr/h and not in the unit of the law.
