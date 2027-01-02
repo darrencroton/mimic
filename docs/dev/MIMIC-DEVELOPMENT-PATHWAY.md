@@ -29,7 +29,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 **Start here, in a fresh session.** The job is to write the dossier and brief of Result 3's second campaign with the owner. Ask first for the decisions that the seed lists under *What only you can decide*. Do not launch the campaign. Read, in this order:
 
-1. This file, then the [results plan](MIMIC-PAPER-RESULTS-PLAN.md).
+1. This file, then the [results plan](MIMIC-PAPER-RESULTS-PLAN.md), and for Result 2 the paper's request that it points to, `mimic-paper-workspace/paper/r2-campaign-requests.md`.
 2. `campaigns/r3-recalibration/next-campaign-seed.md`, the seed; then section 10 of `post-campaign-review.md`, and `findings.md`, in the same dossier.
 3. [`docs/VISION.md`](../VISION.md) and [`docs/STYLE-GUIDE.md`](../STYLE-GUIDE.md).
 4. The campaign-mode reference and the dossier template of ai-agent-coder's `project-manager` skill (`references/campaign-mode.md` and `references/dossier-template.md`).
@@ -83,7 +83,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 | Result | How it is run | Size |
 |---|---|---|
 | 1 | A session runs one command on each machine, from the definition, on the release tag, outside the campaign. Each machine is otherwise idle. The Mac Studio's half goes before the campaign launches; the owner runs the MacBook Pro's half at any time | One command per machine |
-| 2 | One evidence node in stage 1 of the campaign, from the definition, on the release tag | About a day |
+| 2 | One evidence node in stage 1 of the campaign, from the definition, on the release tag: the ladder, and the figure of three kinds of model on the same trees | About a day |
 
 **The final version** is the version that the paper describes and cites, and that Results 1 and 2 run on: v1.8.1.
 

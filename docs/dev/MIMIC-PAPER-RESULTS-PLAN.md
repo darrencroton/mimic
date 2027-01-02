@@ -68,6 +68,11 @@ With serial and one MPI count that is 48 runs on each machine.
 
 **Checks.** The ladder's own (79 in the last run), all passing, from one commit.
 
+**Three kinds of model on the same trees (owner, 2026-12-31).** The paper says that a semi-analytic model, abundance matching and a halo occupation model run on one core and the same trees, and one more figure of Result 2 shows it: the mean number of galaxies per halo against halo mass, centrals and satellites in separate panels, for `sage16`, `sham` and `hod`. It illustrates the platform and claims nothing new about galaxies. The ladder's driver does not make it.
+- **The specification** is the paper workspace's `mimic-paper-workspace/paper/r2-campaign-requests.md`, from the root of this repository: the set-up, what the paper needs back, the cautions, and the earlier measurement to start from. Read it before the brief is written, and say beside its item when a brief has taken it.
+- **The proposed set-up** is each model's shipped run file for `micro-uchuu-horizontal`, unchanged, at snapshot 49; the three samples cut to `hod`'s number density; and `sage16` repeated at 30 substeps, to say whether its curves move. The runs take seconds to minutes. The campaign may improve the set-up, and records why.
+- **What it makes:** a binned table for each model with counts and errors; the samples' sizes, thresholds and satellite fractions; the run files and the commit; and the script that measured them. These are products of the evidence node and change nothing in Mimic. The script that draws the figure belongs in the paper workspace, beside `scripts/ladder_figures.py`.
+
 **What the text must say.**
 - The boxes' parameters are those of SAGE26 Paper I: the baryon fraction is 0.17 on the Millennium boxes and 0.15 on mini-Uchuu, for both packages. The tables of 2026-12-24 used 0.17 on mini-Uchuu.
 - `sage26` is the SAGE26 code at v1.1.2, not the model as Paper I ran it: v1.1.x added ram-pressure stripping, which the last rung isolates, and corrected factors of h and conservation.
@@ -76,11 +81,11 @@ With serial and one MPI count that is 48 runs on each machine.
 - Where the star formation rung lies above the baryon line, the excess is satellites: with centrals alone no bin does.
 - The shipped `sage26` lies far above Baldry et al. (2008) at the high-mass end. On Millennium tree files 0 to 7 it has 143 galaxies above 10^11.5 solar masses (h = 0.7), about 10 times the number Baldry et al. give, which rests on 10 observed galaxies. Mimic's table of Driver et al. (2022) gives about 2 to 2.4 times Baldry's density there, so settle the comparison with a second survey before the text quotes a multiple. The counts are in `campaigns/r3-recalibration/product/model-plots/massive-end.csv`.
 
-**Where it runs.** As one evidence node in stage 1 of Result 3's second campaign, beside that stage's cheap runs. It needs the same release, machine and disk. Rungs for the corrected model and the rate version of each family would be natural last steps, but they change `experiments/lab-ladder` and its tests, which the campaign may not do, so the owner decides on them before the brief is signed.
+**Where it runs.** As one evidence node in stage 1 of Result 3's second campaign, beside that stage's cheap runs, the three-kinds figure with it. It needs the same release, machine and disk. Rungs for the corrected model and the rate version of each family would be natural last steps, but they change `experiments/lab-ladder` and its tests, which the campaign may not do, so the owner decides on them before the brief is signed.
 
 **Practical.** Use a fresh work directory: the driver refuses complete runs made by another executable. Compress the whole-box output and allow 1.6 TB (about 1.2 TB was used). The last run took 24.5 hours, of which the reduction, limited by the disk, took about 10.5: size the reducers by the disk, not the processors.
 
-**Done when** all 59 runs are made at the release commit, every check passes, the tables and figures are in one results directory the paper can name, and the findings are read into the paper's claims.
+**Done when** all 59 runs are made at the release commit, every check passes, the three-kinds tables are made at the same commit, the tables and figures are in one results directory the paper can name, and the findings are read into the paper's claims.
 
 ---
 
@@ -126,7 +131,7 @@ It has no name yet. It is written with the owner from the seed, which gives each
 |---|---|---|
 | **A. Analyse again** | The paired transfer ratios with their ranges, for every model and direction, and the figure of them, which the paper leads with and does not have. "Shifted within its uncertainty" reported beside "moved". The best fits scored on tree files 8 to 15, which no fit saw. The distance between independent replicates, as the noise floor for a distance between fits. The misfit stated as a score, with its value per bin | The data on disk, no model runs, about half a day |
 | **B. Cheap runs** | The three parts of the heating correction, each on and off, at 10, 200 and 1,000 steps (24 runs). The convergence curves at the best-fit parameters (16). The corrected parents' fitted draws and best fits run in the rate versions (42). The transfer test on fresh draws, and the best fits at other step counts (100). The three short `sage26` chains run until they converge | About 100 to 300 runs and 10 hours of sampling, one to two days. `PublishedRadioHeating` switches the three parts together, so separating them needs trial builds that are not merged |
-| **D. Result 2** | [The ladder](#result-2-the-module-ladder), as one evidence node beside part B | The release tag, about a day limited by the disk, 1.6 TB |
+| **D. Result 2** | [The ladder](#result-2-the-module-ladder) and its figure of three kinds of model on the same trees, as one evidence node beside part B | The release tag, about a day limited by the disk, 1.6 TB. The three-kinds runs are small and need micro-Uchuu's trees |
 
 **Stage 2: part C, the joint fits, one to two weeks.** It starts only on the owner's word, after the owner has seen stage 1, and never holds up the sign-off of stage 1.
 
