@@ -130,7 +130,7 @@ def plot(
 
     ax.set_xlabel(
         "$\\log_{10}$ cooling + cold-stream supply rate\n"
-        r"(after the cap and AGN suppression) $(M_{\odot}\ \mathrm{yr}^{-1})$",
+        r"(as applied) $(M_{\odot}\ \mathrm{yr}^{-1})$",
         fontsize=AXIS_LABEL_SIZE,
     )
     ax.set_ylabel(

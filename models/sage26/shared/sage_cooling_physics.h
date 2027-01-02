@@ -1001,7 +1001,8 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
  *   mdot_cool, mdot_stream the radiative and stream rates as applied, in l->stream [units of C]
  *   k                      1, or where the limit to HotGas - accreted binds, cooled over what it
  *                          would be without that limit [dimensionless]
- *   RadioModeBHaccretion*  mass accreted over the snapshot interval [1e10 Msun/h]
+ *   RadioModeBHaccretionMass  mass accreted over the snapshot interval [1e10 Msun/h]
+ *   RadioModeBHaccretionMassUncapped  the same sum without the limit C / b on A [1e10 Msun/h]
  *   Heating, Cooling       energies summed over the snapshot interval [1e10 Msun/h (km/s)^2],
  *                          which sage26_finalize_cooling_heating divides by dT, the whole interval
  *                          the substeps divide

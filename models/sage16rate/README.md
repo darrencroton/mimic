@@ -70,7 +70,7 @@ The tests leave a test build behind, so build again before the next run.
 - The flow stops before the reservoir is empty: star formation and the gas it reheats, which vanish as the cold gas falls to the critical mass.
 - The demand is bounded by the function `limited_rate` ([`shared/`](shared/README.md)), which meets the demand for as long as the reservoir could go on meeting it for a chosen time, and then lets what is left drain on that time and no faster: the gas a shrinking halo loses, stripping, and ejection by supernovae. For ejection the time bounds each galaxy's share, so several galaxies of a group together can drain the central's hot gas faster.
 
-A shrinking halo loses its ejected gas first and then its hot gas, as in the parent, except that the hot gas starts to go when the ejected gas can no longer meet the loss, not when it is all gone.
+A shrinking halo loses its ejected gas first and then its hot gas, as in the parent, except that the hot gas starts to go when the ejected gas can no longer meet the loss, not when it is all gone. With no other flow the ejected gas gives the whole loss only if it holds at least twice the loss at the start of the interval; with ejected gas equal to the loss, and enough hot gas, the hot gas supplies 37% of it (`exp(-1)`).
 
 New metals have no reservoir to empty. The law limits them to what metal-free gas can carry.
 
@@ -112,6 +112,8 @@ Nothing was tuned to bring the two together. Each ratio is the effect of all the
 - `parameter_ranges.yaml`: a range for each parameter, for Mimic's [calibration bench](../../bench/mimic-bench/README.md)
 - `plots/`: the figures are those of `sage16`, named in `plots/figures.yaml`; the profiles inherit `sage16`'s, and the tests check that this package writes every field the figures need
 - [`ADAPTING.md`](ADAPTING.md): the guide to writing and checking rate laws
+
+[`kept_from_parent.yaml`](kept_from_parent.yaml) lists the files that are still `sage16`'s, unchanged but for the package's name, and the test `tests/integration/test_kept_from_parent.py` checks that each still matches. When it fails, apply the change to both files, or remove the pair from the list because the two now differ on purpose.
 
 The scientific scope, the parameters and the papers to cite are those of the parent; see [its README](../sage16/README.md).
 

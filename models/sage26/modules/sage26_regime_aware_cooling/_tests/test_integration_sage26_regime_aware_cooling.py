@@ -13,11 +13,12 @@ Test cases:
     completes at RadioModeEfficiency 1.46 and 10, heats galaxies and leaves finite, non-negative
     reservoirs; at the run file's efficiency it changes the galaxies
 
-Every configuration of the minimal pipeline sets every key its modules read, explicitly. The keys come from each configured
-module's module_info.yaml `parameters` list, which `make lint-parameters` holds to the code, with
-the vertical run file's values (models/sage26/input/sage26_mini-millennium.yaml). Runs use
-Mimic's fixed scheme at 10 substeps per interval, the value of SubSteps in the vertical run file,
-whose dynamic scheme they do not use, and write snapshots 63 and 16.
+Every configuration of the minimal pipeline sets every key its modules read, explicitly. The keys
+come from each configured module's module_info.yaml `parameters` list, which `make lint-parameters`
+holds to the code, with the vertical run file's values
+(models/sage26/input/sage26_mini-millennium.yaml). Runs use Mimic's fixed scheme at 10 substeps per
+interval, the value of SubSteps in the vertical run file, whose dynamic scheme they do not use, and
+write snapshots 63 and 16.
 
 Minimal pipeline (Off), in the run file's order:
   pre_timestep:   sage26_determine_regime, sage26_prepare_infall_budget

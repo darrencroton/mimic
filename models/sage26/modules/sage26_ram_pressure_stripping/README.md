@@ -16,7 +16,7 @@ SAGE26 returns without stripping when the satellite has no cold gas, the central
 
 Two SAGE26 behaviours are mirrored and marked `SAGE parity:` in the source:
 
-- A disc stripped to `x_s = 0` stores `RamPressureRadius` 0, so `m(x_t) = 0` and the satellite is never stripped again, even after it cools new cold gas.
+- A disc stripped to `x_s = 0` stores `RamPressureRadius` 0, so `m(x_t) = 0` and the satellite is not stripped again while it remains a satellite, even after it cools new cold gas. This is the rule of SAGE26 v1.1.2, which the package follows; SAGE26 v1.2.0 and later strip such gas again.
 - `RamPressureRadius` is written only when gas is removed: at a very large `x_s` the disc mass inside it is 1 in double, nothing is stripped and the disc stays untruncated.
 
 The dust SAGE26 moves with the gas (`ColdDust`, `CGMDust`, `HotDust`) has no package counterpart: the package refuses `DustySAGEMode` other than 0, under which SAGE26's dust is zero.

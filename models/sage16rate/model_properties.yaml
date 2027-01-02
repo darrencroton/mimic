@@ -36,7 +36,7 @@ galaxy_properties:
     type: double  # SAGE parity: infallingGas is a double local in SAGE's evolve loop
     units: 1e10 Msun/h
     description: Cosmological gas infalling onto galaxy this snapshot
-    notes: Transport scratch buffer written by sage16rate_prepare_infall_budget (pre_timestep); read by sage16rate_infall (the rate phase)
+    notes: The infall budget of the snapshot interval, written by sage16rate_prepare_infall_budget (pre_timestep) and held; sage16rate_infall (the rate phase) spreads it over dT
     output: false
     init_source: default
     init_value: 0.0
@@ -405,7 +405,7 @@ galaxy_properties:
     type: double  # SAGE parity: unstable_gas_fraction is a double local in SAGE
     units: dimensionless
     description: Fraction of cold gas that is unstable (0.0-1.0)
-    notes: Transport scratch buffer written by sage16rate_disk_instability; read by sage16rate_quasar_mode and sage16rate_starburst_feedback; reset to 0.0 each substep (init_repeat)
+    notes: Transport scratch buffer written by sage16rate_disk_instability; read by sage16rate_quasar_mode and sage16rate_starburst_feedback. Rewritten at each substep's instability call and reset to 0.0 each snapshot (init_repeat)
     output: false
     init_source: default
     init_value: 0.0

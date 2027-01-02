@@ -13,6 +13,12 @@ supernova velocity of 501 km/s, by the energy balance of ``ejection_efficiency``
 uses the run's EnergySN and EtaSN, caps the FIRE coupling separately and caps the ejection at the
 available gas, so the estimate can differ from the mass the model ejected.
 
+With FFBMaxMassLoading set, MassLoading is a burst's limited loading, while the supernova energy of
+the model does not depend on it. Where the limit binds the estimate therefore takes too little
+energy, and is too low, as long as the limit times FeedbackEjectionEfficiency /
+FeedbackReheatingEpsilon is below the model's cap of 2 on the energy coupling (a limit of 4 is, at
+the default efficiencies).
+
 Requires: SfrDisk, SfrBulge, MassLoading, Vvir, Mvir
 
 Fields read (units): SfrDisk and SfrBulge (Msun/yr; the rate is their sum), MassLoading

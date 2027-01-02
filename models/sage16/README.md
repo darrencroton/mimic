@@ -12,7 +12,7 @@ The implementation preserves the structure and prescriptions of SAGE while expos
 
 ### Radio-Mode Heating
 
-The radio mode heats the hot halo by the black hole's accretion, and a heating radius `Rheat`, which never shrinks, sets the part of the halo whose gas no longer cools. The package runs SAGE's code by default: it measures the heating against the cooling already reduced by the existing `Rheat`, and a new radius acts one substep late. Under steady heating `Rheat` therefore moves out over successive substeps, to a limit above the published radius: at most half of `Rcool` for heating up to a quarter of the full cooling, and `Rcool` itself, where cooling stops, above that. The pace is set by the number of substeps, not by their length, as long as the limits to the gas available do not bind.
+The radio mode heats the hot halo by the black hole's accretion, and a heating radius `Rheat`, which never shrinks, sets the part of the halo whose gas no longer cools. The package runs SAGE's code by default: it measures the heating against the cooling already reduced by the existing `Rheat`, and a new radius acts one substep late. Under steady heating `Rheat` therefore moves out over successive substeps, to a limit above the published radius: from no earlier radius, at most half of `Rcool` for heating up to a quarter of the full cooling, and `Rcool` itself, where cooling stops, above that. The pace is set by the number of substeps, not by their length, as long as the limits to the gas available do not bind.
 
 The optional parameter `PublishedRadioHeating` set to 1 runs equations 16 to 20 of Croton et al. (2016) instead, where the heating is measured against the full cooling rate `C` of their equation 6:
 

@@ -22,6 +22,8 @@ make MODEL=sage26rate SIMULATION=mini-millennium tests
 
 The tests of the [calibration bench](../../bench/mimic-bench/README.md), which also read this package's parameters and their ranges, are run by `make tests-bench`. Those that run Mimic need a build of `sage16`, from `make MODEL=sage16 SIMULATION=mini-millennium`, and skip without one.
 
+[`kept_from_parent.yaml`](kept_from_parent.yaml) lists the files that are still `sage26`'s, unchanged but for the package's name, and the test `tests/integration/test_kept_from_parent.py` checks that each still matches. When it fails, apply the change to both files, or remove the pair from the list because the two now differ on purpose.
+
 ## The Rate Phase
 
 The run files put these modules in the rate phase `flows`, which runs in each of ten substeps of fixed length, before any event. The core chooses the integrator's own steps within a substep, so the dynamic substeps of `sage26` are not used. The run files let it retry a step 200 times in a row (`max_rejections_per_step`), where Mimic's default is 30: when supernovae eject gas from a halo that has only begun to fill, the first step must be very short, and the core can need more than 30 retries to reach it.
@@ -50,6 +52,11 @@ The black hole's accretion of hot gas keeps the gas inside a radius hot. The rad
 Supernovae reheat `eta` units of cold gas per unit of stars formed. In a feedback-free burst (`FFBRegime` 1) this package takes `min(eta, FFBMaxMassLoading)`, in the gas reheated, in the energy left for ejection, in the metals that leave the disc and in the output `MassLoading`. The parameter is required, above 0, and 4.0 in the run files, where [`parameter_ranges.yaml`](parameter_ranges.yaml) holds it: the bench does not search it. In `sage26` the same parameter is optional, and its run files leave it out, so that its bursts have the ordinary loading. The starbursts of mergers and disc instabilities do not read it in either package.
 
 The limit is an addition to the published model, which does not say what supernovae do in a burst. The value 4 is the outflow per unit of stars formed of Li et al. (2024, equations 23 to 25) for an efficiency of 0.2. The README of [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md) gives the equations and the reason.
+
+## Rules to Know
+
+- **A fully stripped disc is not stripped again, as in `sage26`.** Once ram pressure has stripped a satellite's gas disc to zero radius, gas that later cools onto it is not stripped again until the galaxy is a central again ([`sage26rate_ram_pressure_stripping`](modules/sage26rate_ram_pressure_stripping/README.md)). This is the rule of SAGE26 v1.1.2, which `sage26` follows; SAGE26 v1.2.0 and later strip such gas again.
+- **A loss takes ejected gas first only in part, unlike `sage26`.** With no other flow, the ejected gas alone meets a halo's loss only if it holds at least twice the loss at the start of the interval. Otherwise part of the loss is drawn from the gas in the halo: with ejected gas equal to the loss, and enough gas in the halo, the halo supplies 37% of it (`exp(-1)`). The README of [`sage26rate_infall`](modules/sage26rate_infall/README.md) gives the law.
 
 ## Corrections to the Metals
 
