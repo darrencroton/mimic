@@ -137,7 +137,7 @@ flowchart TB
 | Coder and Mimic | Brief | A software campaign on Mimic (the SAGE26 import) | Yes |
 | Science and Mimic | Keyboard, then paper workspace | An experiment, then the paper about it | In use: the Mimic paper |
 | Coder and science | Brief | A science campaign on a code that is not Mimic | Never exercised |
-| All three | Brief | A science campaign on Mimic | The goal. The paper's Result 3 is the first: its brief may call the science skills |
+| All three | Brief | A science campaign on Mimic | The goal. The paper's Result 3 is the first: one campaign is done, a second is next, and its brief may call the science skills |
 
 ---
 
@@ -265,7 +265,7 @@ Two facts to design around:
 
 ## The Road
 
-1. **Now: the Mimic paper.** Mimic and the toolkits are made ready, v1.8 is released, and the three results follow, the third first and as a campaign ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
+1. **Now: the Mimic paper.** Mimic and the toolkits are ready, v1.8 is released, and the first campaign of Result 3 is done. The release that closes its changes, Result 1, and a second campaign that holds Result 2 come next ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
 2. **Then:** a published paper the owner wants reproduced, then an open question.
 
 ### Designing a campaign that tests judgement

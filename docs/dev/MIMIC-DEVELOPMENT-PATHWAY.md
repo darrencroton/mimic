@@ -1,7 +1,7 @@
 # Mimic Development Pathway
 
 **Purpose:** The entry point for the work still to do: the goal, what is next, and what remains, in order.
-**Status:** Active · last revised 2026-12-28 · v1.8 is released; **Phase 5, the three results, is next**, starting with Result 3.
+**Status:** Active · last revised 2027-01-02 · Result 3's first campaign is closed and its change is on `main`. **Next: the owner tags the release, Result 1 runs on it, and Result 3's second campaign, with Result 2 inside it, is written with the owner.**
 
 Finished work is not described here. What Mimic is and does is in the guides, the package READMEs and `CHANGELOG.md`; how it got there is in git history and, on the owner's machines, `archive/dev-plans/`.
 
@@ -19,23 +19,36 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 [`MIMIC-PAPER-RESULTS-PLAN.md`](MIMIC-PAPER-RESULTS-PLAN.md) defines each one: its runs, data, figures, checks and what counts as done.
 
-**The strategy (owner, 2026-12-26).** First make every change to Mimic and the two toolkits that the results need, in a general and public-facing form. Then release v1.8. Then the owner starts the results one at a time, in the order 3, 2, 1: recalibration first, because it is the longest and the likeliest to change the core, then the ladder and last the benchmark, both on the final version. The paper is finished from what they produce. What is added to Mimic is general: it names neither the paper nor its results.
+**The strategy (owner, 2026-12-26, amended 2027-01-02).** Every change to Mimic and the two toolkits that the results need was made first, in a general and public-facing form, and released as v1.8. Result 3 came first, because it was the longest and the likeliest to change the core. It did change it, so Results 1 and 2 run on the release that follows: Result 1 on its own, and Result 2 inside Result 3's second campaign. The paper is finished from what the results produce. What is added to Mimic is general: it names neither the paper nor its results.
+
+**What the campaigns are for (owner, 2027-01-02).** They produce the data and the first results, so that the results sections can be written. Nothing is final until the owner writes, and what the work shows may change the plan.
 
 ---
 
 ## What Is Next
 
-**[Phase 5](#phase-5-the-three-results), the three results, is next, and Result 3 is the first.** v1.8 was released on 2026-12-27 (tag `v1.8`, commit `4c7d62a4`), and Zenodo archived it. The owner starts each result.
+**Start here, in a fresh session.** The job is to write the dossier and brief of Result 3's second campaign with the owner. Ask first for the decisions that the seed lists under *What only you can decide*. Do not launch the campaign. Read, in this order:
+
+1. This file, then the [results plan](MIMIC-PAPER-RESULTS-PLAN.md).
+2. `campaigns/r3-recalibration/next-campaign-seed.md`, the seed; then section 10 of `post-campaign-review.md`, and `findings.md`, in the same dossier.
+3. [`docs/VISION.md`](../VISION.md) and [`docs/STYLE-GUIDE.md`](../STYLE-GUIDE.md).
+4. The campaign-mode reference and the dossier template of ai-agent-coder's `project-manager` skill (`references/campaign-mode.md` and `references/dossier-template.md`).
+
+**The order of work (owner, 2027-01-02).**
+
+1. **Tag the release.** This is the owner's action. `main` holds all of Mimic's changes from Result 3's first campaign and its review (pull requests 31 and 32, `2032be96`), and the last release, v1.8, has none of them. The recipe is in the [backlog](MIMIC-BACKLOG.md#release). Results 1 and 2 run on that tag.
+2. **Run Result 1, outside the campaign.** It is one command on each machine, with nothing else running there: the Mac Studio's half before the campaign launches, and the MacBook Pro's half whenever the owner runs it.
+3. **Run Result 3's second campaign, in two stages.** Stage 1 finishes Result 3 as defined and includes Result 2. When it closes, with Result 1 run, the data for all three results are complete and the results sections can be written. Stage 2 makes new parameter sets, and starts only on the owner's word. [Phase 5](#phase-5-the-three-results) describes both.
 
 | Phase | Work | State |
 |---|---|---|
-| 0 | Fix the targets: results defined, decisions recorded, documents cleaned | Done (2026-12-26) |
-| 1 | Mimic: the general capabilities the results need | Done (2026-12-27) |
-| 2 | The toolkits: ai-agent-coder and ai-agent-science | Done (2026-12-27) |
-| 3 | A brief and rehearsal for every result | Dropped as a phase (2026-12-27): only Result 3 needs them, and they open it in Phase 5 |
-| 4 | Release v1.8 | Done (2026-12-27) |
-| [5](#phase-5-the-three-results) | The three results, in the order 3, 2, 1, each started by the owner | **Next** |
-| [6](#phase-6-the-paper) | The paper: results in, figures, text, submission | After each result |
+| 0 to 4 | The targets; Mimic's general capabilities; the toolkits; the release of v1.8 | Done (2026-12-27) |
+| [5](#phase-5-the-three-results) | Result 3, first campaign, `r3-recalibration` | Done (2027-01-02) |
+| | The release that closes its changes | **Next**, the owner's |
+| | Result 1 | After the tag; the Mac Studio's half before the campaign launches |
+| | Result 3, second campaign, stage 1, with Result 2 | **Next** to be written, with the owner |
+| | Result 3, second campaign, stage 2 | On the owner's word, after stage 1 |
+| [6](#phase-6-the-paper) | The paper: results in, figures, text, submission | The results sections can be written when stage 1 closes |
 
 ---
 
@@ -43,17 +56,36 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 ### Phase 5: The three results
 
-**When the owner asks for a result ("produce all data for science result 1"), first check in the table above that Phase 4 is done and, for Results 2 and 1, that Result 3 has closed and the final version is tagged, unless the owner names an earlier tag for the ladder (below). If not, say so and do not start. If so, read the result's definition in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md) and run it as the table below says.** No long run starts without the owner's word.
+**When the owner asks for a result ("produce all data for science result 1"), first check that the release after v1.8 is tagged. If not, say so and do not start. If so, read the result's definition in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md) and run it as this section says.** No long run starts without the owner's word.
+
+**Result 3's first campaign is done.** `r3-recalibration` closed on 2027-01-02, signed off by the owner. It showed that at 10 steps and fixed parameters the released models are far from converged, that every step count tried has a good fit to the z = 0 mass function, and that a fit of the released `sage16` does not carry to another step count. Fitted to z = 0 alone, `sage26` matches the mass function at z = 1.25 and the star formation history worse than the released model, and has far too many very massive galaxies. What it banked is in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md#what-the-first-campaign-banked); the numbers are in `campaigns/r3-recalibration/findings.md` and `campaigns/r3-recalibration/product/paper-data/`.
+
+**Result 3's second campaign runs in two stages.** It has no name yet. What each part needs is in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md#what-remains-the-second-campaign).
+
+| Stage | Part | What | Size |
+|---|---|---|---|
+| 1 | A | The first campaign's data on disk, analysed again. This gives the paper its lead result, the paired transfer test and its figure | About half a day, no model runs |
+| 1 | B | The cheap runs that make part A's claims safe | About 100 to 300 runs, one to two days |
+| 1 | D | Result 2, the ladder, as one evidence node beside part B | About a day, limited by the disk |
+| 2 | C | Each model fitted to low and high redshift together, with the massive end constrained. This gives the new parameter sets the owner is considering for the paper | One to two weeks, to be priced from a pilot |
+
+- **Stage 1 takes about three to four days.** When it closes, with Result 1 run, the data for all three results as defined are complete and the results sections can be written.
+- **Stage 2 starts only on the owner's word,** after the owner has seen stage 1, because what stage 1 shows may change the plan. Its design decisions are the owner's: which models, the weights between redshifts, the target at the massive end. It never holds up the sign-off of stage 1.
+- **It is one campaign and not two,** because writing, reviewing and launching a campaign costs about half a day each time, and part C uses the stores, specs and instruments of parts A and B again.
+- **The brief allows changes only under `bench/`,** `bench/calibrations/` included, so that the release tag stays the final version for Results 1 and 2. New parameter sets ship in a later release that changes no galaxy. A finding that a model or the core must change is a reserved decision, and Results 1 and 2 would then be made again on the release that follows.
+
+**It starts with its brief.** The brief is written with the owner, in a fresh session, from the seed. [What a campaign brief carries](MIMIC-PAPER-RESULTS-PLAN.md#what-a-campaign-brief-carries) lists the rules earlier campaigns paid for. The dossier goes under `campaigns/` on the Mac Studio (a link that git ignores: the dossiers are outside this repository), with a brief, a launcher and an owner's page, pinned to a named commit of `main` and to `campaign-policy.json`. The campaign starts when the dossier passes `campaign-preflight --owner`, the external panel has reviewed it and the owner says so. A campaign's own seats read their dossier and never this directory.
+
+**It can have a dashboard.** The `dashboard` skill of ai-agent-coder makes a public web page that follows a campaign; its clone is at `~/Local/agent-dashboards`. The brief says whether the campaign has one, who publishes, and what is held back.
+
+**How Results 1 and 2 run.**
 
 | Result | How it is run | Size |
 |---|---|---|
-| 3, first | A campaign on v1.8's source (`cfe701ce`), `r3-recalibration`; the owner is asked only if a fork misses its conditions or a limit is reached | About two weeks |
-| 2, second | A session runs one command, from the definition. No campaign: it makes the existing ladder again on the final version | About a day |
-| 1, last | A session runs one command on each machine, from the definition. No campaign. The owner runs the MacBook Pro's half, and each machine is otherwise idle | One command per machine |
+| 1 | A session runs one command on each machine, from the definition, on the release tag, outside the campaign. Each machine is otherwise idle. The Mac Studio's half goes before the campaign launches; the owner runs the MacBook Pro's half at any time | One command per machine |
+| 2 | One evidence node in stage 1 of the campaign, from the definition, on the release tag | About a day |
 
-They run one after the other, each starting from a pinned commit and not from `main`, which moves on: Result 3 from `cfe701ce`, Results 2 and 1 from a release tag. **The final version** is v1.8 if Result 3 changes nothing in Mimic, and otherwise the release that closes it, tagged before Results 2 and 1 start; the paper describes and cites that version. If the core changes while Result 3 runs, the identity gates show that its earlier milestones still stand. The benchmark is last because those gates compare galaxies, not time or memory, so only a run on the final version gives timings the paper can cite. The owner may start the ladder earlier, on a tag made once the fork is built and the core has settled, but never beside Result 3's timed runs; the identity gates must then show that the final version gives the same galaxies.
-
-**Result 3 opens with its brief, and its campaign with one small rehearsal.** The dossier goes under `campaigns/` on the Mac Studio (a link that git ignores: the dossiers are outside this repository), with a brief, a launcher and an owner's page, pinned to a named commit of `main` and to `campaign-policy.json`. That commit is `cfe701ce` (owner, 2026-12-28): v1.8 with later fixes to a spec's store entry, the baseline's record and documents, and no change to the source, the models or the simulations. [What a campaign brief carries](MIMIC-PAPER-RESULTS-PLAN.md#what-a-campaign-brief-carries) lists the rules earlier campaigns paid for. The rehearsal is the campaign's first node. It takes the calibration over a range of substeps, the one part that has never run from end to end, through on mini-Millennium with small sets, from launch to a table in the form the paper reads. The campaign starts when the dossier passes `campaign-preflight --owner`, the external panel has reviewed it and the owner says so. A campaign's own seats read their dossier and never this directory.
+**The final version** is the version that the paper describes and cites, and that Results 1 and 2 run on: the release after v1.8.
 
 ### Phase 6: The paper
 
@@ -66,20 +98,22 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 | Decision | Date |
 |---|---|
 | The three results above are the paper's focus. `sage16` and `sage26` stay as published and count equally: results are run for both, and the owner then decides what the paper includes | 2026-11-23, confirmed 2026-12-26 |
-| Capabilities first, then v1.8, then the results | 2026-12-26 |
-| The results run in the order 3, 2, 1, with Results 2 and 1 on the final version | 2026-12-27 |
+| The campaigns produce the data and first results, so that the results sections can be written. Nothing is final until the owner writes, and what the work shows may change the plan | 2027-01-02 |
+| Results 1 and 2 run on the final version, the release that closes the changes of Result 3's first campaign | 2026-12-27, amended 2027-01-02 |
+| Only Result 3 is a campaign, now with a second one. Result 2 runs as a node of it. Result 1 stays outside it, on idle machines. Each is run once, from its definition | 2026-12-27, amended 2027-01-02 |
+| Result 3's second campaign has two stages. Stage 1 is parts A and B and Result 2. Stage 2, part C, starts only on the owner's word after stage 1 has been seen, and never holds up its sign-off | 2027-01-02 |
+| The second campaign changes only `bench/`. A change to a model or the core is reserved to the owner | 2027-01-02 |
+| In the paper, Result 3 leads with the convergence curves, then the transfer test as a paired change. "No parameter moves" is a null result of low power and goes to the discussion | 2027-01-02 |
+| Parameter sets fitted to low and high redshift are under consideration for the paper, and stage 2 of Result 3's second campaign makes the data for them | 2027-01-02 |
+| The corrections `PublishedRadioHeating` and `FFBMaxMassLoading` stay off by default | 2027-01-02 |
 | `sage26` stays at SAGE26 v1.1.2 and does not follow later releases: it represents SAGE26 Paper I, not the dust, DarkSAGE and spectra work since. On mini-Uchuu both packages run Paper I's parameters (baryon fraction 0.15) | 2026-12-27 |
-| No throwaway trial of the rate mode: Result 3's third milestone writes the laws and keeps them, and a gap it finds in the core is fixed in the release that closes Result 3 | 2026-12-27 |
-| Only Result 3 is a campaign, with one brief and one small rehearsal. Results 1 and 2 are run once, on the final version, from their definitions | 2026-12-27 |
 | Result 1 covers four boxes and includes `sage26` | 2026-12-26 |
 | Result 3 is a demonstration of the toolkit and does the least that gives the paper an honest version of each figure. A fit is equivalent when it is roughly as good as the shipped model's. This replaces the hard gate on the instrument | 2026-12-28 |
-| The rate mode gains a transfer out of the central; the fork's physics is not changed to avoid it | 2026-12-26 |
+| The rate versions ship on `main` as worked examples of the rate mode and not as published models | 2026-12-28 |
 | Discrete modules clamp their own negative rounding residues; the core keeps refusing them | 2026-12-26 |
-| `sage26rate` is in the Result 3 campaign, last, and never holds up the paper | 2026-12-28 |
-| The forks ship on `main`, in the release that closes Result 3, as worked examples of the rate mode and not as published models | 2026-12-28 |
-| Compute limits are set for the Result 3 campaign as a whole, in its brief | 2026-12-28 |
+| Compute limits are set for a Result 3 campaign as a whole, in its brief | 2026-12-28 |
 | The owner writes no standard of a fit in advance. The Campaign Manager records its own before its runs and never loosens it, and the owner judges it with the results | 2026-12-17 |
-| A refused fork is a result the paper reports | 2026-11-23 |
+| The toolkits' rules are left as they are. A campaign's lessons go into the next brief | 2027-01-02 |
 
 ---
 
@@ -90,7 +124,9 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 | Campaign, dossier, brief, launcher | A long, mostly unattended run by a Campaign Manager; its record, a git repository of its own; the contract the owner approves; the text that starts it. A *seat* is one agent's role in it, and *preflight* is the check that it is ready to start |
 | Toolkits | **ai-agent-coder** runs plans and campaigns; **ai-agent-science** holds the paper, literature and reader skills. Developed in checkouts beside this one, and used from their iCloud copies |
 | External panel | Two independent reviewers on different model families, repeated until neither has a serious finding |
-| Fork | A new model package, such as `sage16rate`, made from a published one, which stays as it is |
+| Fork, rate version | A new model package made from a published one, which stays as it is. The two forks, `sage16rate` and `sage26rate`, are the rate versions: their continuous processes are rates that the core integrates together |
+| Released, corrected | *Released*: `sage16` or `sage26` with its default options. *Corrected*: the same package with `PublishedRadioHeating` on, and for `sage26` also `FFBMaxMassLoading` and the fixed time-step scheme |
+| Transfer test | Parameter sets fitted at one step count are run at another without refitting. The paired change is each run's misfit there over its own misfit where it was fitted |
 | Bench | The calibration tool, `bench/mimic-bench/`. Its *signed* or *frozen* definitions are the targets and tolerances the owner approved; they do not change |
 | Planted control | A calibration against Mimic's own output at known parameters, which it must recover |
 | Identity gates | Tests that a change leaves every galaxy byte the same: `make tests-reference-identity`, `tests-distributed` and `tests-rate` |
@@ -102,9 +138,7 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 
 | Document | Use it for |
 |---|---|
-| [`MIMIC-PAPER-RESULTS-PLAN.md`](MIMIC-PAPER-RESULTS-PLAN.md) | The definition of each result, and the rules a campaign brief carries |
-| [`MIMIC-COUPLED-RATE-FORMULATION-PLAN.md`](MIMIC-COUPLED-RATE-FORMULATION-PLAN.md) | Result 3's forks: what the rate mode is, what is decided, what a fork will meet |
-| [`SAGE16-PRESCRIPTION-CLASSIFICATION.md`](SAGE16-PRESCRIPTION-CLASSIFICATION.md), [`SAGE26-PRESCRIPTION-CLASSIFICATION.md`](SAGE26-PRESCRIPTION-CLASSIFICATION.md) | Inputs to the forks: every prescription classed as a rate, jump, algebraic relation or forcing |
+| [`MIMIC-PAPER-RESULTS-PLAN.md`](MIMIC-PAPER-RESULTS-PLAN.md) | The definition of each result, what Result 3's second campaign must do, and the rules a campaign brief carries |
 | [`MIMIC-PERFORMANCE-REFERENCE.md`](MIMIC-PERFORMANCE-REFERENCE.md) | Estimating a large run's time and memory, until Result 1 replaces it |
 | [`MIMIC-BACKLOG.md`](MIMIC-BACKLOG.md) | Small items, known limits, unscheduled candidates and the release recipe |
 
@@ -131,6 +165,7 @@ The paper's state, section by section, is in its workspace: `mimic-paper-workspa
 
 - **Paths here are the checkout's own.** `simulations/<name>/snapshots`, `output/` and `campaigns/` are links that git ignores, and each machine points them at its own disks.
 - **Mac Studio.** Trees: `simulations/<name>/snapshots`; Shin-Uchuu's are on the LaCie drive, and its vertical package has no link in the checkout. Results: `output/`. Campaign dossiers: `campaigns/<name>/`; their results and workspaces: `campaigns/results/<name>/`, on the external campaign drive. The Scratch drive is for cold storage only. Keep the ladder's raw output, about 1.2 TB in `campaigns/results/phase-g/workspace/N4`, until the paper's figures are final.
+- **Result 3's first campaign.** Its dossier is `campaigns/r3-recalibration/`: the findings, the tables and their index of runs in `product/paper-data/`, the figures of the best fits in `product/model-plots/`. Its runs are under `campaigns/results/r3-recalibration/workspace`: the run stores in `stores` (37 GB), which the second campaign can use, and 23 core runs with their galaxies in `p1-paper-data/core` (39 GB). Keep both until the paper is out.
 - **MacBook Pro.** Result 1 needs the Millennium (74 GB) and mini-Uchuu (151 GB) trees there.
 - **NT.** The owner's project data directory, in the Mac's layout. The reissued mini-Uchuu and micro-Uchuu sets are the owner's to copy there.
 - Each family's `conversion-provenance/` folder records how its data were made. The full Uchuu trees exist only on NT.
