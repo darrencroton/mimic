@@ -17,7 +17,7 @@ As in SAGE26, the history, the committed stars, the supernova masses and the yie
 
 ### The mass loading of a burst and `FFBMaxMassLoading`
 
-**SAGE26's code, the default.** SAGE26 Paper I gives the star formation rate of a burst and does not say what supernovae do in one. The code forms the stars of a substep first and lets the ordinary FIRE loading `eta`, capped only by the supernova energy, reheat cold gas from what they leave. The cold gas a substep removes is `(1 - RecycleFraction) * stars` locked in stars and `eta * stars` reheated, the latter at most the gas left. So the mass of stars formed per unit mass of cold gas removed is
+**SAGE26's code, the default.** SAGE26 Paper I gives the star formation rate of a burst, and Paper II says that supernova feedback operates in one as in the normal mode, at the same mass loading. The code forms the stars of a substep first and lets the ordinary FIRE loading `eta`, capped only by the supernova energy, reheat cold gas from what they leave. The cold gas a substep removes is `(1 - RecycleFraction) * stars` locked in stars and `eta * stars` reheated, the latter at most the gas left. So the mass of stars formed per unit mass of cold gas removed is
 
 ```text
 max(x, 1 / (1 - RecycleFraction + eta)),    x = min(1, EnhancedSFEfficiency * dt / tdyn)

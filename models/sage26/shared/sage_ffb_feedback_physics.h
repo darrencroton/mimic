@@ -96,8 +96,9 @@ struct MimicSageFfbFeedbackLocals {
  * already limits the ejection when it is committed, less reheating lowers it. The two together use
  * at most the larger of E_FB and the E_lift of the loading without the limit.
  *
- * An addition to the published model: SAGE26 has no such limit, and its Paper I (Bradley et al.
- * 2026) does not say what supernovae do in a burst. In Li et al. (2024, equations 23 to 25) a burst
+ * An addition to the published model: SAGE26 has no such limit, and in its Paper II (Bradley et al.
+ * 2026, arXiv:2612.10074) supernova feedback operates in a burst as in the normal mode, at the same
+ * mass loading. In Li et al. (2024, equations 23 to 25) a burst
  * blows out the inflow it does not turn into stars, entraining (1 - epsilon) / epsilon times the
  * star formation rate in gas, 4 for epsilon = 0.2. Their epsilon is a fraction of the inflow;
  * EnhancedSFEfficiency is an efficiency per dynamical time of the disk.

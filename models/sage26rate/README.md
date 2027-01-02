@@ -51,7 +51,7 @@ The black hole's accretion of hot gas keeps the gas inside a radius hot. The rad
 
 Supernovae reheat `eta` units of cold gas per unit of stars formed. In a feedback-free burst (`FFBRegime` 1) this package takes `min(eta, FFBMaxMassLoading)`, in the gas reheated, in the energy left for ejection, in the metals that leave the disc and in the output `MassLoading`. The parameter is required, above 0, and 4.0 in the run files, where [`parameter_ranges.yaml`](parameter_ranges.yaml) holds it: the bench does not search it. In `sage26` the same parameter is optional, and its run files leave it out, so that its bursts have the ordinary loading. The starbursts of mergers and disc instabilities do not read it in either package.
 
-The limit is an addition to the published model, which does not say what supernovae do in a burst. The value 4 is the outflow per unit of stars formed of Li et al. (2024, equations 23 to 25) for an efficiency of 0.2. The README of [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md) gives the equations and the reason.
+The limit is an addition to the published model, in which supernova feedback operates in a burst as in the normal mode, at the same mass loading (SAGE26 Paper II, Bradley et al. 2026, arXiv:2612.10074). The value 4 is the outflow per unit of stars formed of Li et al. (2024, equations 23 to 25) for an efficiency of 0.2. The README of [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md) gives the equations and the reason.
 
 ## Rules to Know
 

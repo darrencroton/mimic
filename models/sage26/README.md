@@ -60,7 +60,7 @@ cooled = dt (S + C max(0, 1 - Rheat / rcool))
 
 ### Feedback in a Feedback-Free Burst
 
-Paper I gives the star formation rate of a burst and does not say what supernovae do in one. The package runs SAGE26's code by default: a substep forms its stars first, and the ordinary FIRE mass loading `eta` then reheats cold gas from what they leave, with nothing in the burst to hold it back but the supernova energy. In the shipped mini-Millennium run the bursts at redshift 7.3 have a median `eta` of 14. The mass of stars such a substep forms per unit mass of cold gas it removes from the disk is
+Paper I gives the star formation rate of a burst, and Paper II says that supernova feedback operates in one as in the normal mode, at the same mass loading. The package runs SAGE26's code by default, which does that: a substep forms its stars first, and the ordinary FIRE mass loading `eta` then reheats cold gas from what they leave, with nothing in the burst to hold it back but the supernova energy. In the shipped mini-Millennium run the bursts at redshift 7.3 have a median `eta` of 14. The mass of stars such a substep forms per unit mass of cold gas it removes from the disk is
 
 ```text
 max(x, 1 / (1 - RecycleFraction + eta)),    x = min(1, EnhancedSFEfficiency dt / t_dyn)
@@ -318,6 +318,7 @@ The package implements SAGE26, which is released under the MIT licence, Copyrigh
 
 - Blitz & Rosolowsky (2006), ApJ, 650, 933 — the pressure-based molecular fraction.
 - Bradley, M., Croton, D. J., Mostoghiu Paun, R. A., Dutta Chowdhury, D. and Willingham, J. (2026), SAGE26 Paper I: Modelling the baryon cycle from cosmic dawn to the present day, arXiv:2610.09564 — SAGE26.
+- Bradley, M., Croton, D. J., Dutta Chowdhury, D. and Mostoghiu Paun, R. A. (2026), SAGE26 Paper II: Modelling JWST observations with highly-efficient star-forming galaxies, arXiv:2612.10074 — supernova feedback in a feedback-free burst.
 - Carr et al. (2023), ApJ, 949, 21 — the bulk CGM cooling SAGE26's CGM recipe follows.
 - Croton et al. (2006), MNRAS, 365, 11 — the original SAGE cooling and AGN feedback.
 - Croton et al. (2016), ApJS, 222, 22 — SAGE: model calibration and basic results.
