@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** Define the three results the Mimic paper rests on: for each, the question, the runs, the data and figures, the checks, and what counts as done.
-**Status:** Active, revised 2027-01-02. Result 3's first campaign is closed. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: the owner tags the release that closes that campaign's changes; Result 1 runs on it, outside any campaign; and Result 3's second campaign, with Result 2 as one of its nodes, is written with the owner.
+**Status:** Active, revised 2027-01-02. Result 3's first campaign is closed. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: the release that closes that campaign's changes is v1.8.1; Result 1 runs on it, outside any campaign; and Result 3's second campaign, with Result 2 as one of its nodes, is written with the owner.
 
 | Result | Tools | Data today |
 |---|---|---|

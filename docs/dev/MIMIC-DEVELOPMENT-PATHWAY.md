@@ -1,7 +1,7 @@
 # Mimic Development Pathway
 
 **Purpose:** The entry point for the work still to do: the goal, what is next, and what remains, in order.
-**Status:** Active · last revised 2027-01-02 · Result 3's first campaign is closed and its change is on `main`. **Next: the owner tags the release, Result 1 runs on it, and Result 3's second campaign, with Result 2 inside it, is written with the owner.**
+**Status:** Active · last revised 2027-01-02 · Result 3's first campaign is closed and its change is released as v1.8.1. **Next: Result 1 runs on v1.8.1, and Result 3's second campaign, with Result 2 inside it, is written with the owner.**
 
 Finished work is not described here. What Mimic is and does is in the guides, the package READMEs and `CHANGELOG.md`; how it got there is in git history and, on the owner's machines, `archive/dev-plans/`.
 
@@ -36,7 +36,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 **The order of work (owner, 2027-01-02).**
 
-1. **Tag the release.** This is the owner's action. `main` holds all of Mimic's changes from Result 3's first campaign and its review (pull requests 31 and 32, `2032be96`), and the last release, v1.8, has none of them. The recipe is in the [backlog](MIMIC-BACKLOG.md#release). Results 1 and 2 run on that tag.
+1. **The release is tagged: v1.8.1** (2027-01-02). It holds all of Mimic's changes from Result 3's first campaign and its review (pull requests 31 and 32). Results 1 and 2 run on that tag.
 2. **Run Result 1, outside the campaign.** It is one command on each machine, with nothing else running there: the Mac Studio's half before the campaign launches, and the MacBook Pro's half whenever the owner runs it.
 3. **Run Result 3's second campaign, in two stages.** Stage 1 finishes Result 3 as defined and includes Result 2. When it closes, with Result 1 run, the data for all three results are complete and the results sections can be written. Stage 2 makes new parameter sets, and starts only on the owner's word. [Phase 5](#phase-5-the-three-results) describes both.
 
@@ -44,7 +44,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 |---|---|---|
 | 0 to 4 | The targets; Mimic's general capabilities; the toolkits; the release of v1.8 | Done (2026-12-27) |
 | [5](#phase-5-the-three-results) | Result 3, first campaign, `r3-recalibration` | Done (2027-01-02) |
-| | The release that closes its changes | **Next**, the owner's |
+| | The release that closes its changes, v1.8.1 | Done (2027-01-02) |
 | | Result 1 | After the tag; the Mac Studio's half before the campaign launches |
 | | Result 3, second campaign, stage 1, with Result 2 | **Next** to be written, with the owner |
 | | Result 3, second campaign, stage 2 | On the owner's word, after stage 1 |
@@ -56,7 +56,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 
 ### Phase 5: The three results
 
-**When the owner asks for a result ("produce all data for science result 1"), first check that the release after v1.8 is tagged. If not, say so and do not start. If so, read the result's definition in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md) and run it as this section says.** No long run starts without the owner's word.
+**When the owner asks for a result ("produce all data for science result 1"), first check that the checkout is at the release, v1.8.1, or at a later tag the owner names. If not, say so and do not start. If so, read the result's definition in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md) and run it as this section says.** No long run starts without the owner's word.
 
 **Result 3's first campaign is done.** `r3-recalibration` closed on 2027-01-02, signed off by the owner. It showed that at 10 steps and fixed parameters the released models are far from converged, that every step count tried has a good fit to the z = 0 mass function, and that a fit of the released `sage16` does not carry to another step count. Fitted to z = 0 alone, `sage26` matches the mass function at z = 1.25 and the star formation history worse than the released model, and has far too many very massive galaxies. What it banked is in the [results plan](MIMIC-PAPER-RESULTS-PLAN.md#what-the-first-campaign-banked); the numbers are in `campaigns/r3-recalibration/findings.md` and `campaigns/r3-recalibration/product/paper-data/`.
 
@@ -85,7 +85,7 @@ Finished work is not described here. What Mimic is and does is in the guides, th
 | 1 | A session runs one command on each machine, from the definition, on the release tag, outside the campaign. Each machine is otherwise idle. The Mac Studio's half goes before the campaign launches; the owner runs the MacBook Pro's half at any time | One command per machine |
 | 2 | One evidence node in stage 1 of the campaign, from the definition, on the release tag | About a day |
 
-**The final version** is the version that the paper describes and cites, and that Results 1 and 2 run on: the release after v1.8.
+**The final version** is the version that the paper describes and cites, and that Results 1 and 2 run on: v1.8.1.
 
 ### Phase 6: The paper
 

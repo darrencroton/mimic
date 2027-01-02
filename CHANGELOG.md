@@ -6,9 +6,9 @@ Versions are git tags; `RunProperties/Version` in every HDF5 output and `metadat
 
 ---
 
-## Unreleased
+## v1.8.1 (2027-01-02)
 
-This section records changes since v1.8: two model packages written in the rate mode, `sage16rate` and `sage26rate`, and optional corrections to `sage16` and `sage26`, with the calibration bench files that switch them on; and a rate integrator that retries a step which takes a tracer above its parent.
+Mimic v1.8.1 adds two model packages written in the rate mode, `sage16rate` and `sage26rate`, and optional corrections to `sage16` and `sage26`, with the calibration bench files that switch them on; and a rate integrator that retries a step which takes a tracer above its parent.
 
 ### New capabilities
 

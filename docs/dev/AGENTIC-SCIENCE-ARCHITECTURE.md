@@ -265,7 +265,7 @@ Two facts to design around:
 
 ## The Road
 
-1. **Now: the Mimic paper.** Mimic and the toolkits are ready, v1.8 is released, and the first campaign of Result 3 is done. The release that closes its changes, Result 1, and a second campaign that holds Result 2 come next ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
+1. **Now: the Mimic paper.** Mimic and the toolkits are ready, the first campaign of Result 3 is done, and v1.8.1 is the release that closes its changes. Result 1 and a second campaign that holds Result 2 come next ([the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)).
 2. **Then:** a published paper the owner wants reproduced, then an open question.
 
 ### Designing a campaign that tests judgement
