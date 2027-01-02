@@ -80,6 +80,16 @@ def variant_options(template, shipped, searched):
     }
 
 
+def in_order(value):
+    """A loaded YAML value with each mapping as its items in file order: Mimic runs phases in the
+    order a run file lists them, which the equality of mappings does not see."""
+    if isinstance(value, dict):
+        return [(key, in_order(item)) for key, item in value.items()]
+    if isinstance(value, list):
+        return [in_order(item) for item in value]
+    return value
+
+
 def search_defaults(dimension):
     """The defaults of the ``benchmark`` options that shape its search, for ``dimension`` searched
     parameters."""
@@ -145,7 +155,7 @@ def calibration_failures(document, repo_root, released=RELEASED_SPECS):
     )
     modules, shipped_modules = template["modules"], shipped["modules"]
     for key in sorted((modules.keys() | shipped_modules.keys()) - {"parameters"}):
-        if modules.get(key) != shipped_modules.get(key):
+        if in_order(modules.get(key)) != in_order(shipped_modules.get(key)):
             failures.append(
                 f"modules.{key}: the template's differs from the shipped run file's, which "
                 "options cannot record"
@@ -459,12 +469,20 @@ class TestKnownBad(unittest.TestCase):
                 run["modules"]["rate_integration"] = {"scheme": "explicit"}
             return run
 
+        def reordered(path):
+            """The run file at ``path``, the corrected template with its phases reversed."""
+            run = read(path)
+            if path == template:
+                run["modules"]["phases"] = dict(reversed(run["modules"]["phases"].items()))
+            return run
+
         options = {"PublishedRadioHeating": 1}
         named = {"variant": "corrected"}
         recorded = {**corrected, **named, "options": options}
         for label, document, loader, expected in (
             ("recorded", recorded, load, []),
             ("modules", recorded, edited, ["modules.rate_integration"]),
+            ("phase order", recorded, reordered, ["modules.phases"]),
             ("empty", {**self.good, "options": {}}, load, ["options"]),
             ("neither", corrected, load, ["options", "variant"]),
             ("no variant", {**corrected, "options": options}, load, ["variant"]),
