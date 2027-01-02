@@ -608,16 +608,15 @@ class RateBattery(Battery):
             if not self.build(model, simulation, False, False, f"{model}_{layout}"):
                 return
             config = committed_tree_config(model, layout, self.converted)
-            base = config["output"]["output_filename"]
             run_dir = WORK_ROOT / "cross" / model / layout
             run_file = write_run_file(config, run_dir)
             status, output = self.launch(None, run_file, f"{layout} {model}", REAL_RUN_TIMEOUT)
             if not self.run_marker(status, output, f"run_{layout}_{model}"):
                 return
-            runs[layout] = run_dir / base
+            runs[layout] = run_dir / config["output"]["output_filename"]
         vertical, horizontal = runs["vertical"], runs["horizontal"]
         with self.case("cross-driver"):
-            self.check_fields_nonzero(model, vertical.parent, base, PACKAGE_FIELDS)
+            self.check_fields_nonzero(model, vertical.parent, vertical.name, PACKAGE_FIELDS)
             self.compare(f"cross_{model}", vertical, horizontal, "vertical", "horizontal")
             masters = [path.with_suffix(".hdf5") for path in (vertical, horizontal)]
             self.check_statistics(f"cross_{model}", *masters, "explicit")
