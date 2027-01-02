@@ -1,7 +1,7 @@
 # Mimic Paper Results Plan
 
 **Purpose:** Define the three results the Mimic paper rests on: for each, the question, the runs, the data and figures, the checks, and what counts as done.
-**Status:** Active, revised 2027-01-02. Result 3's first campaign is closed. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: the release that closes that campaign's changes is v1.8.1; Result 1 runs on it, outside any campaign; and Result 3's second campaign, with Result 2 as one of its nodes, is written with the owner.
+**Status:** Active, revised 2027-01-02. Result 3's first campaign is closed. The order of work is [the pathway](MIMIC-DEVELOPMENT-PATHWAY.md)'s: the release that closes that campaign's changes is v1.8.1; and Result 3's second campaign, `r3-joint-fits`, is written and waits for the owner's approval, with Result 2 as one of its nodes and Result 1 as its last part.
 
 | Result | Tools | Data today |
 |---|---|---|
@@ -43,7 +43,7 @@ With serial and one MPI count that is 48 runs on each machine.
 - Nothing else ran on the machine.
 
 **Practical.**
-- It runs outside Result 3's second campaign: the Mac Studio's half before the campaign launches, the MacBook Pro's half whenever the owner runs it.
+- It is the last part of Result 3's second campaign (owner, 2027-01-02): on the owner's word for each machine, when that machine is clear, by default both side by side at the very end. The Campaign Manager runs it on the Mac Studio and, over ssh, on the MacBook Pro, since MPI cannot run in a child's sandbox.
 - mini-Uchuu with every snapshot written is hundreds of GB, so `--scratch` points at a large volume.
 - Under MPI only rank 0's peak memory is recorded, and the table says so.
 - With the L-Halo readers, ranks share out whole tree files, so ranks beyond the file count sit idle (mini-Millennium has 8 files, micro-Uchuu 4). The rank counts respect that.
@@ -69,7 +69,7 @@ With serial and one MPI count that is 48 runs on each machine.
 **Checks.** The ladder's own (79 in the last run), all passing, from one commit.
 
 **Three kinds of model on the same trees (owner, 2026-12-31).** The paper says that a semi-analytic model, abundance matching and a halo occupation model run on one core and the same trees, and one more figure of Result 2 shows it: the mean number of galaxies per halo against halo mass, centrals and satellites in separate panels, for `sage16`, `sham` and `hod`. It illustrates the platform and claims nothing new about galaxies. The ladder's driver does not make it.
-- **The specification** is the paper workspace's `mimic-paper-workspace/paper/r2-campaign-requests.md`, from the root of this repository: the set-up, what the paper needs back, the cautions, and the earlier measurement to start from. Read it before the brief is written, and say beside its item when a brief has taken it.
+- **The specification** is the paper workspace's `mimic-paper-workspace/paper/r2-campaign-requests.md`, from the root of this repository: the set-up, what the paper needs back, the cautions, and the earlier measurement to start from. The brief of `r3-joint-fits` has taken it (its target D), and the file says so beside the item.
 - **The proposed set-up** is each model's shipped run file for `micro-uchuu-horizontal`, unchanged, at snapshot 49; the three samples cut to `hod`'s number density; and `sage16` repeated at 30 substeps, to say whether its curves move. The runs take seconds to minutes. The campaign may improve the set-up, and records why.
 - **What it makes:** a binned table for each model with counts and errors; the samples' sizes, thresholds and satellite fractions; the run files and the commit; and the script that measured them. These are products of the evidence node and change nothing in Mimic. The script that draws the figure belongs in the paper workspace, beside `scripts/ladder_figures.py`.
 
@@ -81,7 +81,7 @@ With serial and one MPI count that is 48 runs on each machine.
 - Where the star formation rung lies above the baryon line, the excess is satellites: with centrals alone no bin does.
 - The shipped `sage26` lies far above Baldry et al. (2008) at the high-mass end. On Millennium tree files 0 to 7 it has 143 galaxies above 10^11.5 solar masses (h = 0.7), about 10 times the number Baldry et al. give, which rests on 10 observed galaxies. Mimic's table of Driver et al. (2022) gives about 2 to 2.4 times Baldry's density there, so settle the comparison with a second survey before the text quotes a multiple. The counts are in `campaigns/r3-recalibration/product/model-plots/massive-end.csv`.
 
-**Where it runs.** As one evidence node in stage 1 of Result 3's second campaign, beside that stage's cheap runs, the three-kinds figure with it. It needs the same release, machine and disk. Rungs for the corrected model and the rate version of each family would be natural last steps, but they change `experiments/lab-ladder` and its tests, which the campaign may not do, so the owner decides on them before the brief is signed.
+**Where it runs.** As one evidence node in stage 1 of Result 3's second campaign, beside that stage's cheap runs, the three-kinds figure with it. It needs the same release, machine and disk. Rungs for the corrected model and the rate version of each family would be natural last steps, but they change `experiments/lab-ladder` and its tests, which the campaign may not do. The owner decided against them on 2027-01-02.
 
 **Practical.** Use a fresh work directory: the driver refuses complete runs made by another executable. Compress the whole-box output and allow 1.6 TB (about 1.2 TB was used). The last run took 24.5 hours, of which the reduction, limited by the disk, took about 10.5: size the reducers by the disk, not the processors.
 
@@ -123,7 +123,7 @@ Left out on purpose, each a sentence in the discussion: a planted control over t
 
 ### What Remains: the Second Campaign
 
-It has no name yet. It is written with the owner from the seed, which gives each part in full and lists what only the owner can decide. It has two stages. When stage 1 closes, with Result 1 run, the data for all three results as defined are complete and the results sections can be written.
+It is `r3-joint-fits`, written with the owner from the seed; its brief is `campaigns/r3-joint-fits/brief.md`. It has two stages, and Result 1 is its last part. When stage 1 closes the data for Results 2 and 3 as defined are complete, and with Result 1 run, those of all three.
 
 **Stage 1: parts A, B and D, about three to four days.**
 
@@ -137,7 +137,7 @@ It has no name yet. It is written with the owner from the seed, which gives each
 
 - **What it does.** It fits each model to low and high redshift together, with the massive end constrained, and records the best sets for `sage16` and `sage26`, stepped and rate. These are the parameter sets the owner is considering for the paper. A printed `sage26` set says that it is for SAGE26 v1.1.2.
 - **What it needs.** New fit definitions, emulators, posteriors and confirming runs. The first emulators need no new training runs if the stored runs can be adopted under a spec that no longer holds the high-redshift statistics back; test that first, because it decides the cost. Then a second wave of training runs near the first posterior, and a pilot to price the whole.
-- **What the owner decides.** Which models get a parameter set, released or corrected; what supernovae do in a feedback-free burst in the `sage26` sets; the weights between redshifts, whether the black hole relation is fitted, and the rule for an acceptable fit; the survey and the form of the constraint at the massive end; the step counts; the tree files; and the budget, with or without the second wave from the start.
+- **What the owner decided (2027-01-02), to confirm or change at the stage gate.** All six models get a set, in the order released `sage16`, `sage16rate`, released `sage26`, `sage26rate`, corrected `sage16`, corrected `sage26`. Each keeps its variant's rule for feedback in a burst. The fit is the mass functions at z = 0 and z = 1.25 and Driver et al. (2022) as an upper limit on its two bins from 10^11.25 to 10^11.75 solar masses, every weight 1; the star formation history, z = 2.25 and the black hole relation stay held back. The Campaign Manager writes the rule for an acceptable fit before its runs. 10 steps and segments only. Tree files 0 to 7, with each best fit run once on files 0 to 63. A second wave is allowed from the start.
 
 **The campaign changes only `bench/`,** so that the release stays the final version for Results 1 and 2. A change to a model or the core is the owner's to decide.
 
