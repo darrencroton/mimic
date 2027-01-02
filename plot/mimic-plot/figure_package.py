@@ -38,6 +38,8 @@ def extended_plots_dir(plots_dir):
         raise RuntimeError(f"{declaration}: unknown key(s): {', '.join(unknown)}")
 
     name = entries["extends"]
+    if name == ".." or Path(name).parts != (name,):  # a path would reach outside models/
+        raise RuntimeError(f"{declaration}: 'extends: {name}' is not the name of a model package")
     parent = (plots_dir.parents[1] / name / "plots").resolve()
     if parent == plots_dir:
         raise RuntimeError(f"{declaration}: 'extends: {name}' names the package itself")

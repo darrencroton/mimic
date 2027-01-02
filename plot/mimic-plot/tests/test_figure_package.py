@@ -68,6 +68,7 @@ def test_invalid_declaration_is_refused_naming_the_file_and_the_key():
         ("", False, "'extends' must name a model package"),
         ("extends:\n", False, "'extends' must name a model package"),
         ("extends: parent\nprofiles: parent\n", False, "unknown key(s): profiles"),
+        ("extends: ../parent\n", False, "'extends: ../parent' is not the name of a model package"),
         ("extends: child\n", False, "'extends: child' names the package itself"),
         ("extends: absent\n", False, "'extends: absent' names no package with figures"),
         ("extends: chained\n", False, "'extends: chained' names a package that extends another"),

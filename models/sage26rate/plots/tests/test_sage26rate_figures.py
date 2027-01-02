@@ -5,14 +5,18 @@ sage26rate figures: sage26's, apart from the modules in models/sage26rate/plots/
 
 Validates: the plotting engine loads the package with sage26's registry, the same figures in the
            same order; every field a figure requires or reads is an output property that
-           sage26rate declares, since the engine skips a figure whose field is absent; each module
-           this package keeps is the one used, and passes the generic cases of
-           tests/framework/plot_checks.py (it renders with data, and the registry names the
-           fields it reads); and the x label of sfr_vs_halo_accretion_rate is this package's
-Tolerance: none; every comparison is exact
+           sage26rate declares, since the engine skips a figure whose field is absent; the modules
+           in this package's figures/ are the five named here and are the ones used; each passes
+           the generic cases of tests/framework/plot_checks.py (it renders with data, and the
+           registry names the fields it reads) and sage26's own cases of what it plots: the
+           derivation rows of three, the run's MShockMsun in rcool_to_rvir_above_mshock and the
+           formula of ejection_efficiency_vs_vvir; and the x label of sfr_vs_halo_accretion_rate
+           is this package's
+Tolerance: plotted points of the derivation rows to a relative 1e-5 (float32 input), the
+           ejection efficiency to a relative 1e-9; every other comparison is exact
 
-The other figures are tested in models/sage26/plots/tests/, whose synthetic catalogue this file
-uses. It needs no Mimic run.
+The synthetic catalogue, the derivation rows and the cases of the kept modules are imported from
+models/sage26/plots/tests/, which also tests the other figures. It needs no Mimic run.
 
 Run: mimic_venv/bin/python models/sage26rate/plots/tests/test_sage26rate_figures.py
 """
@@ -27,9 +31,18 @@ sys.path.insert(0, str(REPO_ROOT / "plot" / "mimic-plot"))
 sys.path.insert(0, str(REPO_ROOT / "models" / "sage26" / "plots" / "tests"))
 
 import sage26_plot_fixtures as fixtures
+import test_sage26_figures as parent_cases
 from framework import plot_checks
+from framework.plot_derivations import derivation_cases
+from sage26_plot_derivations import DERIVATIONS, INTEGER_FIELDS
 
-KEPT = sorted(path.stem for path in (PLOTS_DIR / "figures").glob("*.py"))
+KEPT = [
+    "cooling_rate_vs_mvir",
+    "ejection_efficiency_vs_vvir",
+    "mass_loading_vs_vvir",
+    "rcool_to_rvir_above_mshock",
+    "sfr_vs_halo_accretion_rate",
+]
 
 
 def engine_with_figures_of(model):
@@ -43,6 +56,7 @@ PARENT = engine_with_figures_of("sage26")
 RATE = engine_with_figures_of("sage26rate")
 # Loaded last: the harness looks its figure modules up in sys.modules
 HARNESS = plot_checks.PlotHarness("sage26rate", fixtures, model_gid=True)
+parent_cases.HARNESS = HARNESS  # sage26's cases then call this package's figures
 
 
 def test_registry_is_the_one_of_sage26():
@@ -66,7 +80,9 @@ def test_every_field_the_figures_name_is_an_output_property_of_sage26rate():
 
 
 def test_modules_kept_here_are_the_ones_used():
-    """Each module in this package's figures/ is the registered one, and its label is drawn."""
+    """figures/ holds exactly the modules of KEPT, each is the one used, and its label is drawn."""
+    present = sorted(path.stem for path in (PLOTS_DIR / "figures").glob("*.py"))
+    assert present == KEPT, f"modules in figures/: {present}"
     for name in KEPT:
         used = Path(HARNESS.figure_module(name).__file__)
         assert used.parent == PLOTS_DIR / "figures", f"{name}: drawn by {used}"
@@ -78,13 +94,17 @@ def test_modules_kept_here_are_the_ones_used():
 
 
 def main():
-    """Run this file's cases and the generic cases of the modules kept here."""
+    """Run this file's cases, and the generic and sage26's cases of the modules kept here."""
     cases = [
         test_registry_is_the_one_of_sage26,
         test_every_field_the_figures_name_is_an_output_property_of_sage26rate,
         test_modules_kept_here_are_the_ones_used,
+        parent_cases.test_run_parameters__rcool_title_and_selection_use_the_runs_mshock_msun,
+        parent_cases.test_unit__ejection_efficiency,
     ]
     cases += [c for c in HARNESS.registry_cases() if c.__name__.split("__")[1] in KEPT]
+    rows = [row for row in DERIVATIONS if row.figure in KEPT]
+    cases += derivation_cases(HARNESS, rows, INTEGER_FIELDS)
     return HARNESS.run(cases, "sage26rate figures (test_sage26rate_figures.py)")
 
 
