@@ -62,7 +62,9 @@ static int test_fail_marked __attribute__((unused)) = 0;
  * regex needed.  Emit to stdout so they land in the same captured stream as
  * all other test output.  fflush ensures ordering when stderr is interleaved.
  *
- * TEST_MARKER_FAIL also records that this test emitted a failing marker, so
+ * TEST_MARKER_FAIL starts a new line first, because a failing assertion runs
+ * while TEST_RUN's "Running:" line is still open and a marker counts only at the
+ * start of a line. It also records that this test emitted a failing marker, so
  * TEST_RUN can guarantee every failure is visible in summary mode without
  * double-reporting assertion failures.
  */
@@ -78,6 +80,7 @@ static int test_fail_marked __attribute__((unused)) = 0;
   } while (0)
 #define TEST_MARKER_FAIL(name, reason)                                                             \
   do {                                                                                             \
+    printf("\n");                                                                                  \
     TEST_MARKER_WITH_REASON("FAIL", (name), (reason));                                             \
     test_fail_marked = 1;                                                                          \
   } while (0)
