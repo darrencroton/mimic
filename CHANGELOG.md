@@ -40,7 +40,7 @@ This section records changes since v1.8: two model packages written in the rate 
 - **Each rate package lists the files it keeps unchanged from its parent** in `kept_from_parent.yaml`, and `tests/integration/test_kept_from_parent.py` fails when a listed pair no longer matches.
 - **`make tests-rate` also runs the two rate packages under both drivers** (above), and a change to the core's rate code now calls for the two packages' suites as well.
 - **The C unit tests' tally counts and names every failed case.** A failed case emits one failure marker, under its own name, also when a helper it calls asserts too. The tally counted one failure per test binary, because a failing assertion's marker did not start a line.
-- **Comments, property notes and READMEs of `sage16` and `sage26` describe the behaviour with `PublishedRadioHeating` and `FFBMaxMassLoading` set**, and the x label of `sage26`'s `sfr_vs_halo_accretion_rate` figure reads "(as applied)". The output descriptions of `mdot_cool` and `mdot_stream` in `sage26` still describe the default only: they are pinned by the package's physics baseline.
+- **Comments, property notes and READMEs of `sage16` and `sage26` describe the behaviour with `PublishedRadioHeating` and `FFBMaxMassLoading` set**, and the x label of `sage26`'s `sfr_vs_halo_accretion_rate` figure reads "(as applied)". The output descriptions of `mdot_cool` and `mdot_stream` in `sage26` are corrected as well, and the package's physics baseline was refreshed for its schema only: the galaxies are unchanged.
 
 ---
 

@@ -653,7 +653,7 @@ galaxy_properties:
   - name: mdot_cool
     type: float
     units: Msun/yr
-    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
+    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after AGN suppression and the limit to the hot gas available, in Msun/yr (0 with CGMrecipeOn 0)
     notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0. That scaling is the PublishedRadioHeating 0 path. With PublishedRadioHeating 1 this is instead the radiative rate that the heating radius leaves, scaled only by the limit to the hot gas available; the AGN heating reduces no other rate
     output: true
     init_source: default
@@ -662,7 +662,7 @@ galaxy_properties:
   - name: mdot_stream
     type: float
     units: Msun/yr
-    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
+    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the limit to the hot gas available and, unless PublishedRadioHeating is 1, AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
     notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0. That scaling is the PublishedRadioHeating 0 path. With PublishedRadioHeating 1 the AGN heating does not reduce the stream rate, which is scaled only by the limit to the hot gas available
     output: true
     init_source: default
