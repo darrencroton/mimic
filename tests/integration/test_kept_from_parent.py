@@ -33,7 +33,8 @@ def list_problems(list_path):
     if not isinstance(declared, dict) or set(declared) != KEYS:
         return [f"{label}: the keys must be exactly {sorted(KEYS)}"]
     parent, prefix, pairs = (declared[key] for key in ("parent", "parent_module_prefix", "files"))
-    if not isinstance(parent, str) or not (MODELS / parent).is_dir() or parent == package:
+    packages = {path.name for path in MODELS.iterdir() if path.is_dir()}
+    if not isinstance(parent, str) or parent not in packages - {package}:
         return [f"{label}: parent {parent!r} is not another model package"]
     if not isinstance(prefix, str) or not prefix:
         return [f"{label}: parent_module_prefix must be a name, not {prefix!r}"]
@@ -46,6 +47,9 @@ def list_problems(list_path):
             isinstance(pair, list) and len(pair) == 2 and all(isinstance(p, str) for p in pair)
         ):
             problems.append(f"{label}: not a pair of paths: {pair!r}")
+            continue
+        if any(Path(p).is_absolute() or ".." in Path(p).parts for p in pair):
+            problems.append(f"{label}: a path must be relative, without '..': {pair!r}")
             continue
         own, theirs = MODELS / package / pair[0], MODELS / parent / pair[1]
         missing = [str(p.relative_to(MODELS.parent)) for p in (own, theirs) if not p.is_file()]

@@ -14,10 +14,10 @@ uses the run's EnergySN and EtaSN, caps the FIRE coupling separately and caps th
 available gas, so the estimate can differ from the mass the model ejected.
 
 With FFBMaxMassLoading set, MassLoading is a burst's limited loading, while the supernova energy of
-the model does not depend on it. Where the limit binds the estimate therefore takes too little
-energy, and is too low, as long as the limit times FeedbackEjectionEfficiency /
-FeedbackReheatingEpsilon is below the model's cap of 2 on the energy coupling (a limit of 4 is, at
-the default efficiencies).
+the model does not depend on it, so where the limit binds the energy inferred here can be too small.
+The ceiling of 2 on the energy coupling and the limit of the gas available, which the estimate
+leaves out, can work the other way, so the estimated efficiency of such a burst can be too low or
+too high.
 
 Requires: SfrDisk, SfrBulge, MassLoading, Vvir, Mvir
 
