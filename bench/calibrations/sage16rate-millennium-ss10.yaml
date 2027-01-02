@@ -17,10 +17,11 @@
 # 18 of 256 runs falsely excluded, 0.0703 against a limit of 0.075, its interval (0.0422 to 0.1088)
 # crossing the limit. The posterior converged.
 #
-# The three searches disagree, in their best scores, 1.436, 2.622 and 11.594, and in their best
-# values, which differ by more than the posterior's 68% width in `SfrEfficiency`,
-# `ReIncorporationFactor` and `RadioModeEfficiency`. The set is therefore one good point, not a
-# settled optimum.
+# The best-fit search was smaller than the bench's default: one polished start per search
+# (`search_settings` below). The three searches disagree, in their best scores, 1.436, 2.622 and
+# 11.594, and in their best values, which differ by more than the posterior's 68% width in
+# `SfrEfficiency`, `ReIncorporationFactor` and `RadioModeEfficiency`. The set is therefore one good
+# point, not a settled optimum.
 #
 # The held-back check (`sage16-check-heldback`) of the best run fails three of its four statistics
 # (chi-squared per point: `smf_z1p25` 20.26, `smf_z2p25` 10.26, `bhbm_z0` 7.07); `sfrd` passes at
@@ -103,6 +104,9 @@ best_run:
 validation: {set: validation, verdict: pass, marginal: true}
 posterior: {converged: true}
 benchmark_verdict: {searches: disagree, best: consistent, vacuous: false}
+
+# The `benchmark` command's options that were not at the bench's defaults for the best-fit search.
+search_settings: {starts: 1}
 
 store_entries:
   validation:

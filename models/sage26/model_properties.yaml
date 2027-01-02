@@ -251,7 +251,7 @@ galaxy_properties:
     type: float
     units: 1e10 Msun/h
     description: Black hole mass accreted in radio mode from the hot gas since the previous snapshot, after the cap that limits the heating to the cooling
-    notes: Accumulated by the hot recipe's radio-mode AGN call (shared/sage_cooling_physics.h, mimic_sage_do_agn_heating_hot), through sage26_radio_mode_heating with CGMrecipeOn 0 and sage26_regime_aware_cooling with CGMrecipeOn 1; the CGM recipe has no radio mode. The same mass BlackHoleMass gains. An output diagnostic no recipe reads. Reset for every inherited galaxy each snapshot (init_repeat).
+    notes: Accumulated by the hot recipe's radio-mode AGN call (shared/sage_cooling_physics.h, mimic_sage_do_agn_heating_hot, or mimic_sage_published_hot_cooling with PublishedRadioHeating 1), through sage26_radio_mode_heating with CGMrecipeOn 0 and sage26_regime_aware_cooling with CGMrecipeOn 1; the CGM recipe has no radio mode. The same mass BlackHoleMass gains. An output diagnostic no recipe reads. Reset for every inherited galaxy each snapshot (init_repeat).
     output: true
     init_source: default
     init_value: 0.0
@@ -653,8 +653,8 @@ galaxy_properties:
   - name: mdot_cool
     type: float
     units: Msun/yr
-    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
-    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0
+    description: Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after AGN suppression and the limit to the hot gas available, in Msun/yr (0 with CGMrecipeOn 0)
+    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_cool_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0. That scaling is the PublishedRadioHeating 0 path. With PublishedRadioHeating 1 this is instead the radiative rate that the heating radius leaves, scaled only by the limit to the hot gas available; the AGN heating reduces no other rate
     output: true
     init_source: default
     init_value: 0.0
@@ -662,8 +662,8 @@ galaxy_properties:
   - name: mdot_stream
     type: float
     units: Msun/yr
-    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
-    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0
+    description: Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the limit to the hot gas available and, unless PublishedRadioHeating is 1, AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)
+    notes: sage26_finalize_cooling_heating writes it for every galaxy it finalises from mdot_stream_raw, converted to Msun/yr with SAGE26's writer expression, so no output_convert is declared (the generator's grouped conversion would round differently); SAGE26's HDF5 label is Msun/yr, the written unit. The raw rate is set only on the CGMrecipeOn 1 hot recipe's cold-stream path, scaled by the applied over the pre-cap cooling mass after the reservoir cap and AGN suppression, so this is the applied rate of the last regime-aware call, not a snapshot average; with CGMrecipeOn 0 it holds 0. That scaling is the PublishedRadioHeating 0 path. With PublishedRadioHeating 1 the AGN heating does not reduce the stream rate, which is scaled only by the limit to the hot gas available
     output: true
     init_source: default
     init_value: 0.0
@@ -671,8 +671,8 @@ galaxy_properties:
   - name: mdot_cool_raw
     type: float
     units: Internal
-    description: SAGE26's raw float mdot_cool, the float hot_halo_cooling / dt of the cold-stream recipe multiplied in double by the applied over the pre-cap cooling mass (after the reservoir cap and AGN) and narrowed to float, as SAGE26 holds it
-    notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied hot_halo_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_cool. Never written to output
+    description: SAGE26's raw float mdot_cool, the radiative cooling rate of the hot regime's cold-stream recipe as applied in the last call, narrowed to float as SAGE26 holds it
+    notes: Package-private state behind the output mdot_cool, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied radiative rate where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_cool. With PublishedRadioHeating 0 the applied rate is the recipe's mass over dt times the applied over the pre-cap cooling mass (after the reservoir cap and AGN suppression); with 1 it is the radiative rate that the heating radius leaves, times the factor of the limit to the hot gas available. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -680,8 +680,8 @@ galaxy_properties:
   - name: mdot_stream_raw
     type: float
     units: Internal
-    description: SAGE26's raw float mdot_stream, the float cold_stream_cooling / dt of the cold-stream recipe multiplied in double by the applied over the pre-cap cooling mass (after the reservoir cap and AGN) and narrowed to float, as SAGE26 holds it
-    notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied cold_stream_cooling / dt where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_stream. Never written to output
+    description: SAGE26's raw float mdot_stream, the cold-stream cooling rate of the hot regime's cold-stream recipe as applied in the last call, narrowed to float as SAGE26 holds it
+    notes: Package-private state behind the output mdot_stream, in code units of 1e10 Msun/h per code time (Internal, as the registry has no label for this rate). Written only by sage26_regime_aware_cooling with CGMrecipeOn 1 - 0 at the start of every regime-aware call, then the applied cold-stream rate where the hot recipe reaches its cold streams - and otherwise persists (no init_repeat), as SAGE26's member does; sage26_finalize_cooling_heating converts it to mdot_stream. With PublishedRadioHeating 0 the applied rate is the recipe's mass over dt times the applied over the pre-cap cooling mass (after the reservoir cap and AGN suppression); with 1 the heating does not reduce it, and only the factor of the limit to the hot gas available applies. Never written to output
     output: false
     init_source: default
     init_value: 0.0
@@ -1381,7 +1381,7 @@ galaxy_properties:
     type: float
     units: dimensionless
     description: Supernova mass-loading factor eta, the ratio of reheated gas mass to stars formed in the current star formation episode
-    notes: With FIREmodeOn 1 (the run files' value) sage26_calculate_supernova_feedback writes the capped reheating loading, before the cold-gas renormalisation, on the disk path of every row that is not FFBRegime 1, also when no stars form; with EnhancedStarFormationOn 1 sage26_ffb_star_formation writes it on an FFBRegime 1 row with a FoF central, the capped loading when the FIRE scaling is valid (Vvir > 0 and a non-negative redshift) and 0 otherwise. Neither writes a row in the first-snapshot boundary state (SnapNum < 0 and dT <= 0, shared/time_parity.h), no burst writes it, and with FIREmodeOn 0 it keeps its creation value 0. Inherited, not a snapshot accumulator
+    notes: With FIREmodeOn 1 (the run files' value) sage26_calculate_supernova_feedback writes the capped reheating loading, before the cold-gas renormalisation, on the disk path of every row that is not FFBRegime 1, also when no stars form; with EnhancedStarFormationOn 1 sage26_ffb_star_formation writes it on an FFBRegime 1 row with a FoF central, the capped loading (at most FFBMaxMassLoading where that is set) when the FIRE scaling is valid (Vvir > 0 and a non-negative redshift) and 0 otherwise. Neither writes a row in the first-snapshot boundary state (SnapNum < 0 and dT <= 0, shared/time_parity.h), no burst writes it, and with FIREmodeOn 0 it keeps its creation value 0. Inherited, not a snapshot accumulator
     output: true
     init_source: default
     init_value: 0.0

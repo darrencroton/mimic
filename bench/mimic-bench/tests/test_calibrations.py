@@ -4,6 +4,7 @@ records. The test reads repository files only, never the run store."""
 import copy
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from common import REPO_ROOT  # noqa: E402
+from mimic_bench import benchmark_base, search  # noqa: E402
 from mimic_bench.calibration_spec import load_calibration_spec  # noqa: E402
 from mimic_bench.fit_definition import load_fit_definition  # noqa: E402
 from mimic_bench.metadata import RANGES_FILENAME  # noqa: E402
@@ -51,6 +53,56 @@ def without_store(data):
 
 def sha256_without_store(data):
     return hashlib.sha256(without_store(data)).hexdigest()
+
+
+def set_name(document):
+    """The name of a calibrations document's file, without the extension and any ``-rN``."""
+    names = [document[key] for key in ("model", "variant", "simulation") if key in document]
+    return "-".join(names + [f"ss{document['substeps']}"])
+
+
+def run_settings(run):
+    """A loaded run file's top-level settings and model parameters, by name."""
+    top_level = {key: value for key, value in run.items() if not isinstance(value, dict)}
+    return {**top_level, **run["modules"]["parameters"]}
+
+
+def variant_options(template, shipped, searched):
+    """The settings of a loaded template that the package's shipped run file for the simulation
+    lacks or sets to another value, less those a calibrations document gives itself (``SubSteps``
+    and the ``searched`` parameters)."""
+    shipped = run_settings(shipped)
+    given = {"SubSteps", *(p.name for p in searched)}
+    return {
+        key: value
+        for key, value in run_settings(template).items()
+        if key not in given and (key not in shipped or shipped[key] != value)
+    }
+
+
+def in_order(value):
+    """A loaded YAML value with each mapping as its items in file order: Mimic runs phases in the
+    order a run file lists them, which the equality of mappings does not see."""
+    if isinstance(value, dict):
+        return [(key, in_order(item)) for key, item in value.items()]
+    if isinstance(value, list):
+        return [in_order(item) for item in value]
+    return value
+
+
+def search_defaults(dimension):
+    """The defaults of the ``benchmark`` options that shape its search, for ``dimension`` searched
+    parameters."""
+    return {
+        "seeds": list(benchmark_base.DEFAULT_SEEDS),
+        "size": benchmark_base.default_size(dimension),
+        "generations": benchmark_base.DEFAULT_GENERATIONS,
+        "starts": search.DEFAULT_STARTS,
+        "start_separation": search.DEFAULT_SEPARATION,
+        "polish_max_iterations": benchmark_base.DEFAULT_POLISH_MAX_ITERATIONS,
+        "polish_max_runs": benchmark_base.DEFAULT_POLISH_MAX_RUNS,
+        "width_threshold": benchmark_base.DEFAULT_WIDTH_THRESHOLD,
+    }
 
 
 def calibration_failures(document, repo_root, released=RELEASED_SPECS):
@@ -97,6 +149,28 @@ def calibration_failures(document, repo_root, released=RELEASED_SPECS):
     ):
         if found != wanted:
             failures.append(f"{key}: is {found}, the spec's is {wanted}")
+    template = load(spec.template)
+    shipped = load(
+        repo_root / "models" / spec.model / "input" / f"{spec.model}_{spec.simulation}.yaml"
+    )
+    modules, shipped_modules = template["modules"], shipped["modules"]
+    for key in sorted((modules.keys() | shipped_modules.keys()) - {"parameters"}):
+        if in_order(modules.get(key)) != in_order(shipped_modules.get(key)):
+            failures.append(
+                f"modules.{key}: the template's differs from the shipped run file's, which "
+                "options cannot record"
+            )
+    options = variant_options(template, shipped, spec.parameters.searched)
+    if document.get("options", {}) != options or ("options" in document and not options):
+        failures.append(
+            f"options: are {document.get('options')}, the template differs from the shipped run "
+            f"file by {options}"
+        )
+    if ("variant" in document) != bool(options):
+        failures.append(
+            f"variant: is {document.get('variant')}, and a file has one if and only if its "
+            "template differs from the shipped run file"
+        )
     substeps = spec.substeps
     low, high = substeps.range or (substeps.fixed, substeps.fixed)
     if not low <= document["substeps"] <= high:
@@ -117,6 +191,10 @@ def calibration_failures(document, repo_root, released=RELEASED_SPECS):
             value = document["parameters"][p.name]
             if not p.range[0] <= value <= p.range[1]:
                 failures.append(f"parameters.{p.name}: {value} is outside {p.range}")
+    defaults = search_defaults(len(searched))
+    for key, value in document.get("search_settings", {}).items():
+        if key not in defaults or value == defaults[key]:
+            failures.append(f"search_settings.{key}: {value} is not a departure from {defaults}")
     return failures
 
 
@@ -166,10 +244,11 @@ def file_entry(path):
     }
 
 
-def repository_document():
-    """A calibrations document that agrees with the repository: the shipped ``sage16`` spec and its
-    ``sage16-fit-core`` fit definition, with each searched parameter at the middle of its range."""
-    spec_path = REPO_ROOT / "bench" / "mimic-bench" / "specs" / "sage16-calibration.yaml"
+def repository_document(spec_name="sage16-calibration.yaml"):
+    """A calibrations document that agrees with the repository: a shipped ``sage16`` spec and the
+    ``sage16-fit-core`` fit definition, with each searched parameter at the middle of its range and
+    no variant."""
+    spec_path = REPO_ROOT / "bench" / "mimic-bench" / "specs" / spec_name
     fit_path = spec_path.with_name("sage16-fit-core.yaml")
     spec = load_calibration_spec(spec_path, REPO_ROOT)
     fit = load_fit_definition(fit_path, spec)
@@ -194,7 +273,9 @@ class TestCalibrations(unittest.TestCase):
         self.assertTrue(CALIBRATIONS_DIR.is_dir())
         for path in CALIBRATIONS:
             with self.subTest(file=path.name):
-                self.assertEqual(calibration_failures(load(path), REPO_ROOT), [])
+                document = load(path)
+                self.assertEqual(calibration_failures(document, REPO_ROOT), [])
+                self.assertRegex(path.stem, rf"^{re.escape(set_name(document))}(-r[0-9]+)?$")
 
 
 class TestWithdrawn(unittest.TestCase):
@@ -202,7 +283,7 @@ class TestWithdrawn(unittest.TestCase):
         """A file, current or withdrawn, whose ``re_records`` names a withdrawn file re-records that
         file's set (:func:`re_recording_failures`), so a changed receipt, parameter, best run or
         identity fails, and so does a spec digest changed with no ``receipts_spec``. No two current
-        files record the same model, simulation, substeps and fit definition."""
+        files record the same model, variant, simulation, substeps and fit definition."""
         for path in CALIBRATIONS + sorted((CALIBRATIONS_DIR / "withdrawn").glob("*.yaml")):
             current = load(path)
             if "re_records" not in current:
@@ -212,8 +293,7 @@ class TestWithdrawn(unittest.TestCase):
                 self.assertTrue(predecessor.is_file(), f"{predecessor} is not withdrawn")
                 self.assertEqual(re_recording_failures(current, load(predecessor)), [])
         sets = [
-            (document["model"], document["simulation"], document["substeps"])
-            + (document["fit_definition"]["name"],)
+            (set_name(document), document["fit_definition"]["name"])
             for document in map(load, CALIBRATIONS)
         ]
         self.assertEqual(len(sets), len(set(sets)))
@@ -375,6 +455,52 @@ class TestKnownBad(unittest.TestCase):
                 self.assertTrue(failure.startswith(f"{label}:"), failure)
         dropped = {key: value for key, value in again.items() if key != "receipts_spec"}
         self.assertIn("receipts_spec: dropped", re_recording_failures(dropped, current))
+
+    def test_a_variant_or_options_that_are_not_the_templates_are_named(self):
+        """The corrected ``sage16`` template sets ``PublishedRadioHeating`` to 1, which the shipped
+        run file, the template of ``self.good``, lacks."""
+        corrected = repository_document("sage16-corrected-calibration.yaml")
+        template, read = REPO_ROOT / corrected["template"]["path"], load
+
+        def edited(path):
+            """The run file at ``path``, the corrected template with a ``rate_integration``."""
+            run = read(path)
+            if path == template:
+                run["modules"]["rate_integration"] = {"scheme": "explicit"}
+            return run
+
+        def reordered(path):
+            """The run file at ``path``, the corrected template with its phases reversed."""
+            run = read(path)
+            if path == template:
+                run["modules"]["phases"] = dict(reversed(run["modules"]["phases"].items()))
+            return run
+
+        options = {"PublishedRadioHeating": 1}
+        named = {"variant": "corrected"}
+        recorded = {**corrected, **named, "options": options}
+        for label, document, loader, expected in (
+            ("recorded", recorded, load, []),
+            ("modules", recorded, edited, ["modules.rate_integration"]),
+            ("phase order", recorded, reordered, ["modules.phases"]),
+            ("empty", {**self.good, "options": {}}, load, ["options"]),
+            ("neither", corrected, load, ["options", "variant"]),
+            ("no variant", {**corrected, "options": options}, load, ["variant"]),
+            ("value", {**recorded, "options": {"PublishedRadioHeating": 0}}, load, ["options"]),
+            ("shipped", {**self.good, **named, "options": options}, load, ["options", "variant"]),
+        ):
+            with self.subTest(label=label), mock.patch(f"{__name__}.load", loader):
+                failures = calibration_failures(document, REPO_ROOT)
+                self.assertEqual([failure.split(":")[0] for failure in failures], expected)
+
+    def test_a_search_setting_that_is_not_a_departure_is_named(self):
+        """The default swarm size for 12 searched parameters is 17."""
+        settings = {"size": 17, "starts": 1, "start": 1}
+        failures = self.failures("search_settings", value=settings)
+        self.assertEqual(
+            [failure.split(":")[0] for failure in failures],
+            ["search_settings.size", "search_settings.start"],
+        )
 
     def test_a_value_outside_its_range_and_a_substeps_outside_the_spec_are_named(self):
         [failure] = self.failures("parameters", "Yield", value=10.0)

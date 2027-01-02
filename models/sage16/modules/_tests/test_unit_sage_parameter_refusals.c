@@ -3,8 +3,10 @@
  * @brief   Parameter refusals of the sage16 modules at initialisation
  *
  * Every module validates the run-file parameters it reads when it initialises: a number outside
- * its range makes init() fail with an error that names the parameter. This file is the single home
- * of those refusals. Placement and partner refusals are in test_unit_sage_dependency_contracts.c.
+ * its range makes init() fail with an error that names the parameter. This file is the home of
+ * those refusals, except those of the switch PublishedRadioHeating, which are in
+ * sage_radio_mode_heating/_tests/test_unit_sage_radio_mode_heating.c. Placement and partner
+ * refusals are in test_unit_sage_dependency_contracts.c.
  *
  * Each row changes one parameter of the package's complete default pipeline and parameter set,
  * the modules and values of the full-physics run file
@@ -19,8 +21,8 @@
  *
  * The rows cover, for every parameter, a missing key, every value that is out of range, and each
  * distinct bound a parameter has (for example the two different upper bounds of
- * FeedbackEjectionEfficiency). sage16 validates no switch parameter other than AGNrecipe, whose
- * accepted values are 0 to 3. A second table holds the accepted values: the inclusive edges of each
+ * FeedbackEjectionEfficiency). The one other switch sage16 validates is AGNrecipe, whose accepted
+ * values are 0 to 3. A second table holds the accepted values: the inclusive edges of each
  * range and each AGNrecipe value initialise the whole pipeline, so a refusal cannot pass because
  * the pipeline itself is broken.
  *

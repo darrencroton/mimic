@@ -10,11 +10,12 @@ A centralized plotting tool for the Mimic physics-agnostic galaxy evolution fram
 4. [Available Plots](#available-plots)
 5. [Working with Units](#working-with-units)
 6. [Adding New Plot Types](#adding-new-plot-types)
-7. [Testing](#testing)
-8. [Shared Helpers](#shared-helpers)
-9. [Architecture](#architecture)
-10. [Documentation Directory](#documentation-directory)
-11. [License](#license)
+7. [Extending Another Package's Figures](#extending-another-packages-figures)
+8. [Testing](#testing)
+9. [Shared Helpers](#shared-helpers)
+10. [Architecture](#architecture)
+11. [Documentation Directory](#documentation-directory)
+12. [License](#license)
 
 ## Overview
 
@@ -148,7 +149,7 @@ Figures are rendered with matplotlib's display-free Agg backend, so the tool nee
 
 ## Available Plots
 
-The plot registry is model-specific: it lives in the active model package at `models/<MODEL>/plots/figures/__init__.py`, which is the source of truth for registered plot names. The lists below summarise the shipped sage16 registry (18 snapshot plots and 4 evolution plots); the sage26 package registers 31 snapshot plots and 18 evolution plots (the sage16 figures, figures that correspond to figures of SAGE26's plotting scripts and one figure of its own, `star_formation_history`, listed in its README's *Plots* section); the sage16rate package registers figures of the same names as sage16's (18 snapshot plots and 4 evolution plots), and the sage26rate package figures of the same names as sage26's (31 and 18); the sham package registers 9 snapshot plots and no evolution plots (`halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution`, and the SHAM figures `stellar_mass_function`, `black_hole_mass_function`, `sham_stellar_halo_relation`, `sham_satellite_fraction` and `sham_correlation_function`), and the hod package registers 5 snapshot plots and no evolution plots (`halo_mass_function`, `spatial_distribution`, and the HOD figures `hod_occupation`, `hod_satellite_profile` and `hod_correlation_function`).
+The plot registry is model-specific: it lives in the active model package at `models/<MODEL>/plots/figures/__init__.py`, which is the source of truth for registered plot names. The lists below summarise the shipped sage16 registry (18 snapshot plots and 4 evolution plots); the sage26 package registers 31 snapshot plots and 18 evolution plots (the sage16 figures, figures that correspond to figures of SAGE26's plotting scripts and one figure of its own, `star_formation_history`, listed in its README's *Plots* section); the sage16rate package uses sage16's registry and the sage26rate package sage26's ([Extending Another Package's Figures](#extending-another-packages-figures)); the sham package registers 9 snapshot plots and no evolution plots (`halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution`, and the SHAM figures `stellar_mass_function`, `black_hole_mass_function`, `sham_stellar_halo_relation`, `sham_satellite_fraction` and `sham_correlation_function`), and the hod package registers 5 snapshot plots and no evolution plots (`halo_mass_function`, `spatial_distribution`, and the HOD figures `hod_occupation`, `hod_satellite_profile` and `hod_correlation_function`).
 
 ### Snapshot Plots (Single Redshift)
 
@@ -524,6 +525,23 @@ def plot(galaxies, volume, metadata, params, output_dir="plots", output_format="
     return plot_path, None
 ```
 
+## Extending Another Package's Figures
+
+A model package built from another can use that package's figures without copying them. It names the package in `models/<MODEL>/plots/figures.yaml`, whose one key is `extends`:
+
+```yaml
+extends: sage26
+```
+
+- The registry and the helpers (`figures/__init__.py`) are those of the package named, so both packages register the same figures in the same order.
+- A module in the declaring package's own `plots/figures/` replaces the module of the same name. Keep only the modules that differ, and no `__init__.py`: the registry of the package named is the one read, and a registry beside `figures.yaml` is refused.
+- One level only: the package named must hold its own figures, not extend another's.
+- An unknown key, a missing `extends`, or a name that is the package itself, a package that extends another or a package without figures stops `mimic-plot` with an error that names the file.
+
+The plot profiles are not part of this: each package has its own `plots/profiles/`, and a profile there can inherit one of the other package's with a relative `inherits` entry such as `../../../sage26/plots/profiles/default.yaml`.
+
+The engine requires every field a figure needs in the run's output and skips the figure otherwise, so the declaring package must declare those fields as output properties. Its plot tests check that (`models/sage16rate/plots/tests/` and `models/sage26rate/plots/tests/`).
+
 ## Testing
 
 The plotting system includes comprehensive tests to ensure reliability and correctness.
@@ -552,9 +570,10 @@ plot/mimic-plot/tests/test_plotting.sh
 - **`test_validation_helpers.py`**: Unit tests for plot validation functions (16 tests covering edge cases, thresholds, and error handling)
 - **`test_correlation_function.py`**: Unit tests for the real-space correlation-function helpers in `output_utils.py` (grid counts against a brute-force count on uniform, coarse-grid and capped-grid clustered samples, the tile memory bound, uniform-sample `xi`, periodic boundary, small-N guard, input domain) and the figure-support helpers listed under Shared Helpers
 - **`test_engine_stages.py`**: Unit tests for the engine's snapshot and evolution stages against a stub registry: an empty or unselected evolution registry returns without reading snapshots or exiting, and snapshot figures receive `metadata["redshift"]`; the snapshot stage likewise returns without reading when no snapshot figure is selected; `--exclude` / `--plots` selection (composition, rejection of unknown plot names), a figure that raises, `--snapshot 0` and a partition that cannot be read
+- **`test_figure_package.py`**: Unit tests for loading a package's figures: its own, those of a package it extends with a module replaced, and each invalid `figures.yaml`
 - **`test_figure_helpers.py`**: Unit tests for the physics helpers in the hod and sham figure packages (the occupation `law()`, `host_lookup()`, the unmatched-satellite count, `nfw_enclosed_fraction()`), the target line of the SHAM stellar and black hole mass functions (Schechter and table), the skip without black holes, the bins over the displayed range, malformed tables, and that the stellar figure's model shows in every populated bin
 - **`test_run_file_parsing.py`**: Unit tests for reading a YAML run file: every run file the `sham` package ships is read, `model.seed_all_subhalos` included, an unknown `model` key is refused, a whole number with leading zeros is read in decimal, a run file's `simulation` and `input` keys override the package's, numbers written without a dot are read as numbers, and paths are resolved as Mimic resolves them
-- **`test_plotting.sh`**: Integration tests for the plotting pipeline (15 tests: five `mimic-plot.py` invocations with different command-line options and plot types, which need real output from a prior run of the default model, then the standalone Python unit-test files above and the SAGE-native reader, profile inheritance, redshift mapper, scatter and binning helper, and chunked-consumer suites)
+- **`test_plotting.sh`**: Integration tests for the plotting pipeline (16 tests: five `mimic-plot.py` invocations with different command-line options and plot types, which need real output from a prior run of the default model, then the standalone Python unit-test files above and the SAGE-native reader, profile inheritance, redshift mapper, scatter and binning helper, and chunked-consumer suites)
 
 ## Shared Helpers
 

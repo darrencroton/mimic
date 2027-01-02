@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate_properties.py",
-  "source_md5": "bcd0849b7ad4714383bf08baadf1430d",
+  "source_md5": "393941c942e0a9c0562db2ccf45839a1",
   "model": "sage26",
   "model_path": "models/sage26",
   "reference_units": {
@@ -675,7 +675,7 @@
       "offset": 312,
       "size": 4,
       "units": "Msun/yr",
-      "description": "Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
+      "description": "Quasi-static hot-halo cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after AGN suppression and the limit to the hot gas available, in Msun/yr (0 with CGMrecipeOn 0)"
     },
     {
       "name": "mdot_stream",
@@ -687,7 +687,7 @@
       "offset": 316,
       "size": 4,
       "units": "Msun/yr",
-      "description": "Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the reservoir cap and AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
+      "description": "Cold-stream cooling rate of the hot regime's cold-stream recipe in the last substep, as applied after the limit to the hot gas available and, unless PublishedRadioHeating is 1, AGN suppression, in Msun/yr (0 with CGMrecipeOn 0)"
     },
     {
       "name": "H2gas",

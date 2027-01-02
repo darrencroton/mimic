@@ -123,6 +123,9 @@ echo "Test 14: Figure package helper unit tests (hod occupation law, host lookup
 echo "Test 15: Run file parsing unit tests"
 "$MIMIC_PYTHON" "$SCRIPT_DIR/test_run_file_parsing.py"
 
+echo "Test 16: Figure package loading unit tests"
+"$MIMIC_PYTHON" "$SCRIPT_DIR/test_figure_package.py"
+
 echo ""
 echo "=========================================="
 echo "All tests passed successfully!"

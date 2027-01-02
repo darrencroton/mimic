@@ -239,6 +239,8 @@ A posterior that stops short is written and exits 0 with its shortfall recorded;
 
 The bench does not say what to do after a disagreement. A benchmark with other `--seeds` is a new benchmark, and its runs are stored and reused like any other.
 
+The parameter sets that ship with Mimic are in `bench/calibrations/`. [Its README](../calibrations/README.md) says how to use one, how the files are named, and what a file of a model *variant*, one with settings the package's shipped run file does not have, must record.
+
 ### The held-back check and the confirmation
 
 `check` passes a statistic when its chi-squared per point is at most 1.5 and no point lies beyond 3 sigma. `confirm` re-runs the best point on another box and gives each column's difference in output units, in the larger noise sigma and in the fit's observational sigma. Large differences mean the spec's box is too small for those statistics.

@@ -1,5 +1,11 @@
 # The sage26rate benchmark parameter set on Millennium at 10 substeps.
 #
+# WARNING: this set is a demonstration and is not recommended for science. It was fitted to the
+# z = 0 stellar mass function between 10^9 and 10^11.3 Msun alone. It fits the mass functions at
+# z = 1.25 and 2.25 and the star formation history worse than `sage26`, the parent model, does with
+# its shipped parameter values, and above 10^11.5 Msun it gives many times the observed number of
+# galaxies.
+#
 # What this file is: the best run that the bench's `benchmark` command found for `sage26rate` on
 # Millennium tree files 0-7 with SubSteps 10 and the fixed time-step scheme, under the fit
 # definition named below (`sage26-millennium-fit-core`, the z = 0 stellar mass function against
@@ -17,10 +23,12 @@
 # 11 of 256 runs falsely excluded, 0.0430 against a limit of 0.075, its interval (0.0216 to
 # 0.0756) crossing the limit. The posterior converged.
 #
-# The three searches disagree. Their best scores, 12.537, 9.744 and 8.757, agree by the bench's
-# rule, but their best values differ by more than the posterior's 68% width in
-# `FeedbackEjectionEfficiency` and `QuasarModeEfficiency`. The set is therefore one good point,
-# not a settled optimum.
+# The best-fit search was smaller than the bench's default: 10 particles per swarm, 6 generations
+# per swarm, one polished start per search and a cap of 40 runs per polish (`search_settings`
+# below). The three searches disagree. Their best scores, 12.537, 9.744 and 8.757, agree by the
+# bench's rule, but their best values differ by more than the posterior's 68% width in
+# `FeedbackEjectionEfficiency` and `QuasarModeEfficiency`. The set is therefore one good point, not
+# a settled optimum.
 #
 # The held-back check (`sage26-millennium-check-heldback`) of the best run fails all four of its
 # statistics (chi-squared per point: `smf_z1p25` 14.20, `smf_z2p25` 10.69, `sfrd` 3.98, `bhbm_z0`
@@ -107,6 +115,9 @@ best_run:
 validation: {set: validation, verdict: pass, marginal: true}
 posterior: {converged: true}
 benchmark_verdict: {searches: disagree, best: consistent, vacuous: false}
+
+# The `benchmark` command's options that were not at the bench's defaults for the best-fit search.
+search_settings: {size: 10, generations: 6, starts: 1, polish_max_runs: 40}
 
 store_entries:
   validation:

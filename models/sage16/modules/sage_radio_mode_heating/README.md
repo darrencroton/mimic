@@ -8,7 +8,7 @@ The black hole accretes hot gas at the rate the recipe gives, limited to the Edd
 
 ### Default: SAGE's code
 
-In each substep the module first reduces the cooling mass by the factor `1 - Rheat / Rcool`, with the `Rheat` of earlier substeps, or to zero when `Rheat >= Rcool`. It then forms the heating, limits it to that reduced mass, and raises `Rheat` to `Rcool` times the ratio of the heating to the reduced mass when that is larger. Two consequences follow. A new radius acts only from the next substep. And under steady heating the radius moves out over successive substeps, to a limit above the published radius: with `f` the heating as a fraction of the full cooling and `r = Rheat / Rcool`, each substep takes `r` to `f / (1 - r)`. For `f` up to 1/4 this converges to `(1 - sqrt(1 - 4 f)) / 2`, at most half of `Rcool`; above 1/4 it runs on to `Rcool`, where cooling stops. The pace is set by the number of substeps, not by their length, as long as the limits to the gas available do not bind.
+In each substep the module first reduces the cooling mass by the factor `1 - Rheat / Rcool`, with the `Rheat` of earlier substeps, or to zero when `Rheat >= Rcool`. It then forms the heating, limits it to that reduced mass, and raises `Rheat` to `Rcool` times the ratio of the heating to the reduced mass when that is larger. Two consequences follow. A new radius acts only from the next substep. And under steady heating the radius moves out over successive substeps, to a limit above the published radius: with `f` the heating as a fraction of the full cooling and `r = Rheat / Rcool`, each substep takes `r` to `f / (1 - r)`. From no earlier radius (`r = 0`), for `f` up to 1/4 this converges to `(1 - sqrt(1 - 4 f)) / 2`, at most half of `Rcool`; above 1/4 it runs on to `Rcool`, where cooling stops. The pace is set by the number of substeps, not by their length, as long as the limits to the gas available do not bind.
 
 ### `PublishedRadioHeating` 1: Croton et al. (2016), equations 16 to 20
 
@@ -26,7 +26,7 @@ cooled   = min(HotGas - accreted, C dt * max(0, 1 - Rheat / Rcool))    with the 
 
 `C` is the cooling rate before the budget's limit to the hot gas available, `A` the black hole's accretion rate, with the Bondi rate scaled by `RadioModeEfficiency`, and `dt` the galaxy's substep, all in code units. `accreted` moves from the hot gas to the black hole and takes its share of the metals out of `MetalsHotGas`, `Heating` gains `0.5 b accreted Vvir^2 / dT`, and `cooled` replaces `CoolingGas`. Under steady heating `Rheat` is reached in one substep and stays, and it does not depend on `dt`: the limits to the gas available act on the masses only. Where any of the four quantities is not positive nothing is accreted or cooled and `Rheat` is kept.
 
-The upper limit `C / b` on `A` is this package's assumption, since the paper sets none: without it `Rheat` could pass the cooling radius of the moment.
+The upper limit `C / b` on `A` is the one SAGE's code applies to its heating, which it holds to the cooling, here measured against the full cooling; the paper states none. Without it `Rheat` could pass the cooling radius of the moment.
 
 ## Processing Contract
 

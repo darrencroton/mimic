@@ -2,7 +2,7 @@
 
 **sage26rate** is a rate version of [`sage26`](../sage26/README.md), its parent, and an example of Mimic's rate mode. It is not a published model. Its modules are of three kinds. Six are rate laws, which the core integrates together. Fourteen are stepped modules with the prescriptions that `sage26`'s run files [select](#one-configuration) and [corrections to the metals](#corrections-to-the-metals), each named as its counterpart there with `sage26rate_` for `sage26_`. Four serve the rate phase and have no counterpart: `sage26rate_remember_heating`, `sage26rate_note_segment_start`, `sage26rate_sample_disk_history` and `sage26rate_record_rates`. The parameters have the values they have in the run files of `sage26`. One parameter is not set there, the limit on the [mass loading of a feedback-free burst](#the-mass-loading-of-a-feedback-free-burst). The package's baryonic reservoirs, their metals and the bulge pair (`BulgeMass`, `MetalsBulgeMass`) are double precision, and the reservoirs and their metals are declared as conserved quantities. The values of its run files are not fitted to this package's equations, and its galaxies differ from `sage26`'s ([What They Amount To](#what-they-amount-to)). One calibrated set exists, for the Millennium simulation ([The Calibrated Set](#the-calibrated-set)). How a law is written and checked is shown in [From a Stepped Model to a Rate Model](../sage16rate/ADAPTING.md), on the sister package `sage16rate`.
 
-It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from what this README says and the switches [below](#one-configuration).
+It ships run files for mini-Millennium (vertical and horizontal) and Millennium in `input/`, so build and run it with `MODEL=sage26rate` and the matching `SIMULATION`. The science scope, pipeline, parameters and figures are described in [`models/sage26/README.md`](../sage26/README.md), apart from what this README says and the switches [below](#one-configuration). The figures are `sage26`'s, named in `plots/figures.yaml`, except for the five modules in `plots/figures/`, whose labels or descriptions say what this package's output fields hold.
 
 ## Build, Run and Test
 
@@ -21,6 +21,8 @@ make MODEL=sage26rate SIMULATION=mini-millennium tests
 ```
 
 The tests of the [calibration bench](../../bench/mimic-bench/README.md), which also read this package's parameters and their ranges, are run by `make tests-bench`. Those that run Mimic need a build of `sage16`, from `make MODEL=sage16 SIMULATION=mini-millennium`, and skip without one.
+
+[`kept_from_parent.yaml`](kept_from_parent.yaml) lists the files that are still `sage26`'s, unchanged but for the package's name, and the test `tests/integration/test_kept_from_parent.py` checks that each still matches. When it fails, apply the change to both files, or remove the pair from the list because the two now differ on purpose.
 
 ## The Rate Phase
 
@@ -49,7 +51,12 @@ The black hole's accretion of hot gas keeps the gas inside a radius hot. The rad
 
 Supernovae reheat `eta` units of cold gas per unit of stars formed. In a feedback-free burst (`FFBRegime` 1) this package takes `min(eta, FFBMaxMassLoading)`, in the gas reheated, in the energy left for ejection, in the metals that leave the disc and in the output `MassLoading`. The parameter is required, above 0, and 4.0 in the run files, where [`parameter_ranges.yaml`](parameter_ranges.yaml) holds it: the bench does not search it. In `sage26` the same parameter is optional, and its run files leave it out, so that its bursts have the ordinary loading. The starbursts of mergers and disc instabilities do not read it in either package.
 
-The limit is an addition to the published model, which does not say what supernovae do in a burst. The value 4 is the outflow per unit of stars formed of Li et al. (2024, equations 23 to 25) for an efficiency of 0.2. The README of [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md) gives the equations and the reason.
+The limit is an addition to the published model, in which supernova feedback operates in a burst as in the normal mode, at the same mass loading (SAGE26 Paper II, Bradley et al. 2026, arXiv:2612.10074). The value 4 is the outflow per unit of stars formed of Li et al. (2024, equations 23 to 25) for an efficiency of 0.2. The README of [`sage26rate_star_formation`](modules/sage26rate_star_formation/README.md) gives the equations and the reason.
+
+## Rules to Know
+
+- **A fully stripped disc is not stripped again, as in `sage26`.** Once ram pressure has stripped a satellite's gas disc to zero radius, gas that later cools onto it is not stripped again until the galaxy is a central again ([`sage26rate_ram_pressure_stripping`](modules/sage26rate_ram_pressure_stripping/README.md)). This is the rule of SAGE26 v1.1.2, which `sage26` follows; SAGE26 v1.2.0 and later strip such gas again.
+- **A loss takes ejected gas first only in part, unlike `sage26`.** With no other flow, the ejected gas alone meets a halo's loss only if it holds at least twice the loss at the start of the interval. Otherwise part of the loss is drawn from the gas in the halo: with ejected gas equal to the loss, and enough gas in the halo, the halo supplies 37% of it (`exp(-1)`). The README of [`sage26rate_infall`](modules/sage26rate_infall/README.md) gives the law.
 
 ## Corrections to the Metals
 

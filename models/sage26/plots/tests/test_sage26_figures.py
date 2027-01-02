@@ -183,8 +183,7 @@ def test_labels__units_and_conventions_a_reader_acts_on():
     mass_reservoir_scatter plots masses in Msun (mass_to_msun), so its x label has no h^-1 and its
     y label names the log and the unit; the figures that carry a redshift in the title
     (concentration_vs_mvir per panel, sfr_vs_halo_accretion_rate) show the snapshot's z; and
-    sfr_vs_halo_accretion_rate's x label says its supply rate is the one applied after the cap and
-    the AGN suppression.
+    sfr_vs_halo_accretion_rate's x label says its supply rate is the applied one.
     """
     axes = describe_figure(HARNESS.render("mass_reservoir_scatter").fig)[0]
     assert [a["x"] for a in axes] == [r"log$_{10}$ M$_{\rm vir}$ [M$_{\odot}$]"], axes
@@ -195,7 +194,7 @@ def test_labels__units_and_conventions_a_reader_acts_on():
     assert [a["title"] for a in axes] == ["Centrals — z = 0.00"], axes
     assert [a["x"] for a in axes] == [
         "$\\log_{10}$ cooling + cold-stream supply rate\n"
-        r"(after the cap and AGN suppression) $(M_{\odot}\ \mathrm{yr}^{-1})$"
+        r"(as applied) $(M_{\odot}\ \mathrm{yr}^{-1})$"
     ], axes
 
 

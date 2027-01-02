@@ -1001,18 +1001,20 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
  *   mdot_cool, mdot_stream the radiative and stream rates as applied, in l->stream [units of C]
  *   k                      1, or where the limit to HotGas - accreted binds, cooled over what it
  *                          would be without that limit [dimensionless]
- *   RadioModeBHaccretion*  mass accreted over the snapshot interval [1e10 Msun/h]
+ *   RadioModeBHaccretionMass  mass accreted over the snapshot interval [1e10 Msun/h]
+ *   RadioModeBHaccretionMassUncapped  the same sum without the limit C / b on A [1e10 Msun/h]
  *   Heating, Cooling       energies summed over the snapshot interval [1e10 Msun/h (km/s)^2],
  *                          which sage26_finalize_cooling_heating divides by dT, the whole interval
  *                          the substeps divide
  *
  * In b, 1.34e5 km/s is sqrt(2 * 0.1) c, for a radiative efficiency of 0.1.
  *
- * The limit C / b on A is this package's assumption, not the papers': heating beyond it would put
- * Rheat outside rcool. The limits to the gas available act on the masses only, so Rheat / rcool
- * does not depend on dt. Where C is 0 (f = 1) nothing is accreted, Rheat is kept and the streams
- * flow. Where HotGas, Rvir, Vvir or the cooling function is not positive nothing is accreted or
- * cooled and Rheat is kept.
+ * The limit C / b on A is the one SAGE26's code applies to its heating, which it holds to the
+ * cooling, here measured against the full cooling; the papers state none. Heating beyond it would
+ * put Rheat outside rcool. The limits to the gas available act on the masses only, so
+ * Rheat / rcool does not depend on dt. Where C is 0 (f = 1) nothing is accreted, Rheat is kept and
+ * the streams flow. Where HotGas, Rvir, Vvir or the cooling function is not positive nothing is
+ * accreted or cooled and Rheat is kept.
  *
  * The caller moves `cooled` to the cold gas and stores CoolingRate. l holds the budget's locals, in
  * which cooling_precap and cap describe the cooling without heating.

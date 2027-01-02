@@ -70,8 +70,9 @@
  *     1.34e5 km/s     sqrt(2 * 0.1) times the speed of light: accretion releases a tenth of the
  *                     rest-mass energy, and 0.5 Vvir^2 per unit mass keeps the gas hot
  *
- * When the third limit sets A, s is rcool and nothing cools. The limit is an assumption of this
- * package: Croton et al. (2016) set none, and without it s could pass the cooling radius. Where
+ * When the third limit sets A, s is rcool and nothing cools. The limit is the one the parent's
+ * code applies to its heating, which it holds to the cooling, here measured against the full
+ * cooling; Croton et al. (2016) state none, and without it s could pass the cooling radius. Where
  * Hot, Rvir, Vvir, rcool or C is not positive nothing cools and nothing is accreted.
  *
  * The black hole goes on accreting while past heating holds the cooling back. The gas that cools

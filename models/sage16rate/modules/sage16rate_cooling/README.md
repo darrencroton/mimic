@@ -28,7 +28,7 @@ Where `Rheat` is not above `s` the first is `c - b * A / HotGas`, and the code e
 
 **The memory.** The law reads `Rheat` as it stands at the start of the rate segment and does not write it. The black hole goes on accreting, at the rate its present state gives, while past heating holds the cooling back; the paper does not say whether it should.
 
-**The limit `C / b`** is an assumption of this package, since the paper sets none: without it `s` could pass the cooling radius of the moment. Where it sets `A`, `s` is `rcool`, no gas cools, and the accretion coefficient is `c / b`, formed without dividing by the hot gas.
+**The limit `C / b`** is the one the parent's code applies to its heating, which it holds to the cooling, here measured against the full cooling; the paper states none. Without it `s` could pass the cooling radius of the moment. Where it sets `A`, `s` is `rcool`, no gas cools, and the accretion coefficient is `c / b`, formed without dividing by the hot gas.
 
 The laws hold for every galaxy, orphans included: an orphan keeps the `Rvir` and `Vvir` it had and cools its own hot gas until it merges.
 

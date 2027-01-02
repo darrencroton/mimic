@@ -72,6 +72,7 @@ except ImportError:
 
 # <<< SAGE-NATIVE-HDF5 <<<
 
+from figure_package import load_figure_package
 from output_schema import dtype_from_schema, load_schema, units_from_schema
 
 # Import shared output utilities
@@ -289,8 +290,7 @@ def configure_figure_package(params, param_file, verbose=False):
     if not plots_dir.exists():
         raise RuntimeError(f"Model plots directory not found: {plots_dir}")
 
-    sys.path.insert(0, str(plots_dir))
-    figures = importlib.import_module("figures")
+    figures = load_figure_package(plots_dir)
 
     SNAPSHOT_PLOTS = list(getattr(figures, "SNAPSHOT_PLOTS", []))
     EVOLUTION_PLOTS = list(getattr(figures, "EVOLUTION_PLOTS", []))

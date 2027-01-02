@@ -492,7 +492,7 @@ struct published_row {
   double rcool;
   double rheat;
   double lambda; /**< the carried cooling function, which sets the Bondi rate */
-  double dT;     /**< the interval; C dT is about 0.8 to 0.9 of the hot gas */
+  double dT;     /**< the interval; C dT is 0.77 to 0.9 of the hot gas */
   /* the galaxy afterwards */
   double cooling_rate;  /**< C */
   double heating_ratio; /**< f */

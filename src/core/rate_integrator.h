@@ -178,7 +178,10 @@
  * crossing that a step spans is not seen; one that the retries cannot get past
  * fails, even if the tracer would fall back by the segment's end.
  *   Each step is allowed its own rounding error, so a law that takes a tracer past
- * its parent by no more than the accepted steps' rounding together succeeds. An
+ * its parent by no more than the accepted steps' rounding together succeeds. The
+ * allowance is relative to the parent, so where the parent's throughput is subnormal
+ * (below about 2.2e-308) it can underflow to zero, and a step may then be rejected and
+ * retried for rounding alone, with a law that keeps the tracer within its parent. An
  * accepted step cures a tracer's rejection when it adds nothing to the excess,
  * ending with z - p <= max(0, z - p at its start). When the minimum step or a
  * budget ends the segment, the cause is RATE_CAUSE_TRACER_BOUND if the latest

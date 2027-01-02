@@ -88,8 +88,9 @@
  * All gas takes its metals with it, and stars form at the metallicity of the cold gas. The law
  * holds for every galaxy, satellites and orphans included.
  *
- * The limit FFBMaxMassLoading is an addition to the published model, which does not say what
- * supernovae do in a burst. Li et al. (2024, equations 23 to 25) have a burst entrain
+ * The limit FFBMaxMassLoading is an addition to the published model, in which supernova feedback
+ * operates in a burst as in the normal mode, at the same mass loading (SAGE26 Paper II, Bradley et
+ * al. 2026, arXiv:2612.10074). Li et al. (2024, equations 23 to 25) have a burst entrain
  * (1 - epsilon) / epsilon times its star formation rate in outflowing gas, 4 for epsilon = 0.2.
  *
  * Reference: Blitz & Rosolowsky (2006), Hirschmann et al. (2016), Li et al. (2024),

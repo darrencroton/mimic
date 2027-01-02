@@ -52,6 +52,7 @@ static int test_skips __attribute__((unused)) = 0;
 static int test_nas __attribute__((unused)) = 0;
 static const char *test_skip_reason __attribute__((unused)) = "";
 static int test_fail_marked __attribute__((unused)) = 0;
+static const char *test_running_case __attribute__((unused)) = NULL; /* NULL outside TEST_RUN */
 
 /**
  * @def     TEST_MARKER_PASS / TEST_MARKER_FAIL / TEST_MARKER_SKIP / TEST_MARKER_NA /
@@ -62,9 +63,15 @@ static int test_fail_marked __attribute__((unused)) = 0;
  * regex needed.  Emit to stdout so they land in the same captured stream as
  * all other test output.  fflush ensures ordering when stderr is interleaved.
  *
- * TEST_MARKER_FAIL also records that this test emitted a failing marker, so
- * TEST_RUN can guarantee every failure is visible in summary mode without
- * double-reporting assertion failures.
+ * TEST_MARKER_FAIL starts a new line first, because a failing assertion runs
+ * while TEST_RUN's "Running:" line is still open and a marker counts only at the
+ * start of a line. It also records that this test emitted a failing marker.
+ *
+ * A failed case emits exactly one FAIL marker, named by the case: the TEST_ASSERT*
+ * macros mark its first failing assertion only (TEST_MARKER_ASSERT), also when a
+ * helper fails and its caller asserts on the result, and TEST_RUN marks a case that
+ * failed without an assertion. Outside TEST_RUN every failing assertion emits a
+ * marker, named by its function.
  */
 #define TEST_MARKER_WITH_REASON(status, name, reason)                                              \
   do {                                                                                             \
@@ -78,8 +85,15 @@ static int test_fail_marked __attribute__((unused)) = 0;
   } while (0)
 #define TEST_MARKER_FAIL(name, reason)                                                             \
   do {                                                                                             \
+    printf("\n");                                                                                  \
     TEST_MARKER_WITH_REASON("FAIL", (name), (reason));                                             \
     test_fail_marked = 1;                                                                          \
+  } while (0)
+#define TEST_MARKER_ASSERT(reason)                                                                 \
+  do {                                                                                             \
+    if (test_running_case == NULL || !test_fail_marked) {                                          \
+      TEST_MARKER_FAIL(test_running_case != NULL ? test_running_case : __func__, (reason));        \
+    }                                                                                              \
   } while (0)
 #define TEST_MARKER_SKIP(name, reason) TEST_MARKER_WITH_REASON("SKIP", (name), (reason))
 #define TEST_MARKER_NA(name, reason) TEST_MARKER_WITH_REASON("NA", (name), (reason))
@@ -100,7 +114,7 @@ static int test_fail_marked __attribute__((unused)) = 0;
 #define TEST_ASSERT(cond, msg)                                                                     \
   do {                                                                                             \
     if (!(cond)) {                                                                                 \
-      TEST_MARKER_FAIL(__func__, msg);                                                             \
+      TEST_MARKER_ASSERT(msg);                                                                     \
       fprintf(stderr, "✗ FAIL: %s\n", msg);                                                        \
       fprintf(stderr, "  Location: %s:%d\n", __FILE__, __LINE__);                                  \
       fprintf(stderr, "  Condition: %s\n", #cond);                                                 \
@@ -119,7 +133,7 @@ static int test_fail_marked __attribute__((unused)) = 0;
 #define TEST_ASSERT_EQUAL(a, b, msg)                                                               \
   do {                                                                                             \
     if ((a) != (b)) {                                                                              \
-      TEST_MARKER_FAIL(__func__, msg);                                                             \
+      TEST_MARKER_ASSERT(msg);                                                                     \
       fprintf(stderr, "✗ FAIL: %s\n", msg);                                                        \
       fprintf(stderr, "  Location: %s:%d\n", __FILE__, __LINE__);                                  \
       fprintf(stderr, "  Expected: %lld, Got: %lld\n", (long long)(b), (long long)(a));            \
@@ -141,7 +155,7 @@ static int test_fail_marked __attribute__((unused)) = 0;
 #define TEST_ASSERT_DOUBLE_EQUAL(a, b, tol, msg)                                                   \
   do {                                                                                             \
     if (!(fabs((a) - (b)) <= (tol))) {                                                             \
-      TEST_MARKER_FAIL(__func__, msg);                                                             \
+      TEST_MARKER_ASSERT(msg);                                                                     \
       fprintf(stderr, "✗ FAIL: %s\n", msg);                                                        \
       fprintf(stderr, "  Location: %s:%d\n", __FILE__, __LINE__);                                  \
       fprintf(stderr, "  Expected: %.6f, Got: %.6f (tol: %.6f)\n", (double)(b), (double)(a),       \
@@ -161,7 +175,7 @@ static int test_fail_marked __attribute__((unused)) = 0;
 #define TEST_ASSERT_STRING_EQUAL(a, b, msg)                                                        \
   do {                                                                                             \
     if (strcmp((a), (b)) != 0) {                                                                   \
-      TEST_MARKER_FAIL(__func__, msg);                                                             \
+      TEST_MARKER_ASSERT(msg);                                                                     \
       fprintf(stderr, "✗ FAIL: %s\n", msg);                                                        \
       fprintf(stderr, "  Location: %s:%d\n", __FILE__, __LINE__);                                  \
       fprintf(stderr, "  Expected: \"%s\", Got: \"%s\"\n", (b), (a));                              \
@@ -196,7 +210,9 @@ static int test_fail_marked __attribute__((unused)) = 0;
     fflush(stdout);                                                                                \
     test_fail_marked = 0;                                                                          \
     test_skip_reason = "";                                                                         \
+    test_running_case = #test_func;                                                                \
     test_run_rc = test_func();                                                                     \
+    test_running_case = NULL;                                                                      \
     if (test_run_rc == TEST_PASS) {                                                                \
       printf("✓ PASS\n");                                                                          \
       TEST_MARKER_PASS(#test_func);                                                                \

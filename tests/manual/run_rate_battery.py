@@ -20,7 +20,8 @@ Every leg runs ``halos-only`` with the four rate fixtures (``test_rate_supply``,
 parameters of ``simulations/mini-millennium-horizontal/_tests/input/forest_blocks_rate.yaml``, but
 for one: ``test_rate_stripping``'s ``central_drain``, the transfer a satellite's law takes out of
 the FoF central (``from_record: central``), whose rate that file sets to zero, runs at
-``CENTRAL_DRAIN_RATE`` in every leg. The legs:
+``CENTRAL_DRAIN_RATE`` in every leg. The cross-driver leg also runs the two rate packages as they
+ship. The legs:
 
 ``cross-driver``
     The committed single-file mini-Millennium tree, ``tests/data/input/trees_063.0``, in both
@@ -48,7 +49,10 @@ the FoF central (``from_record: central``), whose rate that file sets to zero, r
     fixture's rows are too few for a missing canonical order to show (a rounding difference
     almost never surfaces in 9 to 13 rows a snapshot); the tree file's 23,055 output rows show
     it (with modules and transfers listed and keyed in run-file order, both reordered runs fail
-    on ``Galaxies`` bytes). The leg needs no data outside the repository.
+    on ``Galaxies`` bytes). Last, each rate package (``PACKAGES``) runs its two shipped
+    mini-Millennium run files, the input alone redirected to the same data, on production builds:
+    its galaxies and step statistics must be identical between the drivers, over cold gas, hot gas
+    and stars that are not all zero. The leg needs no data outside the repository.
 ``task-chunk``
     The committed ``forest_blocks`` fixture (the rate run file above), a non-MPI serial run
     against ``$MPIRUN -np N`` for N in 1, 2, 3, 4, 8, against ``input.forest_chunks`` 2, 3 and 8
@@ -85,9 +89,10 @@ zeros. Beside each reference it also runs the same file twice with ``test_rate_j
 nothing, with the central drain and with its rate at zero, and asserts that the drain lowered the
 hot reservoir of a central that has satellites, and of none of those satellites: under the leg's
 own settings the transfer moves mass out of the record it names. Each leg reports its compared
-cases against the count its design implies (the cross-driver leg's four pairs and two reordered
-runs make six). The battery builds its own test-build pairs (``halos-only`` on
-``mini-millennium``, then on ``mini-millennium-horizontal`` without and with ``USE-MPI=yes``), and
+cases against the count its design implies (the cross-driver leg's four pairs, two reordered
+runs and two packages make eight). The battery builds its own pairs (the two packages on
+``mini-millennium`` and ``mini-millennium-horizontal``, then, as test builds, ``halos-only`` on
+``mini-millennium`` and on ``mini-millennium-horizontal`` without and with ``USE-MPI=yes``), and
 any FAIL, ERROR, SKIP or NA marker in a run's output fails it; it has no legitimate skip. Every
 build and launch runs in its own process group under a timeout, so a hang fails the battery
 instead of stalling it. The whole output (every command's, every marker and every line the battery
@@ -154,6 +159,9 @@ from framework.rate_fixture import (  # noqa: E402
 )
 
 MODEL = "halos-only"
+# The packages that ship a rate phase, and galaxy fields that must not be zero on every row.
+PACKAGES = ("sage16rate", "sage26rate")
+PACKAGE_FIELDS = ("ColdGas", "HotGas", "StellarMass")
 VERTICAL_SIMULATION = "mini-millennium"
 HORIZONTAL_SIMULATION = SIMULATION  # the package holding the forest_blocks fixture
 RATE_RUN_FILE = "forest_blocks_rate.yaml"
@@ -235,15 +243,12 @@ CROSS_CASES = (
 # The compared cases each leg must report, from the legs' own designs: a leg that compared fewer
 # (a run that failed and was skipped, a case dropped from a loop) fails on the count as well.
 EXPECTED_CASES = {
-    "cross-driver": len(CROSS_CASES) + len(REAL_ORDERS) - 1,
+    "cross-driver": len(CROSS_CASES) + len(REAL_ORDERS) - 1 + len(PACKAGES),
     "task-chunk": len(NP_COUNTS) + len(CHUNK_COUNTS) + len(NP_CHUNK_PAIRS),
     "permutation": len(SCHEMES) * (len(ORDERS) - 1),
     "record-creation": len(NP_COUNTS),
 }
-REAL_RUN_FILES = {
-    "vertical": Path("models") / MODEL / "input" / f"{MODEL}_{VERTICAL_SIMULATION}.yaml",
-    "horizontal": Path("models") / MODEL / "input" / f"{MODEL}_{HORIZONTAL_SIMULATION}.yaml",
-}
+LAYOUTS = {"vertical": VERTICAL_SIMULATION, "horizontal": HORIZONTAL_SIMULATION}
 # The cross-driver leg's data, all of it in the repository: the committed single-file
 # mini-Millennium tree (tests/data/input/, shared with the core test tiers through
 # tests/data/test_simulation.yaml) read by the vertical driver, and its horizontal conversion,
@@ -321,13 +326,15 @@ class RateBattery(Battery):
 
     # ------------------------------------------------------------------ shared checks
 
-    def check_fixture_nonzero(self, label: str, run_dir: Path, base: str) -> None:
-        """The seven fixture properties are finite and non-negative everywhere and non-zero in
-        some rows, so no comparison of the leg is made over zeros."""
+    def check_fields_nonzero(
+        self, label: str, run_dir: Path, base: str, fields: tuple[str, ...] = FIXTURE_FIELDS
+    ) -> None:
+        """The fields (by default the seven fixture properties) are finite and non-negative
+        everywhere and non-zero in some rows, so no comparison is made over zeros."""
         tables = [table for _, _, table in galaxy_tables(run_dir, base)]
         rows = np.concatenate(tables) if tables else None
         problems = []
-        for field in (FIXTURE_FIELDS if rows is not None else ()):
+        for field in (fields if rows is not None else ()):
             values = np.asarray(rows[field], dtype=np.float64)
             if not np.isfinite(values).all() or (values < 0.0).any():
                 problems.append(f"{field} is negative or non-finite")
@@ -336,7 +343,7 @@ class RateBattery(Battery):
         count = 0 if rows is None else len(rows)
         self.marker(
             count > 0 and not problems,
-            f"fixture_nonzero_{label}",
+            f"fields_nonzero_{label}",
             f"{count} rows read; {'; '.join(problems) or 'no rows'}",
         )
 
@@ -530,7 +537,7 @@ class RateBattery(Battery):
     def cross_driver_case(self, case: CrossCase, vertical: Path, horizontal: Path) -> None:
         base, name = "halos", case.name
         for layout, run_dir in (("vertical", vertical), ("horizontal", horizontal)):
-            self.check_fixture_nonzero(f"{layout}_{name}", run_dir, base)
+            self.check_fields_nonzero(f"{layout}_{name}", run_dir, base)
             recorded = read_timestep_scheme(run_dir / f"{base}.hdf5")
             self.marker(
                 recorded == case.timestep,
@@ -590,6 +597,30 @@ class RateBattery(Battery):
             with self.case("cross-driver"):
                 self.check_permuted(name, reference, run_dir, "halos", order, "explicit")
 
+    def package_drivers(self, model: str) -> None:
+        """A rate package's shipped run files, one per driver, give the same galaxies and the
+        same step statistics on the committed tree file."""
+        self.say(f"--- cross-driver: {model} as shipped")
+        runs = {}
+        for layout, simulation in LAYOUTS.items():
+            if layout == "horizontal" and self.converted is None:
+                return  # convert_committed_trees has failed; the case count fails too
+            if not self.build(model, simulation, False, False, f"{model}_{layout}"):
+                return
+            config = committed_tree_config(model, layout, self.converted)
+            run_dir = WORK_ROOT / "cross" / model / layout
+            run_file = write_run_file(config, run_dir)
+            status, output = self.launch(None, run_file, f"{layout} {model}", REAL_RUN_TIMEOUT)
+            if not self.run_marker(status, output, f"run_{layout}_{model}"):
+                return
+            runs[layout] = run_dir / config["output"]["output_filename"]
+        vertical, horizontal = runs["vertical"], runs["horizontal"]
+        with self.case("cross-driver"):
+            self.check_fields_nonzero(model, vertical.parent, vertical.name, PACKAGE_FIELDS)
+            self.compare(f"cross_{model}", vertical, horizontal, "vertical", "horizontal")
+            masters = [path.with_suffix(".hdf5") for path in (vertical, horizontal)]
+            self.check_statistics(f"cross_{model}", *masters, "explicit")
+
     # ------------------------------------------------------------------ task-chunk and creation
 
     def serial_reference(self, key: str, config: dict) -> None:
@@ -600,7 +631,7 @@ class RateBattery(Battery):
         if not self.run_marker(status, output, f"serial_run_{key}"):
             raise LegStopped(f"serial_run_{key}")
         base = config["output"]["output_filename"]
-        self.check_fixture_nonzero(key, run_dir, base)
+        self.check_fields_nonzero(key, run_dir, base)
         self.check_central_drained(key, run_dir, config, RUN_TIMEOUT)
         self.references[key] = run_dir
 
@@ -707,7 +738,7 @@ class RateBattery(Battery):
                 recorded.add(tuple(read_enabled_modules(run_dir / f"{base}.hdf5")))
                 if index == 0:
                     reference_dir = run_dir
-                    self.check_fixture_nonzero(f"permutation_{scheme}", run_dir, base)
+                    self.check_fields_nonzero(f"permutation_{scheme}", run_dir, base)
                     self.check_central_drained(
                         f"permutation_{scheme}", run_dir, derived, RUN_TIMEOUT
                     )
@@ -772,6 +803,8 @@ class RateBattery(Battery):
         created = rate_config(rate_file, scheme="explicit", creation=True)
 
         self.guarded("cross-driver", self.convert_committed_trees)
+        for model in PACKAGES:
+            self.guarded("cross-driver", lambda model=model: self.package_drivers(model))
         if "cross-driver" in self.legs and self.build_pair(VERTICAL_SIMULATION, mpi=False):
             self.guarded("cross-driver", lambda: self.real_runs("vertical"))
         if not self.build_pair(HORIZONTAL_SIMULATION, mpi=False):
@@ -854,12 +887,18 @@ def rate_config(
 
 
 def real_config(layout: str, converted: Path | None) -> dict:
-    """The committed ``halos-only`` run file of one mini-Millennium layout, with the rate
-    fixtures' modules and parameters (``forest_blocks_rate.yaml``'s) in place of its own and its
-    input redirected to the committed tree file (vertical) or ``converted``, its horizontal
-    conversion (horizontal)."""
-    config = yaml.safe_load((REPO_ROOT / REAL_RUN_FILES[layout]).read_text())
+    """``committed_tree_config`` of ``halos-only``, with the rate fixtures' modules and parameters
+    (``forest_blocks_rate.yaml``'s) in place of its own."""
+    config = committed_tree_config(MODEL, layout, converted)
     config["modules"] = copy.deepcopy(load_run_file(RATE_RUN_FILE)["modules"])
+    return config
+
+
+def committed_tree_config(model: str, layout: str, converted: Path | None) -> dict:
+    """The shipped run file of ``model`` for one mini-Millennium layout, its input redirected to
+    the committed tree file (vertical) or ``converted``, its horizontal conversion (horizontal)."""
+    run_file = REPO_ROOT / "models" / model / "input" / f"{model}_{LAYOUTS[layout]}.yaml"
+    config = yaml.safe_load(run_file.read_text())
     if layout == "vertical":
         config["input"] = {
             "simulation_dir": str(COMMITTED_TREES),
@@ -1038,8 +1077,8 @@ def main(argv=None) -> int:
         )
         return 3
     battery.say(
-        f"PASS: tests-rate ({battery.passes} checks over {summary}; every leg asserted "
-        f"non-zero fixture properties; no skips; log: {LOG_PATH})"
+        f"PASS: tests-rate ({battery.passes} checks over {summary}; every reference held "
+        f"non-zero fields; no skips; log: {LOG_PATH})"
     )
     return 0
 

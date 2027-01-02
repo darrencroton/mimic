@@ -67,7 +67,7 @@ int test_metadata_names_the_building_compiler(void) {
   char metadata_dir[MAX_STRING_LEN + 32];
   snprintf(param_path, sizeof(param_path), "%s/run.yaml", dir);
   snprintf(metadata_dir, sizeof(metadata_dir), "%s/metadata", dir);
-  snprintf(json_path, sizeof(json_path), "%s/version_info.json", metadata_dir);
+  snprintf(json_path, sizeof(json_path), "%s/metadata/version_info.json", dir);
   FILE *param_file = fopen(param_path, "w");
   TEST_ASSERT(param_file != NULL, "parameter file must be created");
   fputs("model:\n  name: test\n", param_file);

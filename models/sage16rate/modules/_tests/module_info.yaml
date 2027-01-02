@@ -40,8 +40,7 @@ module:
       - test_integration_processing_mode_contracts.py
       - test_integration_sage16rate_rate_model.py
     scientific:
-      # The package's plotting tests (models/sage16rate/plots/tests/, owned there): figure registry
-      # and every registered figure on a seeded synthetic catalogue, no Mimic run; registered
+      # The package's plotting tests (models/sage16rate/plots/tests/, owned there): the figures
+      # are sage16's, and the package declares every field they name; no Mimic run; registered
       # here because the plots directory has no module_info.yaml of its own
-      - ../../plots/tests/test_sage16rate_plot_registry.py
       - ../../plots/tests/test_sage16rate_figures.py

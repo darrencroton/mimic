@@ -1025,7 +1025,8 @@ tests-reference-identity:
 # Rate battery (tests/manual/run_rate_battery.py has the legs): the rate fixtures and test_rate_jump
 # on halos-only, built as test builds. Cross-driver identity on the committed mini-Millennium tree
 # file and its conversion (explicit fixed and dynamic, implicit fixed, and explicit with the rate
-# coefficients scaled by 1e3), the horizontal run in three orders of the rate modules, then on the
+# coefficients scaled by 1e3), the horizontal run in three orders of the rate modules, the shipped
+# run files of sage16rate and sage26rate under both drivers on the same data, then on the
 # committed forest_blocks fixture: serial against USE-MPI=yes at -np 1, 2, 3, 4 and 8 and against
 # input.forest_chunks 2, 3 and 8, every order of the four rate modules under both schemes, and
 # record creation across task counts. CI runs it whole; RATE_BATTERY_ARGS="--only <leg>" is a
