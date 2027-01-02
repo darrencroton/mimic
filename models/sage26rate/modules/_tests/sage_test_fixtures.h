@@ -1,0 +1,243 @@
+/**
+ * @file    sage_test_fixtures.h
+ * @brief   Shared fixture boilerplate for the sage26rate package's C unit tests
+ *
+ * Provides the test-statistics counters required by the TEST_RUN macro plus the
+ * configuration/registration fixtures every sage26rate module test file would otherwise
+ * repeat. Include it after the standard test includes:
+ *
+ *   #include "modules/_tests/sage_test_fixtures.h"
+ *
+ * (resolved via the -Imodels/sage26rate flag set by tests/unit/run_tests.sh).
+ *
+ * Files that need a customised reset_config() (e.g. unit-system setup) define
+ * SAGE_TEST_LOCAL_RESET_CONFIG before including this header and keep their local
+ * version. Fixtures that differ between test files (e.g. per-module
+ * create_test_halo() builders) stay local to those files. The helpers every file would
+ * otherwise copy verbatim live here: log capture (read_captured_log), bit-pattern
+ * conversions (double_bits, f32_from_bits) and the post_timestep builders.
+ *
+ * This header carries fixtures only: it must never weaken or absorb test
+ * assertions.
+ */
+
+#ifndef SAGE_TEST_FIXTURES_H
+#define SAGE_TEST_FIXTURES_H
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/module_registry.h"
+#include "include/globals.h"
+#include "include/types.h"
+#include "util/memory.h"
+
+#include "framework/test_phase_config.h"
+
+/* Test statistics (required for TEST_RUN macro) */
+static int passed = 0;
+static int failed = 0;
+
+/* Test fixture: reset configuration state */
+#ifndef SAGE_TEST_LOCAL_RESET_CONFIG
+static inline void reset_config(void) { memset(&MimicConfig, 0, sizeof(MimicConfig)); }
+#endif
+
+/* Test fixture: Mimic's units (1e10 Msun/h, Mpc/h, km/s) and Millennium's Omega, for a chosen
+ * Hubble parameter */
+static inline void set_test_units(const double hubble_h) {
+  const double mass = 1.989e43, length = 3.08568e24, velocity = 1.0e5;
+  MimicConfig.UnitMass_in_g = mass;
+  MimicConfig.UnitLength_in_cm = length;
+  MimicConfig.UnitVelocity_in_cm_per_s = velocity;
+  MimicConfig.UnitTime_in_s = length / velocity;
+  MimicConfig.UnitDensity_in_cgs = mass / (length * length * length);
+  MimicConfig.UnitEnergy_in_cgs = mass * velocity * velocity;
+  MimicConfig.G = 6.672e-8 * mass / (length * velocity * velocity);
+  MimicConfig.Hubble_h = hubble_h;
+  MimicConfig.Omega = 0.25;
+  MimicConfig.OmegaLambda = 0.75;
+}
+
+/* Test fixture: ensure modules are registered (only once) */
+static inline void ensure_modules_registered(void) {
+  static int modules_registered = 0;
+  if (!modules_registered) {
+    register_all_modules();
+    modules_registered = 1;
+  }
+}
+
+/* Test fixture: set the package's common required model parameters to standard
+ * test values (they need not equal the run files' values). Model-owned: every model package
+ * provides its own parameter fixture; the core test stubs carry no model knowledge. */
+static inline void set_test_model_parameters(void) {
+  static const struct {
+    const char *name;
+    const char *value;
+  } params[] = {
+      /* Cosmological */
+      {"GlobalBaryonFraction", "0.17"},
+      {"Reionization_z0", "8.0"},
+      {"Reionization_zr", "7.0"},
+      /* Cooling & AGN feedback */
+      {"RadioModeEfficiency", "0.01"},
+      /* Star formation */
+      {"SfrEfficiency", "0.02"},
+      /* Stellar feedback */
+      {"EnergySN", "1.0e51"},
+      {"EtaSN", "5.0e-3"},
+      {"FeedbackReheatingEpsilon", "3.0"},
+      {"FeedbackEjectionEfficiency", "0.3"},
+      /* Stellar evolution */
+      {"RecycleFraction", "0.43"},
+      {"Yield", "0.03"},
+      {"FracZleaveDisk", "0.3"},
+      /* Reincorporation */
+      {"ReIncorporationFactor", "1.0"},
+      /* Mergers */
+      {"BlackHoleGrowthRate", "0.01"},
+      {"QuasarModeEfficiency", "0.001"},
+      {"ThresholdMajorMerger", "0.3"},
+      {"ThresholdSatDisruption", "1.0"},
+      /* Disk instability */
+      {"StarFormingDiskFactor", "3.0"},
+  };
+  const int n = (int)(sizeof(params) / sizeof(params[0]));
+  for (int i = 0; i < n; i++) {
+    strncpy(MimicConfig.ModelParams[i].param_name, params[i].name, MAX_STRING_LEN - 1);
+    strncpy(MimicConfig.ModelParams[i].value, params[i].value, MAX_STRING_LEN - 1);
+  }
+  MimicConfig.NumModelParams = n;
+}
+
+/*
+ * Test fixture: the parameters of the full-physics run file, at its values, for a test that
+ * initialises the complete default pipeline. sage26rate_test_load_run_file_parameters() writes them
+ * to MimicConfig.ModelParams, replacing the value of each key listed in `overrides` (name, value
+ * pairs; NULL and 0 for none).
+ */
+static const struct {
+  const char *name;
+  const char *value;
+} SAGE26RATE_TEST_RUN_FILE_PARAMETERS[] = {
+    {"GlobalBaryonFraction", "0.17"},
+    {"Reionization_z0", "8.0"},
+    {"Reionization_zr", "7.0"},
+    {"MShockMsun", "6.0e11"},
+    {"EnhancedSFEfficiency", "0.2"},
+    {"FFBMaxMassLoading", "4.0"},
+    {"SfrEfficiency", "0.05"},
+    {"StarFormingDiskFactor", "3.0"},
+    {"EnergySN", "1.0e51"},
+    {"EtaSN", "5.0e-3"},
+    {"FeedbackReheatingEpsilon", "2.9"},
+    {"FeedbackEjectionEfficiency", "0.3"},
+    {"ReIncorporationFactor", "0.19"},
+    {"RadioModeEfficiency", "0.0584"},
+    {"BlackHoleGrowthRate", "0.015"},
+    {"QuasarModeEfficiency", "0.005"},
+    {"RecycleFraction", "0.43"},
+    {"Yield", "0.025"},
+    {"FracZleaveDisk", "0.0"},
+    {"ThresholdMajorMerger", "0.3"},
+    {"ThresholdSatDisruption", "1.0"},
+    {"MergerTimeFactor", "2.0"},
+};
+
+static inline void sage26rate_test_load_run_file_parameters(const char *const (*overrides)[2],
+                                                            const size_t n_overrides) {
+  const size_t n =
+      sizeof(SAGE26RATE_TEST_RUN_FILE_PARAMETERS) / sizeof(SAGE26RATE_TEST_RUN_FILE_PARAMETERS[0]);
+  for (size_t i = 0; i < n; i++) {
+    const char *value = SAGE26RATE_TEST_RUN_FILE_PARAMETERS[i].value;
+    for (size_t k = 0; k < n_overrides; k++) {
+      if (strcmp(overrides[k][0], SAGE26RATE_TEST_RUN_FILE_PARAMETERS[i].name) == 0) {
+        value = overrides[k][1];
+      }
+    }
+    snprintf(MimicConfig.ModelParams[i].param_name, MAX_STRING_LEN, "%s",
+             SAGE26RATE_TEST_RUN_FILE_PARAMETERS[i].name);
+    snprintf(MimicConfig.ModelParams[i].value, MAX_STRING_LEN, "%s", value);
+  }
+  MimicConfig.NumModelParams = (int)n;
+}
+
+/* Test fixture: append one model parameter; a key already present is not added twice */
+static inline void sage26rate_test_append_model_parameter(const char *name, const char *value) {
+  for (int i = 0; i < MimicConfig.NumModelParams; i++) {
+    if (strcmp(MimicConfig.ModelParams[i].param_name, name) == 0) {
+      return;
+    }
+  }
+  const int idx = MimicConfig.NumModelParams;
+  strncpy(MimicConfig.ModelParams[idx].param_name, name, MAX_STRING_LEN - 1);
+  strncpy(MimicConfig.ModelParams[idx].value, value, MAX_STRING_LEN - 1);
+  MimicConfig.NumModelParams = idx + 1;
+}
+
+/**
+ * @brief Read everything written to a log-capture FILE* into a static buffer
+ *
+ * The buffer is valid until the next call. Pair with tmpfile() and set_log_output() to capture
+ * what an init() or process() call logs.
+ */
+static inline const char *read_captured_log(FILE *fp) {
+  static char buf[16384];
+  rewind(fp);
+  const size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+  buf[n] = '\0';
+  return buf;
+}
+
+/** @brief The IEEE-754 bit pattern of a double, for exact comparisons */
+static inline uint64_t double_bits(const double value) {
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+/** @brief A float from its IEEE-754 bit pattern */
+static inline float f32_from_bits(const uint32_t bits) {
+  float value;
+  memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+/** @brief Append one entry to MimicConfig.post_timestep (freed by module_system_cleanup) */
+static inline void test_post_timestep_add(const char *module_name, enum ProcessingMode mode) {
+  if (MimicConfig.post_timestep == NULL) {
+    MimicConfig.post_timestep =
+        mymalloc_cat(TEST_PHASE_MODULE_CAP * sizeof(struct PhaseModuleConfig), MEM_UTILITY);
+    MimicConfig.num_post_timestep = 0;
+  }
+  const int i = MimicConfig.num_post_timestep++;
+  MimicConfig.post_timestep[i].module_name = strdup(module_name);
+  MimicConfig.post_timestep[i].processing_mode = mode;
+  MimicConfig.post_timestep[i].resolved = NULL;
+}
+
+/** @brief Free the post_timestep array of a pipeline whose init() never reached cleanup */
+static inline void test_free_post_timestep(void) {
+  if (MimicConfig.post_timestep == NULL) {
+    return;
+  }
+  for (int i = 0; i < MimicConfig.num_post_timestep; i++) {
+    free((void *)MimicConfig.post_timestep[i].module_name);
+  }
+  myfree(MimicConfig.post_timestep);
+  MimicConfig.post_timestep = NULL;
+  MimicConfig.num_post_timestep = 0;
+}
+
+/* Test fixture: free the galaxy attached to a locally-built test halo */
+static inline void free_test_halo(struct Halo *halo) {
+  if (halo->galaxy != NULL) {
+    myfree(halo->galaxy);
+    halo->galaxy = NULL;
+  }
+}
+
+#endif /* SAGE_TEST_FIXTURES_H */

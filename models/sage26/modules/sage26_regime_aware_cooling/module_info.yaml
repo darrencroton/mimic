@@ -40,6 +40,7 @@ module:
       - MShockMsun          # required: the streams' shock mass in physical Msun, positive and finite
       - AGNrecipe           # required: 0 or 2 (as sage26_radio_mode_heating)
       - RadioModeEfficiency # the radio-mode efficiency (as sage26_radio_mode_heating)
+      - PublishedRadioHeating # optional: absent means 0, SAGE26's heating; 1 the published heating
 
   tests:
     unit: _tests/test_unit_sage26_regime_aware_cooling.c

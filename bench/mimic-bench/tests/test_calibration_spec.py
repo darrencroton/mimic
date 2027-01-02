@@ -971,7 +971,7 @@ class TestStoreOverride(LoaderCase):
 
     def test_each_shipped_spec_takes_the_override_and_keeps_its_bytes(self):
         paths = sorted((BENCH_DIR / "specs").glob("*-calibration.yaml"))
-        self.assertEqual(len(paths), 5)
+        self.assertEqual(len(paths), 9)
         target = tmp_path(self) / "elsewhere"
         for path in paths:
             with self.subTest(spec=path.name):

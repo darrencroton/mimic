@@ -21,6 +21,10 @@
  * empirical (1) and cold-cloud (3) rates are not supported; they are refused at initialisation
  * (shared/sage_agn_recipe.h).
  *
+ * PublishedRadioHeating 1 acts in sage26_regime_aware_cooling alone. This module reads it because
+ * it widens the range of RadioModeEfficiency, which both read, and refuses it with CGMrecipeOn 0,
+ * where this module's heating acts and is SAGE26's.
+ *
  * Reference: Croton et al. (2006, 2016)
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
@@ -48,18 +52,34 @@
 
 static double RADIO_MODE_EFFICIENCY;
 static int AGN_RECIPE_ON;
+static int PUBLISHED_RADIO_HEATING;
 
 // ============================================================================
 // MODULE LIFECYCLE FUNCTIONS
 // ============================================================================
 
 int sage26_radio_mode_heating_init(void) {
-  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0, 1.0,
-                                    "AGN radio mode heating efficiency");
   LOAD_PARAM_INT("AGNrecipe", AGN_RECIPE_ON);
   if (mimic_sage_validate_agn_recipe("sage26_radio_mode_heating", AGN_RECIPE_ON) != 0) {
     return -1;
   }
+  /* Optional: absent means 0, SAGE26's heating. CGMrecipeOn is read only for its refusal */
+  PUBLISHED_RADIO_HEATING = 0;
+  if (model_has_param("PublishedRadioHeating")) {
+    LOAD_PARAM_INT("PublishedRadioHeating", PUBLISHED_RADIO_HEATING);
+  }
+  int cgm_recipe_on = 0;
+  if (PUBLISHED_RADIO_HEATING == 1) {
+    LOAD_PARAM_INT("CGMrecipeOn", cgm_recipe_on);
+  }
+  if (mimic_sage_validate_published_radio_heating("sage26_radio_mode_heating",
+                                                  PUBLISHED_RADIO_HEATING, AGN_RECIPE_ON,
+                                                  cgm_recipe_on) != 0) {
+    return -1;
+  }
+  LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RadioModeEfficiency", RADIO_MODE_EFFICIENCY, 0.0,
+                                    mimic_sage_radio_mode_efficiency_max(PUBLISHED_RADIO_HEATING),
+                                    "AGN radio mode heating efficiency");
 
   /* Placement, checked in every substep phase that holds this module when the partner is
    * configured: the budget, whose cooling values this module reads, before it, and the apply
@@ -96,6 +116,8 @@ int sage26_radio_mode_heating_init(void) {
   VERBOSE_LOG("SAGE radio-mode AGN heating module initialized");
   VERBOSE_LOG("  RadioModeEfficiency = %.4f", RADIO_MODE_EFFICIENCY);
   VERBOSE_LOG("  AGNrecipe = %d (0=off, 2=Bondi)", AGN_RECIPE_ON);
+  VERBOSE_LOG("  PublishedRadioHeating = %d (1 acts in sage26_regime_aware_cooling)",
+              PUBLISHED_RADIO_HEATING);
   return 0;
 }
 

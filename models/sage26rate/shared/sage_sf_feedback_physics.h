@@ -1,0 +1,345 @@
+/**
+ * @file sage_sf_feedback_physics.h
+ * @brief SAGE26's star-formation and supernova-feedback commits of a burst, and the checks of the
+ *        supernova parameters
+ *
+ * Implements SAGE26's update_from_star_formation and update_from_feedback, through which SAGE26
+ * commits every star-formation and supernova-feedback event, for mimic_apply_collisional_starburst
+ * (shared/sage_starburst_physics.h, collisional_starburst_recipe) and both of its burst channels.
+ * Star formation in the disk is a rate law, sage26rate_star_formation, and does not use them. It
+ * does use the other part of this header: the supernova code derivation (EnergySNcode, EtaSNcode
+ * from the EnergySN and EtaSN parameters) and the FeedbackReheatingEpsilon and
+ * FeedbackEjectionEfficiency validators.
+ *
+ * update_from_feedback routes the reheated gas and the ejection through the FoF central's CGM pair
+ * (CGMgas, MetalsCGMgas) when the central is in the CGM regime (Regime 0), and through its hot pair
+ * otherwise. Each routine then fits H2gas and H1gas into the hydrogen of the cold gas it leaves
+ * with mimic_sage_clamp_phases_to_hydrogen: H2gas capped at that hydrogen, H1gas at what is left of
+ * it, so their sum stays within it. The same clamp serves the ram-pressure strip
+ * (sage26rate_ram_pressure_stripping), the black-hole accretion (sage_agn_physics.h) and the
+ * merger's addition of the two galaxies' phases (sage_merger_physics.h).
+ *
+ * Gas leaves a reservoir with its share of the metals, and with all of them when it leaves
+ * entirely (mimic_remove_gas, shared/metallicity.h). The reservoirs and masses are double
+ * precision, though SAGE26 holds its reservoirs as floats.
+ *
+ * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
+ * models/sage26rate/LICENSE-SAGE26.
+ */
+
+#ifndef MIMIC_SHARED_SAGE_SF_FEEDBACK_PHYSICS_H
+#define MIMIC_SHARED_SAGE_SF_FEEDBACK_PHYSICS_H
+
+#include <math.h>
+#include <stddef.h>
+
+#include "error.h"
+#include "types.h"
+#include "shared/metallicity.h"
+#include "shared/sage_cgm_routing.h"
+#include "shared/sage_constants.h"
+#include "module_system/physical_constants.h"
+
+/**
+ * @brief SAGE26's supernova energy in code units, EnergySNcode
+ *
+ * SAGE26 forms EnergySN / UnitEnergy_in_cgs * Hubble_h left to right.
+ *
+ * @param energy_sn            The EnergySN parameter, erg per supernova
+ * @param unit_energy_in_cgs   Code energy unit in erg
+ * @param hubble_h             Dimensionless Hubble parameter
+ */
+static inline double mimic_sage_energy_sn_code(const double energy_sn,
+                                               const double unit_energy_in_cgs,
+                                               const double hubble_h) {
+  return energy_sn / unit_energy_in_cgs * hubble_h;
+}
+
+/**
+ * @brief SAGE26's supernova efficiency in code units, EtaSNcode
+ *
+ * SAGE26 forms EtaSN * (UnitMass_in_g / SOLAR_MASS) / Hubble_h, with SOLAR_MASS 1.989e33 g.
+ *
+ * @param eta_sn          The EtaSN parameter, supernovae per solar mass of stars formed
+ * @param unit_mass_in_g  Code mass unit in g
+ * @param hubble_h        Dimensionless Hubble parameter
+ */
+static inline double mimic_sage_eta_sn_code(const double eta_sn, const double unit_mass_in_g,
+                                            const double hubble_h) {
+  return eta_sn * (unit_mass_in_g / SOLAR_MASS) / hubble_h;
+}
+
+/**
+ * @brief Validate EnergySN and EtaSN and form EnergySNcode and EtaSNcode from them
+ *
+ * The one validator and one derivation of the two modules that compute the supernova codes
+ * (sage26rate_star_formation, sage26rate_starburst_feedback). Each parameter must be finite and
+ * positive; a value that is not
+ * is refused with one message, naming the parameter and the value, and nothing is written to the
+ * outputs.
+ *
+ * @param module_name      The calling module, for the error message
+ * @param energy_sn        The loaded EnergySN
+ * @param eta_sn           The loaded EtaSN
+ * @param unit_energy_in_cgs  Code energy unit in erg
+ * @param unit_mass_in_g   Code mass unit in g
+ * @param hubble_h         Dimensionless Hubble parameter
+ * @param energy_sn_code   Receives EnergySNcode (required)
+ * @param eta_sn_code      Receives EtaSNcode (required)
+ * @return 0 if both are valid; -1 (with an error naming the parameter) otherwise
+ */
+static inline int mimic_sage_derive_sn_codes(const char *module_name, const double energy_sn,
+                                             const double eta_sn, const double unit_energy_in_cgs,
+                                             const double unit_mass_in_g, const double hubble_h,
+                                             double *energy_sn_code, double *eta_sn_code) {
+  const char *names[2] = {"EnergySN", "EtaSN"};
+  const double values[2] = {energy_sn, eta_sn};
+  for (int i = 0; i < 2; i++) {
+    if (!isfinite(values[i]) || !(values[i] > 0.0)) {
+      ERROR_LOG("%s: %s = %g is not valid: the supernova parameter must be finite and > 0",
+                module_name, names[i], values[i]);
+      return -1;
+    }
+  }
+  *energy_sn_code = mimic_sage_energy_sn_code(energy_sn, unit_energy_in_cgs, hubble_h);
+  *eta_sn_code = mimic_sage_eta_sn_code(eta_sn, unit_mass_in_g, hubble_h);
+  return 0;
+}
+
+/**
+ * @brief Refuse a FeedbackReheatingEpsilon outside the package's one accepted range
+ *
+ * FeedbackReheatingEpsilon is SAGE26's reheated mass per unit of stars formed, and the
+ * coefficient of the FIRE loading. SAGE26 registers it with no range check. Every reader in the
+ * package (the star formation law and the starbursts) accepts the same range: any
+ * finite value >= 0, so that no physically meaningful value SAGE26 runs with is refused; a
+ * negative, NaN or infinite loading is refused, naming the parameter.
+ *
+ * @param module_name  The calling module, for the error message
+ * @param value        The loaded FeedbackReheatingEpsilon
+ * @return 0 for a finite value >= 0; -1 (with an error naming the parameter) otherwise
+ */
+static inline int mimic_sage_validate_feedback_reheating_epsilon(const char *module_name,
+                                                                 const double value) {
+  if (!isfinite(value) || !(value >= 0.0)) {
+    ERROR_LOG("%s: FeedbackReheatingEpsilon = %g is not valid: the reheating loading must be "
+              "finite and >= 0",
+              module_name, value);
+    return -1;
+  }
+  return 0;
+}
+
+/** @brief The upper bound of FeedbackEjectionEfficiency's accepted range, [0, 10] */
+#define MIMIC_SAGE_FEEDBACK_EJECTION_EFFICIENCY_MAX 10.0
+
+/**
+ * @brief Refuse a FeedbackEjectionEfficiency outside the package's one accepted range
+ *
+ * FeedbackEjectionEfficiency is the fraction of the supernova energy available to eject gas
+ * (before the FIRE scaling). SAGE26 registers it with no range check. Every reader in the package
+ * (the star formation law and the starbursts) accepts the same range, [0, 10]; a value
+ * outside it, or NaN, is refused, naming the parameter and the value.
+ *
+ * @param module_name  The calling module, for the error message
+ * @param value        The loaded FeedbackEjectionEfficiency
+ * @return 0 for a value in [0, 10]; -1 (with an error naming the parameter) otherwise
+ */
+static inline int mimic_sage_validate_feedback_ejection_efficiency(const char *module_name,
+                                                                   const double value) {
+  if (!(value >= 0.0 && value <= MIMIC_SAGE_FEEDBACK_EJECTION_EFFICIENCY_MAX)) {
+    ERROR_LOG("%s: FeedbackEjectionEfficiency = %g is not valid: the ejection efficiency must be "
+              "in [0, %g]",
+              module_name, value, MIMIC_SAGE_FEEDBACK_EJECTION_EFFICIENCY_MAX);
+    return -1;
+  }
+  return 0;
+}
+
+/**
+ * @brief The locals of one hydrogen cap, for a caller to inspect
+ *
+ * One record per cap site: update_from_star_formation's, update_from_feedback's,
+ * grow_black_hole's (sage_agn_physics.h) and add_galaxies_together's (sage_merger_physics.h), each
+ * of which applies mimic_sage_clamp_phases_to_hydrogen. max_h is NAN, and the two flags -1, where
+ * the site was not reached. The ram-pressure strip (sage26rate_ram_pressure_stripping) clamps too,
+ * but keeps no record.
+ */
+struct MimicSageHydrogenCapLocals {
+  double max_h;     /**< (ColdGas > 0.0) ? ColdGas * 0.74 : 0.0 */
+  int h2_cap_binds; /**< 1 if H2gas > max_h: H2gas set to max_h */
+  int h1_cap_binds; /**< 1 if H1gas > max_h - H2gas (the hydrogen left after the capped H2gas):
+                         H1gas set to that remainder, or to 0 if it is not positive */
+};
+
+/**
+ * @brief SAGE26's clamp_phases_to_hydrogen: fit H2gas and H1gas into the hydrogen of the cold gas
+ *
+ * After cold gas has been removed, H2gas is capped at the hydrogen max_h = 0.74 * ColdGas
+ * (0 for no cold gas) and H1gas at the remainder max_h - H2gas, floored at 0, so that their
+ * sum does not exceed max_h beyond the rounding of the float H2gas and H1gas stores. A phase that
+ * fits is unchanged.
+ *
+ * @param gal   Galaxy whose H2gas and H1gas are fitted to its ColdGas
+ * @param caps  Optional, may be NULL: receives max_h and the two flags
+ */
+static inline void mimic_sage_clamp_phases_to_hydrogen(struct GalaxyData *gal,
+                                                       struct MimicSageHydrogenCapLocals *caps) {
+  const double max_h = (gal->ColdGas > 0.0) ? gal->ColdGas * SAGE_HYDROGEN_MASS_FRAC : 0.0;
+  const int h2_cap_binds = gal->H2gas > max_h;
+  if (h2_cap_binds) {
+    gal->H2gas = max_h;
+  }
+  const double max_h1 = max_h - gal->H2gas;
+  const int h1_cap_binds = gal->H1gas > max_h1;
+  if (h1_cap_binds) {
+    gal->H1gas = (max_h1 > 0.0) ? max_h1 : 0.0;
+  }
+  if (caps != NULL) {
+    caps->max_h = max_h;
+    caps->h2_cap_binds = h2_cap_binds;
+    caps->h1_cap_binds = h1_cap_binds;
+  }
+}
+
+/**
+ * @brief Commit one star-formation event: SAGE26's update_from_star_formation
+ *
+ * Locks (1 - RecycleFraction) * stars of cold gas into stars, with its share of the cold
+ * metals. The recycled fraction stays in the cold gas. Then H2gas and H1gas are fitted into
+ * the hydrogen of the remaining cold gas (mimic_sage_clamp_phases_to_hydrogen).
+ *
+ * @param gal               Galaxy forming the stars
+ * @param stars             Stellar mass formed, 1e10 Msun/h (double, as SAGE26's argument)
+ * @param recycle_fraction  RecycleFraction
+ * @param caps              Optional, may be NULL: receives the cap's locals
+ * @return                  The metal mass locked into the stars
+ */
+static inline double
+mimic_sage_update_from_star_formation(struct GalaxyData *gal, const double stars,
+                                      const double recycle_fraction,
+                                      struct MimicSageHydrogenCapLocals *caps) {
+  const double locked_fraction = 1.0 - recycle_fraction;
+
+  const double locked_metals =
+      mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, locked_fraction * stars);
+  // SAGE parity: the stellar mass is one fma, as SAGE26's build contracts the update
+  gal->StellarMass = fma(locked_fraction, stars, gal->StellarMass);
+  gal->MetalsStellarMass += locked_metals;
+
+  /* H2gas and H1gas predate the depletion: fit them into the hydrogen of the cold gas left */
+  mimic_sage_clamp_phases_to_hydrogen(gal, caps);
+  return locked_metals;
+}
+
+/**
+ * @brief The locals of one update_from_feedback call, for a caller to inspect
+ *
+ * The selected pair is the FoF central's CGM pair (CGMgas, MetalsCGMgas) with the central's Regime
+ * 0, its hot pair (HotGas, MetalsHotGas) otherwise.
+ * `selected_gas_at_cap` is that pair's gas after the reheated gas is added and before the ejection
+ * debit: the gas the ejection cap compares against.
+ */
+struct MimicSageFeedbackLocals {
+  double reheated_mass_clamped; /**< reheated mass after the clamp to ColdGas */
+  double reheated_metals;       /**< metals the reheated gas carries to the selected pair */
+  double ejected_mass_capped;   /**< ejected mass after the cap to the selected gas */
+  double ejected_metals;        /**< metals the ejected gas carries to the ejected pair */
+  double selected_gas_at_cap;   /**< the selected gas the gas cap compares against */
+  int reservoir_cgm;            /**< 1 if the CGM pair was selected (Regime 0) */
+  int reheat_clamp_binds;       /**< 1 if reheated mass > ColdGas */
+  int ejected_cap_binds;        /**< 1 if ejected mass > the selected gas */
+  struct MimicSageHydrogenCapLocals hydrogen_caps; /**< the post-reheating cap */
+};
+
+/**
+ * @brief Commit one supernova-feedback event: SAGE26's update_from_feedback
+ *
+ * Reheats cold gas of `gal` into the FoF central's selected pair, ejects gas of that pair into the
+ * central's ejected reservoir, and accumulates the reheated mass into `gal`'s
+ * SupernovaOutflowRate. The selected pair is the central's CGM pair when the CENTRAL's Regime
+ * is 0, and its hot pair otherwise; the forming galaxy's own Regime is never
+ * read. In order:
+ *
+ * - the reheated mass is clamped to the forming galaxy's ColdGas;
+ * - the reheated gas leaves the forming galaxy's cold gas with its share of the metals, all of them
+ *   when it takes all the cold gas;
+ * - its H2gas and H1gas are fitted into the hydrogen of its remaining cold gas
+ *   (mimic_sage_clamp_phases_to_hydrogen), before the reheated gas reaches the central;
+ * - the selected pair is credited with the reheated gas and its metals;
+ * - the ejected mass is capped to the selected gas AFTER the reheating and leaves the selected pair
+ *   with its share of the metals, all of them when it takes all the gas, for the central's ejected
+ *   pair; the unselected pair is not touched;
+ * - OutflowRate += reheated mass accumulates the undivided mass into the float property;
+ *   sage26rate_record_rates divides it by the galaxy's own dT once per snapshot, after the last
+ *   substep.
+ *
+ * SAGE26's assertions on the reheated mass abort the run; they guard states SAGE26 does not
+ * produce and are not mirrored.
+ *
+ * @param gal            Galaxy whose cold gas is reheated (SAGE26's p)
+ * @param central_gal    The FoF central receiving the reheated and ejected gas
+ *                       (SAGE26's centralgal), whose Regime selects the pair; may be gal itself
+ * @param reheated_mass  Reheated mass, 1e10 Msun/h (double)
+ * @param ejected_mass   Ejected mass, 1e10 Msun/h (double)
+ * @param locals         Optional, may be NULL: receives the call's locals
+ */
+static inline void mimic_sage_update_from_feedback(struct GalaxyData *gal,
+                                                   struct GalaxyData *central_gal,
+                                                   double reheated_mass, double ejected_mass,
+                                                   struct MimicSageFeedbackLocals *locals) {
+  // The clamp to the remaining cold gas, for floating-point overshoot
+  const int reheat_clamp_binds = reheated_mass > gal->ColdGas;
+  if (reheat_clamp_binds) {
+    reheated_mass = gal->ColdGas;
+  }
+
+  const double reheated_metals =
+      mimic_remove_gas(&gal->ColdGas, &gal->MetalsColdGas, reheated_mass);
+
+  /* Before the central's credit, H2gas and H1gas are fitted into the hydrogen of the cold gas
+   * left */
+  struct MimicSageHydrogenCapLocals hydrogen_caps;
+  mimic_sage_clamp_phases_to_hydrogen(gal, &hydrogen_caps);
+
+  /* The FoF CENTRAL's regime selects the pair, CGM for Regime 0, hot otherwise; the statements are
+   * written once on that pair */
+  const int reservoir_cgm = mimic_sage_cgm_reservoir_selected(central_gal->Regime);
+  double *const selected_gas = reservoir_cgm ? &central_gal->CGMgas : &central_gal->HotGas;
+  double *const selected_metals =
+      reservoir_cgm ? &central_gal->MetalsCGMgas : &central_gal->MetalsHotGas;
+
+  // Add reheated gas to the selected pair
+  *selected_gas += reheated_mass;
+  *selected_metals += reheated_metals;
+
+  // The ejection is capped to the selected gas AFTER the reheating
+  const double selected_gas_at_cap = *selected_gas;
+  const int ejected_cap_binds = ejected_mass > *selected_gas;
+  if (ejected_cap_binds) {
+    ejected_mass = *selected_gas;
+  }
+
+  // Eject from the selected pair to the central's EjectedMass
+  const double ejected_metals = mimic_remove_gas(selected_gas, selected_metals, ejected_mass);
+  central_gal->EjectedGas += ejected_mass;
+  central_gal->MetalsEjectedGas += ejected_metals;
+
+  /* OutflowRate accumulates the undivided reheated mass; it becomes a rate only at the
+   * end-of-halo normalisation */
+  gal->SupernovaOutflowRate += reheated_mass;
+
+  if (locals != NULL) {
+    locals->reheated_mass_clamped = reheated_mass;
+    locals->reheated_metals = reheated_metals;
+    locals->ejected_mass_capped = ejected_mass;
+    locals->ejected_metals = ejected_metals;
+    locals->selected_gas_at_cap = selected_gas_at_cap;
+    locals->reservoir_cgm = reservoir_cgm;
+    locals->reheat_clamp_binds = reheat_clamp_binds;
+    locals->ejected_cap_binds = ejected_cap_binds;
+    locals->hydrogen_caps = hydrogen_caps;
+  }
+}
+
+#endif /* MIMIC_SHARED_SAGE_SF_FEEDBACK_PHYSICS_H */

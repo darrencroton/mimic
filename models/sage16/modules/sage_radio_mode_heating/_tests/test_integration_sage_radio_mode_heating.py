@@ -15,6 +15,8 @@ Test cases:
     acts on some galaxies, and the run leaves no memory leak
   - test_parameter_sensitivity: AGNrecipe 0 heats no row and seeds no black hole; the two
     efficiencies heat some rows and give different Heating and BlackHoleMass
+  - test_published_radio_heating: the shipped pipeline with PublishedRadioHeating 1 starts at
+    RadioModeEfficiency 2.0 and 10, heats galaxies, and leaves finite, non-negative reservoirs
 
 Run (from the repository root, after `make MODEL=sage16 SIMULATION=mini-millennium`):
   MODEL=sage16 SIMULATION=mini-millennium python3 \\
@@ -25,6 +27,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
@@ -35,6 +38,7 @@ from framework import (  # noqa: E402
     check_no_memory_leaks,
     load_binary_halos,
     run_test_suite,
+    shipped_run_file,
 )
 
 RUNS = SharedRuns()
@@ -180,11 +184,63 @@ def test_parameter_sensitivity():
         ), f"RadioModeEfficiency should change {field}"
 
 
+def shipped_configuration(name, **params):
+    """The shipped run file's pipeline and parameters, with the given parameters changed."""
+    modules = yaml.safe_load(shipped_run_file().read_text())["modules"]
+    phases = {"pre_timestep": modules["pre_timestep"], **modules["phases"]}
+    phases["post_timestep"] = modules["post_timestep"] or []
+    pipeline = {
+        phase: [entry for item in entries for entry in item.items()]
+        for phase, entries in phases.items()
+    }
+    return name, pipeline, {**modules["parameters"], **params}
+
+
+def test_published_radio_heating():
+    """The shipped pipeline runs with the published heating at efficiencies above 1.
+
+    Validates:
+    - with PublishedRadioHeating 1 the whole pipeline starts and finishes at RadioModeEfficiency
+      2.0 and at 10, without a memory leak
+    - some galaxies are heated, and every reservoir and Heating is finite and non-negative; the hot
+      metals may be negative by a rounding residue (about 1e-20), as in the default pipeline, whose
+      supernova ejection can leave one when it takes all the hot gas
+    - the parameter acts: at the shipped efficiency it changes Heating and StellarMass
+    """
+    lowest = dict.fromkeys(("StellarMass", "ColdGas", "HotGas", "BlackHoleMass", "Heating"), 0.0)
+    lowest["MetalsHotGas"] = -1e-15
+    published = {"PublishedRadioHeating": 1}
+    configurations = (
+        shipped_configuration("published_2", RadioModeEfficiency=2.0, **published),
+        shipped_configuration("published_10", RadioModeEfficiency=10, **published),
+    )
+    for configuration in configurations:
+        name = configuration[0]
+        halos = load_z0_halos(configuration)
+        run = run_configuration(*configuration)
+        assert check_no_memory_leaks(run.stdout, run.stderr), f"{name}: memory leak"
+        assert np.sum(halos["Heating"] > 0) > 0, f"{name}: some galaxies should be heated"
+        for field, minimum in lowest.items():
+            assert np.all(np.isfinite(halos[field])), f"{name}: {field} should be finite"
+            assert np.all(halos[field] >= minimum), f"{name}: {field} should be non-negative"
+
+    default = load_z0_halos(shipped_configuration("shipped_default"))
+    corrected = load_z0_halos(shipped_configuration("shipped_published", **published))
+    for field in ("Heating", "StellarMass"):
+        assert not np.array_equal(
+            default[field], corrected[field]
+        ), f"PublishedRadioHeating should change {field}"
+
+
 def main():
     """Run this file's tests via the shared framework runner."""
     try:
         return run_test_suite(
-            [test_agn_physics_correctness, test_parameter_sensitivity],
+            [
+                test_agn_physics_correctness,
+                test_parameter_sensitivity,
+                test_published_radio_heating,
+            ],
             "sage_radio_mode_heating Integration Tests",
         )
     finally:

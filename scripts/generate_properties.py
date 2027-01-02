@@ -1262,9 +1262,9 @@ def generate_reservoir_table_h(galaxy_props: List[Dict[str, Any]], yaml_hash: st
     The header holds an index enumeration with one symbol per entry, the table of
     {name, offset in struct GalaxyData, kind, parent index, total index} in
     property YAML order, the total names and the two counts. A build with no
-    declaration (every production build today) gets counts of zero, no index
-    enumeration and accessors that return NULL, so it compiles clean without a
-    zero-length array.
+    declaration (such as a production build of any shipped package but
+    sage16rate and sage26rate) gets counts of zero, no index enumeration and accessors that
+    return NULL, so it compiles clean without a zero-length array.
     """
     entries, totals = build_reservoir_table(galaxy_props)
     kind_symbol = {

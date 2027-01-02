@@ -1,0 +1,133 @@
+# The sage16 benchmark parameter set on Millennium at 1 substep, with the published radio-mode
+# heating.
+#
+# What this file is: the best run that the bench's `benchmark` command found for `sage16` on
+# Millennium tree files 0-7 with SubSteps 1, under the fit definition named below
+# (`sage16-fit-core`, the z = 0 stellar mass function against Baldry et al. 2008). It comes from
+# one emulator, trained on 2,560 runs, that covers 1 to 200 substeps, and the region and posterior
+# computed from it at SubSteps 1, all named by the store entries below. The best run is labelled
+# consistent at the fit definition's implausibility cut. The file records where the values came
+# from; it does not judge the statistics the spec holds back.
+#
+# The values belong to `sage16` with its option for the published radio-mode heating switched on,
+# `PublishedRadioHeating` 1, as the spec's template has it. The package's shipped run files do not
+# set it, so these are not the values of a calibration of the package as its run files ship it. The
+# set in `sage16-millennium-ss10-r3.yaml` has the option off: that file and this one are not one
+# series in the number of substeps.
+#
+# The fit definition's allowance for the partial box, a term of its `sigma_disc`, was measured with
+# the option absent and at 10 substeps, and is carried unchanged to this configuration and to 1
+# substep. The same holds of the held-back check's.
+#
+# The emulator's validation on 512 held-out runs passed, marginally on its false-exclusion clause:
+# 35 of 512 runs falsely excluded, 0.0684 against a limit of 0.075, its interval (0.0481 to 0.0938)
+# crossing the limit. 19 of those 35 lie among the 166 runs at 1 to 3 substeps, the end of the
+# range this set belongs to; the clause does not judge that part alone. The posterior converged.
+#
+# The three searches disagree. Their best scores, 2.416, 2.376 and 2.974, agree by the bench's
+# rule, but their best values differ by more than the posterior's 68% width in
+# `BlackHoleGrowthRate`. The set is therefore one good point, not a settled optimum.
+#
+# The held-back check (`sage16-check-heldback`) of the best run fails three of its four statistics
+# (chi-squared per point: `smf_z1p25` 19.00, `smf_z2p25` 7.53, `bhbm_z0` 3.83); `sfrd` passes at
+# 1.12. Those numbers are the check record in the run store,
+# `checks/7b46c623cd96f50ee2da05fd73914bc88646249dffce0e4e90df549ed2969958-58f382f688a3aca800356604ead6703d849d8e2cfa3913ba75d9c2868740cab4/check.json`
+# (SHA-256 06fb2294e1d803db79923dab71d43bd9595f1596f82913fc90336c0030065390), which is not among
+# the store entries below. The best run was made by the executable with SHA-256
+# cc50e89a66ff53bbe9e06cd60b44f474f4749365c9b4b6f0a26c46fd9c35f2a1, built at commit
+# d67db50a90de77e3c46b22065c6c66c0b6e5f81e, as the `attempts` of the best run's stored
+# `record.json` (under `best_run` below) record.
+#
+# `parameters` are the searched parameters in the spec's order, dimensionless, copied from the
+# physical point (not the unit coordinates) of the `best` block of the benchmark's
+# `benchmark.json`. Each equals the value in the best run's stored run file (`run.yaml`, under
+# `best_run` below) and reads back as the same float. The run file's other parameters
+# (GlobalBaryonFraction and RecycleFraction, and the switches the spec names) hold the template's
+# values. The spec's inert control, InertControl, is a design coordinate that is never written to a
+# run file, so the best run has no value of it.
+#
+# The store entries' paths are relative to the run store the calibration was made in, and each
+# SHA-256 is that of the file as the store holds it. The run store is not in the repository.
+
+model: sage16
+substeps: 1
+simulation: millennium
+tree_files: {first: 0, last: 7}
+
+fit_definition:
+  name: sage16-fit-core
+  identity: 2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423
+  path: bench/mimic-bench/specs/sage16-fit-core.yaml
+  sha256: 82a66335c20273be18813f72af26d7621d17f54d084c46501fb2ea702543b44a
+
+spec:
+  path: bench/mimic-bench/specs/sage16-corrected-calibration.yaml
+  sha256: ff62f860fa6e89acfcc8eef460ae5fe4a7fe69be98645aa11e2afa6e2dfc77dc
+
+template:
+  path: bench/mimic-bench/specs/templates/sage16_millennium-corrected.yaml
+  sha256: d973bbb72ac9945015a7811635cd9b38b74c9a3a1364612baaaefcd8d9644071
+
+parameter_ranges:
+  path: models/sage16/parameter_ranges.yaml
+  sha256: 81670e7d7abbb2f1ed3b00e1806f7ecbae767e5a77f77257e20c80df3bb5e1d0
+
+# The 12 searched parameters, dimensionless run-file values.
+parameters:
+  SfrEfficiency: 0.004020281380194652
+  StarFormingDiskFactor: 2.5692067284777105
+  FeedbackReheatingEpsilon: 6.5002915568989765
+  FeedbackEjectionEfficiency: 0.4528222400295372
+  ReIncorporationFactor: 0.16731578097734692
+  RadioModeEfficiency: 0.014169177889632702
+  BlackHoleGrowthRate: 0.008044095583925834
+  QuasarModeEfficiency: 0.000261622471996043
+  Yield: 0.02022610239828273
+  FracZleaveDisk: 0.10395402403147058
+  ThresholdMajorMerger: 0.26889327124690254
+  ThresholdSatDisruption: 0.49229675719858595
+
+# The best run: its run key; its score, the sum over the fit's masked columns of
+# weight x (y - z)^2 / (sigma_obs^2 + sigma_disc^2 + V), V the run's own noise variance; and its
+# consistency. The label is the bench's rule: consistent when the second-largest implausibility
+# of the run's real values lies below the cut (the rule forgives one column). The largest and the
+# second-largest implausibility are recorded with their columns.
+best_run:
+  key: 58f382f688a3aca800356604ead6703d849d8e2cfa3913ba75d9c2868740cab4
+  score: 2.3758356725493965
+  consistency:
+    label: consistent
+    cut: 3.0
+    largest_implausibility: 0.8642991533014671
+    largest_column: [smf_z0, "[10.9, 11)"]
+    second_largest_implausibility: 0.7151245000068968
+    second_largest_column: [smf_z0, "[10.7, 10.8)"]
+
+# The bench's verdicts as its stored records give them: the validation record's, the posterior's
+# convergence (by the sampler's own stop rule, not by agreement with a second posterior) and
+# the benchmark's.
+validation: {set: validation, verdict: pass, marginal: true}
+posterior: {converged: true}
+benchmark_verdict: {searches: disagree, best: consistent, vacuous: false}
+
+store_entries:
+  validation:
+    - path: emulators/052c8be1cc9d528ae43e5908d2a3df7fd5e790c14c60fdd05f53e695641a55ca/validation/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423/validation.json
+      sha256: 637752dfa21b2375150490ef4216a39311b1e766c961f766577bb4ba05ba91e9
+  region:
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-052c8be1cc9d528ae43e5908d2a3df7fd5e790c14c60fdd05f53e695641a55ca-ss1-b9c01f1db134/region.json
+      sha256: fb549f1719a96fd6037a857b5d377c432b75e798ab0a50faa1c417899703580e
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-052c8be1cc9d528ae43e5908d2a3df7fd5e790c14c60fdd05f53e695641a55ca-ss1-b9c01f1db134/region.npz
+      sha256: 4e8914912cabfd2ef0ce762b3dae459dc15097bd14cc0ce9d740e490648fcfa7
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-052c8be1cc9d528ae43e5908d2a3df7fd5e790c14c60fdd05f53e695641a55ca-ss1-b9c01f1db134/posterior.json
+      sha256: 886342bc1dc3c2218eee39f08834a2bbe9feba81ad4176a6c253509c733e8171
+    - path: regions/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-052c8be1cc9d528ae43e5908d2a3df7fd5e790c14c60fdd05f53e695641a55ca-ss1-b9c01f1db134/posterior-draws.npz
+      sha256: bf2c97f62d2d6576d80a747fef0f5ca23f38f69d02131427d44aad8be52529c0
+  benchmark:
+    - path: benchmarks/2cddd8a527fb002e9b9996ba933d24478c25d986ebdd973db36670ea4f7c2423-e872d6ec593a/benchmark.json
+      sha256: 0a4354113b5317b2ab1bbf95ebf13796aa18892cbb368fe532228d279dbea66a
+  best_run:
+    - path: runs/58f382f688a3aca800356604ead6703d849d8e2cfa3913ba75d9c2868740cab4/run.yaml
+      sha256: 81fa5ea5fc0c032013b6c831a413d8472c948aecf9138c505a2be8f88dd0baa9
+    - path: runs/58f382f688a3aca800356604ead6703d849d8e2cfa3913ba75d9c2868740cab4/record.json
+      sha256: 130d722c6e54ae4fc268c7e2f4c306535f7040c208983f9aaf3b9f95f0239b72

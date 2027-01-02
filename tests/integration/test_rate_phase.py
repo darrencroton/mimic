@@ -622,6 +622,15 @@ def _declared_changes(output_dir):
     return {row["total"].decode(): int(row["count"]) for row in rows}
 
 
+def _assert_declared_totals(changes, label):
+    """The {total: count} record holds both fixture totals, and a count of 0 for every other
+    total in it (the build records one row per total it declares)."""
+    missing = set(FIXTURE_TOTALS) - set(changes)
+    assert not missing, f"{label}: declared-change totals {sorted(changes)} lack {sorted(missing)}"
+    others = {t: c for t, c in changes.items() if t not in FIXTURE_TOTALS and c != 0}
+    assert not others, f"{label}: declared changes to other totals {others}"
+
+
 def _merges(log):
     found = JUMP_MERGES.findall(log)
     assert found, f"test_rate_jump logged no merge count\n{log[-3000:]}"
@@ -666,9 +675,9 @@ def _created_baseline_changes():
 
     The baseline is the same phases and parameters minus the jump phase and its two keys, run
     under its own name; both jump tests share it, computed once by whichever runs first, so
-    test order does not matter. It must complete with readable counts for exactly the fixture
-    totals. Its output's created rows' smallest and largest RateFixtureStars are printed
-    against JUMP_THRESHOLD.
+    test order does not matter. It must complete with readable counts for both fixture totals,
+    and 0 for any other total. Its output's created rows' smallest and largest RateFixtureStars
+    are printed against JUMP_THRESHOLD.
     """
     if not _created_baseline:
         returncode, log, output_dir = _run(
@@ -683,9 +692,7 @@ def _created_baseline_changes():
             raise AssertionError(
                 f"jump baseline: its declared-change counts are not readable ({error!r})"
             ) from error
-        assert set(changes) == set(
-            FIXTURE_TOTALS
-        ), f"jump baseline: declared-change totals {sorted(changes)}"
+        _assert_declared_totals(changes, "jump baseline")
         galaxies = _galaxies(output_dir)
         stars = np.asarray(
             galaxies["RateFixtureStars"][galaxies["UniqueGalaxyID"] < 0], dtype=np.float64
@@ -711,7 +718,7 @@ def _created_jump_run(name, loss):
     _assert_completed(returncode, log, name)
     merges = _merges(log)
     measured = _declared_changes(output_dir)
-    assert set(measured) == set(FIXTURE_TOTALS), f"declared-change totals {sorted(measured)}"
+    _assert_declared_totals(measured, name)
     baseline = _created_baseline_changes()
     print(f"  {name}: {merges} merge(s), declared changes {measured}")
     return merges, measured, baseline

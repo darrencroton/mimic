@@ -446,7 +446,9 @@ class TestShippedModuleMaps(unittest.TestCase):
             "halos-only": None,
             "hod": ("HODLogMmin", ("hod_populate",)),
             "sage16": ("SfrEfficiency", ("sage_calculate_star_formation",)),
+            "sage16rate": ("SfrEfficiency", ("sage16rate_star_formation",)),
             "sage26": ("SfrEfficiency", ("sage26_calculate_star_formation",)),
+            "sage26rate": ("SfrEfficiency", ("sage26rate_star_formation",)),
             "sham": (
                 "ShamMinVpeak",
                 ("sham_match_black_hole_mass", "sham_match_stellar_mass"),

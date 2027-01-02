@@ -29,6 +29,10 @@
  * metals go into the disk bins of the per-snapshot histories (SFHMassDisk, MHMetalsDisk) at the
  * snapshot being evolved to.
  *
+ * The optional FFBMaxMassLoading, an addition to the published model, limits the loading of
+ * compute_sn_feedback_ffb: the reheated mass, the ejection formed with it and MassLoading
+ * (mimic_sage_limited_ffb_mass_loading in shared/sage_ffb_feedback_physics.h).
+ *
  * Reference: Li et al. (2024); Croton et al. (2016)
  *
  * Physics from SAGE26 (MIT; Copyright (c) 2019-2026 Semi-Analytic Galaxy Evolution (SAGE)); see
@@ -75,6 +79,11 @@ static int ENHANCED_STAR_FORMATION_ON = MIMIC_SAGE_FFB_OFF;
 
 /* SAGE26's EnhancedSFEfficiency, epsilon_FFB, required, finite and within [0, 1] */
 static double ENHANCED_SF_EFFICIENCY;
+
+/* The package's FFBMaxMassLoading, optional, finite and above 0: the largest mass loading of a
+ * burst. Without the key there is no limit and the value is not read */
+static int FFB_MAX_MASS_LOADING_SET = 0;
+static double FFB_MAX_MASS_LOADING;
 
 /* The existing keys the transaction reads, each with its existing validation */
 static double STAR_FORMING_DISK_FACTOR;
@@ -341,6 +350,24 @@ int sage26_ffb_star_formation_init(void) {
               MODULE_NAME, ENHANCED_SF_EFFICIENCY);
     return -1;
   }
+  /* FFBMaxMassLoading is optional: a run file without it has SAGE26's burst, with no limit */
+  FFB_MAX_MASS_LOADING_SET = model_has_param("FFBMaxMassLoading");
+  if (FFB_MAX_MASS_LOADING_SET) {
+    LOAD_PARAM_DOUBLE("FFBMaxMassLoading", FFB_MAX_MASS_LOADING);
+    if (!isfinite(FFB_MAX_MASS_LOADING) || FFB_MAX_MASS_LOADING <= 0.0) {
+      ERROR_LOG("%s: FFBMaxMassLoading = %g is not supported: it must be finite and above 0 (the "
+                "largest mass loading of a feedback-free burst; leave it out for no limit)",
+                MODULE_NAME, FFB_MAX_MASS_LOADING);
+      return -1;
+    }
+    if (ENHANCED_STAR_FORMATION_ON != MIMIC_SAGE_FFB_LI24) {
+      ERROR_LOG("%s: FFBMaxMassLoading = %g requires EnhancedStarFormationOn = 1 (without "
+                "feedback-free bursts there is no loading to limit), got "
+                "EnhancedStarFormationOn = %d",
+                MODULE_NAME, FFB_MAX_MASS_LOADING, ENHANCED_STAR_FORMATION_ON);
+      return -1;
+    }
+  }
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("StarFormingDiskFactor", STAR_FORMING_DISK_FACTOR, 0.0, 10.0,
                                     "star forming disk factor");
   LOAD_AND_VALIDATE_RANGE_INCLUSIVE("RecycleFraction", RECYCLE_FRACTION, 0.0, 1.0,
@@ -397,6 +424,11 @@ int sage26_ffb_star_formation_init(void) {
                   ? " (no FFB star formation: nothing is written)"
                   : " (FFB star formation for FFBRegime 1 rows)");
   VERBOSE_LOG("  EnhancedSFEfficiency = %.4f", ENHANCED_SF_EFFICIENCY);
+  if (FFB_MAX_MASS_LOADING_SET) {
+    VERBOSE_LOG("  FFBMaxMassLoading = %g", FFB_MAX_MASS_LOADING);
+  } else {
+    VERBOSE_LOG("  FFBMaxMassLoading not set (no limit on a burst's mass loading)");
+  }
   return 0;
 }
 
@@ -520,7 +552,8 @@ int sage26_ffb_star_formation_process(struct ModuleContext *ctx, struct Halo *ha
   double reheated_mass = 0.0;
   double ejected_mass = 0.0;
   mimic_sage_ffb_sn_feedback(vvir, t.redshift, gal->ColdGas, FEEDBACK_REHEATING_EPSILON,
-                             FEEDBACK_EJECTION_EFFICIENCY, eta_sn_code, energy_sn_code, &stars,
+                             FEEDBACK_EJECTION_EFFICIENCY, eta_sn_code, energy_sn_code,
+                             FFB_MAX_MASS_LOADING_SET ? &FFB_MAX_MASS_LOADING : NULL, &stars,
                              &reheated_mass, &ejected_mass, &gal->MassLoading, &t.feedback);
   t.reheated_from_budget = reheated_mass;
 

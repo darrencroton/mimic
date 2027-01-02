@@ -26,7 +26,7 @@
 struct Sage26RegimeAwareCoolingConfig {
   int cgm_recipe_on;             /**< CGMrecipeOn; the transaction runs only with 1 */
   double mshock_msun;            /**< MShockMsun, the streams' shock mass in physical Msun */
-  struct MimicSageAgnConfig agn; /**< AGNrecipe and RadioModeEfficiency of the hot recipe's AGN */
+  struct MimicSageAgnConfig agn; /**< AGNrecipe, RadioModeEfficiency and PublishedRadioHeating */
 };
 
 /** @brief How the CGM or hot application cap ended */
@@ -55,7 +55,8 @@ struct Sage26RegimeAwareCoolingTrace {
   double hot_applied;        /**< hot_cooling after its cap */
   double total_cooling;      /**< cgm_cooling + hot_cooling */
   struct MimicSageHotCoolingLocals hot; /**< valid when hot_called */
-  struct MimicSageAgnLocals hot_agn;    /**< valid when hot_called; suppressed -1 without AGN */
+  struct MimicSageAgnLocals hot_agn;    /**< valid when hot_called; suppressed -1 without AGN and
+                                           with PublishedRadioHeating 1, which has no such locals */
   struct MimicSageCgmCoolingLocals cgm; /**< valid when cgm_called */
 };
 
@@ -68,7 +69,8 @@ struct Sage26RegimeAwareCoolingTrace {
  * Heating and Rheat), the diagnostic reset or restoration, the CGM application capped to CGMgas
  * then the hot application capped to the HotGas the hot AGN left, each with its own metallicity
  * (all of the reservoir's metals when the transfer empties it), and the final CoolingRate. The raw
- * float mdot rates, scaled to the applied rate, go to mdot_cool_raw and mdot_stream_raw. The
+ * float mdot rates, scaled to the applied rate, go to mdot_cool_raw and mdot_stream_raw. With
+ * cfg->agn.published_heating 1 the hot recipe and its AGN are mimic_sage_published_hot_cooling. The
  * cooling tables must be loaded (sage26_calculate_cooling_budget_init).
  *
  * @param halo      Halo whose galaxy cools (galaxy not NULL)

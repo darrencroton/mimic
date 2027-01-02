@@ -1,0 +1,32 @@
+module:
+  name: sage16rate_reincorporation
+  description: >-
+    Rate law that returns ejected gas to the hot gas of the FoF central when its halo is massive
+    enough (Vvir > Vcrit)
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    transfers:
+      - name: reincorporation   # internal: specific rate
+        from: EjectedGas
+        to: HotGas
+
+  dependencies:
+    properties:
+      - Type
+      - Vvir
+      - Rvir
+      - EjectedGas
+      - HotGas
+    parameters:
+      - ReIncorporationFactor
+
+  tests:
+    unit: _tests/test_unit_sage16rate_reincorporation.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

@@ -26,6 +26,7 @@ module:
     parameters:
       - RadioModeEfficiency
       - AGNrecipe
+      - PublishedRadioHeating  # optional: absent means 0, SAGE's heating
 
   tests:
     unit: _tests/test_unit_sage_radio_mode_heating.c

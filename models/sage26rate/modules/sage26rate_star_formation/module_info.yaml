@@ -1,0 +1,86 @@
+module:
+  name: sage26rate_star_formation
+  description: >-
+    Rate laws that turn a galaxy's cold gas into stars, from its molecular part or, in a
+    feedback-free burst, from all of it, and let the supernovae reheat more of it into the FoF
+    central's diffuse gas and eject that gas from the central's halo
+
+  additional_files:
+    - sage26rate_star_formation.h
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order. The central's diffuse gas is its CGM where its
+  # Regime is 0 and its hot gas otherwise, so each transfer that touches it is declared for both,
+  # and the law returns 0 for the one the label does not name.
+  rates:
+    # The label, the diffuse gas, the halo and the clock of the central
+    reads_central: true
+
+    transfers:
+      - name: stars            # internal: specific rate
+        from: ColdGas
+        to: StellarMass
+      - name: reheating_hot    # internal, onto the central's record: specific rate
+        from: ColdGas
+        to: HotGas
+        to_record: central
+      - name: reheating_cgm
+        from: ColdGas
+        to: CGMgas
+        to_record: central
+      - name: ejection_hot     # internal, on the central's record and clock: specific rate
+        from: HotGas
+        to: EjectedGas
+        from_record: central
+        to_record: central
+      - name: ejection_cgm
+        from: CGMgas
+        to: EjectedGas
+        from_record: central
+        to_record: central
+
+    # sage26rate_record_rates turns the amounts moved into StarFormationRate and
+    # SupernovaOutflowRate, and sage26rate_sample_disk_history samples the first
+    observers:
+      - property: DiscStarsFormed
+        transfer: stars
+      - property: ReheatedGas
+        transfer: reheating_hot
+      - property: ReheatedGas
+        transfer: reheating_cgm
+
+  dependencies:
+    properties:
+      - dT
+      - Vvir
+      - Rvir
+      - Regime            # read on the central: selects its diffuse gas
+      - FFBRegime         # read: selects the efficiency, the gas that forms stars and the loading's limit
+      - DiskScaleRadius
+      - ColdGas
+      - StellarMass
+      - BulgeMass         # read: the stars outside it press on the gas
+      - HotGas
+      - CGMgas
+      - EjectedGas
+      - DiscStarsFormed
+      - ReheatedGas
+    parameters:
+      - SfrEfficiency
+      - EnhancedSFEfficiency
+      - StarFormingDiskFactor
+      - RecycleFraction
+      - EnergySN
+      - EtaSN
+      - FeedbackReheatingEpsilon
+      - FeedbackEjectionEfficiency
+      - FFBMaxMassLoading
+
+  tests:
+    unit: _tests/test_unit_sage26rate_star_formation.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

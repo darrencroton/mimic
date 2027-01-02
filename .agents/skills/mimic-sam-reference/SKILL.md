@@ -101,7 +101,7 @@ Full physics narrative with equations-in-words per module: `references/baryon-cy
 - Mimic's **fixed internal reference basis** (`reference_units:` in `src/core/core_properties.yaml`): mass `1e10 Msun/h`, length `Mpc/h`, velocity `km/s`, time derived as length/velocity. All reader input is converted to this basis at the boundary (generated `unit_registry.h`); Msun = solar mass ≈ 1.989e33 g.
 - Each property's `h_convention` is `carried` (value contains an h factor you must divide out; e.g. masses, lengths), `free` (no h dependence), or `none` (h not applicable; e.g. velocities). See the `mimic-properties` skill for mechanics.
 - **Worked conversions** (h = 0.73): a mass of `10` code units = 10 × 1e10 Msun/h = 1e11 Msun/h = 1e11 / 0.73 ≈ **1.37e11 Msun**. A radius of `0.2` Mpc/h = 0.2 / 0.73 ≈ **0.27 Mpc**.
-- **Code time unit** = (Mpc/h)/(km/s) ≈ 3.086e19 s / h ≈ 978 Gyr/h — huge, so times in code units are small fractions. Note `dT` (time since progenitor snapshot) is stored in **Myr/h** (its YAML says so), while `MergTime` is in raw code time units. `StarFormationRate` is converted to **Msun/yr** at output (`output_convert` in its YAML entry).
+- **Code time unit** = (Mpc/h)/(km/s) ≈ 3.086e19 s / h ≈ 978 Gyr/h — huge, so times in code units are small fractions. Note `dT` (time since progenitor snapshot) is in code units in memory and in **Myr/h** in the output (its YAML says so), while `MergTime` is in raw code time units. `StarFormationRate` is converted to **Msun/yr** at output (`output_convert` in its YAML entry).
 
 Magnitude sanity table (code units unless noted; derived from `range:` fields in the property YAMLs and the particle masses — use to spot garbage values):
 

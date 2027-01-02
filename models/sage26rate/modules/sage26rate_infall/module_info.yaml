@@ -1,0 +1,46 @@
+module:
+  name: sage26rate_infall
+  description: >-
+    Rate law that spreads the snapshot's infall budget over the interval: a gain feeds the FoF
+    central's CGM (its Regime 0) or hot gas, a loss drains its ejected gas first and then its hot
+    gas and CGM
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    transfers:
+      - name: gain_hot        # source: mass per time, 0 where Regime is 0
+        from: external
+        to: HotGas
+      - name: gain_cgm        # source: mass per time, 0 where Regime is not 0
+        from: external
+        to: CGMgas
+      - name: hot_loss        # sink: specific rate
+        from: HotGas
+        to: external
+      - name: cgm_loss        # sink: specific rate
+        from: CGMgas
+        to: external
+      - name: ejected_loss    # sink: specific rate
+        from: EjectedGas
+        to: external
+
+  dependencies:
+    properties:
+      - Type
+      - dT
+      - InfallingGas
+      - Regime          # read: selects the reservoir a gain joins
+      - HotGas
+      - CGMgas
+      - EjectedGas
+    parameters: []
+
+  tests:
+    unit: _tests/test_unit_sage26rate_infall.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

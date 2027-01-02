@@ -1,0 +1,37 @@
+module:
+  name: sage26rate_reincorporation
+  description: >-
+    Rate law that returns ejected gas to the CGM (its Regime 0) or the hot gas of the FoF central
+    when its halo is massive enough (Vvir > Vcrit)
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    transfers:
+      - name: to_hot    # internal: specific rate, 0 where Regime is 0
+        from: EjectedGas
+        to: HotGas
+      - name: to_cgm    # internal: specific rate, 0 where Regime is not 0
+        from: EjectedGas
+        to: CGMgas
+
+  dependencies:
+    properties:
+      - Type
+      - Vvir
+      - Rvir
+      - Regime          # read: selects the reservoir the gas returns to
+      - EjectedGas
+      - HotGas
+      - CGMgas
+    parameters:
+      - ReIncorporationFactor
+
+  tests:
+    unit: _tests/test_unit_sage26rate_reincorporation.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

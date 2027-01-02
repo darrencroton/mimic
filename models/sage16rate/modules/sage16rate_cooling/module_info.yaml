@@ -1,0 +1,51 @@
+module:
+  name: sage16rate_cooling
+  description: >-
+    Rate laws that cool a galaxy's hot gas onto its cold gas, held back by the heat its black hole
+    releases, and has released in the past, as it accretes the same hot gas in the radio mode
+
+  additional_files:
+    - cooling_tables.c
+    - cooling_tables.h
+    - sage16rate_cooling.h
+
+  supported_processing_modes: [process_rates]
+
+  # One coefficient per transfer, in this order
+  rates:
+    transfers:
+      - name: cooling      # internal: specific rate
+        from: HotGas
+        to: ColdGas
+      - name: accretion    # internal: specific rate
+        from: HotGas
+        to: BlackHoleMass
+
+    # sage16rate_record_rates turns the amounts moved into the outputs Cooling and Heating
+    observers:
+      - property: CooledGas
+        transfer: cooling
+      - property: RadioModeAccretedGas
+        transfer: accretion
+
+  dependencies:
+    properties:
+      - Rvir
+      - Vvir
+      - HotGas
+      - MetalsHotGas
+      - ColdGas
+      - BlackHoleMass
+      - Rheat                   # read: kept by sage16rate_remember_heating
+      - CooledGas
+      - RadioModeAccretedGas
+    parameters:
+      - RadioModeEfficiency
+
+  tests:
+    unit: _tests/test_unit_sage16rate_cooling.c
+    integration: []
+    scientific: []
+
+  docs:
+    physics: README.md

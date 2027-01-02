@@ -1,0 +1,27 @@
+module:
+  name: sage26rate_determine_ffb_regime
+  description: >-
+    Classifies the FoF central (Type 0) as a feedback-free-burst row (FFBRegime 1) or not (0)
+    with SAGE26's Li et al. (2024) FFB fraction of its Mvir at the current redshift, realised
+    against the galaxy's own FFBDraw, which the module sets the first time it sees an unmerged
+    row (halo_uniform of MostBoundID, the snapshot and stream 3, in shared/sage_regime_draws.h);
+    satellites and orphans keep their FFBRegime
+
+  supported_processing_modes: [process_full_halo]
+
+  dependencies:
+    properties:
+      - Type            # read: only Type 0 rows are classified; Type 3 rows are skipped
+      - Mvir            # read (narrowed to SAGE26's float)
+      - MostBoundID     # read: the halo key of the first-sighting draw
+      - FFBDraw         # read, and written once when still unset
+      - FFBRegime       # written
+    parameters: []
+
+  tests:
+    unit: _tests/test_unit_sage26rate_determine_ffb_regime.c
+    integration: _tests/test_integration_sage26rate_determine_ffb_regime.py
+    scientific: []
+
+  docs:
+    physics: README.md

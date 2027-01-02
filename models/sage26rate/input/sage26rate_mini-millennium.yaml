@@ -1,0 +1,139 @@
+# Mimic SAGE26 on mini-Millennium Run Configuration
+
+model:
+  name: sage26rate
+
+simulation:
+  name: mini-millennium
+
+output:
+  output_filename: model
+  output_directory: output/sage26rate-mini-millennium
+  output_format: hdf5                               # Select binary or hdf5
+  snapshot_list: [63, 37, 32, 27, 23, 20, 18, 16]   # Leave empty for all snapshots
+
+SubSteps: 10
+TimestepScheme: fixed    # The rate phase chooses its own steps within each substep
+
+modules:
+
+  pre_timestep:
+    # Progenitor joining and snapshot setup, in SAGE26's order: the merger clock first (it
+    # resets the SFR histories of rejoined rows), then the central's halo concentration and
+    # disk radius, reionization, the CGM regime classifier, the FoF infall budget and the
+    # feedback-free-burst classifier
+    - sage26rate_initialise_merger_clock: process_full_halo
+    - sage26rate_set_halo_concentration:  process_full_halo
+    - sage26rate_set_disk_scale_radius:   process_full_halo
+    - sage26rate_reionization:            process_full_halo
+    - sage26rate_determine_regime:        process_full_halo
+    - sage26rate_prepare_infall_budget:   process_full_halo
+    - sage26rate_determine_ffb_regime:    process_full_halo
+
+  # Ordered, user-named substep middle phases. Each runs once per substep, in the
+  # order listed. Within a phase, full-halo/event work precedes galaxy-local work.
+  phases:
+
+    # The heating radius of the radio mode is brought up to date before the laws, which read it
+    heating_before_flows:
+      - sage26rate_remember_heating:        process_by_galaxy
+
+    # Notes the values the sample after the rate phase compares with
+    segment_start:
+      - sage26rate_note_segment_start:      process_by_galaxy
+
+    # The rate phase: these laws are integrated together, so their order here does not matter
+    flows:
+      - sage26rate_infall:                  process_rates
+      - sage26rate_reincorporation:         process_rates
+      - sage26rate_stripping:               process_rates
+      # Hot gas (with its radio mode) and CGM, onto the cold gas
+      - sage26rate_cooling:                 process_rates
+      # Stars from the cold gas, in feedback-free bursts too, and the gas their supernovae reheat
+      # and eject
+      - sage26rate_star_formation:          process_rates
+      # The metals those stars make
+      - sage26rate_metal_yield:             process_rates
+
+    # The star formation histories of the disk: what the rate phase added since the note, sampled
+    # before any event. Each of the two stands alone in its phase, directly beside the rate phase.
+    disk_history:
+      - sage26rate_sample_disk_history:     process_by_galaxy
+
+    # The heating radius again, from what the laws have made, before any event changes the galaxy
+    heating_after_flows:
+      - sage26rate_remember_heating:        process_by_galaxy
+
+    galaxy_physics:
+      # Ram-pressure stripping of satellites' cold gas, the first event after the rate phase
+      - sage26rate_ram_pressure_stripping:  process_by_galaxy
+
+      # Disk instability, with its black-hole growth and its burst. A galaxy in the feedback-free
+      # burst regime skips it.
+      - sage26rate_disk_instability:        process_by_galaxy
+      - sage26rate_quasar_mode:             process_by_galaxy
+      - sage26rate_starburst_feedback:      process_by_galaxy
+
+    satellite_mergers:
+      # Mergers and disruption — runs after all galaxy physics for the current substep
+      # sage26rate_resolve_mergers_and_disruption emits its merger event for downstream consumers
+      - sage26rate_resolve_mergers_and_disruption: process_full_halo
+      - sage26rate_quasar_mode:             process_per_event   # merger event consumer
+      - sage26rate_starburst_feedback:      process_per_event   # merger event consumer
+
+  post_timestep:
+    # Once per snapshot after the last substep: write each galaxy's output rates of star formation,
+    # supernova outflow, cooling and radio-mode heating with its mass loading and the phases of its
+    # cold gas, average the per-substep SFR histories into the written rates, and record each
+    # galaxy's final Type and infall values for the next snapshot (the recorder is listed last). The
+    # first shares nothing with the other two; being galaxy by galaxy, it runs after them.
+    - sage26rate_record_rates:             process_by_galaxy
+    - sage26rate_finalize_sfr_histories:   process_full_halo
+    - sage26rate_record_transition_state:  process_full_halo
+
+  # Gas thrown out of a halo that has only begun to fill can need more than the default 30 retries
+  rate_integration:
+    max_rejections_per_step: 200
+
+  parameters:
+    # Reionisation
+    GlobalBaryonFraction: 0.17          # Cosmic baryon fraction
+    Reionization_z0: 8.0                # Redshift at which the filtering mass peaks
+    Reionization_zr: 7.0                # Redshift at which reionization completes
+
+    # CGM regime
+    MShockMsun: 6.0e11                  # Shock mass of the regime classifier [Msun]
+
+    # Feedback-free bursts
+    EnhancedSFEfficiency: 0.2           # Star-formation efficiency of a feedback-free burst
+    FFBMaxMassLoading: 4.0              # Largest supernova mass loading of a feedback-free burst
+
+    # Star Formation
+    SfrEfficiency: 0.05                 # Star formation efficiency
+    StarFormingDiskFactor: 3.0          # Number of disc scale radii to form stars over
+
+    # Supernova Feedback
+    EnergySN: 1.0e51                    # Energy per supernova [erg]
+    EtaSN: 5.0e-3                       # Supernovae per solar mass of stars formed
+    FeedbackReheatingEpsilon: 2.9       # Reheating efficiency
+    FeedbackEjectionEfficiency: 0.3     # Ejection efficiency
+
+    # Gas Reincorporation
+    ReIncorporationFactor: 0.19         # Reincorporation timescale factor
+
+    # Cooling & AGN Feedback
+    RadioModeEfficiency: 0.0584         # Radio-mode AGN feedback efficiency
+
+    # Black Hole Growth
+    BlackHoleGrowthRate: 0.015          # BH growth efficiency during mergers
+    QuasarModeEfficiency: 0.005         # Quasar-mode AGN feedback efficiency
+
+    # Metals
+    RecycleFraction: 0.43               # Instantaneous recycling fraction
+    Yield: 0.025                        # Metal yield per unit stellar mass
+    FracZleaveDisk: 0.0                 # Fraction of metals leaving disk
+
+    # Mergers & Disruption
+    ThresholdMajorMerger: 0.3           # Mass ratio threshold for major mergers
+    ThresholdSatDisruption: 1.0         # Mvir-to-baryonic mass ratio threshold for sat merger/disruption
+    MergerTimeFactor: 2.0               # Merger-clock scaling (optional; default 2.0)

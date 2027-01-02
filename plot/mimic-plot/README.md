@@ -148,13 +148,13 @@ Figures are rendered with matplotlib's display-free Agg backend, so the tool nee
 
 ## Available Plots
 
-The plot registry is model-specific: it lives in the active model package at `models/<MODEL>/plots/figures/__init__.py`, which is the source of truth for registered plot names. The lists below summarise the shipped sage16 registry (18 snapshot plots and 4 evolution plots); the sage26 package registers 31 snapshot plots and 18 evolution plots (the sage16 figures, figures that correspond to figures of SAGE26's plotting scripts and one figure of its own, `star_formation_history`, listed in its README's *Plots* section); the sham package registers 9 snapshot plots and no evolution plots (`halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution`, and the SHAM figures `stellar_mass_function`, `black_hole_mass_function`, `sham_stellar_halo_relation`, `sham_satellite_fraction` and `sham_correlation_function`), and the hod package registers 5 snapshot plots and no evolution plots (`halo_mass_function`, `spatial_distribution`, and the HOD figures `hod_occupation`, `hod_satellite_profile` and `hod_correlation_function`).
+The plot registry is model-specific: it lives in the active model package at `models/<MODEL>/plots/figures/__init__.py`, which is the source of truth for registered plot names. The lists below summarise the shipped sage16 registry (18 snapshot plots and 4 evolution plots); the sage26 package registers 31 snapshot plots and 18 evolution plots (the sage16 figures, figures that correspond to figures of SAGE26's plotting scripts and one figure of its own, `star_formation_history`, listed in its README's *Plots* section); the sage16rate package registers figures of the same names as sage16's (18 snapshot plots and 4 evolution plots), and the sage26rate package figures of the same names as sage26's (31 and 18); the sham package registers 9 snapshot plots and no evolution plots (`halo_mass_function`, `spin_distribution`, `velocity_distribution`, `spatial_distribution`, and the SHAM figures `stellar_mass_function`, `black_hole_mass_function`, `sham_stellar_halo_relation`, `sham_satellite_fraction` and `sham_correlation_function`), and the hod package registers 5 snapshot plots and no evolution plots (`halo_mass_function`, `spatial_distribution`, and the HOD figures `hod_occupation`, `hod_satellite_profile` and `hod_correlation_function`).
 
 ### Snapshot Plots (Single Redshift)
 
 **Halo Property Plots** (need no physics modules; the `halos-only` registry carries all of them except `halo_occupation`):
 - `halo_mass_function`: Halo mass function showing abundance vs. mass
-- `halo_occupation`: Halo occupation distribution (registered by `sage16` and `sage26` only)
+- `halo_occupation`: Halo occupation distribution (registered by `sage16`, `sage16rate`, `sage26` and `sage26rate` only)
 - `spin_distribution`: Distribution of halo spin parameters
 - `velocity_distribution`: Distribution of halo velocities
 - `spatial_distribution`: Spatial distribution of halos in simulation volume

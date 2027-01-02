@@ -1,0 +1,414 @@
+# Mimic Galaxy Properties Metadata
+#
+# This file defines galaxy baryonic physics properties used in Mimic.
+# These properties are created and modified by physics modules.
+#
+# Reservoir fields (HotGas, ColdGas, EjectedGas, StellarMass, Metals*,
+# BlackHoleMass, BulgeMass, ICS) are `double`. The six baryon reservoirs are
+# declared as the conserved total `baryons` and their metals as tracers in
+# `metals` (see `reservoir:`); BulgeMass and MetalsBulgeMass are parts of the
+# stellar mass and are not declared.
+#
+# See: docs/DEVELOPER-GUIDE.md for complete schema documentation
+
+galaxy_properties:
+
+  # =============================================================================
+  # FUNDAMENTAL PROPERTIES
+  # =============================================================================
+
+  - name: HaloBaryonFraction
+    type: double  # SAGE parity: reionization modifier is a double local in SAGE
+    units: dimensionless
+    description: Local baryon fraction for this halo
+    output: true
+    init_source: default
+    init_value: -1.0  # Initialise with GlobalBaryonFraction when first used
+    output_source: galaxy_property
+    range: [0.0, 1.0]  # Must be physical fraction
+    sentinels: [-1.0]  # -1.0 = not yet set; replaced with GlobalBaryonFraction (or the reionization-modified value) on first use
+
+  # =============================================================================
+  # GAS COMPONENTS
+  # =============================================================================
+
+  - name: InfallingGas
+    type: double  # SAGE parity: infallingGas is a double local in SAGE's evolve loop
+    units: 1e10 Msun/h
+    description: Cosmological gas infalling onto galaxy this snapshot
+    notes: Transport scratch buffer written by sage16rate_prepare_infall_budget (pre_timestep); read by sage16rate_infall (the rate phase)
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true
+    range: [-100000.0, 100000.0]  # Can be negative for mass loss
+    sentinels: [0.0]  # Can be zero if no infall (e.g., satellites)
+
+  - name: CooledGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Hot gas that cooled onto the cold gas this snapshot
+    notes: Gathered by the rate phase from the transfer cooling of sage16rate_cooling; read by sage16rate_record_rates
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when nothing has cooled
+
+  - name: ColdGas
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
+    units: 1e10 Msun/h
+    description: Cold gas mass available for star formation
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (generous upper bound)
+    sentinels: [0.0]  # Legitimate to have no cold gas
+
+  - name: HotGas
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
+    units: 1e10 Msun/h
+    description: Hot gas mass in halo atmosphere
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Can legitimately be zero (all gas cooled or ejected)
+
+  - name: EjectedGas
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
+    units: 1e10 Msun/h
+    description: Mass of gas ejected from galaxy by feedback
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Can be zero if no feedback has occurred
+
+  # =============================================================================
+  # STELLAR COMPONENTS
+  # =============================================================================
+
+  - name: StellarMass
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
+    units: 1e10 Msun/h
+    description: Total stellar mass
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h (generous upper bound)
+    sentinels: [0.0]  # Legitimate to have no stars yet
+
+  - name: BulgeMass
+    type: double
+    units: 1e10 Msun/h
+    description: Stellar mass in bulge component
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= StellarMass
+    sentinels: [0.0]  # Can be zero for pure disk galaxies
+
+  - name: ICS
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
+    units: 1e10 Msun/h
+    description: Intracluster stellar mass
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero if no satellites have been disrupted
+
+  - name: DiscStarsFormed
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Mass that disc star formation added to the stars this snapshot, after recycling
+    notes: Gathered by the rate phase from the transfer stars of sage16rate_star_formation; read by sage16rate_record_rates
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when no stars have formed
+
+  - name: StarFormationRate
+    type: float
+    units: Msun/yr
+    description: Average star formation rate over snapshot (total stars formed / dT)
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitMass_in_g / MimicConfig.UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS
+    range: [0.0, 10000.0]  # Up to 10^4 Msun/yr (extreme starbursts)
+    sentinels: [0.0]  # Zero when no star formation
+
+  # =============================================================================
+  # CHEMICAL COMPOSITION
+  # =============================================================================
+
+  - name: MetalsStellarMass
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: StellarMass}
+    units: 1e10 Msun/h
+    description: Metal mass in stellar component
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= StellarMass
+    sentinels: [0.0]  # Primordial stars (Pop III) would have zero metals
+
+  - name: MetalsBulgeMass
+    type: double
+    units: 1e10 Msun/h
+    description: Metal mass in bulge component
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= BulgeMass
+    sentinels: [0.0]  # Can be zero
+
+  - name: MetalsColdGas
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: ColdGas}
+    units: 1e10 Msun/h
+    description: Metal mass in cold gas reservoir
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= ColdGas
+    sentinels: [0.0]  # Primordial gas has zero metals
+
+  - name: MetalsHotGas
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: HotGas}
+    units: 1e10 Msun/h
+    description: Metal mass in hot gas reservoir
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= HotGas
+    sentinels: [0.0]  # Primordial gas has zero metals
+
+  - name: MetalsICS
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: ICS}
+    units: 1e10 Msun/h
+    description: Metal mass in intracluster stars
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= ICS
+    sentinels: [0.0]  # Can be zero
+
+  - name: MetalsEjectedGas
+    type: double
+    reservoir: {kind: tracer, total: metals, parent: EjectedGas}
+    units: 1e10 Msun/h
+    description: Metal mass in ejected gas reservoir
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 100000.0]  # Must be <= EjectedGas
+    sentinels: [0.0]  # Can be zero
+
+  # =============================================================================
+  # BLACK HOLES
+  # =============================================================================
+
+  - name: BlackHoleMass
+    type: double
+    reservoir: {kind: reservoir, total: baryons}
+    units: 1e10 Msun/h
+    description: Central supermassive black hole mass
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 1.0]  # 0 to 10^10 Msun/h (BH masses are typically much smaller than galaxy masses)
+    sentinels: [0.0]  # Can legitimately be zero (no BH seeding yet)
+
+  - name: QuasarModeBHaccretionMass
+    type: float
+    units: 1e10 Msun/h
+    description: Current timestep black hole accretion mass in quasar mode
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    range: [0.0, 1.0]  # Typically << galaxy mass
+    sentinels: [0.0]  # Zero if no quasar-mode accretion
+
+  # =============================================================================
+  # ENERGY & FEEDBACK
+  # =============================================================================
+
+  - name: ReheatedGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Cold gas that the supernovae of disc star formation reheated this snapshot
+    notes: Gathered by the rate phase from the transfer reheating of sage16rate_star_formation; read by sage16rate_record_rates
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero when no stars have formed
+
+  - name: Cooling
+    type: double  # A power, held in code units
+    units: log10(erg/s)
+    description: Mean cooling power over the snapshot interval, 0.5 * Vvir^2 times the gas that cooled / dT, written as log10(erg/s)
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
+    output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
+    range: [0.0, 1000000.0]  # log10(erg/s), a generous upper bound
+    sentinels: [0.0]  # Can be zero if no cooling has occurred
+
+  - name: Heating
+    type: double  # A power, held in code units
+    units: log10(erg/s)
+    description: Mean radio-mode heating power over the snapshot interval, 0.5 * (1.34e5 km/s)^2 times the gas accreted / dT, written as log10(erg/s)
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitEnergy_in_cgs / MimicConfig.UnitTime_in_s  # Convert from code units to erg/s
+    output_transform: log10  # Apply log10 transform (sentinel 0.0 is skipped)
+    range: [0.0, 1000000.0]  # log10(erg/s), a generous upper bound
+    sentinels: [0.0]  # Can be zero if no AGN heating has occurred
+
+  - name: RadioModeAccretedGas
+    type: double
+    reservoir: {kind: observer}
+    units: 1e10 Msun/h
+    description: Hot gas the black hole accreted in the radio mode this snapshot
+    notes: Gathered by the rate phase from the transfer accretion of sage16rate_cooling; read by sage16rate_record_rates
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 100000.0]  # 0 to 10^15 Msun/h
+    sentinels: [0.0]  # Zero without a black hole or cooling gas
+
+  - name: Rheat
+    type: double
+    units: Mpc/h
+    description: Heating radius, the largest radius inside which the radio mode has kept the hot gas from cooling
+    notes: Raised by sage16rate_remember_heating before and after the rate phase, and never lowered; read by sage16rate_cooling. It is kept across snapshots, and stays with the galaxy when it becomes a satellite
+    output: false
+    init_source: default
+    init_value: 0.0
+    range: [0.0, 10.0]  # Comparable to virial radius
+    sentinels: [0.0]  # Zero while the black hole has heated nothing
+
+  - name: SupernovaOutflowRate
+    type: float
+    units: Msun/yr
+    description: Current gas outflow rate from supernova feedback
+    output: true
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitMass_in_g / MimicConfig.UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS
+    range: [0.0, 10000.0]  # Up to 10^4 Msun/yr (extreme starbursts)
+    sentinels: [0.0]  # Zero when no star formation/feedback occurring
+
+  # =============================================================================
+  # STRUCTURE
+  # =============================================================================
+
+  - name: DiskScaleRadius
+    type: float
+    units: Mpc/h
+    description: Disk scale radius (exponential disk scale length)
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    range: [0.0, 10.0]  # Comparable to virial radius
+    sentinels: [0.0]  # Can be zero for galaxies without formed disks
+
+  # =============================================================================
+  # MERGER HISTORY
+  # =============================================================================
+
+  - name: MergTime
+    type: float
+    units: Internal
+    description: Dynamical-friction merger timescale for satellite galaxies (code time units)
+    notes: Sentinel protocol in shared/sage_constants.h — values > 999.0 treated as unset, computed times capped at 998.0 to stay below the threshold
+    output: false
+    init_source: default
+    init_value: 999.9
+    sentinels: [999.9, -1.0]  # 999.9 = unset (no merger clock assigned); -1.0 = immediate merger
+    range: [0.0, 1000.0]
+
+  - name: TimeOfLastMajorMerger
+    type: float
+    units: Gyr/h
+    description: Cosmic time of last major merger (mass ratio > threshold)
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitTime_in_s / SEC_PER_MEGAYEAR / 1000.0
+    range: [0.0, 14.0]  # Age of universe
+    sentinels: [0.0]  # Zero if no major merger occurred
+
+  - name: TimeOfLastMinorMerger
+    type: float
+    units: Gyr/h
+    description: Cosmic time of last minor merger (mass ratio > 0.1)
+    output: true
+    init_source: default
+    init_value: 0.0
+    output_source: galaxy_property
+    output_convert: MimicConfig.UnitTime_in_s / SEC_PER_MEGAYEAR / 1000.0
+    range: [0.0, 14.0]  # Age of universe
+    sentinels: [0.0]  # Zero if no minor merger occurred
+
+  # =============================================================================
+  # DISK INSTABILITY & MERGER TRIGGERS
+  # =============================================================================
+
+  - name: UnstableDiskGasFraction
+    type: double  # SAGE parity: unstable_gas_fraction is a double local in SAGE
+    units: dimensionless
+    description: Fraction of cold gas that is unstable (0.0-1.0)
+    notes: Transport scratch buffer written by sage16rate_disk_instability; read by sage16rate_quasar_mode and sage16rate_starburst_feedback; reset to 0.0 each substep (init_repeat)
+    output: false
+    init_source: default
+    init_value: 0.0
+    init_repeat: true  # Reset each snapshot
+    range: [0.0, 1.0]
+    sentinels: [0.0]
