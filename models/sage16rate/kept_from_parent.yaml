@@ -1,0 +1,28 @@
+# Files of sage16rate that are still sage16's, unchanged but for the package's name. Each pair is
+# [path under models/sage16rate/, path under models/sage16/]; tests/integration/test_kept_from_parent.py
+# checks that the two hold the same bytes once "sage16rate_" is read as "sage_" and "sage16rate" as
+# "sage16" in the first file's text.
+parent: sage16
+parent_module_prefix: sage
+files:
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m+05.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m+05.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m-00.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m-00.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m-05.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m-05.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m-10.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m-10.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m-15.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m-15.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m-20.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m-20.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_m-30.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_m-30.cie]
+  - [modules/sage16rate_cooling/CoolFunctions/stripped_mzero.cie, modules/sage_calculate_cooling_budget/CoolFunctions/stripped_mzero.cie]
+  - [modules/sage16rate_cooling/cooling_tables.c, modules/sage_calculate_cooling_budget/cooling_tables.c]
+  - [modules/sage16rate_cooling/cooling_tables.h, modules/sage_calculate_cooling_budget/cooling_tables.h]
+  - [modules/sage16rate_disk_instability/module_info.yaml, modules/sage_disk_instability/module_info.yaml]
+  - [modules/sage16rate_initialise_merger_clock/README.md, modules/sage_initialise_merger_clock/README.md]
+  - [modules/sage16rate_initialise_merger_clock/_tests/test_integration_sage16rate_initialise_merger_clock.py, modules/sage_initialise_merger_clock/_tests/test_integration_sage_initialise_merger_clock.py]
+  - [modules/sage16rate_initialise_merger_clock/module_info.yaml, modules/sage_initialise_merger_clock/module_info.yaml]
+  - [modules/sage16rate_prepare_infall_budget/module_info.yaml, modules/sage_prepare_infall_budget/module_info.yaml]
+  - [modules/sage16rate_reionization/module_info.yaml, modules/sage_reionization/module_info.yaml]
+  - [modules/sage16rate_set_disk_scale_radius/README.md, modules/sage_set_disk_scale_radius/README.md]
+  - [modules/sage16rate_set_disk_scale_radius/module_info.yaml, modules/sage_set_disk_scale_radius/module_info.yaml]
+  - [shared/_tests/test_unit_time_parity.c, shared/_tests/test_unit_time_parity.c]
+  - [shared/sage_disk_instability_physics.h, shared/sage_disk_instability_physics.h]
+  - [shared/time_parity.h, shared/time_parity.h]

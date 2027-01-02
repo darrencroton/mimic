@@ -1,0 +1,38 @@
+# Files of sage26rate that are still sage26's, unchanged but for the package's name. Each pair is
+# [path under models/sage26rate/, path under models/sage26/]; tests/integration/test_kept_from_parent.py
+# checks that the two hold the same bytes once "sage26rate_" is read as "sage26_" and "sage26rate" as
+# "sage26" in the first file's text.
+parent: sage26
+parent_module_prefix: sage26
+files:
+  - [LICENSE-SAGE26, LICENSE-SAGE26]
+  - [modules/sage26rate_cooling/CoolFunctions/ABOUT.txt, modules/sage26_calculate_cooling_budget/CoolFunctions/ABOUT.txt]
+  - [modules/sage26rate_cooling/CoolFunctions/m+05.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m+05.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/m-00.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m-00.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/m-05.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m-05.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/m-10.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m-10.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/m-15.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m-15.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/m-20.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m-20.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/m-30.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/m-30.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/mzero.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/mzero.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m+05.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m+05.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m-00.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m-00.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m-05.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m-05.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m-10.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m-10.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m-15.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m-15.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m-20.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m-20.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_m-30.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_m-30.cie]
+  - [modules/sage26rate_cooling/CoolFunctions/stripped_mzero.cie, modules/sage26_calculate_cooling_budget/CoolFunctions/stripped_mzero.cie]
+  - [modules/sage26rate_cooling/cooling_tables.c, modules/sage26_calculate_cooling_budget/cooling_tables.c]
+  - [modules/sage26rate_cooling/cooling_tables.h, modules/sage26_calculate_cooling_budget/cooling_tables.h]
+  - [modules/sage26rate_finalize_sfr_histories/module_info.yaml, modules/sage26_finalize_sfr_histories/module_info.yaml]
+  - [modules/sage26rate_initialise_merger_clock/module_info.yaml, modules/sage26_initialise_merger_clock/module_info.yaml]
+  - [modules/sage26rate_record_transition_state/module_info.yaml, modules/sage26_record_transition_state/module_info.yaml]
+  - [shared/_tests/test_unit_sage_merger_clock.c, shared/_tests/test_unit_sage_merger_clock.c]
+  - [shared/_tests/test_unit_sage_regime_draws.c, shared/_tests/test_unit_sage_regime_draws.c]
+  - [shared/_tests/test_unit_sage_sn_codes.c, shared/_tests/test_unit_sage_sn_codes.c]
+  - [shared/_tests/test_unit_time_parity.c, shared/_tests/test_unit_time_parity.c]
+  - [shared/central_link.h, shared/central_link.h]
+  - [shared/sage_exp10.h, shared/sage_exp10.h]
+  - [shared/sage_regime_draws.h, shared/sage_regime_draws.h]
+  - [shared/time_parity.h, shared/time_parity.h]
