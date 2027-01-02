@@ -17,8 +17,9 @@
  * retried, a law that takes it past fails tracer_bound where it crosses, and
  * steps that add nothing to a start excess pass; fixed steps are checked at the
  * segment's end; a step's allowance counts the parent's inflow; an excess carried
- * into an empty recipient is held to one step's rounding; and a failure that a
- * tracer's rejection does not cause keeps its own cause.
+ * into an empty recipient is held to one step's rounding; a sound drain of a
+ * subnormal parent completes; and a failure that a tracer's rejection does not
+ * cause keeps its own cause.
  *
  * Every expected value comes from a closed form written in this file, never
  * from the integrator; L, in tol_F, is a literal counted here for each
@@ -1379,6 +1380,56 @@ static int test_excess_carried_into_empty_recipient(void) {
   return 0;
 }
 
+/**
+ * @test    A sound drain of a subnormal parent completes with its tracer in bounds
+ *
+ * A parent of 1 to 64 units of 2^-1074, the smallest subnormal, with a tracer of 0 to
+ * the parent's content, drained by one sink for Delta = 1, explicit scheme. The step
+ * allowance underflows to zero there, and rounding to whole units can end a step with
+ * the tracer a unit above its parent. At each rate some start would end its segment so
+ * without the retry: at 0.3 in a build that fuses multiply and add, at 2.2 in one that
+ * does not, at 2.0 in both. Expected of every start: success, the tracer not above its
+ * parent, and each total's loss equal to its sink amount, exactly, because sums of
+ * subnormals are exact.
+ */
+static int test_subnormal_parent_completes(void) {
+  static const double rates[] = {0.3, 2.0, 2.2};
+  const double unit = 0x1p-1074;
+  const struct RateIntegratorSettings settings = scheme_settings(RATE_SCHEME_EXPLICIT);
+  for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+    int64_t rejections = 0;
+    for (int p = 1; p <= 64; p++) {
+      for (int z = 0; z <= p; z++) {
+        struct System system;
+        one_row_system(&system, 1.0, 2);
+        const int parent = add_reservoir(&system, 0, p * unit);
+        const int tracer = add_tracer(&system, 1, parent, z * unit);
+        add_flux(&system, RATE_FLUX_SINK, parent, RATE_END_EXTERNAL, 0, -1, rates[i]);
+        static struct Run run;
+        TEST_ASSERT(run_segment(&system, NULL, &settings, &run) == 0, "workspace too small");
+        const double *x = system.state;
+        const int completed = run.cause == RATE_CAUSE_NONE;
+        const int bounded = x[tracer] <= x[parent];
+        const int conserved =
+            p * unit - x[parent] == run.sink[0] && z * unit - x[tracer] == run.sink[1];
+        if (!completed || !bounded || !conserved) {
+          printf("  rate %.1f, parent %d, tracer %d units: cause %s, end %g and %g units, sinks %g "
+                 "and %g units\n",
+                 rates[i], p, z, rate_cause_name(run.cause), x[parent] / unit, x[tracer] / unit,
+                 run.sink[0] / unit, run.sink[1] / unit);
+        }
+        TEST_ASSERT(completed, "a sound drain of a subnormal parent failed");
+        TEST_ASSERT(bounded, "a tracer ended above its subnormal parent");
+        TEST_ASSERT(conserved, "a subnormal total's loss is not its sink amount");
+        rejections += run.outcome.stats.positivity_rejections;
+      }
+    }
+    printf("  subnormal parents, rate %.1f: %lld positivity rejections\n", rates[i],
+           (long long)rejections);
+  }
+  return 0;
+}
+
 int main(void) {
   printf("%s", BLUE);
   printf("============================================================\n");
@@ -1413,6 +1464,7 @@ int main(void) {
   TEST_RUN(test_fixed_steps_fail_at_segment_end);
   TEST_RUN(test_parent_inflow_counts_in_the_bound);
   TEST_RUN(test_excess_carried_into_empty_recipient);
+  TEST_RUN(test_subnormal_parent_completes);
 
   TEST_SUMMARY();
   return TEST_RESULT();
