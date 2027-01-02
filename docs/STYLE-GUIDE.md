@@ -62,7 +62,7 @@ Keep changes in the package that owns the behavior.
 - `experiments/<name>/` is a self-contained experiment: its definition, generator, driver, checks, reducer, plots, tests and documents. It consumes Mimic through the shipped run files, the executable, the output schema and the observation tables' reader, and nothing in `src/`, `models/`, `simulations/`, `plot/` or `bench/` depends on it.
 - `tests/` owns cross-package framework, unit, integration, and scientific tests.
 
-Do not put model-specific physics in the core. Do not make a simulation package depend on a model package. Cross-model experiments should become a new model package with reconciled properties, parameters, dependencies, tests, and plots.
+Do not put model-specific physics in the core. Do not make a simulation package depend on a model package. Cross-model experiments should become a new model package with reconciled properties, parameters, dependencies, tests, and plots. A model package built from another may take its figures from that package through `plots/figures.yaml`, keeping only the figure modules that differ.
 
 ---
 

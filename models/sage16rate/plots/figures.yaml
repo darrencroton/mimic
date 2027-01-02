@@ -1,0 +1,3 @@
+# The figures are those of the package named here; a module in figures/ beside this file
+# replaces its module of the same name.
+extends: sage16

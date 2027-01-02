@@ -12,7 +12,6 @@ Needs no Mimic output.
 """
 
 import contextlib
-import importlib
 import math
 import sys
 import tempfile
@@ -30,19 +29,7 @@ sys.path.insert(0, str(MIMIC_PLOT_DIR))
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
 from framework import run_test_suite
-
-
-def load_figure_package(model):
-    """Import models/<model>/plots/figures as `figures`, replacing any earlier package."""
-    for name in [m for m in sys.modules if m == "figures" or m.startswith("figures.")]:
-        del sys.modules[name]
-    plots_dir = str(REPO_ROOT / "models" / model / "plots")
-    sys.path.insert(0, plots_dir)
-    try:
-        return importlib.import_module("figures")
-    finally:
-        sys.path.remove(plots_dir)
-
+from framework.plot_checks import load_figure_package
 
 HOD = load_figure_package("hod")
 HOD_OCCUPATION = HOD.hod_occupation

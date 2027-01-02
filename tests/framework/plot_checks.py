@@ -38,7 +38,6 @@ metadata dictionary the engine passes, the evolution input) are here, parameteri
 simulation's cosmology and scale-factor list, which the fixtures supply.
 """
 
-import importlib
 import importlib.util
 import os
 import shutil
@@ -222,17 +221,12 @@ def evolution_input(build_catalogue, fields, redshifts, volume, make_metadata, s
 
 
 def load_figure_package(model):
-    """Import models/<model>/plots/figures as `figures`, replacing any earlier package."""
+    """Import a model package's figures as `figures`, with the plotting engine's own loader."""
     if str(MIMIC_PLOT_DIR) not in sys.path:
         sys.path.insert(0, str(MIMIC_PLOT_DIR))
-    for name in [m for m in sys.modules if m == "figures" or m.startswith("figures.")]:
-        del sys.modules[name]
-    plots_dir = str(REPO_ROOT / "models" / model / "plots")
-    sys.path.insert(0, plots_dir)
-    try:
-        return importlib.import_module("figures")
-    finally:
-        sys.path.remove(plots_dir)
+    import figure_package
+
+    return figure_package.load_figure_package(REPO_ROOT / "models" / model / "plots")
 
 
 def load_engine():

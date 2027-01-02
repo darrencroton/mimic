@@ -43,9 +43,11 @@ python plot/mimic-plot/mimic-plot.py \
 
 `models/<model>/plots/figures/__init__.py` exports four structures the engine imports (plus shared styling helpers `setup_plot_fonts`, `setup_legend`, label getters, and `check_required_properties`):
 
-- `SNAPSHOT_PLOTS` / `EVOLUTION_PLOTS` — ordered name lists (sage16 ships 18 + 4; sage16rate 18 + 4; sage26 31 + 18; sage26rate 31 + 18; hod 5 + 0; sham 9 + 0; halos-only 4 + 1, halo-diagnostics only by design; the shipped hod and sham registries list no evolution figures: each registers snapshot figures only).
+- `SNAPSHOT_PLOTS` / `EVOLUTION_PLOTS` — ordered name lists (sage16 ships 18 + 4; sage26 31 + 18; hod 5 + 0; sham 9 + 0; halos-only 4 + 1, halo-diagnostics only by design; the shipped hod and sham registries list no evolution figures: each registers snapshot figures only).
 - `PLOT_REQUIREMENTS` — dict name → required galaxy fields (`[]` = always available). This is the gate that makes physics-free runs skip galaxy plots cleanly.
 - `PLOT_FUNCS` — dict name → the figure module's `plot` callable.
+
+**Extending another package's figures.** A package with `plots/figures.yaml` (one key, `extends: <package>`) has no registry of its own: `plot/mimic-plot/figure_package.py`, which the engine and the test harness both call, builds `figures` from the named package's `__init__.py`, and a module in the declaring package's `plots/figures/` replaces its namesake. `sage16rate` extends `sage16`; `sage26rate` extends `sage26` and keeps five modules. One level only; an invalid file is a fatal error. A figure changed or added in the parent therefore changes in the extending package too: run both packages' plot tests, and check whether the extending package keeps its own copy of the module.
 
 ## 3. The profile stack (what plots run, with which axes)
 
@@ -107,9 +109,9 @@ A third failure mode: an exception inside a figure is reported on stderr as `Err
 
 ## 7. Plot tests
 
-`plot/mimic-plot/tests/test_plotting.sh` (needs venv + real run output; uses the Makefile defaults via `scripts/lib/defaults.sh`; `$PARAM_FILE` overridable) runs five CLI cases and ten Python test programs; CI runs every `plot/mimic-plot/tests/test_*.py` but not the CLI cases, which need run output. Its `PARAM_FILE` must support the figures requested by those cases, including `hmf_evolution`. Each program is runnable directly with `python3 plot/mimic-plot/tests/test_<name>.py`; the `sham` target helper tests are in `test_figure_helpers.py`.
+`plot/mimic-plot/tests/test_plotting.sh` (needs venv + real run output; uses the Makefile defaults via `scripts/lib/defaults.sh`; `$PARAM_FILE` overridable) runs five CLI cases and eleven Python test programs; CI runs every `plot/mimic-plot/tests/test_*.py` but not the CLI cases, which need run output. Its `PARAM_FILE` must support the figures requested by those cases, including `hmf_evolution`. Each program is runnable directly with `python3 plot/mimic-plot/tests/test_<name>.py`; the `sham` target helper tests are in `test_figure_helpers.py`.
 
-A model package's figures have their own tests under `models/<model>/plots/tests/` (`sage16`, `sage16rate`, `sage26` and `sage26rate` ship them), registered in the scientific tier through `models/<model>/modules/_tests/module_info.yaml` and needing no Mimic run: they bind the package's figure registry and a synthetic catalogue to the model-neutral harness in `tests/framework/plot_checks.py` and `plot_derivations.py`. Every registered figure must render, and its `PLOT_REQUIREMENTS` entry must name every field it reads unconditionally, so a new figure fails there until its entry is complete. A figure whose plotted quantity is derived (a normalisation, a selection, a unit conversion) gets a derivation row in `<model>_plot_derivations.py`: a hand-built catalogue and the points the figure must plot from it.
+A model package's figures have their own tests under `models/<model>/plots/tests/` (`sage16`, `sage16rate`, `sage26` and `sage26rate` ship them), registered in the scientific tier through `models/<model>/modules/_tests/module_info.yaml` and needing no Mimic run: they bind the package's figure registry and a synthetic catalogue to the model-neutral harness in `tests/framework/plot_checks.py` and `plot_derivations.py`. The two rate packages, which extend their parents' figures, test only that the registry is the parent's, that they declare every field the figures name as an output property, and the modules they keep. Every registered figure must render, and its `PLOT_REQUIREMENTS` entry must name every field it reads unconditionally, so a new figure fails there until its entry is complete. A figure whose plotted quantity is derived (a normalisation, a selection, a unit conversion) gets a derivation row in `<model>_plot_derivations.py`: a hand-built catalogue and the points the figure must plot from it.
 
 ## 8. Programmatic analysis (outside the plot engine)
 
@@ -121,10 +123,10 @@ Verified against the live repo 2026-07-04; registry counts and the clustering he
 
 ```bash
 grep -n '"--' plot/mimic-plot/mimic-plot.py | head -20                    # CLI flags
-# repeat for sage16rate, sage26, sage26rate, hod, sham, halos-only
+# repeat for sage26, hod, sham, halos-only; cat models/*/plots/figures.yaml for the packages that extend one
 grep -n "SNAPSHOT_PLOTS\s*=\|EVOLUTION_PLOTS\s*=" models/sage16/plots/figures/__init__.py
 grep -n "^def periodic_pair_counts\|^def correlation_function" plot/mimic-plot/output_utils.py
-sed -n '305,352p' plot/mimic-plot/mimic-plot.py                            # profile stack order
+sed -n '/^def configure_plot_profile/,/^def read_mimic_yaml/p' plot/mimic-plot/mimic-plot.py  # profile stack order
 # axis keys (xmin/xmax/ymin/ymax)
 sed -n '308,341p' plot/mimic-plot/output_utils.py
 # every hit should be under spatial_distribution

@@ -110,7 +110,7 @@ Nothing was tuned to bring the two together. Each ratio is the effect of all the
 - `modules/`: the sixteen modules of the table above, each with its source, `module_info.yaml`, README and tests; `modules/_tests/` holds the tests of the model as a whole
 - [`shared/`](shared/README.md): functions and constants that several modules use
 - `parameter_ranges.yaml`: a range for each parameter, for Mimic's [calibration bench](../../bench/mimic-bench/README.md)
-- `plots/`: the figures, their profiles and their tests
+- `plots/`: the figures are those of `sage16`, named in `plots/figures.yaml`; the profiles inherit `sage16`'s, and the tests check that this package writes every field the figures need
 - [`ADAPTING.md`](ADAPTING.md): the guide to writing and checking rate laws
 
 The scientific scope, the parameters and the papers to cite are those of the parent; see [its README](../sage16/README.md).
