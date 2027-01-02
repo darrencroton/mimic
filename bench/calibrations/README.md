@@ -8,7 +8,7 @@ A **variant** is a model package run with settings its shipped run file for the 
 
 To use a set, copy its `parameters` into `modules.parameters` of a copy of the package's run file for the simulation, and set there the file's `substeps` as `SubSteps` and its `tree_files` as `first_file` and `last_file`. **A variant's values belong only with its options on**: set every entry of `options` in the copy too, `TimestepScheme` at the top level and a model parameter in `modules.parameters`. Without them the run is of a model that was not calibrated. Read the file's header first: it gives the set's limits.
 
-`search_settings` lists the options of the bench's `benchmark` command that shape its search and were not at their defaults when the best run was found, by option name (`polish_max_runs` for `--polish-max-runs`). A file without it was searched at the defaults.
+`search_settings` lists the options of the bench's `benchmark` command that shape its search and were not at their defaults when the best run was found, by option name (`polish_max_runs` for `--polish-max-runs`). Every new file whose search departed from the defaults has it. A file without it does not state its search's options.
 
 A file is withdrawn, not edited, when any file whose SHA-256 it records, or the fit definition's identity, changes: its values answer the fit as it was. The model is then re-calibrated and the new file added. A withdrawn file moves with `git mv` into `withdrawn/`, which the check compares only with the file that re-records it, so the directory may hold no current file in between.
 

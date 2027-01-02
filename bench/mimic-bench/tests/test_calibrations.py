@@ -61,23 +61,21 @@ def set_name(document):
     return "-".join(names + [f"ss{document['substeps']}"])
 
 
-def run_settings(path):
-    """A run file's top-level settings and model parameters, by name."""
-    run = yaml.safe_load(path.read_text())
+def run_settings(run):
+    """A loaded run file's top-level settings and model parameters, by name."""
     top_level = {key: value for key, value in run.items() if not isinstance(value, dict)}
     return {**top_level, **run["modules"]["parameters"]}
 
 
-def variant_options(spec, repo_root):
-    """The settings of a spec's template that the package's shipped run file for the simulation
+def variant_options(template, shipped, searched):
+    """The settings of a loaded template that the package's shipped run file for the simulation
     lacks or sets to another value, less those a calibrations document gives itself (``SubSteps``
-    and the searched parameters)."""
-    name = f"{spec.model}_{spec.simulation}.yaml"
-    shipped = run_settings(repo_root / "models" / spec.model / "input" / name)
-    given = {"SubSteps", *(p.name for p in spec.parameters.searched)}
+    and the ``searched`` parameters)."""
+    shipped = run_settings(shipped)
+    given = {"SubSteps", *(p.name for p in searched)}
     return {
         key: value
-        for key, value in run_settings(spec.template).items()
+        for key, value in run_settings(template).items()
         if key not in given and (key not in shipped or shipped[key] != value)
     }
 
@@ -86,12 +84,14 @@ def search_defaults(dimension):
     """The defaults of the ``benchmark`` options that shape its search, for ``dimension`` searched
     parameters."""
     return {
+        "seeds": list(benchmark_base.DEFAULT_SEEDS),
         "size": benchmark_base.default_size(dimension),
         "generations": benchmark_base.DEFAULT_GENERATIONS,
         "starts": search.DEFAULT_STARTS,
         "start_separation": search.DEFAULT_SEPARATION,
         "polish_max_iterations": benchmark_base.DEFAULT_POLISH_MAX_ITERATIONS,
         "polish_max_runs": benchmark_base.DEFAULT_POLISH_MAX_RUNS,
+        "width_threshold": benchmark_base.DEFAULT_WIDTH_THRESHOLD,
     }
 
 
@@ -139,8 +139,19 @@ def calibration_failures(document, repo_root, released=RELEASED_SPECS):
     ):
         if found != wanted:
             failures.append(f"{key}: is {found}, the spec's is {wanted}")
-    options = variant_options(spec, repo_root)
-    if document.get("options", {}) != options:
+    template = load(spec.template)
+    shipped = load(
+        repo_root / "models" / spec.model / "input" / f"{spec.model}_{spec.simulation}.yaml"
+    )
+    modules, shipped_modules = template["modules"], shipped["modules"]
+    for key in sorted((modules.keys() | shipped_modules.keys()) - {"parameters"}):
+        if modules.get(key) != shipped_modules.get(key):
+            failures.append(
+                f"modules.{key}: the template's differs from the shipped run file's, which "
+                "options cannot record"
+            )
+    options = variant_options(template, shipped, spec.parameters.searched)
+    if document.get("options", {}) != options or ("options" in document and not options):
         failures.append(
             f"options: are {document.get('options')}, the template differs from the shipped run "
             f"file by {options}"
@@ -439,16 +450,28 @@ class TestKnownBad(unittest.TestCase):
         """The corrected ``sage16`` template sets ``PublishedRadioHeating`` to 1, which the shipped
         run file, the template of ``self.good``, lacks."""
         corrected = repository_document("sage16-corrected-calibration.yaml")
+        template, read = REPO_ROOT / corrected["template"]["path"], load
+
+        def edited(path):
+            """The run file at ``path``, the corrected template with a ``rate_integration``."""
+            run = read(path)
+            if path == template:
+                run["modules"]["rate_integration"] = {"scheme": "explicit"}
+            return run
+
         options = {"PublishedRadioHeating": 1}
         named = {"variant": "corrected"}
-        for label, document, expected in (
-            ("recorded", {**corrected, **named, "options": options}, []),
-            ("neither", corrected, ["options", "variant"]),
-            ("no variant", {**corrected, "options": options}, ["variant"]),
-            ("value", {**corrected, **named, "options": {"PublishedRadioHeating": 0}}, ["options"]),
-            ("shipped", {**self.good, **named, "options": options}, ["options", "variant"]),
+        recorded = {**corrected, **named, "options": options}
+        for label, document, loader, expected in (
+            ("recorded", recorded, load, []),
+            ("modules", recorded, edited, ["modules.rate_integration"]),
+            ("empty", {**self.good, "options": {}}, load, ["options"]),
+            ("neither", corrected, load, ["options", "variant"]),
+            ("no variant", {**corrected, "options": options}, load, ["variant"]),
+            ("value", {**recorded, "options": {"PublishedRadioHeating": 0}}, load, ["options"]),
+            ("shipped", {**self.good, **named, "options": options}, load, ["options", "variant"]),
         ):
-            with self.subTest(label=label):
+            with self.subTest(label=label), mock.patch(f"{__name__}.load", loader):
                 failures = calibration_failures(document, REPO_ROOT)
                 self.assertEqual([failure.split(":")[0] for failure in failures], expected)
 
