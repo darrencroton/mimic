@@ -262,9 +262,10 @@ static bool has_hot_halo_cooling(const struct Halo *halo) {
  *
  * In b, 1.34e5 km/s is sqrt(2 * 0.1) c, for a radiative efficiency of 0.1.
  *
- * The limit C / b on A is this package's assumption, not the paper's: heating beyond it would put
- * Rheat outside Rcool. The limits to the gas available act on the masses only, so Rheat / Rcool
- * does not depend on dt.
+ * The limit C / b on A is the one SAGE's code applies to its heating, which it holds to the
+ * cooling, here measured against the full cooling; the paper states none. Heating beyond it would
+ * put Rheat outside Rcool. The limits to the gas available act on the masses only, so
+ * Rheat / Rcool does not depend on dt.
  *
  * Precondition: HotGas, Rvir, Vvir and Rcool are positive (has_hot_halo_cooling), and so is dT
  * (the caller's mimic_object_substep_dt status).

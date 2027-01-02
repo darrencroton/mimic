@@ -56,7 +56,7 @@ Rheat  = max(Rheat, rcool * b A / C),    b = (1.34e5 km/s / Vvir)^2
 cooled = dt (S + C max(0, 1 - Rheat / rcool))
 ```
 
-`f` is the stream fraction and `A` the black hole's Bondi accretion rate, scaled by `RadioModeEfficiency` and limited to the Eddington rate and to `C / b`; the last limit is this package's assumption. The accreted and cooled masses are limited to the hot gas available. It needs `AGNrecipe` 2 and `CGMrecipeOn` 1, does not touch the cooling of CGM gas, and accepts `RadioModeEfficiency` from 0 to 10 instead of 0 to 1. Absent or 0, the package behaves as SAGE26 does; no shipped run file sets it, and the agreement below is that of the default. The README of [`sage26_regime_aware_cooling`](modules/sage26_regime_aware_cooling/README.md) gives the full equations.
+`f` is the stream fraction and `A` the black hole's Bondi accretion rate, scaled by `RadioModeEfficiency` and limited to the Eddington rate and to `C / b`; the last limit is the one SAGE26's code applies to its heating, which it holds to the cooling, here measured against the full cooling (the papers state none). The accreted and cooled masses are limited to the hot gas available. It needs `AGNrecipe` 2 and `CGMrecipeOn` 1, does not touch the cooling of CGM gas, and accepts `RadioModeEfficiency` from 0 to 10 instead of 0 to 1. Absent or 0, the package behaves as SAGE26 does; no shipped run file sets it, and the agreement below is that of the default. The README of [`sage26_regime_aware_cooling`](modules/sage26_regime_aware_cooling/README.md) gives the full equations.
 
 ### Feedback in a Feedback-Free Burst
 

@@ -109,8 +109,9 @@
  *                     [s g / cm^3, then internal density times internal time]
  *     0.885           3/2 of the mean molecular weight 0.59 of ionised gas [dimensionless]
  *
- * When the third limit sets A, s is rcool and only the streams bring hot gas in. The limit is an
- * assumption of this package: Croton et al. (2016) set none, and without it s could pass the
+ * When the third limit sets A, s is rcool and only the streams bring hot gas in. The limit is the
+ * one the parent's code applies to its heating, which it holds to the cooling, here measured
+ * against the full cooling; Croton et al. (2016) state none, and without it s could pass the
  * cooling radius. Where rcool or C is not positive, as where f_s is 1, nothing is accreted and only
  * the streams flow. Where Hot, Rvir or Vvir is not positive no hot gas moves.
  *

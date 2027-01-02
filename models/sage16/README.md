@@ -21,7 +21,7 @@ Rheat  = max(Rheat, Rcool * b A / C),    b = (1.34e5 km/s / Vvir)^2
 cooled = C dt * max(0, 1 - Rheat / Rcool)
 ```
 
-`A` is the black hole's Bondi accretion rate, scaled by `RadioModeEfficiency` and limited to the Eddington rate and to `C / b`; the last limit is this package's assumption. The accreted and cooled masses are limited to the hot gas available. It needs `AGNrecipe` 2 and accepts `RadioModeEfficiency` from 0 to 10 instead of 0 to 1. Absent or 0, the package behaves as SAGE does; no shipped run file sets it, and the agreement with SAGE below is that of the default. The [module's README](modules/sage_radio_mode_heating/README.md) gives the full equations.
+`A` is the black hole's Bondi accretion rate, scaled by `RadioModeEfficiency` and limited to the Eddington rate and to `C / b`; the last limit is the one SAGE's code applies to its heating, which it holds to the cooling, here measured against the full cooling (the paper states none). The accreted and cooled masses are limited to the hot gas available. It needs `AGNrecipe` 2 and accepts `RadioModeEfficiency` from 0 to 10 instead of 0 to 1. Absent or 0, the package behaves as SAGE does; no shipped run file sets it, and the agreement with SAGE below is that of the default. The [module's README](modules/sage_radio_mode_heating/README.md) gives the full equations.
 
 References:
 

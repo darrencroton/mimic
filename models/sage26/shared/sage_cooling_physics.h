@@ -1009,11 +1009,12 @@ mimic_sage_cooling_recipe_hot(struct Halo *halo, const struct MimicConfig *param
  *
  * In b, 1.34e5 km/s is sqrt(2 * 0.1) c, for a radiative efficiency of 0.1.
  *
- * The limit C / b on A is this package's assumption, not the papers': heating beyond it would put
- * Rheat outside rcool. The limits to the gas available act on the masses only, so Rheat / rcool
- * does not depend on dt. Where C is 0 (f = 1) nothing is accreted, Rheat is kept and the streams
- * flow. Where HotGas, Rvir, Vvir or the cooling function is not positive nothing is accreted or
- * cooled and Rheat is kept.
+ * The limit C / b on A is the one SAGE26's code applies to its heating, which it holds to the
+ * cooling, here measured against the full cooling; the papers state none. Heating beyond it would
+ * put Rheat outside rcool. The limits to the gas available act on the masses only, so
+ * Rheat / rcool does not depend on dt. Where C is 0 (f = 1) nothing is accreted, Rheat is kept and
+ * the streams flow. Where HotGas, Rvir, Vvir or the cooling function is not positive nothing is
+ * accreted or cooled and Rheat is kept.
  *
  * The caller moves `cooled` to the cold gas and stores CoolingRate. l holds the budget's locals, in
  * which cooling_precap and cap describe the cooling without heating.

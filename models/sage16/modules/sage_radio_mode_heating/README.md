@@ -26,7 +26,7 @@ cooled   = min(HotGas - accreted, C dt * max(0, 1 - Rheat / Rcool))    with the 
 
 `C` is the cooling rate before the budget's limit to the hot gas available, `A` the black hole's accretion rate, with the Bondi rate scaled by `RadioModeEfficiency`, and `dt` the galaxy's substep, all in code units. `accreted` moves from the hot gas to the black hole and takes its share of the metals out of `MetalsHotGas`, `Heating` gains `0.5 b accreted Vvir^2 / dT`, and `cooled` replaces `CoolingGas`. Under steady heating `Rheat` is reached in one substep and stays, and it does not depend on `dt`: the limits to the gas available act on the masses only. Where any of the four quantities is not positive nothing is accreted or cooled and `Rheat` is kept.
 
-The upper limit `C / b` on `A` is this package's assumption, since the paper sets none: without it `Rheat` could pass the cooling radius of the moment.
+The upper limit `C / b` on `A` is the one SAGE's code applies to its heating, which it holds to the cooling, here measured against the full cooling; the paper states none. Without it `Rheat` could pass the cooling radius of the moment.
 
 ## Processing Contract
 

@@ -25,7 +25,7 @@ Where `Rheat` is not above `s` the second term of the first is `c - b * A / HotG
 
 **The memory.** The law reads `Rheat` as it stands at the start of the rate segment and does not write it. The black hole goes on accreting, at the rate its present state gives, while past heating holds the cooling back; Croton et al. (2016) do not say whether it should.
 
-**The limit `C / b`** is an assumption of this package, since the paper sets none: without it `s` could pass the cooling radius of the moment. Where it sets `A`, `s` is `rcool`, only the streams bring hot gas in, and the accretion coefficient is `c / b`, formed without dividing by the hot gas.
+**The limit `C / b`** is the one the parent's code applies to its heating, which it holds to the cooling, here measured against the full cooling; the paper states none. Without it `s` could pass the cooling radius of the moment. Where it sets `A`, `s` is `rcool`, only the streams bring hot gas in, and the accretion coefficient is `c / b`, formed without dividing by the hot gas.
 
 **The CGM's cooling time** is `0.885 x / (h rho_eff)`. `rho_eff` is the density of the CGM weighted by mass, for a profile falling as `r^-1.4` from `0.1 Rvir` to `Rvir` (Carr et al. 2023), and `x` is the product of the gas density and the time it takes to cool, but for a factor of order 1. The free-fall time is `sqrt(2 Rvir^3 / (G Mvir))`.
 
