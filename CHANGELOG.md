@@ -36,10 +36,10 @@ This section records changes since v1.8: two model packages written in the rate 
 ### Developer-facing changes
 
 - **CI builds and tests `sage16rate` and `sage26rate`** on mini-Millennium, each in its own job.
-- **A model package can take its figures from another package.** `models/<model>/plots/figures.yaml` names that package (`extends: sage26`); its registry and figures are then used, and a module in the declaring package's own `plots/figures/` replaces the one of the same name. `sage16rate` uses `sage16`'s figures this way, and `sage26rate` uses `sage26`'s with five modules of its own.
+- **A model package can take its figures from another package.** `models/<model>/plots/figures.yaml` names that package (`extends: sage26`); its registry and figures are then used, and a module in the declaring package's own `plots/figures/` replaces the one of the same name. `sage16rate` uses `sage16`'s figures this way, and `sage26rate` uses `sage26`'s with five modules of its own, which its tests hold to `sage26`'s cases of what they plot.
 - **Each rate package lists the files it keeps unchanged from its parent** in `kept_from_parent.yaml`, and `tests/integration/test_kept_from_parent.py` fails when a listed pair no longer matches.
 - **`make tests-rate` also runs the two rate packages under both drivers** (above), and a change to the core's rate code now calls for the two packages' suites as well.
-- **The C unit tests' tally counts and names every failed case.** It counted one failure per test binary, because a failing assertion's marker did not start a line.
+- **The C unit tests' tally counts and names every failed case.** A failed case emits one failure marker, under its own name, also when a helper it calls asserts too. The tally counted one failure per test binary, because a failing assertion's marker did not start a line.
 - **Comments, property notes and READMEs of `sage16` and `sage26` describe the behaviour with `PublishedRadioHeating` and `FFBMaxMassLoading` set**, and the x label of `sage26`'s `sfr_vs_halo_accretion_rate` figure reads "(as applied)". The output descriptions of `mdot_cool` and `mdot_stream` in `sage26` still describe the default only: they are pinned by the package's physics baseline.
 
 ---
