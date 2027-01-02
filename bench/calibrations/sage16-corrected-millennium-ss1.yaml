@@ -9,11 +9,12 @@
 # consistent at the fit definition's implausibility cut. The file records where the values came
 # from; it does not judge the statistics the spec holds back.
 #
-# The values belong to `sage16` with its option for the published radio-mode heating switched on,
+# The values belong to the `corrected` variant of `sage16`: the model with the settings in `options`
+# below, here its option for the published radio-mode heating switched on,
 # `PublishedRadioHeating` 1, as the spec's template has it. The package's shipped run files do not
-# set it, so these are not the values of a calibration of the package as its run files ship it. The
-# set in `sage16-millennium-ss10-r3.yaml` has the option off: that file and this one are not one
-# series in the number of substeps.
+# set it, so use these values only in a run file that does. The set in
+# `sage16-millennium-ss10-r3.yaml` has the option off: that file and this one are not one series in
+# the number of substeps.
 #
 # The fit definition's allowance for the partial box, a term of its `sigma_disc`, was measured with
 # the option absent and at 10 substeps, and is carried unchanged to this configuration and to 1
@@ -24,8 +25,9 @@
 # crossing the limit. 19 of those 35 lie among the 166 runs at 1 to 3 substeps, the end of the
 # range this set belongs to; the clause does not judge that part alone. The posterior converged.
 #
-# The three searches disagree. Their best scores, 2.416, 2.376 and 2.974, agree by the bench's
-# rule, but their best values differ by more than the posterior's 68% width in
+# The best-fit search was smaller than the bench's default: one polished start per search
+# (`search_settings` below). The three searches disagree. Their best scores, 2.416, 2.376 and 2.974,
+# agree by the bench's rule, but their best values differ by more than the posterior's 68% width in
 # `BlackHoleGrowthRate`. The set is therefore one good point, not a settled optimum.
 #
 # The held-back check (`sage16-check-heldback`) of the best run fails three of its four statistics
@@ -50,6 +52,8 @@
 # SHA-256 is that of the file as the store holds it. The run store is not in the repository.
 
 model: sage16
+variant: corrected
+options: {PublishedRadioHeating: 1}
 substeps: 1
 simulation: millennium
 tree_files: {first: 0, last: 7}
@@ -109,6 +113,9 @@ best_run:
 validation: {set: validation, verdict: pass, marginal: true}
 posterior: {converged: true}
 benchmark_verdict: {searches: disagree, best: consistent, vacuous: false}
+
+# The `benchmark` command's options that were not at the bench's defaults for the best-fit search.
+search_settings: {starts: 1}
 
 store_entries:
   validation:
